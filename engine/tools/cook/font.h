@@ -95,4 +95,9 @@ namespace cookfont
     bool readBitmapFont(const Bytes& file, const std::filesystem::path& path, const Choice& choice, Font& font, u32& added, std::string& why);
     // How many fonts a file of them has: a .fon may have several sizes.
     int bitmapFaces(const Bytes& file);
+
+    // A TrueType or OpenType font made from its tables, by their tags.
+    Bytes sfnt(u32 flavor, const std::vector<std::pair<u32, Bytes>>& tables);
+    // A WOFF 2 font, as the font it was packed from (woff2.cpp).
+    bool unpackWoff2(const Bytes& data, Bytes& out, std::string& why);
 }

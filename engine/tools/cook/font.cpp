@@ -110,13 +110,6 @@ namespace
         return true;
     }
 
-    bool lower(const std::string& a, const char* b)
-    {
-        std::string x, y = b;
-        for (char c : a) x += static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
-        for (char& c : y) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
-        return x == y;
-    }
 
     // 65, 0x41, U+0041 or a single character.
     bool parseCode(const std::string& text, u32& code)
@@ -241,44 +234,6 @@ namespace
         return "";
     }
 
-    void putBe16(Bytes& out, u32 v) { out.push_back(static_cast<u8>(v >> 8)); out.push_back(static_cast<u8>(v)); }
-    void putBe32(Bytes& out, u32 v) { putBe16(out, v >> 16); putBe16(out, v & 0xFFFF); }
-
-    // A TrueType or OpenType font made from its tables, as the font file it was before it was packed for the web.
-    Bytes sfnt(u32 flavor, const std::vector<std::pair<u32, Bytes>>& tables)
-    {
-        const u32 count = static_cast<u32>(tables.size());
-        u32 power = 1, log = 0;
-        while (power * 2 <= count) { power *= 2; log++; }
-        Bytes out;
-        putBe32(out, flavor);
-        putBe16(out, count);
-        putBe16(out, power * 16);
-        putBe16(out, log);
-        putBe16(out, count * 16 - power * 16);
-        u32 at = 12 + count * 16;
-        for (const auto& [tag, bytes] : tables)
-        {
-            u32 sum = 0;
-            for (size_t i = 0; i < bytes.size(); i += 4)
-            {
-                u32 word = 0;
-                for (size_t k = 0; k < 4; k++) word = (word << 8) | (i + k < bytes.size() ? bytes[i + k] : 0);
-                sum += word;
-            }
-            putBe32(out, tag);
-            putBe32(out, sum);
-            putBe32(out, at);
-            putBe32(out, static_cast<u32>(bytes.size()));
-            at += (static_cast<u32>(bytes.size()) + 3) & ~3u;
-        }
-        for (const auto& t : tables)
-        {
-            out.insert(out.end(), t.second.begin(), t.second.end());
-            while (out.size() % 4) out.push_back(0);
-        }
-        return out;
-    }
 
     // WOFF 1: each table on its own, compressed with zlib if that made it smaller.
     bool unpackWoff(const Bytes& data, Bytes& out, std::string& why)
@@ -648,13 +603,6 @@ namespace
             code++;
         }
         return true;
-    }
-
-    // WOFF 2: not yet.
-    bool unpackWoff2(const Bytes&, Bytes&, std::string& why)
-    {
-        why = "a WOFF 2 font, which can't be read yet";
-        return false;
     }
 
     // Any font cook reads: SSFN, TrueType, OpenType, a collection of them, or WOFF.
@@ -1389,14 +1337,27 @@ int cookFont(int argc, char** argv)
                 choice.ranges.push_back({ a1, a2 });
                 continue;
             }
-            bool found = false;
+            // Its name, with spaces or dashes, in any case; or the start of only one name, as latin-1.
+            const auto simple = [](std::string t) {
+                for (char& c : t) c = static_cast<char>(c == ' ' ? '-' : c >= 'A' && c <= 'Z' ? c + 32 : c);
+                return t;
+            };
+            const std::string asked = simple(from);
+            const Block* exact = nullptr;
+            std::vector<const Block*> starting;
             for (const Block& b : kBlocks)
             {
-                std::string dashed = b.name;
-                for (char& c : dashed) if (c == ' ') c = '-';
-                if (lower(from, b.name) || lower(from, dashed.c_str())) { choice.ranges.push_back({ b.from, b.to }); found = true; }
+                const std::string name = simple(b.name);
+                if (name == asked) exact = &b;
+                else if (name.compare(0, asked.size(), asked) == 0) starting.push_back(&b);
             }
-            if (!found) return wrong("no Unicode block is called \"" + from + "\": cook font --blocks lists them");
+            const Block* block = exact ? exact : starting.size() == 1 ? starting[0] : nullptr;
+            if (block == nullptr)
+            {
+                return wrong(starting.size() > 1 ? "\"" + from + "\" begins the names of several Unicode blocks: cook font --blocks lists them"
+                                                 : "no Unicode block is called \"" + from + "\": cook font --blocks lists them");
+            }
+            choice.ranges.push_back({ block->from, block->to });
         }
         else if (a == "--codes")
         {

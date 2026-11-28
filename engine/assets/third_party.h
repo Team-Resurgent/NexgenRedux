@@ -21,6 +21,8 @@ typedef struct NxFont NxFont;
 NxFont* nx_font_open(const unsigned char* data, size_t size, int pixels);
 /* Draws one UTF-8 character with its pen at (x, y) into a square RGBA image. 0 if the font lacks it. */
 int nx_font_glyph(NxFont* font, const char* text, unsigned char* image, int side, int x, int y, int* advance);
+/* How many characters it has after a code point. */
+int nx_font_beyond(NxFont* font, unsigned last);
 void nx_font_close(NxFont* font);
 
 #ifdef __cplusplus

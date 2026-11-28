@@ -160,6 +160,11 @@ namespace nx
         }
         m_device->destroyTexture(m_missing);
         m_device->destroyTexture(m_invisible);
+        for (const gpu::Texture t : m_retired)
+        {
+            m_device->destroyTexture(t);
+        }
+        m_retired.clear();
         memFree(m_assets);
         m_assets = nullptr;
     }
@@ -455,6 +460,11 @@ namespace nx
 
     void Assets::update()
     {
+        for (const gpu::Texture t : m_retired)
+        {
+            m_device->destroyTexture(t);
+        }
+        m_retired.clear();
         // A little at a time, so a lot arriving together doesn't hold up one frame.
         takeIn(kTakenInPerUpdate);
     }
@@ -660,6 +670,7 @@ namespace nx
             u32 w = 0, h = 0;
             if (!parseBitmapFont(reinterpret_cast<const char*>(file.data), file.size, *font, page, sizeof(page), w, h) || strstr(page, "..") || page[0] == '/')
             {
+                if (font) freeExtras(*font, *m_device);
                 destroy(font);
                 return false;
             }
@@ -668,6 +679,7 @@ namespace nx
             FileData image;
             if (snprintf(picture, sizeof(picture), "%.*s%s", folder, path, page) >= static_cast<int>(sizeof(picture)) || !m_platform->readFile(picture, image, MemTag::Texture))
             {
+                if (font) freeExtras(*font, *m_device);
                 destroy(font);
                 return false;
             }
@@ -683,6 +695,7 @@ namespace nx
                     {
                         m_device->destroyTexture(texture);
                     }
+                    if (font) freeExtras(*font, *m_device);
                     destroy(font);
                     return false;
                 }
@@ -718,6 +731,7 @@ namespace nx
         if (rgba == nullptr || width > 4096 || height > 4096)
         {
             freeImage(rgba);
+            if (font) freeExtras(*font, *m_device);
             destroy(font);
             return false;
         }
@@ -726,6 +740,7 @@ namespace nx
         freeImage(rgba);
         if (!texture)
         {
+            if (font) freeExtras(*font, *m_device);
             destroy(font);
             return false;
         }
@@ -784,14 +799,17 @@ namespace nx
         FontImage image;
         if (font == nullptr || !renderFont(file.data, file.size, size, *font, image))
         {
+            if (font) freeExtras(*font, *m_device);
             destroy(font);
             return false;
         }
+        snprintf(font->path, sizeof(font->path), "%s", path);
         makeRoom(AssetType::Font, static_cast<size_t>(image.width) * image.height * 4);
         const gpu::Texture texture = m_device->createTexture(gpu::rgbaTexture(image.pixels, image.width, image.height));
         memFree(image.pixels);
         if (!texture)
         {
+            if (font) freeExtras(*font, *m_device);
             destroy(font);
             return false;
         }
@@ -885,6 +903,10 @@ namespace nx
             m_device->destroyTexture(asset.texture);
         }
         asset.texture = m_invisible;
+        if (asset.font)
+        {
+            freeExtras(*asset.font, *m_device);
+        }
         destroy(asset.font);
         freeSound(asset.sound);
         freeModel(asset.model, *m_device);

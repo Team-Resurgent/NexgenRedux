@@ -144,6 +144,37 @@ int nx_font_glyph(NxFont* font, const char* text, unsigned char* image, int side
     return 1;
 }
 
+int nx_font_beyond(NxFont* font, unsigned last)
+{
+    int family, count = 0;
+    for (family = 0; family < 5; family++)
+    {
+        const ssfn_font_t* f;
+        const uint8_t* ptr;
+        const uint8_t* end;
+        uint32_t code;
+        if (font->context.len[family] == 0)
+        {
+            continue;
+        }
+        f = font->context.fnt[family][0];
+        ptr = (const uint8_t*)f + le32(f->characters_offs);
+        end = (const uint8_t*)f + le32(f->size) - 4;
+        for (code = 0; code < 0x110000 && ptr < end; code++)
+        {
+            if (ptr[0] == 0xFF) { code += 65535; ptr++; }
+            else if ((ptr[0] & 0xC0) == 0xC0) { code += ((ptr[0] & 0x3F) << 8) | ptr[1]; ptr += 2; }
+            else if ((ptr[0] & 0xC0) == 0x80) { code += ptr[0] & 0x3F; ptr++; }
+            else
+            {
+                count += code > last;
+                ptr += 6 + ptr[1] * (ptr[0] & 0x40 ? 6 : 5);
+            }
+        }
+    }
+    return count;
+}
+
 void nx_font_close(NxFont* font)
 {
     ssfn_free(&font->context);

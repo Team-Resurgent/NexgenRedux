@@ -128,6 +128,67 @@ namespace nx
         return ~crc;
     }
 
+    bool cutGlyph(NxFont* source, u32 code, u8* scratch, u32 cell, GlyphCut& cut)
+    {
+        // As UTF-8.
+        char text[5] = {};
+        if (code < 0x80)
+        {
+            text[0] = static_cast<char>(code);
+        }
+        else if (code < 0x800)
+        {
+            text[0] = static_cast<char>(0xC0 | (code >> 6));
+            text[1] = static_cast<char>(0x80 | (code & 0x3F));
+        }
+        else if (code < 0x10000)
+        {
+            text[0] = static_cast<char>(0xE0 | (code >> 12));
+            text[1] = static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+            text[2] = static_cast<char>(0x80 | (code & 0x3F));
+        }
+        else
+        {
+            text[0] = static_cast<char>(0xF0 | (code >> 18));
+            text[1] = static_cast<char>(0x80 | ((code >> 12) & 0x3F));
+            text[2] = static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+            text[3] = static_cast<char>(0x80 | (code & 0x3F));
+        }
+        memset(scratch, 0, static_cast<size_t>(cell) * cell * 4);
+        cut = GlyphCut();
+        cut.penX = static_cast<int>(cell / 4);
+        cut.penY = static_cast<int>(cell * 5 / 8);
+        int advance = 0;
+        if (!nx_font_glyph(source, text, scratch, static_cast<int>(cell), cut.penX, cut.penY, &advance))
+        {
+            return false;
+        }
+        cut.advance = static_cast<float>(advance);
+        // Only the part that has ink.
+        u32 left = cell, top = cell, right = 0, bottom = 0;
+        for (u32 py = 0; py < cell; py++)
+        {
+            for (u32 px = 0; px < cell; px++)
+            {
+                if (scratch[(static_cast<size_t>(py) * cell + px) * 4 + 3])
+                {
+                    left = px < left ? px : left;
+                    right = px + 1 > right ? px + 1 : right;
+                    top = py < top ? py : top;
+                    bottom = py + 1 > bottom ? py + 1 : bottom;
+                }
+            }
+        }
+        if (right > left && bottom > top)
+        {
+            cut.left = left;
+            cut.top = top;
+            cut.width = right - left;
+            cut.height = bottom - top;
+        }
+        return true;
+    }
+
     bool renderFont(const u8* data, size_t size, u32 pixels, FontData& font, FontImage& image)
     {
         NxFont* source = nx_font_open(data, size, static_cast<int>(pixels));
@@ -135,9 +196,11 @@ namespace nx
         {
             return false;
         }
+        font.pixels = pixels;
+        font.more = nx_font_beyond(source, kLastGlyph) > 0;
 
         // Every glyph gets the same cell, big enough for the largest.
-        const u32 cell = pixels * 2 + 4;
+        const u32 cell = glyphCell(pixels);
         u8* scratch = static_cast<u8*>(memAlloc(static_cast<size_t>(cell) * cell * 4, MemTag::UI));
         bool ok = scratch != nullptr;
 
@@ -165,46 +228,20 @@ namespace nx
             for (u32 i = 0; i < kGlyphCount && fits; i++)
             {
                 const u32 code = kFirstGlyph + i;
-                char text[3] = { static_cast<char>(code), 0, 0 };
-                if (code >= 0x80)
-                {
-                    text[0] = static_cast<char>(0xC0 | (code >> 6));
-                    text[1] = static_cast<char>(0x80 | (code & 0x3F));
-                }
                 Glyph& g = font.glyphs[i];
                 g = Glyph();
-
-                memset(scratch, 0, static_cast<size_t>(cell) * cell * 4);
-                const int penX = static_cast<int>(cell / 4);
-                const int penY = static_cast<int>(cell * 5 / 8);
-                int advance = 0;
-                if (!nx_font_glyph(source, text, scratch, static_cast<int>(cell), penX, penY, &advance))
+                GlyphCut cut;
+                if (!cutGlyph(source, code, scratch, cell, cut))
                 {
                     continue;
                 }
-                g.advance = static_cast<float>(advance);
-
-                // Only the part that has ink.
-                u32 left = cell, top = cell, right = 0, bottom = 0;
-                for (u32 py = 0; py < cell; py++)
-                {
-                    for (u32 px = 0; px < cell; px++)
-                    {
-                        if (scratch[(static_cast<size_t>(py) * cell + px) * 4 + 3])
-                        {
-                            left = px < left ? px : left;
-                            right = px + 1 > right ? px + 1 : right;
-                            top = py < top ? py : top;
-                            bottom = py + 1 > bottom ? py + 1 : bottom;
-                        }
-                    }
-                }
-                if (right <= left || bottom <= top)
+                g.advance = cut.advance;
+                if (cut.width == 0)
                 {
                     continue;
                 }
-                const u32 w = right - left;
-                const u32 h = bottom - top;
+                const u32 w = cut.width;
+                const u32 h = cut.height;
                 if (x + w + 2 > width)
                 {
                     x = 2;
@@ -220,13 +257,13 @@ namespace nx
                 {
                     for (u32 px = 0; px < w; px++)
                     {
-                        atlas[(static_cast<size_t>(y + py) * width + x + px) * 4 + 3] = scratch[(static_cast<size_t>(top + py) * cell + left + px) * 4 + 3];
+                        atlas[(static_cast<size_t>(y + py) * width + x + px) * 4 + 3] = scratch[(static_cast<size_t>(cut.top + py) * cell + cut.left + px) * 4 + 3];
                     }
                 }
                 // With a clear pixel all round: drawn smaller, an i or an l could otherwise fall between two of
                 // the screen's pixels and not be seen at all.
-                g.x = static_cast<float>(static_cast<int>(left) - penX - 1);
-                g.y = static_cast<float>(static_cast<int>(top) - penY - 1);
+                g.x = static_cast<float>(static_cast<int>(cut.left) - cut.penX - 1);
+                g.y = static_cast<float>(static_cast<int>(cut.top) - cut.penY - 1);
                 g.width = static_cast<float>(w + 2);
                 g.height = static_cast<float>(h + 2);
                 g.u0 = static_cast<float>(x - 1) / static_cast<float>(width);
@@ -235,7 +272,8 @@ namespace nx
                 g.v1 = static_cast<float>(y + h + 1) / static_cast<float>(height);
                 if (code < 0x80)
                 {
-                    const float up = static_cast<float>(penY) - static_cast<float>(top), down = static_cast<float>(bottom) - static_cast<float>(penY);
+                    const float up = static_cast<float>(cut.penY) - static_cast<float>(cut.top);
+                    const float down = static_cast<float>(cut.top + h) - static_cast<float>(cut.penY);
                     ascent = up > ascent ? up : ascent;
                     descent = down > descent ? down : descent;
                 }

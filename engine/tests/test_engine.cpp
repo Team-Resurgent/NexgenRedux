@@ -135,6 +135,45 @@ NX_TEST(fontsRender)
     w.assets.release(font);
 }
 
+NX_TEST(charactersBeyondLatin1AreMadeWhenFirstUsed)
+{
+    Rig w;
+    Asset* font = w.assets.font("global/freesans.sfn", 24);
+    NX_EXPECT(font->font && font->font->more && font->font->extras == nullptr);
+    if (font->font)
+    {
+        // Nothing beyond Latin-1 is made until a text has it.
+        w.canvas.measure(*font, "Hello, Wörld");
+        NX_EXPECT(font->font->extras == nullptr);
+        const float unknown = w.canvas.measure(*font, "?").x;
+        const float omega = w.canvas.measure(*font, "\xCE\xA9").x;          // Ω
+        NX_EXPECT(omega > 5 && omega != unknown && extraGlyph(*font->font, 0x3A9) != nullptr);
+        NX_EXPECT(extraGlyph(*font->font, 0x3A9)->page == 1 && extraTexture(*font->font));
+        // One the font hasn't is a '?', and isn't tried again.
+        NX_EXPECT(w.canvas.measure(*font, "\xE6\x97\xA5").x == unknown);   // 日
+        NX_EXPECT(extraGlyph(*font->font, 0x65E5) == nullptr);
+        // Many, so the texture grows: those made before are still where they were.
+        std::string many;
+        for (u32 c = 0x410; c < 0x450; c++)   // Cyrillic capitals and small letters
+        {
+            many += static_cast<char>(0xC0 | (c >> 6));
+            many += static_cast<char>(0x80 | (c & 0x3F));
+        }
+        for (u32 c = 0x391; c < 0x3CA; c++)   // Greek
+        {
+            many += static_cast<char>(0xC0 | (c >> 6));
+            many += static_cast<char>(0x80 | (c & 0x3F));
+        }
+        const Glyph before = *extraGlyph(*font->font, 0x3A9);
+        w.canvas.measure(*font, many.c_str());
+        const Glyph* after = extraGlyph(*font->font, 0x3A9);
+        NX_EXPECT(after && after->u0 == before.u0 && after->v1 > after->v0 && after->v1 <= before.v1);
+        NX_EXPECT(extraGlyph(*font->font, 0x44F) && extraGlyph(*font->font, 0x3C9));
+        w.assets.update();   // the texture it grew out of is let go
+    }
+    w.assets.release(font);
+}
+
 NX_TEST(richTextWrapsAsItsWordsDo)
 {
     Rig w;

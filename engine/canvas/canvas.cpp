@@ -44,7 +44,16 @@ namespace nx
 
         const Glyph& glyph(const FontData& font, u32 code)
         {
-            if (code < kFirstGlyph || code > kLastGlyph)
+            if (code > kLastGlyph)
+            {
+                // Made by prepareText, if the font has it.
+                if (const Glyph* g = extraGlyph(font, code))
+                {
+                    return *g;
+                }
+                code = '?';
+            }
+            if (code < kFirstGlyph)
             {
                 code = '?';
             }
@@ -1044,14 +1053,27 @@ namespace nx
             x = (floorf(m[0] * x + m[4] + 0.5f) - m[4]) / m[0];
             baseline = (floorf(m[3] * baseline + m[5] + 0.5f) - m[5]) / m[3];
         }
+        u8 page = 0;   // the font's own texture is in use; characters beyond Latin-1 may be on another
         while (text < end)
         {
             const Glyph& g = glyph(font, nextChar(text, end));
             if (g.width > 0)
             {
+                if (g.page != page)
+                {
+                    page = g.page;
+                    const gpu::Texture t = page ? extraTexture(font) : asset.texture;
+                    const gpu::TextureInfo info = m_device->textureInfo(t);
+                    use(t, info.uMax, info.vMax);
+                }
                 quad(x + g.x * s, baseline + g.y * s, g.width * s, g.height * s, g.u0, g.v0, g.u1, g.v1, color);
             }
             x += g.advance * s;
+        }
+        if (page)
+        {
+            const gpu::TextureInfo info = m_device->textureInfo(asset.texture);
+            use(asset.texture, info.uMax, info.vMax);
         }
         return x;
     }
@@ -1102,6 +1124,7 @@ namespace nx
         {
             return 0;
         }
+        m_assets->prepareText(font, text);
         const gpu::TextureInfo info = m_device->textureInfo(font.texture);
         use(font.texture, info.uMax, info.vMax);
         const u32 c = pack(color);
@@ -1129,6 +1152,7 @@ namespace nx
         {
             return {};
         }
+        m_assets->prepareText(font, text);
         Vec2 size;
         for (const char* p = text;;)
         {
@@ -1185,6 +1209,7 @@ namespace nx
         {
             return 0;
         }
+        m_assets->prepareText(font, text);
         const gpu::TextureInfo info = m_device->textureInfo(font.texture);
         use(font.texture, info.uMax, info.vMax);
         const u32 c = pack(color);
@@ -1210,6 +1235,10 @@ namespace nx
 
     float Canvas::paragraphHeight(const Asset& font, const char* text, float width) const
     {
+        if (font.font)
+        {
+            m_assets->prepareText(font, text);
+        }
         float height = 0;
         for (const char* line = text; font.font && *line;)
         {

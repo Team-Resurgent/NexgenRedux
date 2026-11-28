@@ -117,7 +117,7 @@ elseif(WIN32 OR (UNIX AND NOT XBOX360))
   endif()
 endif()
 
-add_library(nx_assets STATIC assets/assets.cpp assets/bitmap_font.cpp assets/decode.cpp assets/geometry.cpp assets/import.cpp assets/import_fbx.cpp assets/model.cpp assets/ufbx.c assets/third_party.c)
+add_library(nx_assets STATIC assets/assets.cpp assets/bitmap_font.cpp assets/decode.cpp assets/geometry.cpp assets/glyphs.cpp assets/import.cpp assets/import_fbx.cpp assets/model.cpp assets/ufbx.c assets/third_party.c)
 target_link_libraries(nx_assets PUBLIC nx_audio nx_gpu)
 nx_options(nx_assets)
 nx_no_warnings(assets/third_party.c)

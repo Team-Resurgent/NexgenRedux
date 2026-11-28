@@ -151,6 +151,7 @@ namespace nx
         std::string plain;
         std::vector<Change> changes;
         parse(text, color, plain, changes);
+        m_assets->prepareText(font, plain.c_str());
         const FontData& f = *font.font;
         const float line = f.lineHeight * f.scale;
         const float thick = line * 0.07f > 1 ? line * 0.07f : 1;

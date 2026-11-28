@@ -156,8 +156,9 @@ public sealed class PixelGlyph
         return (x + l, y + t);
     }
 
-    // An outline drawn in pixels: those whose middle is inside it.
-    public static PixelGlyph FromOutline(IReadOnlyList<List<Node>> shapes, double pixel, double ascent, double descent, double advance, uint colour)
+    // An outline drawn in pixels, by how much of each it covers (16 places in each): those at least half covered, or,
+    // soft, each as see-through as it is uncovered, in AlphaSteps.
+    public static PixelGlyph FromOutline(IReadOnlyList<List<Node>> shapes, double pixel, double ascent, double descent, double advance, uint colour, bool soft = false)
     {
         List<(Point A, Point B)> edges = [];
         foreach (List<Node> s in shapes.Where(s => s.Count > 1))
@@ -188,28 +189,53 @@ public sealed class PixelGlyph
         int w = Math.Clamp((int)Math.Ceiling((right - left) / pixel - 0.001), 1, Most);
         int h = Math.Clamp((int)Math.Ceiling((top - bottom) / pixel - 0.001), 1, Most);
         PixelGlyph g = new(w, h, left, top, pixel);
+        const int Across = 4;
         for (int y = 0; y < h; y++)
         {
-            double py = top - (y + 0.5) * pixel;
             for (int x = 0; x < w; x++)
             {
-                double px = left + (x + 0.5) * pixel;
-                int winding = 0;
-                foreach ((Point a, Point b) in edges)
+                int inside = 0;
+                for (int sy = 0; sy < Across; sy++)
                 {
-                    if (a.Y <= py && b.Y > py && Cross(a, b, px, py) > 0) winding++;
-                    else if (a.Y > py && b.Y <= py && Cross(a, b, px, py) < 0) winding--;
+                    double py = top - (y + (sy + 0.5) / Across) * pixel;
+                    for (int sx = 0; sx < Across; sx++)
+                    {
+                        if (Inside(edges, left + (x + (sx + 0.5) / Across) * pixel, py)) inside++;
+                    }
                 }
-                if (winding != 0) g[x, y] = colour;
+                double covered = (double)inside / (Across * Across);
+                if (soft)
+                {
+                    uint alpha = (uint)Math.Round(Math.Round(covered * AlphaSteps) * 255 / AlphaSteps);
+                    if (alpha > 0) g[x, y] = (colour & 0xFFFFFF) | (alpha * (colour >> 24) / 255) << 24;
+                }
+                else if (covered >= 0.5)
+                {
+                    g[x, y] = colour;
+                }
             }
         }
         return g;
     }
 
+    // Whether a place is inside an outline: its edges going round it, any number of times either way.
+    private static bool Inside(List<(Point A, Point B)> edges, double px, double py)
+    {
+        int winding = 0;
+        foreach ((Point a, Point b) in edges)
+        {
+            if (a.Y <= py && b.Y > py && Cross(a, b, px, py) > 0) winding++;
+            else if (a.Y > py && b.Y <= py && Cross(a, b, px, py) < 0) winding--;
+        }
+        return winding != 0;
+    }
+
     private static double Cross(Point a, Point b, double x, double y) => (b.X - a.X) * (y - a.Y) - (x - a.X) * (b.Y - a.Y);
 
-    // A picture as pixels, so many rows high, kept in proportion; at most so many colours, and each pixel either there
-    // or not (SSFN's pixel maps have no part-see-through).
+    public const int AlphaSteps = 4;   // a picture's alpha, kept as clear, a quarter, a half, three quarters and solid
+
+    // A picture as pixels, so many rows high, kept in proportion; at most so many colours, alpha among them. SSFN's
+    // colour map has an alpha for each colour, which ssfn blends with.
     public static PixelGlyph FromImage(uint[] image, int iw, int ih, int rows, double pixel, double top, int colours)
     {
         rows = Math.Clamp(rows, 1, Math.Min(Most, ih));
@@ -241,9 +267,11 @@ public sealed class PixelGlyph
                         n += weight;
                     }
                 }
-                if (n > 0 && a / n > 0.5 + 1e-6)   // half see-through is see-through, the same on both sides
+                // Its alpha in so many steps, so that soft edges cost few of the font's 254 colours.
+                uint kept = n > 0 ? (uint)Math.Round(Math.Round(a / n * AlphaSteps) * 255 / AlphaSteps) : 0;
+                if (kept > 0)
                 {
-                    g[x, y] = 0xFF000000u | (uint)Math.Round(r / a) << 16 | (uint)Math.Round(gr / a) << 8 | (uint)Math.Round(b / a);
+                    g[x, y] = kept << 24 | (uint)Math.Round(r / a) << 16 | (uint)Math.Round(gr / a) << 8 | (uint)Math.Round(b / a);
                 }
             }
         }
@@ -267,7 +295,7 @@ public sealed class PixelGlyph
             for (int i = 0; i < boxes.Count; i++)
             {
                 if (boxes[i].Count < 2) continue;
-                for (int k = 0; k < 24; k += 8)
+                for (int k = 0; k < 32; k += 8)
                 {
                     int lo = boxes[i].Min(c => (int)(c >> k & 255)), hi = boxes[i].Max(c => (int)(c >> k & 255));
                     if (hi - lo > spread) { spread = hi - lo; best = i; channel = k; }
@@ -281,8 +309,8 @@ public sealed class PixelGlyph
         Dictionary<uint, uint> to = [];
         foreach (List<uint> box in boxes)
         {
-            uint mean = 0xFF000000u;
-            for (int k = 0; k < 24; k += 8) mean |= (uint)Math.Round(box.Average(c => (double)(c >> k & 255))) << k;
+            uint mean = 0;   // alpha too, so a soft edge stays soft
+            for (int k = 0; k < 32; k += 8) mean |= (uint)Math.Round(box.Average(c => (double)(c >> k & 255))) << k;
             foreach (uint c in box) to[c] = mean;
         }
         for (int i = 0; i < Data.Length; i++)

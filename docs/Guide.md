@@ -130,11 +130,15 @@ Nexgen Cook's "Make a font…" does the same in a window, as the scalable-font2 
 one by one or a block at a time, taken from one font or another, copied and pasted to other code points, or only a text's
 characters. Double-clicking a glyph opens its outline to change: drag its points and controls, make a segment a line, a curve or a
 cubic curve, split one, draw new shapes, reverse one to make a hole, move its advance. Or its pixels, as a paint program has
-them: a bitmap glyph opens as pixels, and any glyph can be drawn into them. Draw, rub out, fill, take a colour; choose pixels with
+them: a bitmap glyph opens as pixels, and any glyph can be drawn into them, sharp or with soft edges. Draw, rub out, fill, take a colour; choose pixels with
 a box or a wand that takes colours as alike as a closeness asks (0% only the same colour), touching or all through the glyph; then
 give what is chosen, or all of it, a gradient, one colour, an outline, a shadow, thicker strokes, or flip it. A picture pasted or
-opened (a PNG, say) becomes the glyph's pixels, as high as a line, in at most 32 colours: icons and emoji of a game's own.
-`cook font --edits` takes such pixels too, as `--list` gives them.
+opened (a PNG, say) becomes the glyph's pixels, as high as a line, in at most 32 colours: icons and emoji of a game's own. Its
+soft edges stay soft, partly see-through in four steps. `cook font --edits` takes such pixels too, as `--list` gives them, and
+can make a font of them alone, with no other font given.
+
+An SSFN font's colours, and how see-through each is, are in a colour map of 254 that all its glyphs share (cook makes them fewer,
+alike ones as one, if there would be more). A glyph in colours is at most 256 pixels square.
 
 A font's size in `Assets::font` is the height above its baseline of the top of its grid, which is at least the font's own ascent,
 so a font of a few characters is drawn as large as the whole of it would be. (A monospaced SSFN font is sized by its whole grid

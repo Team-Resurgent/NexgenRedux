@@ -44,6 +44,7 @@ namespace
         "from bitmap fonts: BDF, PSF, Unifont .hex, BMFont .fnt, Windows .fon and .fnt, and image fonts.\n"
         "\n"
         "  cook font [options] [<choice>...] <font> [[<choice>...] <font>...] <new.sfn>\n"
+        "  cook font [options] --edits <file> <new.sfn> a font of glyphs drawn by hand alone\n"
         "  cook font --info <font.sfn>                  what an SSFN font is, and which characters it has\n"
         "  cook font --list <font>                      its glyphs as lines of JSON, with SVG paths, for other programs\n"
         "\n"
@@ -1599,9 +1600,9 @@ int cookFont(int argc, char** argv)
             choice = Choice();
         }
     }
-    if (inputs.size() < 2)
+    if (inputs.empty() || (inputs.size() < 2 && edits.empty()))
     {
-        return wrong("a font, or more, and the font to make must be given");
+        return wrong("a font, or more (or --edits alone), and the font to make must be given");
     }
     const fs::path to = inputs.back().first;
     inputs.pop_back();

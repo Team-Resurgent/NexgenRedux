@@ -168,6 +168,35 @@ NX_TEST(kerningMovesLettersCloser)
     destroy(parsed);
 }
 
+NX_TEST(pixelMapsKeepTheirAlpha)
+{
+    // cook font --edits of an A of 4 by 4 pixels, alone: its top half red, its bottom half red half see-through.
+    static const u8 soft[] = {
+        0x53, 0x46, 0x4e, 0x32, 0x61, 0x00, 0x00, 0x00, 0x01, 0x00, 0x04, 0x04, 0x04, 0x03, 0x26, 0x00, 0x2e, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x55, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xa0, 0x03,
+        0x03, 0x03, 0x87, 0x01, 0x87, 0x00, 0xc0, 0x40, 0x00, 0x01, 0x04, 0x04, 0x04, 0x00, 0x00, 0x00, 0x26, 0x00, 0x00, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xfe, 0xff, 0xfe,
+        0xff, 0xfe, 0xff, 0xc3, 0xbd, 0x00, 0x00, 0xff, 0x80, 0x00, 0x00, 0xff, 0xff, 0x32, 0x4e, 0x46, 0x53,
+    };
+    FontData* font = create<FontData>(MemTag::UI);
+    FontImage image;
+    NX_EXPECT(renderFont(soft, sizeof(soft), 8, *font, image));   // 8 the least ssfn draws: each of its pixels two by two
+    NX_EXPECT(font->coloured);
+    if (image.pixels)
+    {
+        const Glyph& a = font->glyphs['A' - kFirstGlyph];
+        const u32 x = static_cast<u32>(a.u0 * static_cast<float>(image.width) + 0.5f), y = static_cast<u32>(a.v0 * static_cast<float>(image.height) + 0.5f);
+        // Its 8 by 8 pixels, with a clear one round them in the atlas.
+        const u8* top = image.pixels + (static_cast<size_t>(y + 1) * image.width + x + 1) * 4;
+        const u8* bottom = image.pixels + (static_cast<size_t>(y + 8) * image.width + x + 1) * 4;
+        NX_EXPECT(a.width == 10 && a.height == 10);
+        NX_EXPECT(top[3] == 255 && top[0] == 255 && top[1] == 0 && top[2] == 0);
+        NX_EXPECT(bottom[3] > 112 && bottom[3] < 144 && bottom[0] > 240 && bottom[1] < 16 && bottom[2] < 16);
+        memFree(image.pixels);
+    }
+    destroy(font);
+}
+
 NX_TEST(charactersBeyondLatin1AreMadeWhenFirstUsed)
 {
     Rig w;

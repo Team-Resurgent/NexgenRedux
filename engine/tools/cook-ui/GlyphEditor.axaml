@@ -14,6 +14,8 @@
                      ToolTip.Tip="Points and curves, which scale" />
         <RadioButton x:Name="AsPixels" GroupName="mode" Content="Pixels" Margin="6,0,0,0"
                      ToolTip.Tip="A bitmap or a picture, in the font's own pixels" />
+        <CheckBox x:Name="SoftEdges" Content="Soft edges" Margin="10,0,0,0"
+                  ToolTip.Tip="An outline drawn into pixels has edges partly see-through, as much as they are uncovered" />
       </StackPanel>
     </Grid>
     <!-- The outline's tools. -->

@@ -161,7 +161,7 @@ public partial class GlyphEditor : Window
         Remember();
         if (AsPixels.IsChecked == true)
         {
-            Paint.Pixels = PixelGlyph.FromOutline(View.Shapes, _pixel, View.Ascent, View.Descent, View.Advance, First);
+            Paint.Pixels = PixelGlyph.FromOutline(View.Shapes, _pixel, View.Ascent, View.Descent, View.Advance, First, SoftEdges.IsChecked == true);
             Paint.Advance = View.Advance;
             Paint.Chosen = null;
         }

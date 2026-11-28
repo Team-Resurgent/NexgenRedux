@@ -277,6 +277,21 @@ public sealed class PixelGlyph
             to[i] = !across ? Math.Round(from[i] / pixel) * pixel
                   : from[i] - first <= last - from[i] ? left + Math.Round((from[i] - first) / pixel) * pixel
                   : right - Math.Round((last - from[i]) / pixel) * pixel;
+        }
+        // A stroke, two places half a pixel to two and a half apart, keeps its width rounded once, not its two sides
+        // each: its outer side where it was put, its inner as far from it as the stroke is wide.
+        double middle = (first + last) / 2;
+        for (int i = 0; i + 1 < from.Count; i++)
+        {
+            double gap = from[i + 1] - from[i];
+            if (gap < pixel * 0.5 || gap >= pixel * 2.5) continue;
+            double wide = Math.Max(1, Math.Round(gap / pixel)) * pixel;
+            if (Math.Abs(from[i + 1] - middle) > Math.Abs(from[i] - middle)) to[i] = to[i + 1] - wide;
+            else to[i + 1] = to[i] + wide;
+            i++;
+        }
+        for (int i = 0; i < from.Count; i++)
+        {
             if (i > 0)
             {
                 if (from[i] - from[i - 1] >= pixel * 0.75 && to[i] < to[i - 1] + pixel) to[i] = to[i - 1] + pixel;

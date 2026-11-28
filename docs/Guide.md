@@ -129,13 +129,20 @@ colour tints, so white leaves them as they are.
 Nexgen Cook's "Make a font…" does the same in a window, as the scalable-font2 editor does: each glyph in a grid, kept or left out
 one by one or a block at a time, taken from one font or another, copied and pasted to other code points, or only a text's
 characters. Double-clicking a glyph opens its outline to change: drag its points and controls, make a segment a line, a curve or a
-cubic curve, split one, draw new shapes, reverse one to make a hole, move its advance.
+cubic curve, split one, draw new shapes, reverse one to make a hole, move its advance. Or its pixels, as a paint program has
+them: a bitmap glyph opens as pixels, and any glyph can be drawn into them. Draw, rub out, fill, take a colour; choose pixels with
+a box or a wand that takes colours as alike as a closeness asks (0% only the same colour), touching or all through the glyph; then
+give what is chosen, or all of it, a gradient, one colour, an outline, a shadow, thicker strokes, or flip it. A picture pasted or
+opened (a PNG, say) becomes the glyph's pixels, as high as a line, in at most 32 colours: icons and emoji of a game's own.
+`cook font --edits` takes such pixels too, as `--list` gives them.
 
 A font's size in `Assets::font` is the height above its baseline of the top of its grid, which is at least the font's own ascent,
 so a font of a few characters is drawn as large as the whole of it would be. (A monospaced SSFN font is sized by its whole grid
 instead; cook marks none so unless `--type mono` is asked.) Text can have any character a font has: Latin-1's are made when the
 font loads, and the rest, Greek, Cyrillic, arrows or icons, the first time a text has them, so they cost nothing until then. The
-pairs a font kerns are closer, in SSFN fonts and BMFonts.
+pairs a font kerns are closer, in SSFN fonts and BMFonts. Text is drawn as the canvas's `filter` says, as images are:
+`FilterLinear`, the default, smooth when it is drawn larger or smaller than the font's pixels, and `FilterNearest` sharp and
+blocky, as a pixel font wants.
 
 ### Fonts drawn in pixels
 

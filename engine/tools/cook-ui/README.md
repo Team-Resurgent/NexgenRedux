@@ -22,8 +22,11 @@ bitmap fonts (BDF, PSF, .hex, BMFont, .fon),
 see their glyphs in a grid by Unicode block, keep or leave out each (Enter and Delete, or a whole block at once), keep only the
 characters of a text, take a glyph from another font, and copy a glyph and paste it at another code point. A coloured dot says
 which font each glyph comes from. Double-clicking a glyph opens its outline to change: drag points and controls, make a segment
-a line, a curve or a cubic curve, split one, draw new shapes, reverse one to make a hole, move the advance, undo. Glyphs changed
-have a green edge. It asks `cook font` to make it.
+a line, a curve or a cubic curve, split one, draw new shapes, reverse one to make a hole, move the advance, undo. Or its pixels:
+bitmap glyphs open as pixels, and any glyph can be drawn into them. Pen, eraser, fill and picker; a box and a wand to choose
+pixels (the wand by closeness of colour, as a percentage, touching or not); gradients, one colour, outlines, shadows, thicker
+strokes and flips on what is chosen; and a picture pasted (Ctrl+V) or opened becomes the glyph, as high as a line. Glyphs changed
+have a green edge, and coloured pixels show in their colours in the grid. It asks `cook font` to make it.
 
 ## The command
 

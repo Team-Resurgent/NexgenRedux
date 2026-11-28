@@ -21,7 +21,7 @@ public partial class FontWindow : Window
     private readonly Dictionary<int, SourceFont> _taken = [];
     private readonly Dictionary<int, (SourceFont Font, int From)> _copies = [];
     // Outlines drawn here, which replace whatever the fonts give.
-    private readonly Dictionary<int, (string Path, double Advance)> _edits = [];
+    private readonly Dictionary<int, (string Path, double Advance, PixelGlyph? Pixels)> _edits = [];
     private (SourceFont Font, int From)? _clipboard;
     private List<Block> _blocks = [];
 
@@ -196,10 +196,10 @@ public partial class FontWindow : Window
     // What a square shows: the glyph kept there, or the one that could be.
     private void Refresh(Cell cell)
     {
-        if (_edits.TryGetValue(cell.Code, out (string Path, double Advance) drawn))
+        if (_edits.TryGetValue(cell.Code, out (string Path, double Advance, PixelGlyph? Pixels) drawn))
         {
             cell.Source = _taken.GetValueOrDefault(cell.Code) ?? _sources.FirstOrDefault(s => s.Glyphs.ContainsKey(cell.Code)) ?? _sources.FirstOrDefault();
-            cell.Glyph = new GlyphData { Code = cell.Code, Advance = drawn.Advance, PathText = drawn.Path };
+            cell.Glyph = new GlyphData { Code = cell.Code, Advance = drawn.Advance, PathText = drawn.Path, Pixels = drawn.Pixels };
             cell.CopyOf = -1;
             cell.Edited = true;
             cell.Kept = true;
@@ -380,17 +380,18 @@ public partial class FontWindow : Window
         ShowCells();
     }
 
-    // Its outline, changed by hand.
+    // Its outline or its pixels, changed by hand.
     private async Task EditChosen()
     {
         if (Cells.SelectedItem is not Cell cell)
         {
             return;
         }
-        bool edited = _edits.TryGetValue(cell.Code, out (string Path, double Advance) drawn);
+        bool edited = _edits.TryGetValue(cell.Code, out (string Path, double Advance, PixelGlyph? Pixels) drawn);
         SourceFont? font = cell.Source ?? _sources.FirstOrDefault();
+        double pixel = font?.Pixel > 0 ? font.Pixel : _sources.Select(s => s.Pixel).FirstOrDefault(p => p > 0);
         GlyphEditor editor = new(cell.Code, edited ? drawn.Path : cell.Glyph?.PathText ?? "", edited ? drawn.Advance : cell.Glyph?.Advance ?? 0.5,
-                                 font?.Ascent ?? 0.8, font?.Descent ?? -0.2, edited);
+                                 font?.Ascent ?? 0.8, font?.Descent ?? -0.2, edited, edited ? drawn.Pixels : cell.Glyph?.Pixels, pixel);
         if (!await editor.ShowDialog<bool>(this))
         {
             return;
@@ -401,16 +402,18 @@ public partial class FontWindow : Window
         }
         else if (editor.ResultPath is { } path)
         {
-            _edits[cell.Code] = (path, editor.ResultAdvance);
+            _edits[cell.Code] = (path, editor.ResultAdvance, editor.ResultPixels);
         }
         Refresh(cell);
         Counted();
     }
 
-    // The glyphs drawn here, for cook font --edits: a line each of code point, advance and outline.
+    // The glyphs drawn here, for cook font --edits: a line each of code point, advance and outline, or of code point,
+    // advance and pixels.
     public void WriteEdits(string file)
     {
-        File.WriteAllLines(file, _edits.Select(e => $"{e.Key} {e.Value.Advance.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)} {e.Value.Path}"));
+        File.WriteAllLines(file, _edits.Select(e => $"{e.Key} {e.Value.Advance.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)} " +
+                                                   (e.Value.Pixels is { } p ? "bitmap " + p.Write() : e.Value.Path)));
     }
 
     // --- Making it ---

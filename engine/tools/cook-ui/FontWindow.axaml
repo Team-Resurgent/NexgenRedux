@@ -11,7 +11,7 @@
   <Grid RowDefinitions="Auto,*,Auto" Margin="20" RowSpacing="14">
     <StackPanel Orientation="Horizontal" Spacing="14">
       <TextBlock Text="A font" FontSize="24" FontWeight="SemiBold" />
-      <TextBlock Classes="label" Text="An SSFN font for the engine, from TrueType, OpenType, WOFF and SSFN fonts: keep the characters a game needs" Margin="0,6,0,0" />
+      <TextBlock Classes="label" Text="An SSFN font for the engine, from TrueType, OpenType, WOFF, SSFN and bitmap fonts: keep the characters a game needs, and draw your own" Margin="0,6,0,0" />
     </StackPanel>
 
     <Grid Grid.Row="1" ColumnDefinitions="270,*" ColumnSpacing="14">
@@ -73,7 +73,7 @@
                 <DataTemplate x:DataType="n:Cell">
                   <Border Width="78" Height="96" Background="#121826" BorderBrush="{Binding Edge}" BorderThickness="2" CornerRadius="6" ToolTip.Tip="{Binding Tip}">
                     <Grid RowDefinitions="*,Auto">
-                      <n:GlyphView Shape="{Binding Shape}" Advance="{Binding Advance}" Ascent="{Binding Ascent}" Descent="{Binding Descent}" Ink="{Binding Ink}" Margin="2" />
+                      <n:GlyphView Shape="{Binding Shape}" Advance="{Binding Advance}" Ascent="{Binding Ascent}" Descent="{Binding Descent}" Ink="{Binding Ink}" Pixels="{Binding Pixels}" Kept="{Binding Kept}" Margin="2" />
                       <Ellipse Width="7" Height="7" Fill="{Binding SourceTint}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="5" />
                       <TextBlock Grid.Row="1" Text="{Binding Label}" FontSize="10" Foreground="#77809A" HorizontalAlignment="Center" Margin="0,0,0,4" />
                     </Grid>

@@ -15,6 +15,7 @@ public sealed class GlyphData
     public int Code { get; init; }
     public double Advance { get; init; }
     public string PathText { get; init; } = "";
+    public PixelGlyph? Pixels { get; init; }   // its bitmaps, as one, if it has any
     private Geometry? _shape;
     private bool _parsed;
 
@@ -49,6 +50,7 @@ public sealed class SourceFont
     public double Ascent { get; set; } = 0.8;
     public double Descent { get; set; } = -0.2;
     public Dictionary<int, GlyphData> Glyphs { get; } = [];
+    public double Pixel { get; set; }   // how big its bitmaps' pixels are, if it has any
     public IBrush Tint { get; set; } = Brushes.White;
     public string Shown => $"{FileName}{(Faces > 1 ? $" ({Face + 1} of {Faces})" : "")}  ·  {Glyphs.Count} glyphs";
     public string FileName => System.IO.Path.GetFileName(Path);
@@ -76,13 +78,14 @@ public sealed class Cell : INotifyPropertyChanged
     private bool _edited;
 
     // What is drawn: the glyph kept, or the one that could be.
-    public GlyphData? Glyph { get => _glyph; set { _glyph = value; Changed(nameof(Glyph)); Changed(nameof(Shape)); Changed(nameof(Advance)); } }
+    public GlyphData? Glyph { get => _glyph; set { _glyph = value; Changed(nameof(Glyph)); Changed(nameof(Shape)); Changed(nameof(Pixels)); Changed(nameof(Advance)); } }
     public SourceFont? Source { get => _source; set { _source = value; Changed(nameof(Source)); Changed(nameof(Ascent)); Changed(nameof(Descent)); Changed(nameof(SourceTint)); Changed(nameof(Tip)); } }
     public bool Kept { get => _kept; set { _kept = value; Changed(nameof(Kept)); Changed(nameof(Ink)); Changed(nameof(Edge)); Changed(nameof(Tip)); } }
     public int CopyOf { get => _copyOf; set { _copyOf = value; Changed(nameof(CopyOf)); Changed(nameof(Edge)); Changed(nameof(Tip)); } }
     public bool Edited { get => _edited; set { _edited = value; Changed(nameof(Edited)); Changed(nameof(Edge)); Changed(nameof(Tip)); } }
 
     public Geometry? Shape => _glyph?.Shape;
+    public PixelGlyph? Pixels => _glyph?.Pixels;
     public double Advance => _glyph?.Advance ?? 0;
     public double Ascent => _source?.Ascent ?? 0.8;
     public double Descent => _source?.Descent ?? -0.2;
@@ -91,7 +94,7 @@ public sealed class Cell : INotifyPropertyChanged
     public IBrush SourceTint => _source?.Tint ?? Brushes.Transparent;
     public string Tip => _edited ? $"{Label} {Character}: drawn here. Double-click to change it."
         : _glyph is null ? $"{Label}: no font has it. Paste a glyph here, or double-click to draw one."
-        : $"{Label} {Character}: {(_kept ? "kept" : "left out")}, from {_source?.FileName}{(_copyOf >= 0 ? $", a copy of U+{_copyOf:X4}" : "")}. Double-click to change its outline.";
+        : $"{Label} {Character}: {(_kept ? "kept" : "left out")}, from {_source?.FileName}{(_copyOf >= 0 ? $", a copy of U+{_copyOf:X4}" : "")}. Double-click to change it.";
 
     private void Changed(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
@@ -104,10 +107,12 @@ public sealed class GlyphView : Control
     public static readonly StyledProperty<double> AscentProperty = AvaloniaProperty.Register<GlyphView, double>(nameof(Ascent), 0.8);
     public static readonly StyledProperty<double> DescentProperty = AvaloniaProperty.Register<GlyphView, double>(nameof(Descent), -0.2);
     public static readonly StyledProperty<IBrush?> InkProperty = AvaloniaProperty.Register<GlyphView, IBrush?>(nameof(Ink), Brushes.White);
+    public static readonly StyledProperty<PixelGlyph?> PixelsProperty = AvaloniaProperty.Register<GlyphView, PixelGlyph?>(nameof(Pixels));
+    public static readonly StyledProperty<bool> KeptProperty = AvaloniaProperty.Register<GlyphView, bool>(nameof(Kept), true);
 
     static GlyphView()
     {
-        AffectsRender<GlyphView>(ShapeProperty, AdvanceProperty, AscentProperty, DescentProperty, InkProperty);
+        AffectsRender<GlyphView>(ShapeProperty, AdvanceProperty, AscentProperty, DescentProperty, InkProperty, PixelsProperty, KeptProperty);
     }
 
     public Geometry? Shape { get => GetValue(ShapeProperty); set => SetValue(ShapeProperty, value); }
@@ -115,6 +120,8 @@ public sealed class GlyphView : Control
     public double Ascent { get => GetValue(AscentProperty); set => SetValue(AscentProperty, value); }
     public double Descent { get => GetValue(DescentProperty); set => SetValue(DescentProperty, value); }
     public IBrush? Ink { get => GetValue(InkProperty); set => SetValue(InkProperty, value); }
+    public PixelGlyph? Pixels { get => GetValue(PixelsProperty); set => SetValue(PixelsProperty, value); }
+    public bool Kept { get => GetValue(KeptProperty); set => SetValue(KeptProperty, value); }
 
     private static readonly IPen Baseline = new Pen(new SolidColorBrush(Color.Parse("#26304A")), 1);
 
@@ -130,6 +137,25 @@ public sealed class GlyphView : Control
         }
         double wide = Advance > 0 ? Advance : Shape.Bounds.Right;
         double left = (Bounds.Width - wide * scale) / 2;
+        // Pixels of colours are drawn in them, dimmer if left out; those of one colour, as outlines are.
+        if (Pixels is { } g && g.Data.Any(c => PixelGlyph.Ink(c) && c != 0xFFFFFFFFu))
+        {
+            double s = g.Pixel * scale;
+            using (context.PushOpacity(Kept ? 1 : 0.35))
+            {
+                for (int y = 0; y < g.Height; y++)
+                    for (int x = 0; x < g.Width; x++)
+                    {
+                        uint c = g[x, y];
+                        if (PixelGlyph.Ink(c))
+                        {
+                            context.FillRectangle(new SolidColorBrush(Color.FromUInt32(c)),
+                                new Rect(left + (g.Left + x * g.Pixel) * scale, baseline - (g.Top - y * g.Pixel) * scale, s + 0.3, s + 0.3));
+                        }
+                    }
+            }
+            return;
+        }
         using (context.PushTransform(new Matrix(scale, 0, 0, -scale, left, baseline)))
         {
             context.DrawGeometry(Ink, null, Shape);
@@ -157,7 +183,17 @@ public static class FontTool
                 if (j.TryGetProperty("code", out JsonElement c))
                 {
                     int glyph = c.GetInt32();
-                    font.Glyphs[glyph] = new GlyphData { Code = glyph, Advance = j.GetProperty("advance").GetDouble(), PathText = j.GetProperty("path").GetString() ?? "" };
+                    List<PixelGlyph> bitmaps = [];
+                    if (j.TryGetProperty("bitmaps", out JsonElement b))
+                    {
+                        foreach (JsonElement one in b.EnumerateArray())
+                        {
+                            if (PixelGlyph.Parse(one.GetString() ?? "") is { } p) bitmaps.Add(p);
+                        }
+                    }
+                    PixelGlyph? pixels = PixelGlyph.Merge(bitmaps);
+                    if (pixels is not null && font.Pixel == 0) font.Pixel = pixels.Pixel;
+                    font.Glyphs[glyph] = new GlyphData { Code = glyph, Advance = j.GetProperty("advance").GetDouble(), PathText = j.GetProperty("path").GetString() ?? "", Pixels = pixels };
                 }
                 else
                 {

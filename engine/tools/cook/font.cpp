@@ -58,7 +58,8 @@ namespace
         "Then, for the whole font:\n"
         "  -S, --skip CODE       leave a code point out; can be given again\n"
         "  -c, --copy FROM=TO    a glyph again at another code point, as U+0041=U+E000; can be given again\n"
-        "      --edits FILE      glyphs drawn by hand, one a line: code point, advance and outline as --list gives them\n"
+        "      --edits FILE      glyphs drawn by hand, one a line: code point, advance and outline as --list gives them,\n"
+        "                        or code point, advance, \"bitmap\" and pixels as --list's \"bitmaps\" gives them\n"
         "  -R, --replace         a later font's glyph replaces an earlier one's (otherwise the first is kept)\n"
         "  -B, --bitmap PIXELS   a bitmap of that height, not outlines: sharp at that size, blocky at others. Bitmap fonts\n"
         "                        alone keep their own pixels unless this is given; with outlines, they are scaled\n"
@@ -1237,7 +1238,53 @@ namespace
         return true;
     }
 
-    // Glyphs made by hand, one a line: its code point, its advance and its outline, as --list gives them.
+    // Pixels as --edits and --list give them: its top left corner, the size of a pixel, its width and height, then
+    // each pixel as 8 hex digits, AARRGGBB, top row first.
+    bool parseBitmap(const char* p, Bitmap& b)
+    {
+        char* end = nullptr;
+        b.left = strtof(p, &end);
+        b.top = strtof(end, &end);
+        b.pixel = strtof(end, &end);
+        b.width = static_cast<u32>(strtoul(end, &end, 10));
+        b.height = static_cast<u32>(strtoul(end, &end, 10));
+        if (!(b.pixel > 0) || b.width == 0 || b.height == 0 || b.width > 255 || b.height > 255) return false;
+        p = end;
+        while (*p == ' ') p++;
+        const size_t count = static_cast<size_t>(b.width) * b.height;
+        if (strlen(p) < count * 8) return false;
+        b.pixels.resize(count);
+        for (size_t i = 0; i < count; i++)
+        {
+            u32 v = 0;
+            for (int k = 0; k < 8; k++)
+            {
+                const char c = *p++;
+                const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+                if (d < 0) return false;
+                v = v << 4 | static_cast<u32>(d);
+            }
+            b.pixels[i] = v;
+        }
+        return true;
+    }
+
+    std::string bitmapText(const Bitmap& b)
+    {
+        char head[96];
+        snprintf(head, sizeof(head), "%.6g %.6g %.6g %u %u ", b.left, b.top, b.pixel, b.width, b.height);
+        std::string out = head;
+        out.reserve(out.size() + b.pixels.size() * 8);
+        static const char digits[] = "0123456789ABCDEF";
+        for (const u32 v : b.pixels)
+        {
+            for (int k = 28; k >= 0; k -= 4) out += digits[(v >> k) & 15];
+        }
+        return out;
+    }
+
+    // Glyphs made by hand, one a line: its code point, its advance and its outline, as --list gives them; or its
+    // code point, its advance, "bitmap" and its pixels, as --list's "bitmaps" gives them.
     bool readEdits(const fs::path& path, Font& font, std::string& why)
     {
         Bytes text;
@@ -1267,9 +1314,21 @@ namespace
             const float advance = strtof(end, &end);
             Glyph g;
             g.advance = advance;
-            if (code >= 0x110000 || !parsePath(end, g.contours))
+            while (*end == ' ') end++;
+            bool good = code < 0x110000;
+            if (good && strncmp(end, "bitmap", 6) == 0)
             {
-                why = "line " + std::to_string(number) + " isn't a code point, an advance and an outline";
+                Bitmap b;
+                good = parseBitmap(end + 6, b);
+                g.bitmaps.push_back(std::move(b));
+            }
+            else
+            {
+                good = good && parsePath(end, g.contours);
+            }
+            if (!good)
+            {
+                why = "line " + std::to_string(number) + " isn't a code point, an advance and an outline or a bitmap";
                 return false;
             }
             font.glyphs[code] = std::move(g);
@@ -1346,7 +1405,14 @@ namespace
                     }
                 }
             }
-            printf("{\"code\":%u,\"advance\":%.4f,\"path\":\"%s\"}\n", code, g.advance, line.c_str());
+            std::string pixels;
+            for (const Bitmap& b : g.bitmaps)
+            {
+                pixels += pixels.empty() ? ",\"bitmaps\":[\"" : ",\"";
+                pixels += bitmapText(b) + "\"";
+            }
+            if (!pixels.empty()) pixels += "]";
+            printf("{\"code\":%u,\"advance\":%.4f,\"path\":\"%s\"%s}\n", code, g.advance, line.c_str(), pixels.c_str());
         }
         return 0;
     }
@@ -1567,7 +1633,8 @@ int cookFont(int argc, char** argv)
         }
         else if (!g_quiet)
         {
-            printf("%s: %u characters%s\n", name.c_str(), added, bitmaps ? " (its bitmaps are left out: only outlines are read)" : "");
+            if (bitmaps) printf("%s: %u characters, %u of them bitmaps\n", name.c_str(), added, bitmaps);
+            else printf("%s: %u characters\n", name.c_str(), added);
         }
     }
     for (const auto& [from, code] : copies)

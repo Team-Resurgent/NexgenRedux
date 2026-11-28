@@ -57,3 +57,8 @@ cook_info(${OUT}/two-hex.sfn "2 characters")
 # With outlines, bitmaps are scaled to their grid.
 cook_font(-r 97 122 ${FONT} ${OUT}/two.bdf ${OUT}/mixed.sfn)
 cook_info(${OUT}/mixed.sfn "U+0041-0042 U+0061-007A")
+# Pixels drawn by hand, in the BDF's own pixels: C, two by two, of two colours. It is a pixel map, and the grid stays.
+file(WRITE ${OUT}/drawn.txt "67 0.5 bitmap 0.0625 0.5 0.0625 2 2 FFFF0000FF00FF0000000000FFFF0000\n")
+cook_font(--edits ${OUT}/drawn.txt ${OUT}/two.bdf ${OUT}/drawn.sfn)
+cook_info(${OUT}/drawn.sfn "grid 8 by 16, baseline 12")
+cook_info(${OUT}/drawn.sfn "U+0041-0043")

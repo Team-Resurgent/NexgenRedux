@@ -1,16 +1,23 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:n="using:NexgenCook"
-        x:Class="NexgenCook.GlyphEditor" Title="A glyph" Icon="avares://nexgen-cook/cook.ico" Width="900" Height="760" MinWidth="640" MinHeight="520"
+        x:Class="NexgenCook.GlyphEditor" Title="A glyph" Icon="avares://nexgen-cook/cook.ico" Width="980" Height="780" MinWidth="700" MinHeight="540"
         Background="#10141F" WindowStartupLocation="CenterOwner">
   <Window.Styles>
     <Style Selector="TextBlock.label"><Setter Property="Foreground" Value="#8A94AE" /><Setter Property="FontSize" Value="13" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
-    <Style Selector="WrapPanel > Button"><Setter Property="Margin" Value="0,0,6,6" /></Style>
+    <Style Selector="WrapPanel > :is(Control)"><Setter Property="Margin" Value="0,0,6,6" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
   </Window.Styles>
   <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" Margin="16" RowSpacing="10">
-    <StackPanel Orientation="Horizontal" Spacing="14">
+    <Grid ColumnDefinitions="Auto,Auto,*,Auto">
       <TextBlock x:Name="Heading" FontSize="22" FontWeight="SemiBold" />
-      <TextBlock x:Name="Sample" FontSize="22" Foreground="#8A94AE" />
-    </StackPanel>
-    <WrapPanel Grid.Row="1" Orientation="Horizontal">
+      <TextBlock x:Name="Sample" Grid.Column="1" FontSize="22" Foreground="#8A94AE" Margin="14,0,0,0" />
+      <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="0">
+        <RadioButton x:Name="AsOutline" GroupName="mode" Content="Outline"
+                     ToolTip.Tip="Points and curves, which scale" />
+        <RadioButton x:Name="AsPixels" GroupName="mode" Content="Pixels" Margin="6,0,0,0"
+                     ToolTip.Tip="A bitmap or a picture, in the font's own pixels" />
+      </StackPanel>
+    </Grid>
+    <!-- The outline's tools. -->
+    <WrapPanel x:Name="OutlineTools" Grid.Row="1" Orientation="Horizontal">
       <Button x:Name="MakeLine" Content="Line" ToolTip.Tip="The segment ending at the chosen point, straight" />
       <Button x:Name="MakeCurve" Content="Curve" ToolTip.Tip="With one control, as TrueType's" />
       <Button x:Name="MakeCubic" Content="Cubic" ToolTip.Tip="With two controls, as OpenType's" Margin="0,0,16,6" />
@@ -21,11 +28,60 @@
       <Button x:Name="Undo" Content="Undo" ToolTip.Tip="Ctrl+Z" />
       <Button x:Name="Redo" Content="Redo" ToolTip.Tip="Ctrl+Y" />
     </WrapPanel>
+    <!-- The pixels' tools. -->
+    <StackPanel x:Name="PixelTools" Grid.Row="1" IsVisible="False" Spacing="0">
+      <WrapPanel Orientation="Horizontal">
+        <RadioButton x:Name="UsePen" GroupName="tool" Content="Pen" IsChecked="True" ToolTip.Tip="P. The right button rubs out. Drawing outside the glyph makes it larger" />
+        <RadioButton x:Name="UseEraser" GroupName="tool" Content="Eraser" ToolTip.Tip="E" />
+        <RadioButton x:Name="UseFill" GroupName="tool" Content="Fill" ToolTip.Tip="F. Fills the pixels touching, as alike as the closeness asks" />
+        <RadioButton x:Name="UsePick" GroupName="tool" Content="Picker" ToolTip.Tip="I. Takes a pixel's colour" />
+        <RadioButton x:Name="UseWand" GroupName="tool" Content="Wand" ToolTip.Tip="W. Chooses pixels of a colour, as alike as the closeness asks. Shift adds to what is chosen" />
+        <RadioButton x:Name="UseBox" GroupName="tool" Content="Box" ToolTip.Tip="M. Chooses the pixels in a box. Shift adds to what is chosen" Margin="0,0,16,6" />
+        <TextBlock Classes="label" Text="Closeness" />
+        <NumericUpDown x:Name="CloseBox" Minimum="0" Maximum="100" Increment="5" Value="10" FormatString="0'%'" Width="110"
+                       ToolTip.Tip="How alike a colour must be for the wand and the fill: 0% only the same colour, 100% any" />
+        <CheckBox x:Name="TouchingBox" Content="Touching" IsChecked="True" ToolTip.Tip="The wand chooses only pixels touching the one clicked; without, all that are alike" Margin="0,0,16,6" />
+        <Button x:Name="Undo2" Content="Undo" ToolTip.Tip="Ctrl+Z" />
+        <Button x:Name="Redo2" Content="Redo" ToolTip.Tip="Ctrl+Y" />
+      </WrapPanel>
+      <WrapPanel Orientation="Horizontal">
+        <TextBlock Classes="label" Text="Colour" />
+        <Border x:Name="Swatch" Width="22" Height="22" CornerRadius="4" BorderBrush="#4A5A80" BorderThickness="1" />
+        <TextBox x:Name="ColourBox" Width="96" Text="#FFFFFF" ToolTip.Tip="#RRGGBB or #AARRGGBB" />
+        <TextBlock Classes="label" Text="and" />
+        <Border x:Name="Swatch2" Width="22" Height="22" CornerRadius="4" BorderBrush="#4A5A80" BorderThickness="1" />
+        <TextBox x:Name="ColourBox2" Width="96" Text="#F2A65A" ToolTip.Tip="The second colour: where a gradient ends, an outline's or a shadow's" />
+        <Button x:Name="SwapColours" Content="⇄" ToolTip.Tip="Swap the colours" Margin="0,0,16,6" />
+        <Button x:Name="Effects" Content="Effects ▾">
+          <Button.Flyout>
+            <MenuFlyout>
+              <MenuItem x:Name="DoGradient" Header="Gradient, top to bottom" />
+              <MenuItem x:Name="DoGradientAcross" Header="Gradient, left to right" />
+              <MenuItem x:Name="DoColour" Header="All one colour" />
+              <Separator />
+              <MenuItem x:Name="DoOutline" Header="Outline, in the second colour" />
+              <MenuItem x:Name="DoShadow" Header="Shadow, in the second colour" />
+              <MenuItem x:Name="DoThicker" Header="Thicker" />
+              <Separator />
+              <MenuItem x:Name="DoFlipAcross" Header="Flip left to right" />
+              <MenuItem x:Name="DoFlipDown" Header="Flip upside down" />
+              <MenuItem x:Name="DoFewer" Header="Fewer colours (16)" />
+            </MenuFlyout>
+          </Button.Flyout>
+        </Button>
+        <Button x:Name="PasteImage" Content="Paste picture" ToolTip.Tip="Ctrl+V. A picture copied, made as high as a line" />
+        <Button x:Name="OpenImage" Content="Picture…" ToolTip.Tip="A PNG, JPEG or BMP, made as high as a line" />
+        <Button x:Name="ClearPixels" Content="Clear" ToolTip.Tip="Delete. What is chosen, or all of it" />
+        <Button x:Name="ChooseNone" Content="Choose none" ToolTip.Tip="Ctrl+D" />
+      </WrapPanel>
+    </StackPanel>
     <Border Grid.Row="2" CornerRadius="10" ClipToBounds="True">
-      <n:OutlineView x:Name="View" />
+      <Panel>
+        <n:OutlineView x:Name="View" />
+        <n:PixelView x:Name="Paint" IsVisible="False" />
+      </Panel>
     </Border>
-    <TextBlock Grid.Row="3" Classes="label" FontSize="12" TextWrapping="Wrap"
-               Text="Drag points (squares) and controls (circles). Click a segment to choose it, double-click it to add a point. The orange line is the advance: drag it. The wheel zooms; the right button moves the view." />
+    <TextBlock x:Name="Help" Grid.Row="3" Classes="label" FontSize="12" TextWrapping="Wrap" />
     <Grid Grid.Row="4" ColumnDefinitions="Auto,90,*,Auto,Auto,Auto" ColumnSpacing="10">
       <TextBlock Classes="label" Text="Advance" />
       <TextBox x:Name="AdvanceBox" Grid.Column="1" />

@@ -11,7 +11,7 @@
   <Grid RowDefinitions="Auto,*,Auto" Margin="20" RowSpacing="14">
     <StackPanel Orientation="Horizontal" Spacing="14">
       <TextBlock Text="A font" FontSize="24" FontWeight="SemiBold" />
-      <TextBlock Classes="label" Text="An SSFN font for the engine, from TrueType, OpenType and SSFN fonts: keep the characters a game needs" Margin="0,6,0,0" />
+      <TextBlock Classes="label" Text="An SSFN font for the engine, from TrueType, OpenType, WOFF and SSFN fonts: keep the characters a game needs" Margin="0,6,0,0" />
     </StackPanel>
 
     <Grid Grid.Row="1" ColumnDefinitions="270,*" ColumnSpacing="14">
@@ -80,7 +80,7 @@
               </ListBox.ItemTemplate>
             </ListBox>
             <TextBlock x:Name="Empty" Classes="label" HorizontalAlignment="Center" TextAlignment="Center" IsHitTestVisible="False" FontSize="15"
-                       Text="Add a TrueType (.ttf), OpenType (.otf) or SSFN (.sfn) font, or drop one here.&#10;Then keep what is wanted: by block, one by one, or the characters of a text.&#10;A glyph can be copied and pasted to another code point." />
+                       Text="Add a TrueType (.ttf, .ttc), OpenType (.otf), WOFF or SSFN (.sfn) font, or drop one here.&#10;Then keep what is wanted: by block, one by one, or the characters of a text.&#10;A glyph can be copied and pasted to another code point." />
           </Grid>
         </Grid>
       </Border>

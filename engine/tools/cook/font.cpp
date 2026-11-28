@@ -31,7 +31,7 @@ namespace
     using Bytes = std::vector<u8>;
 
     const char kFontHelp[] =
-        "Makes an SSFN font (.sfn), which the engine draws text with, from TrueType, OpenType and SSFN fonts.\n"
+        "Makes an SSFN font (.sfn), which the engine draws text with, from TrueType, OpenType, WOFF and SSFN fonts.\n"
         "\n"
         "  cook font [options] [<choice>...] <font> [[<choice>...] <font>...] <new.sfn>\n"
         "  cook font --info <font.sfn>                  what an SSFN font is, and which characters it has\n"
@@ -43,6 +43,7 @@ namespace
         "      --codes LIST      code points and ranges, as 65,0x41-0x5A,U+00C0-U+00FF\n"
         "      --sample FILE     only the characters in a text file (UTF-8), as the words of a game\n"
         "      --scale N         make its glyphs N times as large, to match another font's\n"
+        "      --face N          which font of a collection (.ttc), from 0\n"
         "Then, for the whole font:\n"
         "  -S, --skip CODE       leave a code point out; can be given again\n"
         "  -c, --copy FROM=TO    a glyph again at another code point, as U+0041=U+E000; can be given again\n"
@@ -107,6 +108,7 @@ namespace
         std::set<u32> sample;
         bool hasSample = false;
         float scale = 1;
+        int face = 0;   // of a collection (.ttc)
         bool wants(u32 code) const
         {
             if (hasSample && sample.count(code) == 0)
@@ -274,13 +276,103 @@ namespace
         return "";
     }
 
+    void putBe16(Bytes& out, u32 v) { out.push_back(static_cast<u8>(v >> 8)); out.push_back(static_cast<u8>(v)); }
+    void putBe32(Bytes& out, u32 v) { putBe16(out, v >> 16); putBe16(out, v & 0xFFFF); }
+
+    // A TrueType or OpenType font made from its tables, as the font file it was before it was packed for the web.
+    Bytes sfnt(u32 flavor, const std::vector<std::pair<u32, Bytes>>& tables)
+    {
+        const u32 count = static_cast<u32>(tables.size());
+        u32 power = 1, log = 0;
+        while (power * 2 <= count) { power *= 2; log++; }
+        Bytes out;
+        putBe32(out, flavor);
+        putBe16(out, count);
+        putBe16(out, power * 16);
+        putBe16(out, log);
+        putBe16(out, count * 16 - power * 16);
+        u32 at = 12 + count * 16;
+        for (const auto& [tag, bytes] : tables)
+        {
+            u32 sum = 0;
+            for (size_t i = 0; i < bytes.size(); i += 4)
+            {
+                u32 word = 0;
+                for (size_t k = 0; k < 4; k++) word = (word << 8) | (i + k < bytes.size() ? bytes[i + k] : 0);
+                sum += word;
+            }
+            putBe32(out, tag);
+            putBe32(out, sum);
+            putBe32(out, at);
+            putBe32(out, static_cast<u32>(bytes.size()));
+            at += (static_cast<u32>(bytes.size()) + 3) & ~3u;
+        }
+        for (const auto& t : tables)
+        {
+            out.insert(out.end(), t.second.begin(), t.second.end());
+            while (out.size() % 4) out.push_back(0);
+        }
+        return out;
+    }
+
+    // WOFF 1: each table on its own, compressed with zlib if that made it smaller.
+    bool unpackWoff(const Bytes& data, Bytes& out, std::string& why)
+    {
+        why = "a broken WOFF font";
+        if (data.size() < 44)
+        {
+            return false;
+        }
+        const u32 flavor = be32(&data[4]), count = be16(&data[12]);
+        if (44 + static_cast<size_t>(count) * 20 > data.size())
+        {
+            return false;
+        }
+        std::vector<std::pair<u32, Bytes>> tables;
+        for (u32 i = 0; i < count; i++)
+        {
+            const u8* entry = &data[44 + i * 20];
+            const u32 tag = be32(entry), offset = be32(entry + 4), packed = be32(entry + 8), length = be32(entry + 12);
+            if (static_cast<u64>(offset) + packed > data.size() || packed > length)
+            {
+                return false;
+            }
+            Bytes table;
+            if (packed < length)
+            {
+                size_t size = 0;
+                u8* raw = uncompressBytes(&data[offset], packed, size);
+                if (raw == nullptr || size != length)
+                {
+                    freeImage(raw);
+                    return false;
+                }
+                table.assign(raw, raw + size);
+                freeImage(raw);
+            }
+            else
+            {
+                table.assign(&data[offset], &data[offset] + length);
+            }
+            tables.push_back({ tag, std::move(table) });
+        }
+        out = sfnt(flavor, tables);
+        return true;
+    }
+
     bool readTrueType(const Bytes& data, const Choice& choice, bool kerning, Font& font, u32& added, std::string& why)
     {
-        const int start = stbtt_GetFontOffsetForIndex(data.data(), 0);
+        const int faces = stbtt_GetNumberOfFonts(data.data());
+        if (faces > 0 && choice.face >= faces)
+        {
+            why = "has " + std::to_string(faces) + (faces == 1 ? " font" : " fonts") + ": --face is 0 to " + std::to_string(faces - 1);
+            return false;
+        }
+        const int start = stbtt_GetFontOffsetForIndex(data.data(), choice.face);
         stbtt_fontinfo info;
         if (start < 0 || !stbtt_InitFont(&info, data.data(), start))
         {
-            why = "not a TrueType or OpenType font that can be read (WOFF must be unpacked first)";
+            why = "not a TrueType, OpenType or WOFF font that can be read";
             return false;
         }
         int ascent = 0, descent = 0, gap = 0;
@@ -516,6 +608,45 @@ namespace
             code++;
         }
         return true;
+    }
+
+    // WOFF 2: not yet.
+    bool unpackWoff2(const Bytes&, Bytes&, std::string& why)
+    {
+        why = "a WOFF 2 font, which can't be read yet";
+        return false;
+    }
+
+    // Any font cook reads: SSFN, TrueType, OpenType, a collection of them, or WOFF.
+    bool readFont(const Bytes& file, const Choice& choice, bool kerning, Font& font, u32& added, u32& bitmaps, std::string& why)
+    {
+        if (file.size() < 12)
+        {
+            why = "too short to be a font";
+            return false;
+        }
+        if (memcmp(file.data(), "SFN", 3) == 0 || (file[0] == 0x1F && file[1] == 0x8B))
+        {
+            return readSsfn(file, choice, font, added, bitmaps, why);
+        }
+        if (memcmp(file.data(), "wOFF", 4) == 0)
+        {
+            Bytes unpacked;
+            return unpackWoff(file, unpacked, why) && readTrueType(unpacked, choice, kerning, font, added, why);
+        }
+        if (memcmp(file.data(), "wOF2", 4) == 0)
+        {
+            Bytes unpacked;
+            return unpackWoff2(file, unpacked, why) && readTrueType(unpacked, choice, kerning, font, added, why);
+        }
+        return readTrueType(file, choice, kerning, font, added, why);
+    }
+
+    // How many fonts a file has: more than one only for a collection.
+    int facesOf(const Bytes& file)
+    {
+        const int faces = file.size() >= 12 && memcmp(file.data(), "ttcf", 4) == 0 ? stbtt_GetNumberOfFonts(file.data()) : 1;
+        return faces > 0 ? faces : 1;
     }
 
     // --- Writing SSFN ---
@@ -933,7 +1064,7 @@ namespace
 
     // A font's glyphs, a line of JSON each, for a program that shows them: their outlines as SVG paths, in line units
     // with y up from the baseline. The first line says what the font is.
-    int list(const fs::path& path)
+    int list(const fs::path& path, int face)
     {
         Bytes data;
         if (!readAll(path, data) || data.size() < 12)
@@ -943,16 +1074,17 @@ namespace
         }
         Font font;
         Choice all;
+        all.face = face;
         std::string why;
         u32 added = 0, bitmaps = 0;
-        const bool ssfn = memcmp(data.data(), "SFN", 3) == 0 || (data[0] == 0x1F && data[1] == 0x8B);
-        if (!(ssfn ? readSsfn(data, all, font, added, bitmaps, why) : readTrueType(data, all, false, font, added, why)))
+        if (!readFont(data, all, false, font, added, bitmaps, why))
         {
             fprintf(stderr, "%s: %s\n", path.string().c_str(), why.c_str());
             return 1;
         }
-        printf("{\"name\":%s,\"family\":%s,\"subfamily\":%s,\"ascent\":%.4f,\"descent\":%.4f,\"glyphs\":%zu}\n", jsonText(font.names[0]).c_str(),
-               jsonText(font.names[1]).c_str(), jsonText(font.names[2]).c_str(), font.ascent, font.descent, font.glyphs.size());
+        printf("{\"name\":%s,\"family\":%s,\"subfamily\":%s,\"ascent\":%.4f,\"descent\":%.4f,\"glyphs\":%zu,\"face\":%d,\"faces\":%d,\"bitmaps\":%u}\n",
+               jsonText(font.names[0]).c_str(), jsonText(font.names[1]).c_str(), jsonText(font.names[2]).c_str(), font.ascent, font.descent,
+               font.glyphs.size(), face, facesOf(data), bitmaps);
         std::string line;
         char number[64];
         for (const auto& [code, g] : font.glyphs)
@@ -1049,7 +1181,7 @@ int cookFont(int argc, char** argv)
         const auto value = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
         if (is("-h", "--help")) { fputs(kFontHelp, stdout); return 0; }
         if (a == "--blocks") { for (const Block& b : kBlocks) printf("U+%04X-%04X  %s\n", b.from, b.to, b.name); return 0; }
-        if (a == "--list") { return i + 1 < argc ? list(path(argv[i + 1])) : wrong("--list needs a font"); }
+        if (a == "--list") { return i + 1 < argc ? list(path(argv[i + 1]), choice.face) : wrong("--list needs a font"); }
         if (a == "--info") { return i + 1 < argc ? info(path(argv[i + 1])) : wrong("--info needs a font"); }
         if (is("-r", "--range"))
         {
@@ -1096,6 +1228,7 @@ int cookFont(int argc, char** argv)
             codesOf(text, choice.sample);
             choice.hasSample = true;
         }
+        else if (a == "--face") { choice.face = atoi(value().c_str()); if (choice.face < 0) return wrong("--face is 0 or more"); }
         else if (a == "--scale") { choice.scale = static_cast<float>(atof(value().c_str())); if (choice.scale <= 0) return wrong("--scale is more than 0"); }
         else if (is("-S", "--skip")) { u32 c; if (!parseCode(value(), c)) return wrong("--skip needs a code point"); g_skip.insert(c); }
         else if (is("-c", "--copy"))
@@ -1161,8 +1294,7 @@ int cookFont(int argc, char** argv)
             failed = true;
             continue;
         }
-        const bool ssfn = memcmp(data.data(), "SFN", 3) == 0 || (data[0] == 0x1F && data[1] == 0x8B);
-        if (!(ssfn ? readSsfn(data, which, font, added, bitmaps, why) : readTrueType(data, which, s.kerning, font, added, why)))
+        if (!readFont(data, which, s.kerning, font, added, bitmaps, why))
         {
             fprintf(stderr, "%s: %s\n", name.c_str(), why.c_str());
             failed = true;

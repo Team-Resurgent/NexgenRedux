@@ -70,7 +70,7 @@ public partial class FontWindow : Window
         {
             Title = "Fonts to take glyphs from",
             AllowMultiple = true,
-            FileTypeFilter = [new FilePickerFileType("Fonts") { Patterns = ["*.ttf", "*.otf", "*.sfn"] }, FilePickerFileTypes.All],
+            FileTypeFilter = [new FilePickerFileType("Fonts") { Patterns = ["*.ttf", "*.otf", "*.ttc", "*.otc", "*.woff", "*.woff2", "*.sfn"] }, FilePickerFileTypes.All],
         });
         foreach (IStorageFile file in files)
         {
@@ -81,10 +81,10 @@ public partial class FontWindow : Window
         }
     }
 
-    public async Task Add(string path)
+    public async Task Add(string path, int face = 0)
     {
         Say($"Reading {Path.GetFileName(path)}…");
-        (SourceFont? font, string error) = await FontTool.List(path);
+        (SourceFont? font, string error) = await FontTool.List(path, face);
         if (font is null)
         {
             Say($"{Path.GetFileName(path)}: {error}", true);
@@ -100,6 +100,14 @@ public partial class FontWindow : Window
         Say($"{font.Name}: {font.Glyphs.Count} glyphs");
         FillViews();
         ShowCells();
+        // A collection: each of its fonts, after the first.
+        if (face == 0)
+        {
+            for (int next = 1; next < font.Faces; next++)
+            {
+                await Add(path, next);
+            }
+        }
     }
 
     private void Remove()
@@ -388,6 +396,10 @@ public partial class FontWindow : Window
                 continue;
             }
             given.UnionWith(codes);
+            if (font.Face > 0)
+            {
+                args.AddRange(["--face", font.Face.ToString()]);
+            }
             args.AddRange(["--codes", FontTool.Ranges(codes), font.Path]);
         }
         foreach ((int code, (SourceFont _, int from)) in _copies)

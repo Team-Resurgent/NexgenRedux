@@ -43,12 +43,14 @@ public sealed class GlyphData
 public sealed class SourceFont
 {
     public string Path { get; init; } = "";
+    public int Face { get; init; }      // of a collection
+    public int Faces { get; set; } = 1;
     public string Name { get; set; } = "";
     public double Ascent { get; set; } = 0.8;
     public double Descent { get; set; } = -0.2;
     public Dictionary<int, GlyphData> Glyphs { get; } = [];
     public IBrush Tint { get; set; } = Brushes.White;
-    public string Shown => $"{FileName}  ·  {Glyphs.Count} glyphs";
+    public string Shown => $"{FileName}{(Faces > 1 ? $" ({Face + 1} of {Faces})" : "")}  ·  {Glyphs.Count} glyphs";
     public string FileName => System.IO.Path.GetFileName(Path);
 }
 
@@ -135,14 +137,14 @@ public sealed class GlyphView : Control
 // Asks the cook tool about fonts, and has it make them.
 public static class FontTool
 {
-    public static async Task<(SourceFont? Font, string Error)> List(string path)
+    public static async Task<(SourceFont? Font, string Error)> List(string path, int face = 0)
     {
-        (int code, string output, string error) = await Run(["font", "--list", path]);
+        (int code, string output, string error) = await Run(["font", "--face", face.ToString(), "--list", path]);
         if (code != 0)
         {
             return (null, error.Length > 0 ? error : $"cook font ended with {code}");
         }
-        SourceFont font = new() { Path = path, Name = System.IO.Path.GetFileNameWithoutExtension(path) };
+        SourceFont font = new() { Path = path, Face = face, Name = System.IO.Path.GetFileNameWithoutExtension(path) };
         foreach (string line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             try
@@ -160,6 +162,7 @@ public static class FontTool
                     font.Name = name.Length > 0 ? name : font.Name;
                     font.Ascent = j.GetProperty("ascent").GetDouble();
                     font.Descent = j.GetProperty("descent").GetDouble();
+                    font.Faces = j.TryGetProperty("faces", out JsonElement f) ? f.GetInt32() : 1;
                 }
             }
             catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)

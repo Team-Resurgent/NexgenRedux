@@ -74,6 +74,19 @@ namespace nx
         // used inside another call, which waits.
         // What it gives back, if it gives back a handle, is held for the caller, who releases it.
         bool callEvent(asIScriptFunction* function, void* first, void* second, const int* number, void** returned = nullptr);
+        // A function with any mix of arguments, in order: objects (a handle, or an object passed by
+        // reference, such as a string or an array), whole numbers and fractions. Not for use inside another call.
+        struct Argument
+        {
+            Argument(void* value) : object(value) {}
+            Argument(int value) : kind(1), number(value) {}
+            Argument(float value) : kind(2), fraction(value) {}
+            u8 kind = 0;
+            void* object = nullptr;
+            int number = 0;
+            float fraction = 0;
+        };
+        bool callWith(asIScriptFunction* function, const Argument* arguments, u32 count);
 
         // For coroutines: a context of their own, with the same limits.
         asIScriptContext* createContext();
@@ -123,6 +136,7 @@ namespace nx
         const std::atomic<bool>* m_stop = nullptr;
         u32 m_statements = 0;
         char m_error[256] = {};
+        char m_firstError[256] = {};  // of the last compile, for showing where it went wrong
         ScriptWatcher* m_watcher = nullptr;
         u32 m_runs = 0;
         std::vector<std::pair<std::string, std::string>> m_sources;

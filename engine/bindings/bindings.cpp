@@ -17,6 +17,21 @@
 
 namespace nx
 {
+    void* makeStringArray(asIScriptEngine* engine, const char** items, u32 count)
+    {
+        CScriptArray* list = CScriptArray::Create(engine->GetTypeInfoByDecl("array<string>"), count);
+        for (u32 i = 0; i < count; i++)
+        {
+            *static_cast<std::string*>(list->At(i)) = items[i];
+        }
+        return list;
+    }
+
+    void releaseArray(void* array)
+    {
+        static_cast<CScriptArray*>(array)->Release();
+    }
+
     bool resolveAsset(const Services& services, const char* name, char* out, size_t size)
     {
         int length;

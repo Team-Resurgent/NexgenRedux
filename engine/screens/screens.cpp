@@ -5,6 +5,7 @@
 #include "bindings/bindings.h"
 #include "screens/playlist.h"
 #include "video/video.h"
+#include "script/script_host.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -41,8 +42,8 @@ namespace nx
         }
 
         services.canvas->design(1280, 720);
-        m_font = services.assets->font("global/freesans.sfn", 34);
-        m_smallFont = services.assets->font("global/freesans.sfn", 22);
+        m_font = services.assets->font("global/freesans.sfn", 24);
+        loadMenu();
 
         const ScreenInfo* first = findInfo(home);
         if (first == nullptr)
@@ -63,8 +64,10 @@ namespace nx
         {
             close(true);
         }
+        m_services->host->discard("menu");
         m_services->assets->release(m_font);
-        m_services->assets->release(m_smallFont);
+        m_menuOpen = false;
+        m_menuChoice = 0;
         m_services = nullptr;
     }
 
@@ -261,7 +264,7 @@ namespace nx
         if (!host.compile(entry.module, shown, reinterpret_cast<const char*>(source.data), source.size))
         {
             entry.failed = true;
-            snprintf(entry.error, sizeof(entry.error), "%s. The log has the details.", host.lastError());
+            snprintf(entry.error, sizeof(entry.error), "%s", host.lastError());
             return false;
         }
         asITypeInfo* type = host.findClass(entry.module, "Screen");
@@ -366,6 +369,13 @@ namespace nx
 
     void Screens::reloadChanged()
     {
+        char menuPath[192];
+        const u64 menuTime = resolveAsset(*m_services, "global:menu.as", menuPath, sizeof(menuPath)) ? m_services->platform->fileTime(menuPath) : 0;
+        if (menuTime && menuTime != m_menuTime)
+        {
+            NX_INFO("reloading global/menu.as");
+            loadMenu();
+        }
         if (m_depth == 0 || m_stack[m_depth - 1].loading)
         {
             return;
@@ -505,7 +515,7 @@ namespace nx
         if ((entry.loading || !entry.updated) && !entry.failed)
         {
             // Not until it has been updated once: before then a 3D screen's camera is wherever it began.
-            drawLoading(entry);
+            drawMenu(entry, 1);
         }
         else if (!entry.failed && entry.draw)
         {
@@ -517,11 +527,11 @@ namespace nx
         }
         if (entry.failed)
         {
-            drawError(entry);
+            drawMenu(entry, 2);
         }
         else if (m_menuOpen)
         {
-            drawMenu();
+            drawMenu(entry, 0);
         }
     }
 
@@ -587,63 +597,86 @@ namespace nx
         }
     }
 
-    void Screens::drawMenu()
+    void Screens::loadMenu()
     {
-        Canvas& c = *m_services->canvas;
-        c.designHeight(720);
-        const float middle = c.width() * 0.5f;
-        c.rect(0, 0, c.width(), 720, { 0.02f, 0.03f, 0.06f, 0.75f });
-        const char* items[4];
-        const u32 count = menuItems(items);
-        const float height = 110 + static_cast<float>(count) * 62;
-        const float top = (720 - height) * 0.5f;
-        c.roundRect(middle - 200, top, 400, height, 18, { 0.1f, 0.13f, 0.2f, 1 });
-        c.text(*m_smallFont, m_stack[m_depth - 1].info.title, middle, top + 26, { 0.6f, 0.68f, 0.8f, 1 }, Align::Center);
-        for (u32 i = 0; i < count; i++)
+        ScriptHost& host = *m_services->host;
+        host.discard("menu");
+        m_drawPause = m_drawLoading = m_drawError = nullptr;
+        char path[192];
+        FileData source;
+        std::string error;
+        m_included.clear();
+        if (!resolveAsset(*m_services, "global:menu.as", path, sizeof(path)) || !m_services->platform->readFile(path, source, MemTag::Script))
         {
-            const float y = top + 76 + static_cast<float>(i) * 62;
-            const bool chosen = i == m_menuChoice;
-            if (chosen)
-            {
-                c.roundRect(middle - 176, y, 352, 52, 12, { 0.22f, 0.45f, 0.9f, 1 });
-            }
-            c.text(*m_font, items[i], middle, y + 11, chosen ? Color{ 1, 1, 1, 1 } : Color{ 0.75f, 0.8f, 0.88f, 1 }, Align::Center);
+            NX_WARN("no global/menu.as: the menus are plain text");
+            return;
+        }
+        m_menuTime = m_services->platform->fileTime(path);
+        if (!include(source, "global/menu.as", error, 0))
+        {
+            NX_ERROR("%s. The menus are plain text", error.c_str());
+            return;
+        }
+        host.setSource("global/menu.as", path);
+        if (!host.compile("menu", "global/menu.as", reinterpret_cast<const char*>(source.data), source.size))
+        {
+            NX_ERROR("%s. The menus are plain text", host.lastError());
+            return;
+        }
+        m_drawPause = host.find("menu", "void drawPause(Canvas@, const string &in, const array<string> &in, int)");
+        m_drawLoading = host.find("menu", "void drawLoading(Canvas@, const string &in, float)");
+        m_drawError = host.find("menu", "void drawError(Canvas@, const string &in, const string &in, const array<string> &in, int)");
+    }
+
+    // kind: 0 the menu, 1 loading, 2 the error screen.
+    void Screens::drawMenu(const Entry& entry, u32 kind)
+    {
+        const char* items[4];
+        const u32 count = kind == 1 ? 0 : menuItems(items);
+        asIScriptFunction*& function = kind == 0 ? m_drawPause : kind == 1 ? m_drawLoading : m_drawError;
+        if (function == nullptr)
+        {
+            drawPlain(entry, kind, items, count);
+            return;
+        }
+        ScriptHost& host = *m_services->host;
+        void* canvas = m_services->canvas;
+        std::string title = entry.info.title;
+        std::string error = entry.error;
+        void* list = makeStringArray(host.engine(), items, count);
+        const int chosen = static_cast<int>(m_menuChoice);
+        const ScriptHost::Argument pause[] = { canvas, &title, list, chosen };
+        const ScriptHost::Argument loading[] = { canvas, &title, entry.loadingFor };
+        const ScriptHost::Argument failed[] = { canvas, &title, &error, list, chosen };
+        const bool ok = kind == 0 ? host.callWith(function, pause, 4) : kind == 1 ? host.callWith(function, loading, 3) : host.callWith(function, failed, 5);
+        releaseArray(list);
+        if (!ok)
+        {
+            // Once: a broken menu must not leave anyone stuck, so from now on it is plain text.
+            NX_ERROR("%s. The menus are plain text", host.lastError());
+            function = nullptr;
+            drawPlain(entry, kind, items, count);
         }
     }
 
-    void Screens::drawLoading(const Entry& entry)
+    // Without global/menu.as: words only, on a dark ground.
+    void Screens::drawPlain(const Entry& entry, u32 kind, const char** items, u32 count)
     {
-        // Most screens open at once: nothing is shown for those, so it doesn't flicker.
-        if (entry.loadingFor < 0.2f)
+        Canvas& c = *m_services->canvas;
+        c.designHeight(720);
+        if (kind == 1)
         {
             return;
         }
-        Canvas& c = *m_services->canvas;
-        c.designHeight(720);
-        const float middle = c.width() * 0.5f;
-        c.text(*m_smallFont, entry.info.title, middle, 400, { 0.6f, 0.68f, 0.8f, 1 }, Align::Center);
-        const float turn = entry.loadingFor * 240;
-        c.arc(middle, 330, 36, 7, turn, turn + 270, { 0.27f, 0.55f, 0.96f, 1 });
-    }
-
-    void Screens::drawError(const Entry& entry)
-    {
-        Canvas& c = *m_services->canvas;
-        c.designHeight(720);
-        c.rect(0, 0, c.width(), 720, { 0.16f, 0.04f, 0.06f, 1 });
-        c.text(*m_font, "This screen stopped", 80, 130, { 1, 1, 1, 1 });
-        c.text(*m_smallFont, entry.info.title, 80, 180, { 1, 0.7f, 0.7f, 1 });
-        c.paragraph(*m_smallFont, entry.error, 80, 240, c.width() - 160, { 1, 0.9f, 0.85f, 1 });
-        const char* items[4];
-        const u32 count = menuItems(items);
+        c.rect(0, 0, c.width(), 720, kind == 2 ? Color{ 0.16f, 0.04f, 0.06f, 1 } : Color{ 0, 0, 0, 0.75f });
+        c.text(*m_font, kind == 2 ? "This screen stopped" : entry.info.title, 80, 130, { 1, 1, 1, 1 });
+        if (kind == 2)
+        {
+            c.paragraph(*m_font, entry.error, 80, 180, c.width() - 160, { 1, 0.9f, 0.85f, 1 });
+        }
         for (u32 i = 0; i < count; i++)
         {
-            const float y = 440 + static_cast<float>(i) * 62;
-            if (i == m_menuChoice)
-            {
-                c.roundRect(70, y, 320, 52, 12, { 0.8f, 0.25f, 0.28f, 1 });
-            }
-            c.text(*m_font, items[i], 94, y + 11, { 1, 1, 1, 1 });
+            c.text(*m_font, items[i], 80, 440 + static_cast<float>(i) * 44, i == m_menuChoice ? Color{ 1, 0.85f, 0.3f, 1 } : Color{ 0.7f, 0.7f, 0.7f, 1 });
         }
     }
 }

@@ -446,3 +446,40 @@ NX_TEST(eachMachineSaysWhatItHas)
     // Exactly one desktop, here.
     NX_EXPECT(saved(w, "here", "1") && saved(w, "named", "yes") && saved(w, "elsewhere", "yes") && saved(w, "battery", "yes"));
 }
+
+NX_TEST(menusAreDrawnByScript)
+{
+    // global/menu.as draws the pause menu; the engine keeps what it does.
+    Rig w;
+    w.platform.extraPath = "global/menu.as";
+    w.platform.extraText = R"(
+        void drawPause(Canvas@ c, const string &in title, const array<string> &in items, int chosen) { Save::set("menu", items[chosen] + " of " + items.length()); }
+        void drawLoading(Canvas@ c, const string &in title, float seconds) {}
+        void drawError(Canvas@ c, const string &in title, const string &in error, const array<string> &in items, int chosen) {}
+    )";
+    w.screens.init(w.services, "showcase", "main");
+    w.step(5);
+    w.press(Action::Menu);
+    NX_EXPECT(w.screens.menuOpen());
+    w.press(Action::Down);
+    NX_EXPECT(saved(w, "menu", "Restart of 3"));  // Resume, Restart, Quit
+
+    // One that breaks while drawing: from then on the menu is plain text, and it still works.
+    w.screens.shutdown();
+    w.platform.extraText = R"(
+        void drawPause(Canvas@ c, const string &in title, const array<string> &in items, int chosen) { array<int> a; a[5] = 1; }
+    )";
+    w.screens.init(w.services, "showcase", "main");
+    w.step(5);
+    w.press(Action::Menu);
+    w.press(Action::Menu);
+    NX_EXPECT(!w.screens.menuOpen() && !w.screens.failed());
+
+    // One that does not compile: plain text too.
+    w.screens.shutdown();
+    w.platform.extraText = "void drawPause(";
+    w.screens.init(w.services, "showcase", "main");
+    w.step(5);
+    w.press(Action::Menu);
+    NX_EXPECT(w.screens.menuOpen() && !w.screens.failed());
+}

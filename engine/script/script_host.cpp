@@ -59,9 +59,14 @@ namespace nx
         return result >= 0;
     }
 
-    void ScriptHost::messageCallback(const void* data, void*)
+    void ScriptHost::messageCallback(const void* data, void* host)
     {
         const asSMessageInfo* message = static_cast<const asSMessageInfo*>(data);
+        char* first = static_cast<ScriptHost*>(host)->m_firstError;
+        if (message->type == asMSGTYPE_ERROR && first[0] == 0)
+        {
+            snprintf(first, sizeof(m_firstError), "%s (%d, %d): %s", message->section, message->row, message->col, message->message);
+        }
         const LogLevel level = message->type == asMSGTYPE_ERROR ? LogLevel::Error : message->type == asMSGTYPE_WARNING ? LogLevel::Warning : LogLevel::Info;
         log(level, "%s (%d, %d): %s", message->section, message->row, message->col, message->message);
     }
@@ -160,6 +165,7 @@ namespace nx
 
     bool ScriptHost::compile(const char* module, const char* file, const char* code, size_t length)
     {
+        m_firstError[0] = 0;
         asIScriptModule* m = m_engine->GetModule(module, asGM_ALWAYS_CREATE);
         bool added = m != nullptr;
         for (const auto& section : m_sections)
@@ -169,7 +175,15 @@ namespace nx
         m_sections.clear();
         if (!added || (m_prelude && m->AddScriptSection("engine", m_prelude) < 0) || m->AddScriptSection(file, code, length) < 0 || m->Build() < 0)
         {
-            snprintf(m_error, sizeof(m_error), "%s did not compile", file);
+            // The first error says where; the log has the rest.
+            if (m_firstError[0])
+            {
+                snprintf(m_error, sizeof(m_error), "%s", m_firstError);
+            }
+            else
+            {
+                snprintf(m_error, sizeof(m_error), "%s did not compile", file);
+            }
             discard(module);
             return false;
         }
@@ -296,6 +310,18 @@ namespace nx
             m_statements = statements;
         }
         return ok;
+    }
+
+    bool ScriptHost::callWith(asIScriptFunction* function, const Argument* arguments, u32 count)
+    {
+        bool ok = prepare(function);
+        for (u32 at = 0; at < count; at++)
+        {
+            const Argument& a = arguments[at];
+            const int set = a.kind == 0 ? m_context->SetArgObject(at, a.object) : a.kind == 1 ? m_context->SetArgDWord(at, static_cast<asDWORD>(a.number)) : m_context->SetArgFloat(at, a.fraction);
+            ok = ok && set >= 0;
+        }
+        return ok && run();
     }
 
     void ScriptHost::discard(const char* module)

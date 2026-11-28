@@ -77,6 +77,20 @@ Move in `update` and draw in `draw`. Screens form a stack: `Screens::push("id")`
 Each has its own script module, so nothing is shared by accident, and closing one gives back everything it had. Escape, Start,
 or holding Back always opens the engine's menu: a script can't block it.
 
+### The engine's menus
+
+What the engine's menu does is the engine's: its items, moving between them and choosing one. How it looks is a script,
+`global/menu.as`, which draws three things. A game restyles them by changing that file:
+
+| Function | Draws |
+|---|---|
+| `void drawPause(Canvas@ c, const string &in title, const array<string> &in items, int chosen)` | The menu, over the paused screen |
+| `void drawLoading(Canvas@ c, const string &in title, float seconds)` | While a screen's assets arrive, every frame from the first |
+| `void drawError(Canvas@ c, const string &in title, const string &in error, const array<string> &in items, int chosen)` | When a screen's script stops, with what went wrong |
+
+It may `#include` other files, and it is loaded again when it changes. One that is missing, doesn't compile or stops while
+drawing never leaves anyone stuck: the engine draws its menus as plain words instead, and the log says why.
+
 ## Drawing
 
 Call `design(1280, 720)` first and draw as if the screen were that size; it is fitted to the real one, with bars if the shape

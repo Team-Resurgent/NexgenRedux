@@ -57,4 +57,7 @@ namespace nx
 
     // "asset:ship.png" is in the running screen's asset folder and "global:x" in the shared one.
     bool resolveAsset(const Services& services, const char* name, char* out, size_t size);
+    // A script array<string> of these, for passing to a script; let go of it with releaseArray.
+    void* makeStringArray(asIScriptEngine* engine, const char** items, u32 count);
+    void releaseArray(void* array);
 }

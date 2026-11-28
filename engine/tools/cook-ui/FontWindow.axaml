@@ -58,6 +58,8 @@
               </ListBox.ItemsPanel>
               <ListBox.ContextMenu>
                 <ContextMenu x:Name="CellMenu">
+                  <MenuItem x:Name="MenuEdit" Header="Change its outline…" />
+                  <Separator />
                   <MenuItem x:Name="MenuKeep" Header="Keep" InputGesture="Enter" />
                   <MenuItem x:Name="MenuDrop" Header="Leave out" InputGesture="Delete" />
                   <Separator />

@@ -58,6 +58,7 @@ namespace
         "Then, for the whole font:\n"
         "  -S, --skip CODE       leave a code point out; can be given again\n"
         "  -c, --copy FROM=TO    a glyph again at another code point, as U+0041=U+E000; can be given again\n"
+        "      --edits FILE      glyphs drawn by hand, one a line: code point, advance and outline as --list gives them\n"
         "  -R, --replace         a later font's glyph replaces an earlier one's (otherwise the first is kept)\n"
         "  -B, --bitmap PIXELS   a bitmap of that height, not outlines: sharp at that size, blocky at others. Bitmap fonts\n"
         "                        alone keep their own pixels unless this is given; with outlines, they are scaled\n"
@@ -1178,6 +1179,105 @@ namespace
         return out;
     }
 
+    // An outline as --list writes it: M, L, Q (control, point), C (two controls, point) and Z, in line units.
+    bool parsePath(const std::string& text, std::vector<std::vector<Command>>& contours)
+    {
+        contours.clear();
+        const char* p = text.c_str();
+        const auto number = [&](float& v) {
+            while (*p == ' ' || *p == ',') p++;
+            char* end = nullptr;
+            v = strtof(p, &end);
+            if (end == p) return false;
+            p = end;
+            return true;
+        };
+        while (*p)
+        {
+            while (*p == ' ' || *p == ',') p++;
+            const char c = *p;
+            if (c == 0) break;
+            p++;
+            Command cmd = {};
+            if (c == 'Z' || c == 'z')
+            {
+                continue;
+            }
+            if (c == 'M')
+            {
+                cmd.kind = 0;
+                if (!number(cmd.to.x) || !number(cmd.to.y)) return false;
+                cmd.c1 = cmd.c2 = cmd.to;
+                contours.emplace_back();
+            }
+            else if (c == 'L')
+            {
+                cmd.kind = 1;
+                if (!number(cmd.to.x) || !number(cmd.to.y)) return false;
+                cmd.c1 = cmd.c2 = cmd.to;
+            }
+            else if (c == 'Q')
+            {
+                cmd.kind = 2;
+                if (!number(cmd.c1.x) || !number(cmd.c1.y) || !number(cmd.to.x) || !number(cmd.to.y)) return false;
+                cmd.c2 = cmd.c1;
+            }
+            else if (c == 'C')
+            {
+                cmd.kind = 3;
+                if (!number(cmd.c1.x) || !number(cmd.c1.y) || !number(cmd.c2.x) || !number(cmd.c2.y) || !number(cmd.to.x) || !number(cmd.to.y)) return false;
+            }
+            else
+            {
+                return false;
+            }
+            if (contours.empty()) return false;
+            contours.back().push_back(cmd);
+        }
+        return true;
+    }
+
+    // Glyphs made by hand, one a line: its code point, its advance and its outline, as --list gives them.
+    bool readEdits(const fs::path& path, Font& font, std::string& why)
+    {
+        Bytes text;
+        if (!readAll(path, text))
+        {
+            why = "can't be read";
+            return false;
+        }
+        std::string line;
+        u32 number = 0;
+        text.push_back('\n');
+        for (const u8 c : text)
+        {
+            if (c != '\n')
+            {
+                if (c != '\r') line += static_cast<char>(c);
+                continue;
+            }
+            number++;
+            if (line.empty() || line[0] == '#')
+            {
+                line.clear();
+                continue;
+            }
+            char* end = nullptr;
+            const u32 code = static_cast<u32>(strtoul(line.c_str(), &end, 0));
+            const float advance = strtof(end, &end);
+            Glyph g;
+            g.advance = advance;
+            if (code >= 0x110000 || !parsePath(end, g.contours))
+            {
+                why = "line " + std::to_string(number) + " isn't a code point, an advance and an outline";
+                return false;
+            }
+            font.glyphs[code] = std::move(g);
+            line.clear();
+        }
+        return true;
+    }
+
     std::string jsonText(const std::string& text)
     {
         std::string out = "\"";
@@ -1315,6 +1415,7 @@ int cookFont(int argc, char** argv)
     Choice choice;
     std::vector<std::pair<fs::path, Choice>> inputs;
     std::vector<std::pair<u32, u32>> copies;
+    std::vector<fs::path> edits;
     std::vector<std::string> paths;
     const auto path = [](const std::string& text) { return fs::path(std::u8string(text.begin(), text.end())); };
     const auto wrong = [](const std::string& why) { fprintf(stderr, "%s\ncook font --help says what can be asked.\n", why.c_str()); return 2; };
@@ -1389,6 +1490,7 @@ int cookFont(int argc, char** argv)
         else if (a == "--face") { choice.face = atoi(value().c_str()); if (choice.face < 0) return wrong("--face is 0 or more"); }
         else if (a == "--scale") { choice.scale = static_cast<float>(atof(value().c_str())); if (choice.scale <= 0) return wrong("--scale is more than 0"); }
         else if (is("-S", "--skip")) { u32 c; if (!parseCode(value(), c)) return wrong("--skip needs a code point"); g_skip.insert(c); }
+        else if (a == "--edits") { const std::string v = value(); if (v.empty()) return wrong("--edits needs a file"); edits.push_back(path(v)); }
         else if (is("-c", "--copy"))
         {
             const std::string v = value();
@@ -1478,6 +1580,15 @@ int cookFont(int argc, char** argv)
             continue;
         }
         font.glyphs[code] = it->second;
+    }
+    for (const fs::path& file : edits)
+    {
+        std::string why;
+        if (!readEdits(file, font, why))
+        {
+            fprintf(stderr, "%s: %s\n", file.string().c_str(), why.c_str());
+            failed = true;
+        }
     }
     for (const u32 code : g_skip)
     {

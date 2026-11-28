@@ -1,0 +1,38 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:n="using:NexgenCook"
+        x:Class="NexgenCook.GlyphEditor" Title="A glyph" Icon="avares://nexgen-cook/cook.ico" Width="900" Height="760" MinWidth="640" MinHeight="520"
+        Background="#10141F" WindowStartupLocation="CenterOwner">
+  <Window.Styles>
+    <Style Selector="TextBlock.label"><Setter Property="Foreground" Value="#8A94AE" /><Setter Property="FontSize" Value="13" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
+    <Style Selector="WrapPanel > Button"><Setter Property="Margin" Value="0,0,6,6" /></Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" Margin="16" RowSpacing="10">
+    <StackPanel Orientation="Horizontal" Spacing="14">
+      <TextBlock x:Name="Heading" FontSize="22" FontWeight="SemiBold" />
+      <TextBlock x:Name="Sample" FontSize="22" Foreground="#8A94AE" />
+    </StackPanel>
+    <WrapPanel Grid.Row="1" Orientation="Horizontal">
+      <Button x:Name="MakeLine" Content="Line" ToolTip.Tip="The segment ending at the chosen point, straight" />
+      <Button x:Name="MakeCurve" Content="Curve" ToolTip.Tip="With one control, as TrueType's" />
+      <Button x:Name="MakeCubic" Content="Cubic" ToolTip.Tip="With two controls, as OpenType's" Margin="0,0,16,6" />
+      <Button x:Name="DeletePoint" Content="Delete point" ToolTip.Tip="Delete" />
+      <Button x:Name="NewShape" Content="New shape" ToolTip.Tip="Click its points; click the first again to close it" />
+      <Button x:Name="DeleteShape" Content="Delete shape" />
+      <Button x:Name="ReverseShape" Content="Reverse" ToolTip.Tip="Which way a shape goes: a shape inside another, going the other way, is a hole" Margin="0,0,16,6" />
+      <Button x:Name="Undo" Content="Undo" ToolTip.Tip="Ctrl+Z" />
+      <Button x:Name="Redo" Content="Redo" ToolTip.Tip="Ctrl+Y" />
+    </WrapPanel>
+    <Border Grid.Row="2" CornerRadius="10" ClipToBounds="True">
+      <n:OutlineView x:Name="View" />
+    </Border>
+    <TextBlock Grid.Row="3" Classes="label" FontSize="12" TextWrapping="Wrap"
+               Text="Drag points (squares) and controls (circles). Click a segment to choose it, double-click it to add a point. The orange line is the advance: drag it. The wheel zooms; the right button moves the view." />
+    <Grid Grid.Row="4" ColumnDefinitions="Auto,90,*,Auto,Auto,Auto" ColumnSpacing="10">
+      <TextBlock Classes="label" Text="Advance" />
+      <TextBox x:Name="AdvanceBox" Grid.Column="1" />
+      <TextBlock x:Name="Status" Grid.Column="2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#A8B2CB" />
+      <Button x:Name="Revert" Grid.Column="3" Content="As the font has it" ToolTip.Tip="Leave out what was changed here" />
+      <Button x:Name="Cancel" Grid.Column="4" Content="Cancel" IsCancel="True" />
+      <Button x:Name="Done" Grid.Column="5" Content="Done" Classes="accent" Width="90" HorizontalContentAlignment="Center" />
+    </Grid>
+  </Grid>
+</Window>

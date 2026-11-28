@@ -73,22 +73,25 @@ public sealed class Cell : INotifyPropertyChanged
     private SourceFont? _source;
     private bool _kept;
     private int _copyOf = -1;
+    private bool _edited;
 
     // What is drawn: the glyph kept, or the one that could be.
     public GlyphData? Glyph { get => _glyph; set { _glyph = value; Changed(nameof(Glyph)); Changed(nameof(Shape)); Changed(nameof(Advance)); } }
     public SourceFont? Source { get => _source; set { _source = value; Changed(nameof(Source)); Changed(nameof(Ascent)); Changed(nameof(Descent)); Changed(nameof(SourceTint)); Changed(nameof(Tip)); } }
     public bool Kept { get => _kept; set { _kept = value; Changed(nameof(Kept)); Changed(nameof(Ink)); Changed(nameof(Edge)); Changed(nameof(Tip)); } }
     public int CopyOf { get => _copyOf; set { _copyOf = value; Changed(nameof(CopyOf)); Changed(nameof(Edge)); Changed(nameof(Tip)); } }
+    public bool Edited { get => _edited; set { _edited = value; Changed(nameof(Edited)); Changed(nameof(Edge)); Changed(nameof(Tip)); } }
 
     public Geometry? Shape => _glyph?.Shape;
     public double Advance => _glyph?.Advance ?? 0;
     public double Ascent => _source?.Ascent ?? 0.8;
     public double Descent => _source?.Descent ?? -0.2;
     public IBrush Ink => SolidColorBrush.Parse(_kept ? "#E8ECF5" : "#3A4258");
-    public IBrush Edge => SolidColorBrush.Parse(_copyOf >= 0 ? "#F2A65A" : _kept ? "#2E3A55" : "#1A2130");
+    public IBrush Edge => SolidColorBrush.Parse(_edited ? "#8BD17C" : _copyOf >= 0 ? "#F2A65A" : _kept ? "#2E3A55" : "#1A2130");
     public IBrush SourceTint => _source?.Tint ?? Brushes.Transparent;
-    public string Tip => _glyph is null ? $"{Label}: no font has it. Paste a glyph here to give it one."
-        : $"{Label} {Character}: {(_kept ? "kept" : "left out")}, from {_source?.FileName}{(_copyOf >= 0 ? $", a copy of U+{_copyOf:X4}" : "")}";
+    public string Tip => _edited ? $"{Label} {Character}: drawn here. Double-click to change it."
+        : _glyph is null ? $"{Label}: no font has it. Paste a glyph here, or double-click to draw one."
+        : $"{Label} {Character}: {(_kept ? "kept" : "left out")}, from {_source?.FileName}{(_copyOf >= 0 ? $", a copy of U+{_copyOf:X4}" : "")}. Double-click to change its outline.";
 
     private void Changed(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }

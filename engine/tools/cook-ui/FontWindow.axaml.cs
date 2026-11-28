@@ -20,6 +20,8 @@ public partial class FontWindow : Window
     // What the new font has: each code point kept from one font, and copies of glyphs at other code points.
     private readonly Dictionary<int, SourceFont> _taken = [];
     private readonly Dictionary<int, (SourceFont Font, int From)> _copies = [];
+    // Outlines drawn here, which replace whatever the fonts give.
+    private readonly Dictionary<int, (string Path, double Advance)> _edits = [];
     private (SourceFont Font, int From)? _clipboard;
     private List<Block> _blocks = [];
 
@@ -43,7 +45,8 @@ public partial class FontWindow : Window
         MenuPaste.Click += (_, _) => Paste();
         CellMenu.Opening += (_, _) => FillFromMenu();
         Cells.KeyDown += (_, e) => Key(e);
-        Cells.DoubleTapped += (_, _) => Toggle();
+        Cells.DoubleTapped += async (_, _) => await EditChosen();
+        MenuEdit.Click += async (_, _) => await EditChosen();
         AddHandler(DragDrop.DragOverEvent, (_, e) => e.DragEffects = e.DataTransfer.Contains(DataFormat.File) ? DragDropEffects.Copy : DragDropEffects.None);
         AddHandler(DragDrop.DropEvent, async (_, e) =>
         {
@@ -153,7 +156,7 @@ public partial class FontWindow : Window
         string view = View.SelectedItem as string ?? "";
         if (View.SelectedIndex <= 0)
         {
-            return _taken.Keys.Concat(_copies.Keys).Distinct().Order();
+            return _taken.Keys.Concat(_copies.Keys).Concat(_edits.Keys).Distinct().Order();
         }
         if (View.SelectedIndex == 1)
         {
@@ -186,13 +189,23 @@ public partial class FontWindow : Window
 
     private void Counted(string more = "")
     {
-        int kept = _taken.Keys.Concat(_copies.Keys).Distinct().Count();
+        int kept = _taken.Keys.Concat(_copies.Keys).Concat(_edits.Keys).Distinct().Count();
         Count.Text = $"{kept} characters kept{(more.Length > 0 ? ", " + more : "")}";
     }
 
     // What a square shows: the glyph kept there, or the one that could be.
     private void Refresh(Cell cell)
     {
+        if (_edits.TryGetValue(cell.Code, out (string Path, double Advance) drawn))
+        {
+            cell.Source = _taken.GetValueOrDefault(cell.Code) ?? _sources.FirstOrDefault(s => s.Glyphs.ContainsKey(cell.Code)) ?? _sources.FirstOrDefault();
+            cell.Glyph = new GlyphData { Code = cell.Code, Advance = drawn.Advance, PathText = drawn.Path };
+            cell.CopyOf = -1;
+            cell.Edited = true;
+            cell.Kept = true;
+            return;
+        }
+        cell.Edited = false;
         if (_copies.TryGetValue(cell.Code, out (SourceFont Font, int From) copy))
         {
             cell.Source = copy.Font;
@@ -224,6 +237,7 @@ public partial class FontWindow : Window
             {
                 _taken.Remove(cell.Code);
                 _copies.Remove(cell.Code);
+                _edits.Remove(cell.Code);
             }
             Refresh(cell);
         }
@@ -239,6 +253,7 @@ public partial class FontWindow : Window
             {
                 _taken.Remove(code);
                 _copies.Remove(code);
+                _edits.Remove(code);
             }
             else if (!_taken.ContainsKey(code) && !_copies.ContainsKey(code) && _sources.FirstOrDefault(s => s.Glyphs.ContainsKey(code)) is { } font)
             {
@@ -250,12 +265,6 @@ public partial class FontWindow : Window
             Refresh(cell);
         }
         Counted();
-    }
-
-    private void Toggle()
-    {
-        List<Cell> cells = Chosen();
-        SetKept(cells, cells.Any(c => !c.Kept));
     }
 
     private void Copy()
@@ -371,10 +380,43 @@ public partial class FontWindow : Window
         ShowCells();
     }
 
+    // Its outline, changed by hand.
+    private async Task EditChosen()
+    {
+        if (Cells.SelectedItem is not Cell cell)
+        {
+            return;
+        }
+        bool edited = _edits.TryGetValue(cell.Code, out (string Path, double Advance) drawn);
+        SourceFont? font = cell.Source ?? _sources.FirstOrDefault();
+        GlyphEditor editor = new(cell.Code, edited ? drawn.Path : cell.Glyph?.PathText ?? "", edited ? drawn.Advance : cell.Glyph?.Advance ?? 0.5,
+                                 font?.Ascent ?? 0.8, font?.Descent ?? -0.2, edited);
+        if (!await editor.ShowDialog<bool>(this))
+        {
+            return;
+        }
+        if (editor.Reverted)
+        {
+            _edits.Remove(cell.Code);
+        }
+        else if (editor.ResultPath is { } path)
+        {
+            _edits[cell.Code] = (path, editor.ResultAdvance);
+        }
+        Refresh(cell);
+        Counted();
+    }
+
+    // The glyphs drawn here, for cook font --edits: a line each of code point, advance and outline.
+    public void WriteEdits(string file)
+    {
+        File.WriteAllLines(file, _edits.Select(e => $"{e.Key} {e.Value.Advance.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)} {e.Value.Path}"));
+    }
+
     // --- Making it ---
 
     // What cook font is asked: each font with the code points taken from it, the copies, and what is left out after.
-    public List<string> Arguments(string to)
+    public List<string> Arguments(string to, string? edits = null)
     {
         List<string> args = ["font", "-q"];
         HashSet<int> given = [];
@@ -419,6 +461,10 @@ public partial class FontWindow : Window
         {
             args.Add("--lines");
         }
+        if (edits is not null && _edits.Count > 0)
+        {
+            args.AddRange(["--edits", edits]);
+        }
         if ((FontName.Text ?? "").Trim() is { Length: > 0 } name)
         {
             args.AddRange(["--name", name, "--family", name]);
@@ -429,7 +475,7 @@ public partial class FontWindow : Window
 
     private async Task Make()
     {
-        if (_taken.Count == 0 && _copies.Count == 0)
+        if (_taken.Count == 0 && _copies.Count == 0 && _edits.Count == 0)
         {
             Say("Nothing is kept", true);
             return;
@@ -447,7 +493,10 @@ public partial class FontWindow : Window
         }
         SaveFont.IsEnabled = false;
         Say("Making it…");
-        (int code, _, string error) = await FontTool.Run(Arguments(path));
+        string edits = Path.GetTempFileName();
+        WriteEdits(edits);
+        (int code, _, string error) = await FontTool.Run(Arguments(path, edits));
+        File.Delete(edits);
         SaveFont.IsEnabled = true;
         if (code != 0)
         {

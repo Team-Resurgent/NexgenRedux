@@ -14,8 +14,15 @@
                      ToolTip.Tip="Points and curves, which scale" />
         <RadioButton x:Name="AsPixels" GroupName="mode" Content="Pixels" Margin="6,0,0,0"
                      ToolTip.Tip="A bitmap or a picture, in the font's own pixels" />
+        <TextBlock Classes="label" Text="Pixels high" Margin="18,0,8,0" />
+        <NumericUpDown x:Name="RowsBox" Minimum="4" Maximum="255" Increment="1" Value="16" FormatString="0" Width="110" VerticalAlignment="Center"
+                       ToolTip.Tip="How many pixels a line of the font is high, for an outline or a picture made into pixels. The font is made in one size of pixel: glyphs of others are scaled to it" />
+        <CheckBox x:Name="FitBox" Content="Fit to the pixels" IsChecked="True" Margin="10,0,0,0"
+                  ToolTip.Tip="An outline's straight edges, tops and bottoms moved onto the pixels' edges first, as hinting does: stems even, corners square" />
         <CheckBox x:Name="SoftEdges" Content="Soft edges" Margin="10,0,0,0"
                   ToolTip.Tip="An outline drawn into pixels has edges partly see-through, as much as they are uncovered" />
+        <Button x:Name="DrawAgain" Content="Draw again" Margin="10,0,0,0" IsVisible="False"
+                ToolTip.Tip="The outline drawn into pixels again, as these say. What was drawn on the pixels since goes" />
       </StackPanel>
     </Grid>
     <!-- The outline's tools. -->

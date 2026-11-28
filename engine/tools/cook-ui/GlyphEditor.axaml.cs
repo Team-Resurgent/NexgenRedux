@@ -15,7 +15,12 @@ public partial class GlyphEditor : Window
     private readonly List<string> _undo = [];
     private readonly List<string> _redo = [];
     private bool _settingAdvance, _settingMode;
-    private readonly double _pixel;
+    private readonly double _fontPixel;   // the font's own pixels' size, if it has any; 0 if not
+    private string? _outline;               // the outline the pixels were drawn from, to draw again
+    private bool _fresh;                    // the pixels as drawn from it, unchanged since
+
+    // How big a pixel is, from how many a line is high.
+    private double PixelSize => (View.Ascent - View.Descent) / (double)(RowsBox.Value ?? 16);
 
     // After Done: the outline (or the pixels) and the advance; Reverted if the font's own is wanted again.
     public string? ResultPath { get; private set; }
@@ -36,7 +41,9 @@ public partial class GlyphEditor : Window
         Heading.Text = $"U+{code:X4}";
         Sample.Text = code >= 32 && (code < 0xD800 || code > 0xDFFF) ? char.ConvertFromUtf32(code) : "";
         Title = $"Nexgen Cook: U+{code:X4}";
-        _pixel = pixel > 0 ? pixel : pixels?.Pixel ?? (ascent - descent) / 16;
+        _fontPixel = pixel > 0 ? pixel : pixels?.Pixel ?? 0;
+        double own = pixels?.Pixel ?? (_fontPixel > 0 ? _fontPixel : (ascent - descent) / 16);
+        RowsBox.Value = Math.Clamp((decimal)Math.Round((ascent - descent) / own), 4, 255);
         View.Shapes = OutlineText.Parse(path);
         View.Advance = Paint.Advance = advance;
         View.Ascent = Paint.Ascent = ascent;
@@ -44,7 +51,15 @@ public partial class GlyphEditor : Window
         Revert.IsVisible = edited;
         View.Changing += Remember;
         View.Changed += ShowState;
-        Paint.Changing += Remember;
+        Paint.Changing += () =>
+        {
+            Remember();
+            _fresh = false;
+        };
+        RowsBox.ValueChanged += (_, _) => Redraw(false);
+        FitBox.IsCheckedChanged += (_, _) => Redraw(false);
+        SoftEdges.IsCheckedChanged += (_, _) => Redraw(false);
+        DrawAgain.Click += (_, _) => Redraw(true);
         Paint.Changed += ShowState;
         Paint.Picked += c => ColourBox.Text = $"#{c & 0xFFFFFF:X6}";
         MakeLine.Click += (_, _) => Change(() => View.SetKind(1));
@@ -161,9 +176,9 @@ public partial class GlyphEditor : Window
         Remember();
         if (AsPixels.IsChecked == true)
         {
-            Paint.Pixels = PixelGlyph.FromOutline(View.Shapes, _pixel, View.Ascent, View.Descent, View.Advance, First, SoftEdges.IsChecked == true);
+            _outline = OutlineText.Write(View.Shapes);
+            Draw();
             Paint.Advance = View.Advance;
-            Paint.Chosen = null;
         }
         else
         {
@@ -174,10 +189,34 @@ public partial class GlyphEditor : Window
         ShowMode();
     }
 
+    // The outline the pixels came from, drawn into them again as the choices say.
+    private void Draw()
+    {
+        Paint.Pixels = PixelGlyph.FromOutline(OutlineText.Parse(_outline ?? ""), PixelSize, View.Ascent, View.Descent, View.Advance, First,
+                                              SoftEdges.IsChecked == true, FitBox.IsChecked == true);
+        Paint.Chosen = null;
+        _fresh = true;
+    }
+
+    // Again, when a choice changes: by itself only if nothing has been drawn on them since.
+    private void Redraw(bool asked)
+    {
+        if (_settingMode || !InPixels || _outline is null || (!asked && !_fresh))
+        {
+            ShowState();
+            return;
+        }
+        Remember();
+        Draw();
+        Paint.InvalidateVisual();
+        ShowState();
+    }
+
     private void ShowMode()
     {
         bool pixels = AsPixels.IsChecked == true;
         Paint.IsVisible = PixelTools.IsVisible = pixels;
+        DrawAgain.IsVisible = pixels && _outline is not null;
         View.IsVisible = OutlineTools.IsVisible = !pixels;
         Help.Text = pixels
             ? "Left button draws, right rubs out; drawing outside the glyph makes it larger. The wand and fill take colours as alike as the closeness. Effects change what is chosen, or all of it. The orange line is the advance: drag it. The wheel zooms; the middle button moves the view."
@@ -191,6 +230,7 @@ public partial class GlyphEditor : Window
     public void ApplyEffect(Action<PixelGlyph> effect)
     {
         Remember();
+        _fresh = false;
         int size = Paint.Pixels.Data.Length;
         effect(Paint.Pixels);
         if (Paint.Pixels.Data.Length != size)
@@ -212,11 +252,15 @@ public partial class GlyphEditor : Window
     public void UsePicture(Bitmap bitmap)
     {
         (uint[] image, int w, int h) = PixelGlyph.Read(bitmap);
-        int rows = Math.Max(1, (int)Math.Round((View.Ascent - View.Descent) / _pixel));
-        double top = Math.Round(View.Ascent / _pixel) * _pixel;
+        double pixel = PixelSize;
+        int rows = (int)(RowsBox.Value ?? 16);
+        double top = Math.Round(View.Ascent / pixel) * pixel;
         Remember();
-        Paint.Pixels = PixelGlyph.FromImage(image, w, h, rows, _pixel, top, 32);
-        Paint.Advance = Math.Round(Paint.Pixels.Width * _pixel + _pixel, 4);
+        _outline = null;
+        _fresh = false;
+        DrawAgain.IsVisible = false;
+        Paint.Pixels = PixelGlyph.FromImage(image, w, h, rows, pixel, top, 32);
+        Paint.Advance = Math.Round(Paint.Pixels.Width * pixel + pixel, 4);
         Paint.Chosen = null;
         Paint.InvalidateVisual();
         ShowState();
@@ -295,6 +339,7 @@ public partial class GlyphEditor : Window
             AsOutline.IsChecked = true;
         }
         _settingMode = false;
+        _fresh = false;
         ShowMode();
     }
 
@@ -338,7 +383,9 @@ public partial class GlyphEditor : Window
             PixelGlyph g = Paint.Pixels;
             int inks = g.Data.Where(PixelGlyph.Ink).Distinct().Count();
             int chosen = Paint.Chosen?.Count(c => c) ?? 0;
-            Status.Text = $"{g.Width} by {g.Height} pixels, {inks} colour{(inks == 1 ? "" : "s")}{(chosen > 0 ? $", {chosen} chosen" : "")}";
+            string other = _fontPixel > 0 && Math.Abs(g.Pixel - _fontPixel) > _fontPixel * 0.01
+                ? $"; the font's are {Math.Round((View.Ascent - View.Descent) / _fontPixel)} high, and will scale these" : "";
+            Status.Text = $"{g.Width} by {g.Height} pixels, {inks} colour{(inks == 1 ? "" : "s")}{(chosen > 0 ? $", {chosen} chosen" : "")}{other}";
         }
         else
         {

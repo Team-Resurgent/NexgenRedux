@@ -157,24 +157,37 @@ public sealed class PixelGlyph
     }
 
     // An outline drawn in pixels, by how much of each it covers (16 places in each): those at least half covered, or,
-    // soft, each as see-through as it is uncovered, in AlphaSteps.
-    public static PixelGlyph FromOutline(IReadOnlyList<List<Node>> shapes, double pixel, double ascent, double descent, double advance, uint colour, bool soft = false)
+    // soft, each as see-through as it is uncovered, in AlphaSteps. Fitted, it is first moved and stretched a little so
+    // that its straight edges and its tops and bottoms are on the pixels' edges, as a font's hinting does: stems as
+    // wide as each other, corners square, nothing half a pixel thick.
+    public static PixelGlyph FromOutline(IReadOnlyList<List<Node>> shapes, double pixel, double ascent, double descent, double advance, uint colour,
+                                         bool soft = false, bool fit = false)
     {
-        List<(Point A, Point B)> edges = [];
+        // Each shape as a line round it, its curves in short straight pieces.
+        List<List<Point>> rounds = [];
         foreach (List<Node> s in shapes.Where(s => s.Count > 1))
         {
+            List<Point> round = [];
             for (int i = 0; i < s.Count; i++)
             {
                 Node end = s[(i + 1) % s.Count];
-                Point from = s[i].P;
                 int steps = end.Kind >= 2 ? 16 : 1;
-                for (int k = 1; k <= steps; k++)
+                for (int k = 0; k < steps; k++)
                 {
-                    Point to = OutlineView.At(s[i].P, end, (double)k / steps);
-                    edges.Add((from, to));
-                    from = to;
+                    round.Add(OutlineView.At(s[i].P, end, (double)k / steps));
                 }
             }
+            rounds.Add(round);
+        }
+        if (fit)
+        {
+            Func<double, double> fx = Fitting(rounds, pixel, true), fy = Fitting(rounds, pixel, false);
+            rounds = rounds.Select(r => r.Select(p => new Point(fx(p.X), fy(p.Y))).ToList()).ToList();
+        }
+        List<(Point A, Point B)> edges = [];
+        foreach (List<Point> r in rounds)
+        {
+            for (int i = 0; i < r.Count; i++) edges.Add((r[i], r[(i + 1) % r.Count]));
         }
         double top = ascent, bottom = descent, left = 0, right = Math.Max(advance, pixel);
         foreach ((Point a, _) in edges)
@@ -216,6 +229,71 @@ public sealed class PixelGlyph
             }
         }
         return g;
+    }
+
+    // Where an outline is moved to across (or up), to fit the pixels: the places that matter are those of its straight
+    // edges along the other way (a stem's sides, a bar's top and bottom) and where it turns back (the top of an O), with
+    // the baseline and the pen; each goes to the nearest pixel's edge, and what is between them is stretched to fit.
+    // Two places a pixel or more apart stay at least a pixel apart, so no stroke is lost.
+    private static Func<double, double> Fitting(List<List<Point>> rounds, double pixel, bool across)
+    {
+        double Along(Point p) => across ? p.X : p.Y;
+        double Other(Point p) => across ? p.Y : p.X;
+        List<double> stops = across ? [] : [0];   // the baseline, up and down; across, the glyph is placed by its own edges
+        foreach (List<Point> r in rounds)
+        {
+            int n = r.Count;
+            for (int i = 0; i < n; i++)
+            {
+                Point before = r[(i - 1 + n) % n], here = r[i], next = r[(i + 1) % n];
+                // A straight edge the other way, at least a third of a pixel long.
+                if (Math.Abs(Along(next) - Along(here)) < pixel * 0.02 && Math.Abs(Other(next) - Other(here)) > pixel / 3)
+                {
+                    stops.Add((Along(here) + Along(next)) / 2);
+                }
+                // Turning back.
+                double d0 = Along(here) - Along(before), d1 = Along(next) - Along(here);
+                if (d0 * d1 < 0)
+                {
+                    stops.Add(Along(here));
+                }
+            }
+        }
+        stops.Sort();
+        List<double> from = [];
+        foreach (double s in stops)
+        {
+            if (from.Count == 0 || s - from[^1] > pixel * 0.05) from.Add(s);
+        }
+        // Up and down, each place to the nearest pixel's edge from the baseline, so that letters' heights agree. Across,
+        // the glyph's width is made whole pixels, and each place rounded from the side of it nearer: an O's two sides
+        // alike.
+        if (from.Count == 0) return v => v;
+        double first = from[0], last = from[^1];
+        double left = Math.Round(first / pixel) * pixel, right = left + Math.Max(pixel, Math.Round((last - first) / pixel) * pixel);
+        double[] to = new double[from.Count];
+        for (int i = 0; i < from.Count; i++)
+        {
+            to[i] = !across ? Math.Round(from[i] / pixel) * pixel
+                  : from[i] - first <= last - from[i] ? left + Math.Round((from[i] - first) / pixel) * pixel
+                  : right - Math.Round((last - from[i]) / pixel) * pixel;
+            if (i > 0)
+            {
+                if (from[i] - from[i - 1] >= pixel * 0.75 && to[i] < to[i - 1] + pixel) to[i] = to[i - 1] + pixel;
+                else if (to[i] < to[i - 1]) to[i] = to[i - 1];
+            }
+        }
+        return v =>
+        {
+            if (from.Count == 1) return v + to[0] - from[0];
+            if (v <= from[0]) return v - from[0] + to[0];
+            if (v >= from[^1]) return v - from[^1] + to[^1];
+            int i = from.BinarySearch(v);
+            if (i >= 0) return to[i];
+            i = ~i;
+            double t = (v - from[i - 1]) / (from[i] - from[i - 1]);
+            return to[i - 1] + (to[i] - to[i - 1]) * t;
+        };
     }
 
     // Whether a place is inside an outline: its edges going round it, any number of times either way.

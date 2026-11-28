@@ -23,7 +23,7 @@ see their glyphs in a grid by Unicode block, keep or leave out each (Enter and D
 characters of a text, take a glyph from another font, and copy a glyph and paste it at another code point. A coloured dot says
 which font each glyph comes from. Double-clicking a glyph opens its outline to change: drag points and controls, make a segment
 a line, a curve or a cubic curve, split one, draw new shapes, reverse one to make a hole, move the advance, undo. Or its pixels:
-bitmap glyphs open as pixels, and any glyph can be drawn into them, sharp or with soft edges. Pen, eraser, fill and picker; a box and a wand to choose
+bitmap glyphs open as pixels, and any glyph can be drawn into them, so many pixels high, sharp or with soft edges, fitted to the pixels first as hinting does, and drawn again as those change. Pen, eraser, fill and picker; a box and a wand to choose
 pixels (the wand by closeness of colour, as a percentage, touching or not); gradients, one colour, outlines, shadows, thicker
 strokes and flips on what is chosen; and a picture pasted (Ctrl+V) or opened becomes the glyph, as high as a line, its soft edges kept. Glyphs changed
 have a green edge, and coloured pixels show in their colours in the grid. It asks `cook font` to make it.

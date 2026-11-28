@@ -118,8 +118,9 @@ a compiler and the platform's SDK, downloads nothing, and uses no SDL or GLFW.
 - **Saving** — settings and scores, kept between runs; JSON, zip files read and made, zlib, gzip and deflate, numbers packed
   into bytes as file formats want, MD5, SHA-1, SHA-256 and CRC-32, base64, and random numbers from a seed that are the same on
   every machine.
-- **Cook tool** — turns images into compressed textures, sounds into ADPCM, Ogg or WAV (MP3 and FLAC too) and every kind of model into one, under the same names, and `cook font` makes SSFN fonts from TrueType, OpenType and
-  SSFN fonts: chosen characters, several merged, as outlines or a bitmap; a
+- **Cook tool** — turns images into compressed textures, sounds into ADPCM, Ogg or WAV (MP3 and FLAC too) and every kind of model into one, under the same names, and `cook font` makes SSFN fonts from TrueType, OpenType, WOFF,
+  SSFN and bitmap fonts (BDF, PSF, BMFont, Windows .fon): chosen characters, several merged, glyphs drawn by hand in its window's
+  editor, as outlines or a bitmap; a
   command and a window, for Windows, Linux and macOS on x64 and arm64.
 
 ## Platforms
@@ -220,5 +221,5 @@ Nexgen Redux is by Team Resurgent: EqUiNoX, HoRnEyDvL and RetroMura.
 The engine includes unmodified copies of [AngelScript](https://www.angelcode.com/angelscript/),
 [SSFN](https://gitlab.com/bztsrc/scalable-font2), [cgltf](https://github.com/jkuhlmann/cgltf), [ufbx](https://github.com/ufbx/ufbx), [stb](https://github.com/nothings/stb),
 [miniaudio](https://miniaud.io), [dr_libs](https://github.com/mackron/dr_libs), [pl_mpeg](https://github.com/phoboslab/pl_mpeg),
-[Mbed TLS](https://github.com/Mbed-TLS/mbedtls), and [libogg](https://github.com/xiph/ogg) and [libvorbis](https://github.com/xiph/vorbis) for the cook tool, under their own licences in
+[Mbed TLS](https://github.com/Mbed-TLS/mbedtls), and [libogg](https://github.com/xiph/ogg), [libvorbis](https://github.com/xiph/vorbis) and [Brotli](https://github.com/google/brotli)'s decoder for the cook tool, under their own licences in
 `engine/third_party`.

@@ -106,23 +106,36 @@ cyan, gray) or `#rrggbb`. It wraps as `paragraph` does, and `richHeight` says ho
 
 ### Making SSFN fonts
 
-`cook font` makes an SSFN font from TrueType (`.ttf`) and OpenType (`.otf`) fonts, and from other SSFN fonts. Only the characters
-a game needs keep it small: `-r` takes code points or a Unicode block by name, and `--sample` only the characters in a text file, such
-as all of a game's words. Several fonts merge into one, each giving what is asked of it (the first to give a character keeps it,
-unless `--replace`): arrows from one font, letters from another. `--copy U+0041=U+E000` puts a glyph at another code point, `--skip`
-leaves one out, and `--bitmap 16` makes a bitmap 16 pixels high instead of outlines, sharp at that size.
+`cook font` makes an SSFN font from TrueType and OpenType fonts (`.ttf`, `.otf`, and a collection's with `--face`), WOFF and
+WOFF 2, other SSFN fonts, and bitmap fonts: BDF, PSF console fonts (gzipped too), Unifont `.hex`, BMFont `.fnt`, Windows `.fon` and
+`.fnt`, and image fonts (a picture, with `--glyphs` giving its characters in order). Only the characters a game needs keep it
+small: `-r` takes code points or a Unicode block by name (or the start of one, as `latin-1`), `--codes` a list of them, and
+`--sample` only the characters in a text file, such as all of a game's words. Several fonts merge into one, each giving what is
+asked of it (the first to give a character keeps it, unless `--replace`): letters from one font, arrows from another, icons from a
+third. `--copy U+0041=U+E000` puts a glyph at another code point, `--skip` leaves one out, `--edits` takes glyphs drawn by hand,
+and `--bitmap 16` makes a bitmap 16 pixels high instead of outlines, sharp at that size.
 
 ```
-cook font -r "Basic Latin" -r latin-1-supplement MyFont.ttf global/myfont.sfn
-cook font --sample words.txt Title.otf -r U+2190 U+21FF Symbols.ttf global/title.sfn
+cook font -r "Basic Latin" -r latin-1 MyFont.ttf global/myfont.sfn
+cook font --sample words.txt Title.otf --codes 0xF004,0xF005 icons.woff2 global/title.sfn
+cook font Terminus16.psf.gz global/console.sfn
 cook font --info global/myfont.sfn
 ```
 
-Nexgen Cook's "Make a font…" does the same in a window: each glyph in a grid, kept or left out one by one or a block at a time,
-taken from one font or another, and copied to other code points.
+Bitmap fonts on their own keep their pixels; merged with outlines, they are scaled to them. Bitmaps of one colour stay bitmaps,
+and those with colours (a BMFont with a gradient, say) become SSFN's pixel maps: drawn in their own colours, which the text's
+colour tints, so white leaves them as they are.
 
-A font's size in `Assets::font` is the height of its grid, which is at least a line of the font, so a font of a few characters is
-drawn as large as the whole of it would be. Kerning is written into the font, but the engine doesn't use it yet.
+Nexgen Cook's "Make a font…" does the same in a window, as the scalable-font2 editor does: each glyph in a grid, kept or left out
+one by one or a block at a time, taken from one font or another, copied and pasted to other code points, or only a text's
+characters. Double-clicking a glyph opens its outline to change: drag its points and controls, make a segment a line, a curve or a
+cubic curve, split one, draw new shapes, reverse one to make a hole, move its advance.
+
+A font's size in `Assets::font` is the height above its baseline of the top of its grid, which is at least the font's own ascent,
+so a font of a few characters is drawn as large as the whole of it would be. (A monospaced SSFN font is sized by its whole grid
+instead; cook marks none so unless `--type mono` is asked.) Text can have any character a font has: Latin-1's are made when the
+font loads, and the rest, Greek, Cyrillic, arrows or icons, the first time a text has them, so they cost nothing until then. The
+pairs a font kerns are closer, in SSFN fonts and BMFonts.
 
 ### Fonts drawn in pixels
 

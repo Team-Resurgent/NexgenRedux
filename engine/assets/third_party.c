@@ -175,6 +175,86 @@ int nx_font_beyond(NxFont* font, unsigned last)
     return count;
 }
 
+int nx_font_kerning(NxFont* font, NxKern* out, int most)
+{
+    int family, count = 0;
+    for (family = 0; family < 5; family++)
+    {
+        const ssfn_font_t* f;
+        const uint8_t* base;
+        const uint8_t* ptr;
+        const uint8_t* end;
+        uint32_t code, size, kerning, high;
+        if (font->context.len[family] == 0)
+        {
+            continue;
+        }
+        f = font->context.fnt[family][0];
+        base = (const uint8_t*)f;
+        size = le32(f->size);
+        kerning = le32(f->kerning_offs);
+        if (kerning == 0 || f->height == 0 || f->baseline == 0)
+        {
+            continue;
+        }
+        /* As ssfn_render scales them: the size is the height above the baseline, or the whole of a monospaced font. */
+        high = SSFN_TYPE_FAMILY(f->type) == SSFN_FAMILY_MONOSPACE ? (uint32_t)font->context.size : (uint32_t)font->context.size * f->height / f->baseline;
+        ptr = base + le32(f->characters_offs);
+        end = base + size - 4;
+        for (code = 0; code < 0x110000 && ptr < end; code++)
+        {
+            int n, large;
+            const uint8_t* d;
+            if (ptr[0] == 0xFF) { code += 65535; ptr++; continue; }
+            if ((ptr[0] & 0xC0) == 0xC0) { code += ((ptr[0] & 0x3F) << 8) | ptr[1]; ptr += 2; continue; }
+            if ((ptr[0] & 0xC0) == 0x80) { code += ptr[0] & 0x3F; ptr++; continue; }
+            large = (ptr[0] & 0x40) != 0;
+            for (n = 0, d = ptr + 6; n < ptr[1]; n++, d += large ? 6 : 5)
+            {
+                uint32_t at = large ? ((uint32_t)d[5] << 24) | ((uint32_t)d[4] << 16) | ((uint32_t)d[3] << 8) | d[2] : ((uint32_t)d[4] << 16) | ((uint32_t)d[3] << 8) | d[2];
+                const uint8_t* g;
+                int groups;
+                if ((d[0] == 255 && d[1] == 255) || d[0] == 0 || at >= size || (base[at] & 0xE0) != 0xC0)
+                {
+                    continue;   /* a colour, vertical kerning, or not kerning */
+                }
+                g = base + at;
+                groups = (((g[0] & 0x1F) << 8) | g[1]) + 1;
+                for (g += 2; groups-- > 0 && g + 8 <= end; g += 8)
+                {
+                    const uint32_t first = ((uint32_t)(g[2] & 0xF) << 16) | ((uint32_t)g[1] << 8) | g[0];
+                    const uint32_t last = ((uint32_t)(g[5] & 0xF) << 16) | ((uint32_t)g[4] << 8) | g[3];
+                    const uint8_t* run = base + kerning + ((((uint32_t)g[2] >> 4) << 24) | (((uint32_t)g[5] >> 4) << 16) | ((uint32_t)g[7] << 8) | g[6]);
+                    uint32_t next = first;
+                    while (next <= last && run + 1 < end)
+                    {
+                        const int length = (run[0] & 0x7F) + 1, repeated = (run[0] & 0x80) != 0;
+                        int k;
+                        for (k = 0; k < length && next <= last; k++, next++)
+                        {
+                            const int v = (signed char)run[1 + (repeated ? 0 : k)];
+                            const int amount = v * (int)high / (int)f->height;
+                            if (amount != 0 && next > 32)
+                            {
+                                if (count < most)
+                                {
+                                    out[count].left = code;
+                                    out[count].right = next;
+                                    out[count].amount = amount;
+                                }
+                                count++;
+                            }
+                        }
+                        run += repeated ? 2 : 1 + length;
+                    }
+                }
+            }
+            ptr += 6 + ptr[1] * (large ? 6 : 5);
+        }
+    }
+    return count;
+}
+
 void nx_font_close(NxFont* font)
 {
     ssfn_free(&font->context);

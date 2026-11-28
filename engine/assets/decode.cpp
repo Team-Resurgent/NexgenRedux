@@ -198,6 +198,23 @@ namespace nx
         }
         font.pixels = pixels;
         font.more = nx_font_beyond(source, kLastGlyph) > 0;
+        // Its kerning, at this size.
+        if (const int pairs = nx_font_kerning(source, nullptr, 0); pairs > 0)
+        {
+            NxKern* found = static_cast<NxKern*>(memAlloc(sizeof(NxKern) * static_cast<size_t>(pairs), MemTag::UI));
+            KernPair* kept = static_cast<KernPair*>(memAlloc(sizeof(KernPair) * static_cast<size_t>(pairs), MemTag::UI));
+            if (found && kept)
+            {
+                nx_font_kerning(source, found, pairs);
+                for (int i = 0; i < pairs; i++)
+                {
+                    kept[i] = KernPair{ found[i].left, found[i].right, static_cast<float>(found[i].amount) };
+                }
+                setKerning(font, kept, static_cast<u32>(pairs));
+            }
+            memFree(found);
+            memFree(kept);
+        }
 
         // Every glyph gets the same cell, big enough for the largest.
         const u32 cell = glyphCell(pixels);

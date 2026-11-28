@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <vector>
 
 // Fonts drawn beforehand as pictures: AngelCode's BMFont (.fnt, as text, which BMFont, Hiero, Littera and others write),
 // and a strip of glyphs with a line of one colour between each, as LÖVE's image fonts are.
@@ -74,6 +75,7 @@ namespace nx
         width = height = 0;
         int base = 0, lineHeight = 0;
         bool sawChar = false;
+        std::vector<KernPair> kerning;
         float widest = 0;
         const char* end = text + size;
         for (const char* line = text; line < end;)
@@ -131,6 +133,14 @@ namespace nx
                     }
                 }
             }
+            else if (starts(line, stop, "kerning"))
+            {
+                const int first = field(line, stop, "first", -1), second = field(line, stop, "second", -1), amount = field(line, stop, "amount", 0);
+                if (first > 0 && second > 0 && amount != 0)
+                {
+                    kerning.push_back(KernPair{ static_cast<u32>(first), static_cast<u32>(second), static_cast<float>(amount) });
+                }
+            }
             line = stop;
             while (line < end && (*line == '\n' || *line == '\r'))
             {
@@ -141,6 +151,7 @@ namespace nx
         {
             return false;
         }
+        setKerning(font, kerning.data(), static_cast<u32>(kerning.size()));
         font.ascent = static_cast<float>(base);
         font.lineHeight = static_cast<float>(lineHeight);
         font.scale = 1;

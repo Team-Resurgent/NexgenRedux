@@ -25,6 +25,13 @@ namespace nx
     // Characters beyond Latin-1: made the first time they are drawn, on a texture of their own (see glyphs.cpp).
     struct FontExtras;
 
+    // How much nearer (less than 0) or further a character is from the one before it, in pixels.
+    struct KernPair
+    {
+        u32 left, right;
+        float amount;
+    };
+
     struct FontData
     {
         Glyph glyphs[kGlyphCount];
@@ -32,6 +39,8 @@ namespace nx
         float lineHeight = 0;  // pixels
         float scale = 1;       // pixels to the size that was asked for
         FontExtras* extras = nullptr;
+        KernPair* kerning = nullptr;   // by left, then right
+        u32 kernings = 0;
         bool more = false;     // an SSFN font with characters beyond Latin-1, made when they are first drawn
         u32 pixels = 0;        // the size its glyphs are made at
         char path[128] = {};   // its file, read again for those
@@ -43,6 +52,11 @@ namespace nx
     gpu::Texture extraTexture(const FontData& font);
     // One given beforehand, as a BMFont's are, on its own texture.
     bool addExtraGlyph(FontData& font, u32 code, const Glyph& glyph);
+    // Its kerning, in any order. False if there was no memory for it.
+    bool setKerning(FontData& font, const KernPair* pairs, u32 count);
+    // Between two characters, in pixels; 0 for most.
+    float kerningOf(const FontData& font, u32 left, u32 right);
+    // What a font holds besides its glyphs: those beyond Latin-1, and its kerning.
     void freeExtras(FontData& font, gpu::Device& device);
 
     struct ModelData;

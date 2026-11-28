@@ -400,8 +400,9 @@ namespace
             const u8* head = table(data, static_cast<u32>(start), "head");
             const u8* post = table(data, static_cast<u32>(start), "post");
             const u16 style = head ? be16(head + 44) : 0;
-            const bool fixed = post && be32(post + 12) != 0;
-            font.type = (fixed ? 3 : 1) | ((style & 1) ? 0x10 : 0) | ((style & 2) ? 0x20 : 0);
+            // Sans, even when every glyph is as wide: a monospaced SSFN font is sized by its whole grid, not by its
+            // height above the baseline, and would come out smaller than others at the same size. --type mono asks for it.
+            font.type = 1 | ((style & 1) ? 0x10 : 0) | ((style & 2) ? 0x20 : 0);
             if (post)
             {
                 font.underline = -static_cast<float>(static_cast<i16>(be16(post + 8))) * unit;
@@ -561,7 +562,8 @@ namespace
                 continue;
             }
             Glyph g;
-            g.advance = static_cast<float>(advance) * unit;
+            // The advance it keeps has the overlap in it, which the renderer takes off.
+            g.advance = (static_cast<float>(advance) - static_cast<float>(overlap)) * unit;
             const auto place = [&](u32 x, u32 y, u32 dx, u32 dy) { return Point{ (static_cast<float>(x + dx) - overlap) * unit, (static_cast<float>(baseline) - static_cast<float>(y + dy)) * unit }; };
             for (u32 n = 0; n < count; n++, d += large ? 6 : 5)
             {
@@ -575,10 +577,37 @@ namespace
                     continue;
                 }
                 const u8* f = &data[offset];
+                if ((f[0] & 0xE0) == 0xC0 && d[0] && le32(&data[24]))
+                {
+                    // Kerning: groups of the characters after this one, each with its run of distances.
+                    const u32 table = le32(&data[24]);
+                    u32 groups = (((f[0] & 0x1F) << 8) | f[1]) + 1;
+                    for (const u8* k = f + 2; groups-- > 0 && k + 8 <= end; k += 8)
+                    {
+                        const u32 first = ((k[2] & 0xFu) << 16) | (k[1] << 8) | k[0];
+                        const u32 last = ((k[5] & 0xFu) << 16) | (k[4] << 8) | k[3];
+                        const u8* run = &data[0] + table + (((k[2] >> 4) << 24) | ((k[5] >> 4) << 16) | (k[7] << 8) | k[6]);
+                        for (u32 next = first; next <= last && run + 1 < end;)
+                        {
+                            const u32 length = (run[0] & 0x7Fu) + 1;
+                            const bool repeated = (run[0] & 0x80) != 0;
+                            for (u32 i = 0; i < length && next <= last; i++, next++)
+                            {
+                                const int v = static_cast<int8_t>(run[1 + (repeated ? 0 : i)]);
+                                if (v != 0)
+                                {
+                                    font.kerning[{ code, next }] = static_cast<float>(v) * unit;
+                                }
+                            }
+                            run += repeated ? 2 : 1 + length;
+                        }
+                    }
+                    continue;
+                }
                 if (f[0] & 0x80)
                 {
                     if ((f[0] & 0xE0) == 0x80 || (f[0] & 0xE0) == 0xA0) bitmaps++;
-                    continue;   // kerning and hinting are made again; bitmaps and pixel maps are left
+                    continue;   // hinting is made again; bitmaps and pixel maps are left
                 }
                 u32 j = f[0] & 0x3F;
                 if (f[0] & 0x40) { j = (j << 8) | f[1]; f++; }
@@ -915,7 +944,8 @@ namespace
                     r.parts.push_back({ { static_cast<u8>(minX), static_cast<u8>(minY) }, w.fragment(bytes) });
                 }
             }
-            u32 advance = static_cast<u32>(std::max(0L, lroundf(g.advance * scale)));
+            // The renderer takes the overlap off the advance, as it draws the glyph that much to the left.
+            u32 advance = static_cast<u32>(std::max(0L, lroundf(g.advance * scale))) + overlap;
             if (s.monospace)
             {
                 advance = (advance + s.monospace - 1) / s.monospace * s.monospace;

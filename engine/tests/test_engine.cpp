@@ -3,6 +3,7 @@
 #include <math.h>
 #include "rig.h"
 
+#include "assets/bitmap_font.h"
 #include "assets/decode.h"
 #include "base/json.h"
 
@@ -133,6 +134,38 @@ NX_TEST(fontsRender)
         NX_EXPECT(g.height > 10 && g.height < 32 && g.y < 0 && g.u1 > g.u0 && g.v1 > g.v0);
     }
     w.assets.release(font);
+}
+
+NX_TEST(kerningMovesLettersCloser)
+{
+    // FreeSans kerns only some Greek: Ό then Ή (U+038C, U+0389) are nearer than their advances say.
+    Rig w;
+    Asset* font = w.assets.font("global/freesans.sfn", 48);
+    if (font->font)
+    {
+        const FontData& f = *font->font;
+        NX_EXPECT(f.kernings > 0 && kerningOf(f, 0x38C, 0x389) < 0 && kerningOf(f, 'A', 'V') == 0);
+        const float a = w.canvas.measure(*font, "\xCE\x8C").x, b = w.canvas.measure(*font, "\xCE\x89").x;
+        const float both = w.canvas.measure(*font, "\xCE\x8C\xCE\x89").x;
+        NX_EXPECT(fabsf(both - (a + b + kerningOf(f, 0x38C, 0x389) * f.scale)) < 0.01f && both < a + b);
+    }
+    w.assets.release(font);
+
+    // A BMFont's kerning lines.
+    const char fnt[] =
+        "common lineHeight=20 base=16 scaleW=64 scaleH=64 pages=1\n"
+        "page id=0 file=\"x.png\"\n"
+        "char id=65 x=0 y=0 width=8 height=10 xoffset=0 yoffset=6 xadvance=9 page=0\n"
+        "char id=86 x=8 y=0 width=8 height=10 xoffset=0 yoffset=6 xadvance=9 page=0\n"
+        "kernings count=1\n"
+        "kerning first=65 second=86 amount=-2\n";
+    FontData* parsed = create<FontData>(MemTag::UI);
+    char page[64];
+    u32 width = 0, height = 0;
+    NX_EXPECT(parseBitmapFont(fnt, sizeof(fnt) - 1, *parsed, page, sizeof(page), width, height));
+    NX_EXPECT(parsed->kernings == 1 && kerningOf(*parsed, 'A', 'V') == -2 && kerningOf(*parsed, 'V', 'A') == 0);
+    freeExtras(*parsed, *w.device);
+    destroy(parsed);
 }
 
 NX_TEST(charactersBeyondLatin1AreMadeWhenFirstUsed)

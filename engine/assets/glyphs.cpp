@@ -6,6 +6,7 @@
 #include "assets/third_party.h"
 #include "base/log.h"
 
+#include <algorithm>
 #include <string.h>
 
 namespace nx
@@ -179,8 +180,54 @@ namespace nx
         return true;
     }
 
+    bool setKerning(FontData& font, const KernPair* pairs, u32 count)
+    {
+        memFree(font.kerning);
+        font.kerning = nullptr;
+        font.kernings = 0;
+        if (count == 0)
+        {
+            return true;
+        }
+        font.kerning = static_cast<KernPair*>(memAlloc(sizeof(KernPair) * count, MemTag::UI));
+        if (font.kerning == nullptr)
+        {
+            return false;
+        }
+        memcpy(font.kerning, pairs, sizeof(KernPair) * count);
+        std::sort(font.kerning, font.kerning + count, [](const KernPair& a, const KernPair& b) { return a.left != b.left ? a.left < b.left : a.right < b.right; });
+        font.kernings = count;
+        return true;
+    }
+
+    float kerningOf(const FontData& font, u32 left, u32 right)
+    {
+        u32 low = 0, high = font.kernings;
+        while (low < high)
+        {
+            const u32 middle = (low + high) / 2;
+            const KernPair& k = font.kerning[middle];
+            if (k.left == left && k.right == right)
+            {
+                return k.amount;
+            }
+            if (k.left < left || (k.left == left && k.right < right))
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+        return 0;
+    }
+
     void freeExtras(FontData& font, gpu::Device& device)
     {
+        memFree(font.kerning);
+        font.kerning = nullptr;
+        font.kernings = 0;
         FontExtras* e = font.extras;
         if (e == nullptr)
         {

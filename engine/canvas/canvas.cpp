@@ -1034,9 +1034,12 @@ namespace nx
     float Canvas::lineWidth(const FontData& font, const char* text, const char* end) const
     {
         float width = 0;
+        u32 before = 0;
         while (text < end)
         {
-            width += glyph(font, nextChar(text, end)).advance;
+            const u32 code = nextChar(text, end);
+            width += glyph(font, code).advance + (font.kernings && before ? kerningOf(font, before, code) : 0);
+            before = code;
         }
         return width * font.scale;
     }
@@ -1054,9 +1057,16 @@ namespace nx
             baseline = (floorf(m[3] * baseline + m[5] + 0.5f) - m[5]) / m[3];
         }
         u8 page = 0;   // the font's own texture is in use; characters beyond Latin-1 may be on another
+        u32 before = 0;
         while (text < end)
         {
-            const Glyph& g = glyph(font, nextChar(text, end));
+            const u32 code = nextChar(text, end);
+            if (font.kernings && before)
+            {
+                x += kerningOf(font, before, code) * s;
+            }
+            before = code;
+            const Glyph& g = glyph(font, code);
             if (g.width > 0)
             {
                 if (g.page != page)

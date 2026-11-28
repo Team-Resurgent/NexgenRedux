@@ -23,6 +23,9 @@ NxFont* nx_font_open(const unsigned char* data, size_t size, int pixels);
 int nx_font_glyph(NxFont* font, const char* text, unsigned char* image, int side, int x, int y, int* advance);
 /* How many characters it has after a code point. */
 int nx_font_beyond(NxFont* font, unsigned last);
+/* Its kerning at the size it was opened at, in pixels: as many pairs as fit, and how many there are. */
+typedef struct { unsigned left, right; int amount; } NxKern;
+int nx_font_kerning(NxFont* font, NxKern* out, int most);
 void nx_font_close(NxFont* font);
 
 #ifdef __cplusplus

@@ -118,7 +118,8 @@ a compiler and the platform's SDK, downloads nothing, and uses no SDL or GLFW.
 - **Saving** — settings and scores, kept between runs; JSON, zip files read and made, zlib, gzip and deflate, numbers packed
   into bytes as file formats want, MD5, SHA-1, SHA-256 and CRC-32, base64, and random numbers from a seed that are the same on
   every machine.
-- **Cook tool** — turns images into compressed textures, sounds into ADPCM, Ogg or WAV (MP3 and FLAC too) and every kind of model into one, under the same names; a
+- **Cook tool** — turns images into compressed textures, sounds into ADPCM, Ogg or WAV (MP3 and FLAC too) and every kind of model into one, under the same names, and `cook font` makes SSFN fonts from TrueType, OpenType and
+  SSFN fonts: chosen characters, several merged, as outlines or a bitmap; a
   command and a window, for Windows, Linux and macOS on x64 and arm64.
 
 ## Platforms

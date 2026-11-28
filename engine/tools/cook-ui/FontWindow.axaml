@@ -1,0 +1,105 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:n="using:NexgenCook"
+        x:Class="NexgenCook.FontWindow" Title="Nexgen Cook: a font" Icon="avares://nexgen-cook/cook.ico" Width="1180" Height="780" MinWidth="820" MinHeight="520"
+        Background="#10141F" DragDrop.AllowDrop="True">
+  <Window.Styles>
+    <Style Selector="TextBlock.label"><Setter Property="Foreground" Value="#8A94AE" /><Setter Property="FontSize" Value="13" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
+    <Style Selector="Border.card"><Setter Property="Background" Value="#182032" /><Setter Property="CornerRadius" Value="10" /><Setter Property="Padding" Value="14" /></Style>
+    <Style Selector="ListBox#Cells ListBoxItem"><Setter Property="Padding" Value="3" /><Setter Property="Margin" Value="1" /><Setter Property="CornerRadius" Value="8" /></Style>
+    <Style Selector="ListBox#Cells ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="#458CF5" /></Style>
+    <Style Selector="ListBox#Cells ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="#5A9BF7" /></Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,*,Auto" Margin="20" RowSpacing="14">
+    <StackPanel Orientation="Horizontal" Spacing="14">
+      <TextBlock Text="A font" FontSize="24" FontWeight="SemiBold" />
+      <TextBlock Classes="label" Text="An SSFN font for the engine, from TrueType, OpenType and SSFN fonts: keep the characters a game needs" Margin="0,6,0,0" />
+    </StackPanel>
+
+    <Grid Grid.Row="1" ColumnDefinitions="270,*" ColumnSpacing="14">
+      <Border Classes="card">
+        <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="10">
+          <TextBlock Classes="label" Text="Fonts, the first first" />
+          <ListBox x:Name="Sources" Grid.Row="1" Background="Transparent">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="n:SourceFont">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Ellipse Width="10" Height="10" Fill="{Binding Tint}" VerticalAlignment="Center" />
+                  <StackPanel>
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="200" />
+                    <TextBlock Classes="label" Text="{Binding Shown}" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="200" ToolTip.Tip="{Binding Path}" />
+                  </StackPanel>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="8">
+            <Button x:Name="AddFont" Content="Add a font…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <Button x:Name="RemoveFont" Grid.Column="1" Content="Remove" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          </Grid>
+          <TextBlock Grid.Row="3" Classes="label" FontSize="12" TextWrapping="Wrap"
+                     Text="The first font to have a character gives it; a glyph's menu can take it from another. Drop fonts here too." />
+        </Grid>
+      </Border>
+
+      <Border Grid.Column="1" Classes="card" Padding="10">
+        <Grid RowDefinitions="Auto,*" RowSpacing="8">
+          <WrapPanel Orientation="Horizontal">
+            <ComboBox x:Name="View" Width="250" Margin="0,0,10,6" ToolTip.Tip="Which characters are shown" />
+            <Button x:Name="Keep" Content="Keep" Margin="0,0,6,6" ToolTip.Tip="Keep those chosen (Enter)" />
+            <Button x:Name="Drop" Content="Leave out" Margin="0,0,14,6" ToolTip.Tip="Leave out those chosen (Delete)" />
+            <Button x:Name="KeepShown" Content="Keep all shown" Margin="0,0,6,6" />
+            <Button x:Name="DropShown" Content="Leave out all shown" Margin="0,0,14,6" />
+            <Button x:Name="OnlyText" Content="Only a text's characters…" Margin="0,0,14,6" ToolTip.Tip="Keep only the characters in a text file, as a game's words" />
+            <TextBlock x:Name="Count" Classes="label" Margin="0,0,0,6" />
+          </WrapPanel>
+          <Grid Grid.Row="1">
+            <ListBox x:Name="Cells" Background="Transparent" SelectionMode="Multiple">
+              <ListBox.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+              </ListBox.ItemsPanel>
+              <ListBox.ContextMenu>
+                <ContextMenu x:Name="CellMenu">
+                  <MenuItem x:Name="MenuKeep" Header="Keep" InputGesture="Enter" />
+                  <MenuItem x:Name="MenuDrop" Header="Leave out" InputGesture="Delete" />
+                  <Separator />
+                  <MenuItem x:Name="MenuCopy" Header="Copy the glyph" InputGesture="Ctrl+C" />
+                  <MenuItem x:Name="MenuPaste" Header="Paste it here" InputGesture="Ctrl+V" />
+                  <Separator />
+                  <MenuItem x:Name="MenuFrom" Header="Take it from" />
+                </ContextMenu>
+              </ListBox.ContextMenu>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="n:Cell">
+                  <Border Width="78" Height="96" Background="#121826" BorderBrush="{Binding Edge}" BorderThickness="2" CornerRadius="6" ToolTip.Tip="{Binding Tip}">
+                    <Grid RowDefinitions="*,Auto">
+                      <n:GlyphView Shape="{Binding Shape}" Advance="{Binding Advance}" Ascent="{Binding Ascent}" Descent="{Binding Descent}" Ink="{Binding Ink}" Margin="2" />
+                      <Ellipse Width="7" Height="7" Fill="{Binding SourceTint}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="5" />
+                      <TextBlock Grid.Row="1" Text="{Binding Label}" FontSize="10" Foreground="#77809A" HorizontalAlignment="Center" Margin="0,0,0,4" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock x:Name="Empty" Classes="label" HorizontalAlignment="Center" TextAlignment="Center" IsHitTestVisible="False" FontSize="15"
+                       Text="Add a TrueType (.ttf), OpenType (.otf) or SSFN (.sfn) font, or drop one here.&#10;Then keep what is wanted: by block, one by one, or the characters of a text.&#10;A glyph can be copied and pasted to another code point." />
+          </Grid>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,200,Auto,Auto,*,Auto" ColumnSpacing="10">
+      <TextBlock Classes="label" Text="Name" />
+      <TextBox x:Name="FontName" Grid.Column="1" PlaceholderText="As the first font's" />
+      <ComboBox x:Name="Kind" Grid.Column="2" SelectedIndex="0" Width="190" ToolTip.Tip="Outlines are sharp at any size; a bitmap is sharp at its own">
+        <ComboBoxItem Content="Outlines" />
+        <ComboBoxItem Content="Bitmap, 8 pixels" />
+        <ComboBoxItem Content="Bitmap, 12 pixels" />
+        <ComboBoxItem Content="Bitmap, 16 pixels" />
+        <ComboBoxItem Content="Bitmap, 24 pixels" />
+        <ComboBoxItem Content="Bitmap, 32 pixels" />
+      </ComboBox>
+      <CheckBox x:Name="Lines" Grid.Column="3" Content="Curves as lines" ToolTip.Tip="Smaller, and rougher when large" />
+      <TextBlock x:Name="Status" Grid.Column="4" Text="" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      <Button x:Name="SaveFont" Grid.Column="5" Content="Make the font…" Classes="accent" IsEnabled="False" />
+    </Grid>
+  </Grid>
+</Window>

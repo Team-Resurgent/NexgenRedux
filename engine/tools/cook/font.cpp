@@ -1,0 +1,1222 @@
+// cook font: makes an SSFN 2 font (.sfn), the kind the engine draws text with, from TrueType and OpenType fonts and
+// other SSFN fonts. Several fonts can be merged, each giving only the characters asked of it; characters can be left
+// out or copied to other code points; and the result can be outlines, which scale, or a bitmap of one size.
+//
+// The format is scalable-font2's (docs/sfn_format.md there): a grid of at most 255 by 255 that every glyph fits in,
+// contours made of fragments that glyphs share, and kerning in groups. What sfnconv makes with FreeType, this makes
+// with stb_truetype, so that nothing else has to be brought in.
+#include "assets/decode.h"
+#include "base/types.h"
+
+#include "third_party/stb/stb_truetype.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <math.h>
+#include <set>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace nx;
+
+namespace
+{
+    using Bytes = std::vector<u8>;
+
+    const char kFontHelp[] =
+        "Makes an SSFN font (.sfn), which the engine draws text with, from TrueType, OpenType and SSFN fonts.\n"
+        "\n"
+        "  cook font [options] [<choice>...] <font> [[<choice>...] <font>...] <new.sfn>\n"
+        "  cook font --info <font.sfn>                  what an SSFN font is, and which characters it has\n"
+        "  cook font --list <font>                      its glyphs as lines of JSON, with SVG paths, for other programs\n"
+        "\n"
+        "Choosing characters, for the font after them (all of it if none are given):\n"
+        "  -r, --range FROM TO   code points, as 65, 0x41 or U+0041\n"
+        "  -r, --range NAME      a Unicode block, as \"Basic Latin\" or latin-1; --blocks lists them\n"
+        "      --codes LIST      code points and ranges, as 65,0x41-0x5A,U+00C0-U+00FF\n"
+        "      --sample FILE     only the characters in a text file (UTF-8), as the words of a game\n"
+        "      --scale N         make its glyphs N times as large, to match another font's\n"
+        "Then, for the whole font:\n"
+        "  -S, --skip CODE       leave a code point out; can be given again\n"
+        "  -c, --copy FROM=TO    a glyph again at another code point, as U+0041=U+E000; can be given again\n"
+        "  -R, --replace         a later font's glyph replaces an earlier one's (otherwise the first is kept)\n"
+        "  -B, --bitmap PIXELS   a bitmap of that height, not outlines: sharp at that size, blocky at others\n"
+        "  -L, --lines           curves as straight lines: smaller, and rougher when large\n"
+        "  -M, --monospace N     advances rounded up to a multiple of N (of the grid's 255)\n"
+        "  -K, --no-kerning      leave out how pairs of letters sit closer\n"
+        "  -b, --baseline N      where the baseline is, from the top of the grid\n"
+        "  -u, --underline N     where an underline goes, from the top of the grid\n"
+        "  -t, --type TYPE       what it is: serif, sans, decor, mono or hand, and bold and italic, as \"sans bold\"\n"
+        "  -n, --name TEXT       its unique name;  -f, --family TEXT;  -s, --subfamily TEXT;  -v, --version TEXT\n"
+        "  -m, --maker TEXT      who made it;  -l, --license TEXT\n"
+        "  -U, --uncompressed    not gzipped (the engine reads either)\n"
+        "  -q, --quiet           only errors\n"
+        "\n"
+        "Kerning is written in the font, though the engine does not use it yet. A font that gives none of the characters\n"
+        "asked for, or a glyph too big for the grid, is said; 0 if all went well, 1 if something failed, 2 if asked wrongly.\n";
+
+    // Unicode blocks that are asked for by name.
+    struct Block { const char* name; u32 from, to; };
+    const Block kBlocks[] = {
+        { "Basic Latin", 0x0000, 0x007F }, { "Latin-1 Supplement", 0x0080, 0x00FF }, { "Latin Extended-A", 0x0100, 0x017F },
+        { "Latin Extended-B", 0x0180, 0x024F }, { "IPA Extensions", 0x0250, 0x02AF }, { "Spacing Modifier Letters", 0x02B0, 0x02FF },
+        { "Combining Diacritical Marks", 0x0300, 0x036F }, { "Greek and Coptic", 0x0370, 0x03FF }, { "Cyrillic", 0x0400, 0x04FF },
+        { "Cyrillic Supplement", 0x0500, 0x052F }, { "Armenian", 0x0530, 0x058F }, { "Hebrew", 0x0590, 0x05FF }, { "Arabic", 0x0600, 0x06FF },
+        { "Devanagari", 0x0900, 0x097F }, { "Thai", 0x0E00, 0x0E7F }, { "Georgian", 0x10A0, 0x10FF }, { "Hangul Jamo", 0x1100, 0x11FF },
+        { "Latin Extended Additional", 0x1E00, 0x1EFF }, { "Greek Extended", 0x1F00, 0x1FFF }, { "General Punctuation", 0x2000, 0x206F },
+        { "Superscripts and Subscripts", 0x2070, 0x209F }, { "Currency Symbols", 0x20A0, 0x20CF }, { "Letterlike Symbols", 0x2100, 0x214F },
+        { "Number Forms", 0x2150, 0x218F }, { "Arrows", 0x2190, 0x21FF }, { "Mathematical Operators", 0x2200, 0x22FF },
+        { "Miscellaneous Technical", 0x2300, 0x23FF }, { "Control Pictures", 0x2400, 0x243F }, { "Enclosed Alphanumerics", 0x2460, 0x24FF },
+        { "Box Drawing", 0x2500, 0x257F }, { "Block Elements", 0x2580, 0x259F }, { "Geometric Shapes", 0x25A0, 0x25FF },
+        { "Miscellaneous Symbols", 0x2600, 0x26FF }, { "Dingbats", 0x2700, 0x27BF }, { "Braille Patterns", 0x2800, 0x28FF },
+        { "CJK Symbols and Punctuation", 0x3000, 0x303F }, { "Hiragana", 0x3040, 0x309F }, { "Katakana", 0x30A0, 0x30FF },
+        { "CJK Unified Ideographs", 0x4E00, 0x9FFF }, { "Hangul Syllables", 0xAC00, 0xD7AF }, { "Private Use Area", 0xE000, 0xF8FF },
+        { "Alphabetic Presentation Forms", 0xFB00, 0xFB4F }, { "Halfwidth and Fullwidth Forms", 0xFF00, 0xFFEF }, { "Specials", 0xFFF0, 0xFFFF },
+        { "Miscellaneous Symbols and Pictographs", 0x1F300, 0x1F5FF }, { "Emoticons", 0x1F600, 0x1F64F },
+    };
+
+    // In "line" units: x to the right from where the pen is, y up from the baseline, 1 the height of a line.
+    struct Point { float x, y; };
+    struct Command { u8 kind; Point to, c1, c2; };   // SSFN_CONTOUR_MOVE, LINE, QUAD or CUBIC
+    struct Glyph
+    {
+        std::vector<std::vector<Command>> contours;
+        float advance = 0;
+    };
+
+    struct Font
+    {
+        std::map<u32, Glyph> glyphs;
+        std::map<std::pair<u32, u32>, float> kerning;
+        std::string names[6];   // unique name, family, subfamily, version, maker, licence
+        int type = -1;          // family and style, from the first font that says
+        float underline = 0;    // below the baseline, in line units; 0 if not known
+        float ascent = 0, descent = 0;   // the most of any font given: the grid is at least this high
+    };
+
+    struct Choice
+    {
+        std::vector<std::pair<u32, u32>> ranges;
+        std::set<u32> sample;
+        bool hasSample = false;
+        float scale = 1;
+        bool wants(u32 code) const
+        {
+            if (hasSample && sample.count(code) == 0)
+            {
+                return false;
+            }
+            if (ranges.empty())
+            {
+                return true;
+            }
+            for (const auto& r : ranges)
+            {
+                if (code >= r.first && code <= r.second)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    };
+
+    bool g_quiet = false;
+    bool g_replace = false;
+    std::set<u32> g_skip;
+
+    bool readAll(const fs::path& path, Bytes& out)
+    {
+        std::ifstream file(path, std::ios::binary);
+        if (!file)
+        {
+            return false;
+        }
+        out.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        return true;
+    }
+
+    bool lower(const std::string& a, const char* b)
+    {
+        std::string x, y = b;
+        for (char c : a) x += static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+        for (char& c : y) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+        return x == y;
+    }
+
+    // 65, 0x41, U+0041 or a single character.
+    bool parseCode(const std::string& text, u32& code)
+    {
+        if (text.empty())
+        {
+            return false;
+        }
+        char* end = nullptr;
+        if ((text[0] == 'U' || text[0] == 'u') && text.size() > 2 && text[1] == '+')
+        {
+            code = static_cast<u32>(strtoul(text.c_str() + 2, &end, 16));
+        }
+        else if (text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))
+        {
+            code = static_cast<u32>(strtoul(text.c_str() + 2, &end, 16));
+        }
+        else if (text[0] >= '0' && text[0] <= '9')
+        {
+            code = static_cast<u32>(strtoul(text.c_str(), &end, 10));
+        }
+        else
+        {
+            return false;
+        }
+        return end && *end == 0 && code < 0x110000;
+    }
+
+    // The code points of UTF-8 text; what isn't UTF-8 is passed over.
+    void codesOf(const Bytes& text, std::set<u32>& out)
+    {
+        for (size_t i = 0; i < text.size();)
+        {
+            const u8 c = text[i];
+            const u32 length = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
+            if (length == 0 || i + length > text.size())
+            {
+                i++;
+                continue;
+            }
+            u32 code = length == 1 ? c : c & (0x7F >> length);
+            for (u32 k = 1; k < length; k++)
+            {
+                code = (code << 6) | (text[i + k] & 0x3F);
+            }
+            if (code >= 32)
+            {
+                out.insert(code);
+            }
+            i += length;
+        }
+    }
+
+    void put(Bytes& out, const std::string& text)
+    {
+        out.insert(out.end(), text.begin(), text.end());
+    }
+
+    // --- Reading TrueType and OpenType, through stb_truetype ---
+
+    u32 be32(const u8* p) { return (static_cast<u32>(p[0]) << 24) | (static_cast<u32>(p[1]) << 16) | (static_cast<u32>(p[2]) << 8) | p[3]; }
+    u16 be16(const u8* p) { return static_cast<u16>((p[0] << 8) | p[1]); }
+
+    // A table of the font that starts at an offset, or nullptr.
+    const u8* table(const Bytes& data, u32 start, const char* tag, u32* length = nullptr)
+    {
+        if (start + 12 > data.size())
+        {
+            return nullptr;
+        }
+        const u32 count = be16(&data[start + 4]);
+        for (u32 i = 0; i < count; i++)
+        {
+            const u32 at = start + 12 + i * 16;
+            if (at + 16 > data.size())
+            {
+                return nullptr;
+            }
+            if (memcmp(&data[at], tag, 4) == 0)
+            {
+                const u32 offset = be32(&data[at + 8]), size = be32(&data[at + 12]);
+                if (static_cast<u64>(offset) + size > data.size())
+                {
+                    return nullptr;
+                }
+                if (length)
+                {
+                    *length = size;
+                }
+                return &data[offset];
+            }
+        }
+        return nullptr;
+    }
+
+    std::string nameOf(const stbtt_fontinfo& info, int id)
+    {
+        int length = 0;
+        // Windows' names are UTF-16, big-endian; the Mac's are Roman, much as ASCII.
+        if (const char* text = stbtt_GetFontNameString(&info, &length, STBTT_PLATFORM_ID_MICROSOFT, STBTT_MS_EID_UNICODE_BMP, STBTT_MS_LANG_ENGLISH, id))
+        {
+            std::string out;
+            for (int i = 0; i + 1 < length; i += 2)
+            {
+                const u32 c = (static_cast<u8>(text[i]) << 8) | static_cast<u8>(text[i + 1]);
+                if (c < 32 || (c >= 0xD800 && c < 0xE000)) continue;
+                if (c < 0x80) out += static_cast<char>(c);
+                else if (c < 0x800) { out += static_cast<char>(0xC0 | (c >> 6)); out += static_cast<char>(0x80 | (c & 0x3F)); }
+                else { out += static_cast<char>(0xE0 | (c >> 12)); out += static_cast<char>(0x80 | ((c >> 6) & 0x3F)); out += static_cast<char>(0x80 | (c & 0x3F)); }
+            }
+            return out;
+        }
+        if (const char* text = stbtt_GetFontNameString(&info, &length, STBTT_PLATFORM_ID_MAC, STBTT_MAC_EID_ROMAN, STBTT_MAC_LANG_ENGLISH, id))
+        {
+            std::string out;
+            for (int i = 0; i < length; i++)
+            {
+                if (static_cast<u8>(text[i]) >= 32 && static_cast<u8>(text[i]) < 128) out += text[i];
+            }
+            return out;
+        }
+        return "";
+    }
+
+    bool readTrueType(const Bytes& data, const Choice& choice, bool kerning, Font& font, u32& added, std::string& why)
+    {
+        const int start = stbtt_GetFontOffsetForIndex(data.data(), 0);
+        stbtt_fontinfo info;
+        if (start < 0 || !stbtt_InitFont(&info, data.data(), start))
+        {
+            why = "not a TrueType or OpenType font that can be read (WOFF must be unpacked first)";
+            return false;
+        }
+        int ascent = 0, descent = 0, gap = 0;
+        stbtt_GetFontVMetrics(&info, &ascent, &descent, &gap);
+        if (ascent - descent <= 0)
+        {
+            why = "its ascent and descent make no sense";
+            return false;
+        }
+        const float unit = choice.scale / static_cast<float>(ascent - descent);
+        font.ascent = std::max(font.ascent, static_cast<float>(ascent) * unit);
+        font.descent = std::min(font.descent, static_cast<float>(descent) * unit);
+
+        const int ids[6] = { 4, 1, 2, 5, 8, 0 };
+        for (u32 i = 0; i < 6; i++)
+        {
+            if (font.names[i].empty())
+            {
+                font.names[i] = nameOf(info, ids[i]);
+            }
+        }
+        if (font.names[4].empty()) font.names[4] = nameOf(info, 9);   // the designer, if no maker
+        if (font.type < 0)
+        {
+            const u8* head = table(data, static_cast<u32>(start), "head");
+            const u8* post = table(data, static_cast<u32>(start), "post");
+            const u16 style = head ? be16(head + 44) : 0;
+            const bool fixed = post && be32(post + 12) != 0;
+            font.type = (fixed ? 3 : 1) | ((style & 1) ? 0x10 : 0) | ((style & 2) ? 0x20 : 0);
+            if (post)
+            {
+                font.underline = -static_cast<float>(static_cast<i16>(be16(post + 8))) * unit;
+            }
+        }
+
+        std::vector<std::pair<u32, int>> chosen;
+        for (u32 code = 0; code < 0x110000; code++)
+        {
+            if (!choice.wants(code))
+            {
+                continue;
+            }
+            const int index = stbtt_FindGlyphIndex(&info, static_cast<int>(code));
+            // Glyph 0 is the one shown for what a font hasn't; only U+0000 itself may have it. Control characters
+            // are left out: the engine draws none of them.
+            if ((index == 0 && code != 0) || (code > 0 && code < 32))
+            {
+                continue;
+            }
+            if (font.glyphs.count(code) && !g_replace)
+            {
+                continue;
+            }
+            Glyph g;
+            int advance = 0, bearing = 0;
+            stbtt_GetGlyphHMetrics(&info, index, &advance, &bearing);
+            g.advance = static_cast<float>(advance) * unit;
+            stbtt_vertex* v = nullptr;
+            const int count = stbtt_GetGlyphShape(&info, index, &v);
+            for (int i = 0; i < count; i++)
+            {
+                // Only the control points a command has: TrueType's leave the second one unset.
+                const u8 kind = v[i].type == STBTT_vmove ? 0 : v[i].type == STBTT_vline ? 1 : v[i].type == STBTT_vcurve ? 2 : 3;
+                const Point to = { v[i].x * unit, v[i].y * unit };
+                const Point c1 = kind >= 2 ? Point{ v[i].cx * unit, v[i].cy * unit } : to;
+                const Point c2 = kind == 3 ? Point{ v[i].cx1 * unit, v[i].cy1 * unit } : c1;
+                if (kind == 0)
+                {
+                    g.contours.emplace_back();
+                }
+                if (!g.contours.empty())
+                {
+                    g.contours.back().push_back({ kind, to, c1, c2 });
+                }
+            }
+            stbtt_FreeShape(&info, v);
+            font.glyphs[code] = g;
+            chosen.push_back({ code, index });
+            added++;
+        }
+
+        // Every pair is asked, as sfnconv does: TrueType's kern table and OpenType's GPOS both answer.
+        if (kerning && (info.kern || info.gpos))
+        {
+            std::vector<std::pair<u32, int>> letters;
+            for (const auto& c : chosen)
+            {
+                if (c.first > 32 && (chosen.size() <= 1500 || c.first < 0x0530))
+                {
+                    letters.push_back(c);
+                }
+            }
+            for (const auto& a : letters)
+            {
+                for (const auto& b : letters)
+                {
+                    const int k = stbtt_GetGlyphKernAdvance(&info, a.second, b.second);
+                    if (k != 0)
+                    {
+                        font.kerning[{ a.first, b.first }] = static_cast<float>(k) * unit;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    // --- Reading SSFN ---
+
+    u32 le32(const u8* p) { return p[0] | (static_cast<u32>(p[1]) << 8) | (static_cast<u32>(p[2]) << 16) | (static_cast<u32>(p[3]) << 24); }
+
+    // The font itself, unpacked from gzip if it was.
+    bool unpackSsfn(const Bytes& file, Bytes& out)
+    {
+        if (file.size() > 18 && file[0] == 0x1F && file[1] == 0x8B)
+        {
+            size_t at = 10;
+            const u8 flags = file[3];
+            if (flags & 4) at += 2 + (file[10] | (file[11] << 8));
+            if (flags & 8) while (at < file.size() && file[at++]) {}
+            if (flags & 16) while (at < file.size() && file[at++]) {}
+            if (flags & 2) at += 2;
+            size_t size = 0;
+            u8* raw = at < file.size() ? inflateBytes(file.data() + at, file.size() - at, size) : nullptr;
+            if (raw == nullptr)
+            {
+                return false;
+            }
+            out.assign(raw, raw + size);
+            freeImage(raw);
+        }
+        else
+        {
+            out = file;
+        }
+        return out.size() >= 36 && memcmp(out.data(), "SFN2", 4) == 0 && le32(&out[4]) <= out.size();
+    }
+
+    bool readSsfn(const Bytes& file, const Choice& choice, Font& font, u32& added, u32& bitmaps, std::string& why)
+    {
+        Bytes data;
+        if (!unpackSsfn(file, data))
+        {
+            why = memcmp(file.data(), "SFNC", 4) == 0 ? "a collection of SSFN fonts: give one at a time" : "not an SSFN 2 font";
+            return false;
+        }
+        const u32 size = le32(&data[4]);
+        const u8 height = data[11], baseline = data[12];
+        if (height == 0)
+        {
+            why = "its grid has no height";
+            return false;
+        }
+        const float unit = choice.scale / static_cast<float>(height);
+        font.ascent = std::max(font.ascent, static_cast<float>(baseline) * unit);
+        font.descent = std::min(font.descent, -static_cast<float>(height - baseline) * unit);
+        if (font.type < 0)
+        {
+            font.type = data[8];
+            font.underline = (static_cast<float>(data[13]) - baseline) * unit;
+        }
+        // Its names.
+        u32 at = 32;
+        for (u32 i = 0; i < 6 && at < size; i++)
+        {
+            const std::string name(reinterpret_cast<const char*>(&data[at]));
+            at += static_cast<u32>(name.size()) + 1;
+            if (font.names[i].empty()) font.names[i] = name;
+        }
+        const u32 characters = le32(&data[16]);
+        const u8* p = &data[characters];
+        const u8* end = &data[size - 4];
+        for (u32 code = 0; code < 0x110000 && p < end;)
+        {
+            if (p[0] == 0xFF) { code += 65536; p++; continue; }
+            if ((p[0] & 0xC0) == 0xC0) { code += (((p[0] & 0x3F) << 8) | p[1]) + 1; p += 2; continue; }
+            if ((p[0] & 0xC0) == 0x80) { code += (p[0] & 0x3F) + 1; p++; continue; }
+            const bool large = (p[0] & 0x40) != 0;
+            const u32 overlap = p[0] & 0x3F, count = p[1], advance = p[4];
+            const u8* d = p + 6;
+            p += 6 + count * (large ? 6 : 5);
+            const bool wanted = choice.wants(code) && (g_replace || !font.glyphs.count(code));
+            if (!wanted)
+            {
+                code++;
+                continue;
+            }
+            Glyph g;
+            g.advance = static_cast<float>(advance) * unit;
+            const auto place = [&](u32 x, u32 y, u32 dx, u32 dy) { return Point{ (static_cast<float>(x + dx) - overlap) * unit, (static_cast<float>(baseline) - static_cast<float>(y + dy)) * unit }; };
+            for (u32 n = 0; n < count; n++, d += large ? 6 : 5)
+            {
+                if (d[0] == 255 && d[1] == 255)
+                {
+                    continue;   // a colour for what follows: outlines here are one colour
+                }
+                const u32 offset = large ? le32(d + 2) : (d[2] | (d[3] << 8) | (d[4] << 16));
+                if (offset >= characters)
+                {
+                    continue;
+                }
+                const u8* f = &data[offset];
+                if (f[0] & 0x80)
+                {
+                    if ((f[0] & 0xE0) == 0x80 || (f[0] & 0xE0) == 0xA0) bitmaps++;
+                    continue;   // kerning and hinting are made again; bitmaps and pixel maps are left
+                }
+                u32 j = f[0] & 0x3F;
+                if (f[0] & 0x40) { j = (j << 8) | f[1]; f++; }
+                j++;
+                f++;
+                const u8* kinds = f;
+                f += (j + 3) / 4;
+                g.contours.emplace_back();
+                for (u32 i = 0; i < j; i++)
+                {
+                    const u8 kind = (kinds[i >> 2] >> ((i & 3) << 1)) & 3;
+                    if (i > 0 && kind == 0)
+                    {
+                        break;   // padding
+                    }
+                    Command c;
+                    c.kind = kind;
+                    c.to = place(f[0], f[1], d[0], d[1]);
+                    c.c1 = kind >= 2 ? place(f[2], f[3], d[0], d[1]) : c.to;
+                    c.c2 = kind == 3 ? place(f[4], f[5], d[0], d[1]) : c.c1;
+                    f += kind == 3 ? 6 : kind == 2 ? 4 : 2;
+                    g.contours.back().push_back(c);
+                }
+            }
+            font.glyphs[code] = g;
+            added++;
+            code++;
+        }
+        return true;
+    }
+
+    // --- Writing SSFN ---
+
+    // Fragments and kerning runs by their bytes: the shortest first, then as memcmp says. (std::less on vectors makes
+    // GCC 13 at -O3 warn wrongly of reading past them.)
+    struct ByBytes
+    {
+        bool operator()(const Bytes& a, const Bytes& b) const
+        {
+            return a.size() != b.size() ? a.size() < b.size() : !a.empty() && memcmp(a.data(), b.data(), a.size()) < 0;
+        }
+    };
+
+    struct Writer
+    {
+        Bytes fragments;                        // from the start of the fragments table
+        std::map<Bytes, u32, ByBytes> known;             // a fragment's bytes, and where it is
+        Bytes kerningTable;
+        std::map<Bytes, u32, ByBytes> knownKerning;
+
+        u32 fragment(const Bytes& bytes)
+        {
+            auto it = known.find(bytes);
+            if (it != known.end())
+            {
+                return it->second;
+            }
+            const u32 at = static_cast<u32>(fragments.size());
+            fragments.insert(fragments.end(), bytes.begin(), bytes.end());
+            known[bytes] = at;
+            return at;
+        }
+
+        // Signed bytes, packed as TGA's run lengths.
+        u32 kerningRun(const std::vector<int8_t>& values)
+        {
+            Bytes packed;
+            for (size_t i = 0; i < values.size();)
+            {
+                size_t same = 1;
+                while (i + same < values.size() && same < 128 && values[i + same] == values[i]) same++;
+                if (same >= 3)
+                {
+                    packed.push_back(static_cast<u8>(0x80 | (same - 1)));
+                    packed.push_back(static_cast<u8>(values[i]));
+                    i += same;
+                    continue;
+                }
+                size_t n = 0;
+                while (i + n < values.size() && n < 128)
+                {
+                    size_t s = 1;
+                    while (i + n + s < values.size() && s < 3 && values[i + n + s] == values[i + n]) s++;
+                    if (s >= 3) break;
+                    n++;
+                }
+                packed.push_back(static_cast<u8>(n - 1));
+                for (size_t k = 0; k < n; k++) packed.push_back(static_cast<u8>(values[i + k]));
+                i += n;
+            }
+            auto it = knownKerning.find(packed);
+            if (it != knownKerning.end())
+            {
+                return it->second;
+            }
+            const u32 at = static_cast<u32>(kerningTable.size());
+            kerningTable.insert(kerningTable.end(), packed.begin(), packed.end());
+            knownKerning[packed] = at;
+            return at;
+        }
+    };
+
+    struct Settings
+    {
+        u32 bitmap = 0;
+        bool lines = false, kerning = true, compress = true;
+        u32 monospace = 0;
+        int baseline = -1, underline = -1, type = -1;
+        std::string names[6];
+    };
+
+    u8 clampByte(float v) { return static_cast<u8>(v < 0 ? 0 : v > 255 ? 255 : v + 0.5f); }
+
+    // Curves as lines: each in a few straight steps.
+    void flatten(std::vector<Command>& contour)
+    {
+        std::vector<Command> out;
+        Point last = { 0, 0 };
+        for (const Command& c : contour)
+        {
+            if (c.kind <= 1)
+            {
+                out.push_back(c);
+            }
+            else
+            {
+                for (u32 s = 1; s <= 6; s++)
+                {
+                    const float t = static_cast<float>(s) / 6, u = 1 - t;
+                    Point p;
+                    if (c.kind == 2)
+                    {
+                        p = { u * u * last.x + 2 * u * t * c.c1.x + t * t * c.to.x, u * u * last.y + 2 * u * t * c.c1.y + t * t * c.to.y };
+                    }
+                    else
+                    {
+                        p = { u * u * u * last.x + 3 * u * u * t * c.c1.x + 3 * u * t * t * c.c2.x + t * t * t * c.to.x,
+                              u * u * u * last.y + 3 * u * u * t * c.c1.y + 3 * u * t * t * c.c2.y + t * t * t * c.to.y };
+                    }
+                    out.push_back({ 1, p, p, p });
+                }
+            }
+            last = c.to;
+        }
+        contour = out;
+    }
+
+    bool writeSsfn(Font& font, const Settings& s, Bytes& out, std::string& why, u32& tooBig)
+    {
+        if (font.glyphs.empty())
+        {
+            why = "no characters were given";
+            return false;
+        }
+        if (s.lines)
+        {
+            for (auto& g : font.glyphs) for (auto& c : g.second.contours) flatten(c);
+        }
+        // How big everything is, in line units, to fit it all in the grid: at least a line of the font, so that a
+        // few of its characters are drawn as large as all of them would be.
+        float top = font.ascent, bottom = font.descent, wide = 0;
+        for (const auto& [code, g] : font.glyphs)
+        {
+            float left = 0, right = g.advance;
+            for (const auto& contour : g.contours)
+            {
+                for (const Command& c : contour)
+                {
+                    for (const Point& p : { c.to, c.c1, c.c2 })
+                    {
+                        top = std::max(top, p.y);
+                        bottom = std::min(bottom, p.y);
+                        left = std::min(left, p.x);
+                        right = std::max(right, p.x);
+                    }
+                }
+            }
+            wide = std::max(wide, right - left);
+        }
+        const float tall = top - bottom;
+        // Outlines fill the grid (its larger side is 255); a bitmap is as many pixels high as asked.
+        const float scale = s.bitmap ? static_cast<float>(s.bitmap) / tall : 254.0f / std::max(tall, wide);
+        if (s.bitmap && wide * scale > 255)
+        {
+            why = "a glyph would be wider than 255 pixels: ask for a smaller bitmap";
+            return false;
+        }
+        const u8 gridHigh = static_cast<u8>(std::min(255.0f, ceilf(tall * scale)));
+        const u8 baseline = s.baseline >= 0 ? static_cast<u8>(s.baseline) : clampByte(top * scale);
+        const u8 underline = s.underline >= 0 ? static_cast<u8>(s.underline) : clampByte(baseline + (font.underline > 0 ? font.underline : tall * 0.08f) * scale);
+        const auto gx = [&](float x, float origin) { return (x - origin) * scale; };
+        const auto gy = [&](float y) { return (top - y) * scale; };
+
+        Writer w;
+        struct Record { u32 code; Bytes header; std::vector<std::pair<std::pair<u8, u8>, u32>> parts; };
+        std::vector<Record> records;
+        u8 gridWide = 0;
+        for (const auto& [code, g] : font.glyphs)
+        {
+            float left = 0;
+            for (const auto& contour : g.contours) for (const Command& c : contour) for (const Point& p : { c.to, c.c1, c.c2 }) left = std::min(left, p.x);
+            const u32 overlap = static_cast<u32>(std::min(63.0f, ceilf(-left * scale)));
+            const float origin = -static_cast<float>(overlap) / scale;
+            Record r;
+            r.code = code;
+            u32 glyphWide = 0, glyphHigh = 0;
+            if (s.bitmap)
+            {
+                // Drawn by stb_truetype's rasteriser, and cut at half: SSFN bitmaps have one bit a pixel.
+                std::vector<stbtt_vertex> v;
+                for (const auto& contour : g.contours)
+                {
+                    for (const Command& c : contour)
+                    {
+                        stbtt_vertex x = {};
+                        x.type = static_cast<unsigned char>(c.kind == 0 ? STBTT_vmove : c.kind == 1 ? STBTT_vline : c.kind == 2 ? STBTT_vcurve : STBTT_vcubic);
+                        const auto set = [&](short& vx, short& vy, const Point& p) { vx = static_cast<short>(lroundf(gx(p.x, origin) * 16)); vy = static_cast<short>(lroundf(-gy(p.y) * 16)); };
+                        set(x.x, x.y, c.to);
+                        set(x.cx, x.cy, c.c1);
+                        set(x.cx1, x.cy1, c.c2);
+                        v.push_back(x);
+                    }
+                }
+                u32 right = 0;
+                for (const stbtt_vertex& x : v) right = std::max(right, static_cast<u32>(std::max(0, (x.x + 15) / 16)));
+                const u32 pixelsWide = std::min(256u, std::max(1u, right + 1)), pitch = (pixelsWide + 7) / 8;
+                if (!v.empty())
+                {
+                    Bytes pixels(pitch * 8 * gridHigh);
+                    stbtt__bitmap b = { static_cast<int>(pitch * 8), static_cast<int>(gridHigh), static_cast<int>(pitch * 8), pixels.data() };
+                    stbtt_Rasterize(&b, 0.35f, v.data(), static_cast<int>(v.size()), 1.0f / 16, 1.0f / 16, 0, 0, 0, 0, 1, nullptr);
+                    Bytes bits = { static_cast<u8>(0x80 | (pitch - 1)), static_cast<u8>(gridHigh - 1) };
+                    for (u32 y = 0; y < gridHigh; y++)
+                    {
+                        for (u32 x = 0; x < pitch; x++)
+                        {
+                            u8 byte = 0;
+                            for (u32 k = 0; k < 8; k++) if (pixels[y * pitch * 8 + x * 8 + k] >= 128) byte |= static_cast<u8>(1 << k);
+                            bits.push_back(byte);
+                        }
+                    }
+                    r.parts.push_back({ { u8(0), u8(0) }, w.fragment(bits) });
+                    glyphWide = pixelsWide;
+                    glyphHigh = gridHigh;
+                }
+            }
+            else
+            {
+                for (const auto& contour : g.contours)
+                {
+                    if (contour.size() < 2)
+                    {
+                        continue;
+                    }
+                    // Each contour is moved to the corner of its own box, so that the same shape elsewhere is shared.
+                    u32 minX = 255, minY = 255;
+                    struct Six { u8 v[6]; };
+                    std::vector<Six> points;
+                    for (const Command& c : contour)
+                    {
+                        Six p = { { clampByte(gx(c.to.x, origin)), clampByte(gy(c.to.y)), clampByte(gx(c.c1.x, origin)), clampByte(gy(c.c1.y)), clampByte(gx(c.c2.x, origin)), clampByte(gy(c.c2.y)) } };
+                        if (gx(c.to.x, origin) > 255.5f || gy(c.to.y) > 255.5f) tooBig++;
+                        const u32 used = c.kind == 3 ? 6 : c.kind == 2 ? 4 : 2;
+                        for (u32 k = 0; k < used; k += 2)
+                        {
+                            minX = std::min<u32>(minX, p.v[k]);
+                            minY = std::min<u32>(minY, p.v[k + 1]);
+                            glyphWide = std::max<u32>(glyphWide, p.v[k] + 1u);
+                            glyphHigh = std::max<u32>(glyphHigh, p.v[k + 1] + 1u);
+                        }
+                        points.push_back(p);
+                    }
+                    const u32 n = static_cast<u32>(contour.size()) - 1;
+                    if (n >= 16384)
+                    {
+                        continue;
+                    }
+                    Bytes bytes;
+                    if (n < 64) bytes.push_back(static_cast<u8>(n));
+                    else { bytes.push_back(static_cast<u8>(0x40 | (n >> 8))); bytes.push_back(static_cast<u8>(n & 0xFF)); }
+                    Bytes kinds((contour.size() + 3) / 4, 0);
+                    for (size_t i = 0; i < contour.size(); i++)
+                    {
+                        kinds[i >> 2] |= static_cast<u8>((i == 0 ? 0 : contour[i].kind) << ((i & 3) << 1));
+                    }
+                    bytes.insert(bytes.end(), kinds.begin(), kinds.end());
+                    for (size_t i = 0; i < contour.size(); i++)
+                    {
+                        const u32 used = i == 0 ? 2 : contour[i].kind == 3 ? 6 : contour[i].kind == 2 ? 4 : 2;
+                        for (u32 k = 0; k < used; k++)
+                        {
+                            bytes.push_back(static_cast<u8>(points[i].v[k] - (k & 1 ? minY : minX)));
+                        }
+                    }
+                    r.parts.push_back({ { static_cast<u8>(minX), static_cast<u8>(minY) }, w.fragment(bytes) });
+                }
+            }
+            u32 advance = static_cast<u32>(std::max(0L, lroundf(g.advance * scale)));
+            if (s.monospace)
+            {
+                advance = (advance + s.monospace - 1) / s.monospace * s.monospace;
+            }
+            r.header = { static_cast<u8>(overlap), 0, static_cast<u8>(std::min(255u, glyphWide)), static_cast<u8>(std::min(255u, glyphHigh)), static_cast<u8>(std::min(255u, advance)), 0 };
+            gridWide = std::max(gridWide, r.header[2]);
+            records.push_back(std::move(r));
+        }
+
+        // Kerning: for each first letter, groups of the letters after it, each pointing into the kerning table.
+        std::map<u32, u32> kerningOf;   // a first letter, and its kerning group fragment
+        if (s.kerning && !font.kerning.empty())
+        {
+            std::map<u32, std::vector<std::pair<u32, int8_t>>> byFirst;
+            for (const auto& [pair, value] : font.kerning)
+            {
+                const long v = lroundf(value * scale);
+                if (v < -1 || v > 1)
+                {
+                    byFirst[pair.first].push_back({ pair.second, static_cast<int8_t>(std::max(-128L, std::min(127L, v))) });
+                }
+            }
+            for (auto& [first, list] : byFirst)
+            {
+                Bytes groups;
+                u32 count = 0;
+                for (size_t i = 0; i < list.size() && count < 1024;)
+                {
+                    // Close together, they share a group, with zeros between.
+                    size_t j = i + 1;
+                    while (j < list.size() && list[j].first - list[j - 1].first <= 8) j++;
+                    const u32 from = list[i].first, to = list[j - 1].first;
+                    std::vector<int8_t> values(to - from + 1, 0);
+                    for (size_t k = i; k < j; k++) values[list[k].first - from] = list[k].second;
+                    const u32 offset = w.kerningRun(values);
+                    if (offset >= (1u << 20))
+                    {
+                        why = "too much kerning";
+                        return false;
+                    }
+                    groups.push_back(static_cast<u8>(from & 0xFF));
+                    groups.push_back(static_cast<u8>((from >> 8) & 0xFF));
+                    groups.push_back(static_cast<u8>((from >> 16) & 0xF));
+                    groups.push_back(static_cast<u8>(to & 0xFF));
+                    groups.push_back(static_cast<u8>((to >> 8) & 0xFF));
+                    groups.push_back(static_cast<u8>(((to >> 16) & 0xF) | (((offset >> 16) & 0xF) << 4)));
+                    groups.push_back(static_cast<u8>(offset & 0xFF));
+                    groups.push_back(static_cast<u8>((offset >> 8) & 0xFF));
+                    count++;
+                    i = j;
+                }
+                Bytes fragment = { static_cast<u8>(0xC0 | ((count - 1) >> 8)), static_cast<u8>((count - 1) & 0xFF) };
+                fragment.insert(fragment.end(), groups.begin(), groups.end());
+                kerningOf[first] = w.fragment(fragment);
+            }
+        }
+
+        // The header, its names, the fragments, the characters, the kerning, and the end.
+        Bytes head(32, 0);
+        memcpy(head.data(), "SFN2", 4);
+        head[8] = static_cast<u8>(s.type >= 0 ? s.type : font.type >= 0 ? font.type : 1);
+        head[10] = gridWide;
+        head[11] = gridHigh;
+        head[12] = baseline;
+        head[13] = underline;
+        for (u32 i = 0; i < 6; i++)
+        {
+            std::string name = !s.names[i].empty() ? s.names[i] : font.names[i];
+            if (name.size() > 255) name.resize(255);
+            put(head, name);
+            head.push_back(0);
+        }
+        const u32 fragmentsAt = static_cast<u32>(head.size());
+        const u32 charactersAt = fragmentsAt + static_cast<u32>(w.fragments.size());
+        Bytes characters;
+        u32 next = 0;
+        const auto skip = [&](u32 gap) {
+            while (gap)
+            {
+                if (gap >= 65536) { characters.push_back(0xFF); gap -= 65536; }
+                else if (gap > 64) { const u32 n = std::min(gap, 16128u); characters.push_back(static_cast<u8>(0xC0 | ((n - 1) >> 8))); characters.push_back(static_cast<u8>((n - 1) & 0xFF)); gap -= n; }
+                else { characters.push_back(static_cast<u8>(0x80 | (gap - 1))); gap = 0; }
+            }
+        };
+        for (Record& r : records)
+        {
+            skip(r.code - next);
+            next = r.code + 1;
+            std::vector<std::pair<std::pair<u8, u8>, u32>> parts;
+            if (kerningOf.count(r.code)) parts.push_back({ { u8(1), u8(0) }, kerningOf[r.code] });
+            parts.insert(parts.end(), r.parts.begin(), r.parts.end());
+            if (parts.size() > 255) parts.resize(255);
+            bool large = false;
+            for (const auto& p : parts) large = large || fragmentsAt + p.second >= (1u << 24);
+            r.header[0] = static_cast<u8>(r.header[0] | (large ? 0x40 : 0));
+            r.header[1] = static_cast<u8>(parts.size());
+            characters.insert(characters.end(), r.header.begin(), r.header.end());
+            for (const auto& p : parts)
+            {
+                const u32 at = fragmentsAt + p.second;
+                characters.push_back(p.first.first);
+                characters.push_back(p.first.second);
+                for (u32 k = 0; k < (large ? 4u : 3u); k++) characters.push_back(static_cast<u8>(at >> (k * 8)));
+            }
+        }
+        skip(0x110000 - next);
+
+        out = head;
+        out.insert(out.end(), w.fragments.begin(), w.fragments.end());
+        out.insert(out.end(), characters.begin(), characters.end());
+        const u32 kerningAt = w.kerningTable.empty() ? 0 : static_cast<u32>(out.size());
+        out.insert(out.end(), w.kerningTable.begin(), w.kerningTable.end());
+        put(out, "2NFS");
+        const auto set32 = [&](u32 at, u32 v) { for (u32 k = 0; k < 4; k++) out[at + k] = static_cast<u8>(v >> (k * 8)); };
+        set32(4, static_cast<u32>(out.size()));
+        out[14] = static_cast<u8>(fragmentsAt & 0xFF);
+        out[15] = static_cast<u8>(fragmentsAt >> 8);
+        set32(16, charactersAt);
+        set32(24, kerningAt);
+        return true;
+    }
+
+    Bytes gzip(const Bytes& data)
+    {
+        size_t size = 0;
+        u8* packed = deflateBytes(data.data(), data.size(), size, 9);
+        Bytes out = { 0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 2, 0xFF };
+        out.insert(out.end(), packed, packed + size);
+        freeImage(packed);
+        const u32 crc = crc32Of(data.data(), data.size()), length = static_cast<u32>(data.size());
+        for (u32 k = 0; k < 4; k++) out.push_back(static_cast<u8>(crc >> (k * 8)));
+        for (u32 k = 0; k < 4; k++) out.push_back(static_cast<u8>(length >> (k * 8)));
+        return out;
+    }
+
+    std::string jsonText(const std::string& text)
+    {
+        std::string out = "\"";
+        for (const char c : text)
+        {
+            if (c == '"' || c == '\\') out += '\\';
+            out += static_cast<u8>(c) < 32 ? ' ' : c;
+        }
+        return out + "\"";
+    }
+
+    // A font's glyphs, a line of JSON each, for a program that shows them: their outlines as SVG paths, in line units
+    // with y up from the baseline. The first line says what the font is.
+    int list(const fs::path& path)
+    {
+        Bytes data;
+        if (!readAll(path, data) || data.size() < 12)
+        {
+            fprintf(stderr, "%s: can't be read\n", path.string().c_str());
+            return 1;
+        }
+        Font font;
+        Choice all;
+        std::string why;
+        u32 added = 0, bitmaps = 0;
+        const bool ssfn = memcmp(data.data(), "SFN", 3) == 0 || (data[0] == 0x1F && data[1] == 0x8B);
+        if (!(ssfn ? readSsfn(data, all, font, added, bitmaps, why) : readTrueType(data, all, false, font, added, why)))
+        {
+            fprintf(stderr, "%s: %s\n", path.string().c_str(), why.c_str());
+            return 1;
+        }
+        printf("{\"name\":%s,\"family\":%s,\"subfamily\":%s,\"ascent\":%.4f,\"descent\":%.4f,\"glyphs\":%zu}\n", jsonText(font.names[0]).c_str(),
+               jsonText(font.names[1]).c_str(), jsonText(font.names[2]).c_str(), font.ascent, font.descent, font.glyphs.size());
+        std::string line;
+        char number[64];
+        for (const auto& [code, g] : font.glyphs)
+        {
+            line.clear();
+            for (const auto& contour : g.contours)
+            {
+                for (const Command& c : contour)
+                {
+                    if (c.kind == 0) snprintf(number, sizeof(number), "M%.4g %.4g", c.to.x, c.to.y);
+                    else if (c.kind == 1) snprintf(number, sizeof(number), "L%.4g %.4g", c.to.x, c.to.y);
+                    else if (c.kind == 2) snprintf(number, sizeof(number), "Q%.4g %.4g %.4g %.4g", c.c1.x, c.c1.y, c.to.x, c.to.y);
+                    else snprintf(number, sizeof(number), "C%.4g %.4g %.4g %.4g %.4g %.4g", c.c1.x, c.c1.y, c.c2.x, c.c2.y, c.to.x, c.to.y);
+                    line += number;
+                }
+                line += "Z";
+            }
+            printf("{\"code\":%u,\"advance\":%.4f,\"path\":\"%s\"}\n", code, g.advance, line.c_str());
+        }
+        return 0;
+    }
+
+    int info(const fs::path& path)
+    {
+        Bytes file, data;
+        if (!readAll(path, file) || !unpackSsfn(file, data))
+        {
+            fprintf(stderr, "%s: not an SSFN 2 font\n", path.string().c_str());
+            return 1;
+        }
+        static const char* families[] = { "serif", "sans", "decor", "mono", "hand" };
+        printf("%s\n  %s, grid %u by %u, baseline %u, underline %u, %u bytes%s\n", path.string().c_str(),
+               (data[8] & 15) < 5 ? families[data[8] & 15] : "?", data[10], data[11], data[12], data[13], le32(&data[4]), file[0] == 0x1F ? " (gzipped)" : "");
+        const u32 style = data[8] >> 4;
+        if (style & 3) printf("  %s%s\n", style & 1 ? "bold " : "", style & 2 ? "italic" : "");
+        static const char* labels[] = { "name", "family", "subfamily", "version", "maker", "license" };
+        u32 at = 32;
+        for (u32 i = 0; i < 6; i++)
+        {
+            const std::string name(reinterpret_cast<const char*>(&data[at]));
+            at += static_cast<u32>(name.size()) + 1;
+            if (!name.empty()) printf("  %-9s %s\n", labels[i], name.c_str());
+        }
+        // The characters it has, as ranges.
+        const u8* p = &data[le32(&data[16])];
+        const u8* end = &data[le32(&data[4]) - 4];
+        u32 count = 0, kerned = 0, runFrom = 0, runTo = 0;
+        bool inRun = false;
+        std::string ranges;
+        const auto close = [&] {
+            if (!inRun) return;
+            char text[40];
+            snprintf(text, sizeof(text), runFrom == runTo ? "U+%04X " : "U+%04X-%04X ", runFrom, runTo);
+            ranges += text;
+            inRun = false;
+        };
+        for (u32 code = 0; code < 0x110000 && p < end;)
+        {
+            if (p[0] == 0xFF) { close(); code += 65536; p++; continue; }
+            if ((p[0] & 0xC0) == 0xC0) { close(); code += (((p[0] & 0x3F) << 8) | p[1]) + 1; p += 2; continue; }
+            if ((p[0] & 0xC0) == 0x80) { close(); code += (p[0] & 0x3F) + 1; p++; continue; }
+            const bool large = (p[0] & 0x40) != 0;
+            for (u32 n = 0; n < p[1]; n++)
+            {
+                const u8* d = p + 6 + n * (large ? 6 : 5);
+                const u32 offset = large ? le32(d + 2) : (d[2] | (d[3] << 8) | (d[4] << 16));
+                if (!(d[0] == 255 && d[1] == 255) && offset < data.size() && (data[offset] & 0xE0) == 0xC0) { kerned++; break; }
+            }
+            if (!inRun) { inRun = true; runFrom = code; }
+            runTo = code;
+            count++;
+            p += 6 + p[1] * (large ? 6 : 5);
+            code++;
+        }
+        close();
+        printf("  %u characters, %u with kerning\n  %s\n", count, kerned, ranges.c_str());
+        return 0;
+    }
+}
+
+int cookFont(int argc, char** argv)
+{
+    Settings s;
+    Choice choice;
+    std::vector<std::pair<fs::path, Choice>> inputs;
+    std::vector<std::pair<u32, u32>> copies;
+    std::vector<std::string> paths;
+    const auto path = [](const std::string& text) { return fs::path(std::u8string(text.begin(), text.end())); };
+    const auto wrong = [](const std::string& why) { fprintf(stderr, "%s\ncook font --help says what can be asked.\n", why.c_str()); return 2; };
+    for (int i = 0; i < argc; i++)
+    {
+        const std::string a = argv[i];
+        const auto is = [&](const char* small, const char* full) { return a == small || a == full; };
+        const auto value = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
+        if (is("-h", "--help")) { fputs(kFontHelp, stdout); return 0; }
+        if (a == "--blocks") { for (const Block& b : kBlocks) printf("U+%04X-%04X  %s\n", b.from, b.to, b.name); return 0; }
+        if (a == "--list") { return i + 1 < argc ? list(path(argv[i + 1])) : wrong("--list needs a font"); }
+        if (a == "--info") { return i + 1 < argc ? info(path(argv[i + 1])) : wrong("--info needs a font"); }
+        if (is("-r", "--range"))
+        {
+            const std::string from = value();
+            u32 a1 = 0, a2 = 0;
+            if (parseCode(from, a1))
+            {
+                if (!parseCode(value(), a2) || a2 < a1) return wrong("a range is two code points, the first not after the second");
+                choice.ranges.push_back({ a1, a2 });
+                continue;
+            }
+            bool found = false;
+            for (const Block& b : kBlocks)
+            {
+                std::string dashed = b.name;
+                for (char& c : dashed) if (c == ' ') c = '-';
+                if (lower(from, b.name) || lower(from, dashed.c_str())) { choice.ranges.push_back({ b.from, b.to }); found = true; }
+            }
+            if (!found) return wrong("no Unicode block is called \"" + from + "\": cook font --blocks lists them");
+        }
+        else if (a == "--codes")
+        {
+            // 65,0x41-0x5A,U+00C0-U+00FF: what a program chose, one by one.
+            std::string list = value() + ",";
+            for (size_t at = 0, comma; (comma = list.find(',', at)) != std::string::npos; at = comma + 1)
+            {
+                const std::string item = list.substr(at, comma - at);
+                if (item.empty()) continue;
+                const size_t dash = item.find('-', 1);
+                u32 c1 = 0, c2 = 0;
+                if (!parseCode(item.substr(0, dash), c1) || !parseCode(dash == std::string::npos ? item.substr(0, dash) : item.substr(dash + 1), c2) || c2 < c1)
+                {
+                    return wrong("--codes is a list of code points and ranges, as 65,0x41-0x5A,U+00C0-U+00FF, not \"" + item + "\"");
+                }
+                choice.ranges.push_back({ c1, c2 });
+            }
+            if (choice.ranges.empty()) choice.ranges.push_back({ 0x110000, 0x110000 });   // none at all
+        }
+        else if (a == "--sample")
+        {
+            Bytes text;
+            const std::string name = value();
+            if (!readAll(path(name), text)) return wrong(name + " can't be read");
+            codesOf(text, choice.sample);
+            choice.hasSample = true;
+        }
+        else if (a == "--scale") { choice.scale = static_cast<float>(atof(value().c_str())); if (choice.scale <= 0) return wrong("--scale is more than 0"); }
+        else if (is("-S", "--skip")) { u32 c; if (!parseCode(value(), c)) return wrong("--skip needs a code point"); g_skip.insert(c); }
+        else if (is("-c", "--copy"))
+        {
+            const std::string v = value();
+            const size_t eq = v.find('=');
+            u32 from, to;
+            if (eq == std::string::npos || !parseCode(v.substr(0, eq), from) || !parseCode(v.substr(eq + 1), to)) return wrong("--copy is FROM=TO, as U+0041=U+E000");
+            copies.push_back({ from, to });
+        }
+        else if (is("-R", "--replace")) g_replace = true;
+        else if (is("-B", "--bitmap")) { s.bitmap = static_cast<u32>(atoi(value().c_str())); if (s.bitmap < 4 || s.bitmap > 255) return wrong("a bitmap is 4 to 255 pixels high"); }
+        else if (is("-L", "--lines")) s.lines = true;
+        else if (is("-M", "--monospace")) { s.monospace = static_cast<u32>(atoi(value().c_str())); if (s.monospace < 1 || s.monospace > 255) return wrong("--monospace is 1 to 255"); }
+        else if (is("-K", "--no-kerning")) s.kerning = false;
+        else if (is("-b", "--baseline")) { s.baseline = atoi(value().c_str()); if (s.baseline < 0 || s.baseline > 255) return wrong("--baseline is 0 to 255"); }
+        else if (is("-u", "--underline")) { s.underline = atoi(value().c_str()); if (s.underline < 0 || s.underline > 255) return wrong("--underline is 0 to 255"); }
+        else if (is("-t", "--type"))
+        {
+            const std::string v = value();
+            static const char* families[] = { "serif", "sans", "decor", "mono", "hand" };
+            int type = -1;
+            for (int k = 0; k < 5; k++) if (v.find(families[k]) != std::string::npos) type = k;
+            if (type < 0) return wrong("--type names serif, sans, decor, mono or hand");
+            if (v.find("bold") != std::string::npos) type |= 0x10;
+            if (v.find("italic") != std::string::npos) type |= 0x20;
+            s.type = type;
+        }
+        else if (is("-n", "--name")) s.names[0] = value();
+        else if (is("-f", "--family")) s.names[1] = value();
+        else if (is("-s", "--subfamily")) s.names[2] = value();
+        else if (is("-v", "--version")) s.names[3] = value();
+        else if (is("-m", "--maker")) s.names[4] = value();
+        else if (is("-l", "--license")) s.names[5] = value();
+        else if (is("-U", "--uncompressed")) s.compress = false;
+        else if (is("-q", "--quiet")) g_quiet = true;
+        else if (a.size() > 1 && a[0] == '-') return wrong(a + " isn't an option");
+        else
+        {
+            paths.push_back(a);
+            inputs.push_back({ path(a), choice });
+            choice = Choice();
+        }
+    }
+    if (inputs.size() < 2)
+    {
+        return wrong("a font, or more, and the font to make must be given");
+    }
+    const fs::path to = inputs.back().first;
+    inputs.pop_back();
+
+    Font font;
+    bool failed = false;
+    for (const auto& [from, which] : inputs)
+    {
+        Bytes data;
+        std::string why;
+        u32 added = 0, bitmaps = 0;
+        const std::string name = from.string();
+        if (!readAll(from, data) || data.size() < 12)
+        {
+            fprintf(stderr, "%s: can't be read\n", name.c_str());
+            failed = true;
+            continue;
+        }
+        const bool ssfn = memcmp(data.data(), "SFN", 3) == 0 || (data[0] == 0x1F && data[1] == 0x8B);
+        if (!(ssfn ? readSsfn(data, which, font, added, bitmaps, why) : readTrueType(data, which, s.kerning, font, added, why)))
+        {
+            fprintf(stderr, "%s: %s\n", name.c_str(), why.c_str());
+            failed = true;
+            continue;
+        }
+        if (added == 0)
+        {
+            fprintf(stderr, "%s: has none of the characters asked for\n", name.c_str());
+            failed = true;
+        }
+        else if (!g_quiet)
+        {
+            printf("%s: %u characters%s\n", name.c_str(), added, bitmaps ? " (its bitmaps are left out: only outlines are read)" : "");
+        }
+    }
+    for (const auto& [from, code] : copies)
+    {
+        auto it = font.glyphs.find(from);
+        if (it == font.glyphs.end())
+        {
+            fprintf(stderr, "U+%04X can't be copied: no font gave it\n", from);
+            failed = true;
+            continue;
+        }
+        font.glyphs[code] = it->second;
+    }
+    for (const u32 code : g_skip)
+    {
+        font.glyphs.erase(code);
+    }
+
+    Bytes out;
+    std::string why;
+    u32 tooBig = 0;
+    if (!writeSsfn(font, s, out, why, tooBig))
+    {
+        fprintf(stderr, "%s: %s\n", to.string().c_str(), why.c_str());
+        return 1;
+    }
+    if (tooBig)
+    {
+        fprintf(stderr, "%s: %u points fell outside the grid and were moved to its edge\n", to.string().c_str(), tooBig);
+    }
+    const Bytes file = s.compress ? gzip(out) : out;
+    std::ofstream write(to, std::ios::binary);
+    write.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+    if (!write)
+    {
+        fprintf(stderr, "%s: can't be written\n", to.string().c_str());
+        return 1;
+    }
+    if (!g_quiet)
+    {
+        printf("%s: %zu characters, %zu bytes%s\n", to.string().c_str(), font.glyphs.size(), file.size(), s.compress ? " gzipped" : "");
+    }
+    return failed ? 1 : 0;
+}

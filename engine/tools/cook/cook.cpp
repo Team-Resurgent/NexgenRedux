@@ -347,6 +347,7 @@ namespace
         "\n"
         "  cook [options] <media folder> <new folder>    a folder, and all in it, under the same names\n"
         "  cook [options] <file> [<file or folder>]      one file; a model becomes a .glb\n"
+        "  cook font ...                                 an SSFN font from TrueType, OpenType and SSFN fonts: cook font --help\n"
         "\n"
         "  -p, --platform NAME   desktop, or xboxog for the original Xbox (desktop if not said)\n"
         "  -s, --skip WHAT       leave images, sounds or models as they are; can be given again\n"
@@ -677,8 +678,14 @@ namespace
     }
 }
 
+int cookFont(int argc, char** argv);
+
 int main(int argc, char** argv)
 {
+    if (argc > 1 && strcmp(argv[1], "font") == 0)
+    {
+        return cookFont(argc - 2, argv + 2);
+    }
     Options& o = g_options;
     for (int i = 1; i < argc; i++)
     {

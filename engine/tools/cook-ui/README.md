@@ -17,12 +17,18 @@ always made into one of those. Only what has changed is done again.
 
 Drop a folder or a file on it, choose the platform and press Cook. With "Again as files change" it goes on cooking as you work.
 
+"Make a font…" opens a window for making an SSFN font, as the scalable-font2 editor does: add TrueType, OpenType or SSFN fonts,
+see their glyphs in a grid by Unicode block, keep or leave out each (Enter and Delete, or a whole block at once), keep only the
+characters of a text, take a glyph from another font, and copy a glyph and paste it at another code point. A coloured dot says
+which font each glyph comes from. It asks `cook font` to make it.
+
 ## The command
 
 ```
 cook --platform xboxog media media-xbox      a folder
 cook house.fbx                               one model, as house.glb
 cook --sounds-as ogg loop.wav                one sound, as loop.ogg
+cook font -r "Basic Latin" My.ttf my.sfn     an SSFN font of some characters of a TrueType font; cook font --help
 cook --help                                  everything else
 ```
 

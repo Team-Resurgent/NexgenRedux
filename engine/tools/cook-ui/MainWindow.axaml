@@ -7,10 +7,13 @@
     <Style Selector="ListBoxItem"><Setter Property="Padding" Value="12,5" /></Style>
   </Window.Styles>
   <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="20" RowSpacing="14">
-    <StackPanel Orientation="Horizontal" Spacing="14">
-      <TextBlock Text="Nexgen Cook" FontSize="24" FontWeight="SemiBold" />
-      <TextBlock Classes="label" Text="Images, sounds and 3D models, made ready for the engine" Margin="0,6,0,0" />
-    </StackPanel>
+    <Grid ColumnDefinitions="*,Auto">
+      <StackPanel Orientation="Horizontal" Spacing="14">
+        <TextBlock Text="Nexgen Cook" FontSize="24" FontWeight="SemiBold" />
+        <TextBlock Classes="label" Text="Images, sounds and 3D models, made ready for the engine" Margin="0,6,0,0" />
+      </StackPanel>
+      <Button x:Name="MakeFont" Grid.Column="1" Content="Make a font…" ToolTip.Tip="An SSFN font from TrueType, OpenType and SSFN fonts, of the characters chosen" />
+    </Grid>
 
     <Border Grid.Row="1" Classes="card">
       <Grid ColumnDefinitions="60,*,Auto,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="10">

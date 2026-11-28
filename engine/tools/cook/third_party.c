@@ -5,6 +5,10 @@
 
 #include "tools/cook/third_party.h"
 
+/* TrueType and OpenType fonts read, for cook font. */
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "third_party/stb/stb_truetype.h"
+
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>

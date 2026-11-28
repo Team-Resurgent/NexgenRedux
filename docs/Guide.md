@@ -104,6 +104,26 @@ one blend mode goes to the GPU together, so sort by image where you can.
 cyan, gray) or `#rrggbb`. It wraps as `paragraph` does, and `richHeight` says how tall it will be. Both take an alignment, and
 `AlignJustify` spreads each line but the last of a paragraph to fill the width, as a book's are.
 
+### Making SSFN fonts
+
+`cook font` makes an SSFN font from TrueType (`.ttf`) and OpenType (`.otf`) fonts, and from other SSFN fonts. Only the characters
+a game needs keep it small: `-r` takes code points or a Unicode block by name, and `--sample` only the characters in a text file, such
+as all of a game's words. Several fonts merge into one, each giving what is asked of it (the first to give a character keeps it,
+unless `--replace`): arrows from one font, letters from another. `--copy U+0041=U+E000` puts a glyph at another code point, `--skip`
+leaves one out, and `--bitmap 16` makes a bitmap 16 pixels high instead of outlines, sharp at that size.
+
+```
+cook font -r "Basic Latin" -r latin-1-supplement MyFont.ttf global/myfont.sfn
+cook font --sample words.txt Title.otf -r U+2190 U+21FF Symbols.ttf global/title.sfn
+cook font --info global/myfont.sfn
+```
+
+Nexgen Cook's "Make a font…" does the same in a window: each glyph in a grid, kept or left out one by one or a block at a time,
+taken from one font or another, and copied to other code points.
+
+A font's size in `Assets::font` is the height of its grid, which is at least a line of the font, so a font of a few characters is
+drawn as large as the whole of it would be. Kerning is written into the font, but the engine doesn't use it yet.
+
 ### Fonts drawn in pixels
 
 `Assets::font` reads SSFN fonts, sharp at any size, and BMFont `.fnt` files too, with their one picture beside them, as BMFont,

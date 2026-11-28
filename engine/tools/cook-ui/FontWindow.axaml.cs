@@ -1,0 +1,455 @@
+using System.Collections.ObjectModel;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+
+namespace NexgenCook;
+
+// Choosing the characters of a new SSFN font from other fonts, as sfnedit does: each glyph in a grid, kept or left out,
+// taken from one font or another, and copied to other code points. The cook tool reads the fonts and makes the new one.
+public partial class FontWindow : Window
+{
+    private const int MostShown = 4096;
+    private static readonly string[] Tints = ["#5AA9F2", "#F2A65A", "#8BD17C", "#B08BD9", "#F0625D", "#5AD1C8"];
+    private static readonly int[] Bitmaps = [0, 8, 12, 16, 24, 32];
+
+    private readonly ObservableCollection<SourceFont> _sources = [];
+    private readonly ObservableCollection<Cell> _cells = [];
+    // What the new font has: each code point kept from one font, and copies of glyphs at other code points.
+    private readonly Dictionary<int, SourceFont> _taken = [];
+    private readonly Dictionary<int, (SourceFont Font, int From)> _copies = [];
+    private (SourceFont Font, int From)? _clipboard;
+    private List<Block> _blocks = [];
+
+    public FontWindow()
+    {
+        InitializeComponent();
+        Sources.ItemsSource = _sources;
+        Cells.ItemsSource = _cells;
+        AddFont.Click += async (_, _) => await ChooseFonts();
+        RemoveFont.Click += (_, _) => Remove();
+        View.SelectionChanged += (_, _) => ShowCells();
+        Keep.Click += (_, _) => SetKept(Chosen(), true);
+        Drop.Click += (_, _) => SetKept(Chosen(), false);
+        KeepShown.Click += (_, _) => SetAllKept(true);
+        DropShown.Click += (_, _) => SetAllKept(false);
+        OnlyText.Click += async (_, _) => await OnlyTextOf();
+        SaveFont.Click += async (_, _) => await Make();
+        MenuKeep.Click += (_, _) => SetKept(Chosen(), true);
+        MenuDrop.Click += (_, _) => SetKept(Chosen(), false);
+        MenuCopy.Click += (_, _) => Copy();
+        MenuPaste.Click += (_, _) => Paste();
+        CellMenu.Opening += (_, _) => FillFromMenu();
+        Cells.KeyDown += (_, e) => Key(e);
+        Cells.DoubleTapped += (_, _) => Toggle();
+        AddHandler(DragDrop.DragOverEvent, (_, e) => e.DragEffects = e.DataTransfer.Contains(DataFormat.File) ? DragDropEffects.Copy : DragDropEffects.None);
+        AddHandler(DragDrop.DropEvent, async (_, e) =>
+        {
+            foreach (IStorageItem item in e.DataTransfer.TryGetFiles() ?? [])
+            {
+                if (item.TryGetLocalPath() is { } path)
+                {
+                    await Add(path);
+                }
+            }
+        });
+        Opened += async (_, _) =>
+        {
+            _blocks = await FontTool.Blocks();
+            FillViews();
+        };
+    }
+
+    // --- Fonts ---
+
+    private async Task ChooseFonts()
+    {
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Fonts to take glyphs from",
+            AllowMultiple = true,
+            FileTypeFilter = [new FilePickerFileType("Fonts") { Patterns = ["*.ttf", "*.otf", "*.sfn"] }, FilePickerFileTypes.All],
+        });
+        foreach (IStorageFile file in files)
+        {
+            if (file.TryGetLocalPath() is { } path)
+            {
+                await Add(path);
+            }
+        }
+    }
+
+    public async Task Add(string path)
+    {
+        Say($"Reading {Path.GetFileName(path)}…");
+        (SourceFont? font, string error) = await FontTool.List(path);
+        if (font is null)
+        {
+            Say($"{Path.GetFileName(path)}: {error}", true);
+            return;
+        }
+        font.Tint = SolidColorBrush.Parse(Tints[_sources.Count % Tints.Length]);
+        _sources.Add(font);
+        // All of it, where no font before has a character.
+        foreach (int code in font.Glyphs.Keys)
+        {
+            _taken.TryAdd(code, font);
+        }
+        Say($"{font.Name}: {font.Glyphs.Count} glyphs");
+        FillViews();
+        ShowCells();
+    }
+
+    private void Remove()
+    {
+        if (Sources.SelectedItem is not SourceFont font)
+        {
+            return;
+        }
+        _sources.Remove(font);
+        foreach (int code in _taken.Where(t => t.Value == font).Select(t => t.Key).ToList())
+        {
+            _taken.Remove(code);
+            // Another font may have it.
+            if (_sources.FirstOrDefault(s => s.Glyphs.ContainsKey(code)) is { } other)
+            {
+                _taken[code] = other;
+            }
+        }
+        foreach (int code in _copies.Where(c => c.Value.Font == font).Select(c => c.Key).ToList())
+        {
+            _copies.Remove(code);
+        }
+        FillViews();
+        ShowCells();
+    }
+
+    // --- What is shown ---
+
+    private void FillViews()
+    {
+        int chosen = Math.Max(0, View.SelectedIndex);
+        List<string> views = ["What the font keeps", "All the fonts have"];
+        // Only the blocks some font has something in.
+        views.AddRange(_blocks.Where(b => _sources.Any(s => s.Glyphs.Keys.Any(c => c >= b.From && c <= b.To))).Select(b => b.Name));
+        View.ItemsSource = views;
+        View.SelectedIndex = Math.Min(chosen, views.Count - 1);
+        SaveFont.IsEnabled = _sources.Count > 0;
+        Empty.IsVisible = _sources.Count == 0;
+    }
+
+    private IEnumerable<int> Shown()
+    {
+        string view = View.SelectedItem as string ?? "";
+        if (View.SelectedIndex <= 0)
+        {
+            return _taken.Keys.Concat(_copies.Keys).Distinct().Order();
+        }
+        if (View.SelectedIndex == 1)
+        {
+            return _sources.SelectMany(s => s.Glyphs.Keys).Distinct().Order();
+        }
+        Block? block = _blocks.FirstOrDefault(b => b.Name == view);
+        return block is null ? [] : Enumerable.Range(block.From, block.To - block.From + 1);
+    }
+
+    private void ShowCells()
+    {
+        List<int> codes = Shown().ToList();
+        _cells.Clear();
+        foreach (int code in codes.Take(MostShown))
+        {
+            Cell cell = new() { Code = code };
+            Refresh(cell);
+            _cells.Add(cell);
+        }
+        // Each view from its top, once the squares are laid out.
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (_cells.Count > 0)
+            {
+                Cells.ScrollIntoView(_cells[0]);
+            }
+        }, Avalonia.Threading.DispatcherPriority.Background);
+        Counted(codes.Count > MostShown ? $"the first {MostShown} of {codes.Count} shown" : "");
+    }
+
+    private void Counted(string more = "")
+    {
+        int kept = _taken.Keys.Concat(_copies.Keys).Distinct().Count();
+        Count.Text = $"{kept} characters kept{(more.Length > 0 ? ", " + more : "")}";
+    }
+
+    // What a square shows: the glyph kept there, or the one that could be.
+    private void Refresh(Cell cell)
+    {
+        if (_copies.TryGetValue(cell.Code, out (SourceFont Font, int From) copy))
+        {
+            cell.Source = copy.Font;
+            cell.Glyph = copy.Font.Glyphs.GetValueOrDefault(copy.From);
+            cell.CopyOf = copy.From;
+            cell.Kept = true;
+            return;
+        }
+        cell.CopyOf = -1;
+        SourceFont? font = _taken.GetValueOrDefault(cell.Code) ?? _sources.FirstOrDefault(s => s.Glyphs.ContainsKey(cell.Code));
+        cell.Source = font;
+        cell.Glyph = font?.Glyphs.GetValueOrDefault(cell.Code);
+        cell.Kept = _taken.ContainsKey(cell.Code);
+    }
+
+    // --- Changing it ---
+
+    private List<Cell> Chosen() => Cells.SelectedItems?.OfType<Cell>().ToList() ?? [];
+
+    private void SetKept(IEnumerable<Cell> cells, bool keep)
+    {
+        foreach (Cell cell in cells.ToList())
+        {
+            if (keep && cell.Glyph is not null && cell.Source is not null && cell.CopyOf < 0)
+            {
+                _taken[cell.Code] = cell.Source;
+            }
+            else if (!keep)
+            {
+                _taken.Remove(cell.Code);
+                _copies.Remove(cell.Code);
+            }
+            Refresh(cell);
+        }
+        Counted();
+    }
+
+    // All that the view has, not only the squares there is room to show.
+    private void SetAllKept(bool keep)
+    {
+        foreach (int code in Shown().ToList())
+        {
+            if (!keep)
+            {
+                _taken.Remove(code);
+                _copies.Remove(code);
+            }
+            else if (!_taken.ContainsKey(code) && !_copies.ContainsKey(code) && _sources.FirstOrDefault(s => s.Glyphs.ContainsKey(code)) is { } font)
+            {
+                _taken[code] = font;
+            }
+        }
+        foreach (Cell cell in _cells)
+        {
+            Refresh(cell);
+        }
+        Counted();
+    }
+
+    private void Toggle()
+    {
+        List<Cell> cells = Chosen();
+        SetKept(cells, cells.Any(c => !c.Kept));
+    }
+
+    private void Copy()
+    {
+        if (Cells.SelectedItem is Cell { Glyph: not null, Source: not null } cell)
+        {
+            _clipboard = (cell.Source, cell.CopyOf >= 0 ? cell.CopyOf : cell.Code);
+            Say($"U+{_clipboard.Value.From:X4} copied: choose where it goes and paste");
+        }
+    }
+
+    private void Paste()
+    {
+        if (_clipboard is not { } clip)
+        {
+            Say("Copy a glyph first", true);
+            return;
+        }
+        foreach (Cell cell in Chosen())
+        {
+            if (cell.Code == clip.From && clip.Font == _taken.GetValueOrDefault(cell.Code))
+            {
+                continue;
+            }
+            _copies[cell.Code] = clip;
+            _taken.Remove(cell.Code);
+            Refresh(cell);
+        }
+        Counted();
+    }
+
+    private void FillFromMenu()
+    {
+        Cell? cell = Cells.SelectedItem as Cell;
+        List<MenuItem> items = [];
+        foreach (SourceFont font in _sources.Where(s => cell is not null && s.Glyphs.ContainsKey(cell.Code)))
+        {
+            MenuItem item = new() { Header = font.Name, Icon = new Avalonia.Controls.Shapes.Ellipse { Width = 8, Height = 8, Fill = font.Tint } };
+            item.Click += (_, _) =>
+            {
+                foreach (Cell c in Chosen().Where(c => font.Glyphs.ContainsKey(c.Code)))
+                {
+                    _copies.Remove(c.Code);
+                    _taken[c.Code] = font;
+                    Refresh(c);
+                }
+                Counted();
+            };
+            items.Add(item);
+        }
+        MenuFrom.ItemsSource = items;
+        MenuFrom.IsEnabled = items.Count > 0;
+        MenuPaste.IsEnabled = _clipboard is not null;
+    }
+
+    private void Key(KeyEventArgs e)
+    {
+        bool control = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        if (e.Key == Avalonia.Input.Key.Delete || e.Key == Avalonia.Input.Key.Back)
+        {
+            SetKept(Chosen(), false);
+        }
+        else if (e.Key == Avalonia.Input.Key.Enter || e.Key == Avalonia.Input.Key.Insert)
+        {
+            SetKept(Chosen(), true);
+        }
+        else if (control && e.Key == Avalonia.Input.Key.C)
+        {
+            Copy();
+        }
+        else if (control && e.Key == Avalonia.Input.Key.V)
+        {
+            Paste();
+        }
+        else
+        {
+            return;
+        }
+        e.Handled = true;
+    }
+
+    private async Task OnlyTextOf()
+    {
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "A text whose characters are kept, and no others",
+            FileTypeFilter = [new FilePickerFileType("Text") { Patterns = ["*.txt", "*.json", "*.csv", "*.as", "*.md"] }, FilePickerFileTypes.All],
+        });
+        if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path)
+        {
+            return;
+        }
+        string text = await File.ReadAllTextAsync(path);
+        HashSet<int> wanted = [' '];
+        for (int i = 0; i < text.Length; i += char.IsSurrogatePair(text, i) ? 2 : 1)
+        {
+            wanted.Add(char.ConvertToUtf32(text, i) is var c && c >= 32 ? c : ' ');
+        }
+        foreach (int code in _taken.Keys.Where(c => !wanted.Contains(c)).ToList())
+        {
+            _taken.Remove(code);
+        }
+        foreach (int code in wanted.Where(c => !_taken.ContainsKey(c) && !_copies.ContainsKey(c)))
+        {
+            if (_sources.FirstOrDefault(s => s.Glyphs.ContainsKey(code)) is { } font)
+            {
+                _taken[code] = font;
+            }
+        }
+        int missing = wanted.Count(c => !_taken.ContainsKey(c) && !_copies.ContainsKey(c));
+        Say($"The characters of {Path.GetFileName(path)} are kept{(missing > 0 ? $"; {missing} of them no font has" : "")}", missing > 0);
+        View.SelectedIndex = 0;
+        ShowCells();
+    }
+
+    // --- Making it ---
+
+    // What cook font is asked: each font with the code points taken from it, the copies, and what is left out after.
+    public List<string> Arguments(string to)
+    {
+        List<string> args = ["font", "-q"];
+        HashSet<int> given = [];
+        HashSet<int> onlyForCopies = [];
+        foreach (SourceFont font in _sources)
+        {
+            List<int> codes = _taken.Where(t => t.Value == font).Select(t => t.Key).ToList();
+            foreach ((SourceFont from, int code) in _copies.Values)
+            {
+                if (from == font && !_taken.ContainsKey(code) && !codes.Contains(code))
+                {
+                    codes.Add(code);
+                    onlyForCopies.Add(code);
+                }
+            }
+            codes.RemoveAll(c => given.Contains(c));
+            if (codes.Count == 0)
+            {
+                continue;
+            }
+            given.UnionWith(codes);
+            args.AddRange(["--codes", FontTool.Ranges(codes), font.Path]);
+        }
+        foreach ((int code, (SourceFont _, int from)) in _copies)
+        {
+            args.AddRange(["--copy", $"{from}={code}"]);
+        }
+        foreach (int code in onlyForCopies.Where(c => !_copies.ContainsKey(c)))
+        {
+            args.AddRange(["--skip", code.ToString()]);
+        }
+        int bitmap = Bitmaps[Math.Clamp(Kind.SelectedIndex, 0, Bitmaps.Length - 1)];
+        if (bitmap > 0)
+        {
+            args.AddRange(["--bitmap", bitmap.ToString()]);
+        }
+        if (Lines.IsChecked == true)
+        {
+            args.Add("--lines");
+        }
+        if ((FontName.Text ?? "").Trim() is { Length: > 0 } name)
+        {
+            args.AddRange(["--name", name, "--family", name]);
+        }
+        args.Add(to);
+        return args;
+    }
+
+    private async Task Make()
+    {
+        if (_taken.Count == 0 && _copies.Count == 0)
+        {
+            Say("Nothing is kept", true);
+            return;
+        }
+        IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "The font to make",
+            DefaultExtension = "sfn",
+            SuggestedFileName = (FontName.Text is { Length: > 0 } n ? n : _sources[0].Name).ToLowerInvariant().Replace(' ', '-') + ".sfn",
+            FileTypeChoices = [new FilePickerFileType("SSFN font") { Patterns = ["*.sfn"] }],
+        });
+        if (file?.TryGetLocalPath() is not { } path)
+        {
+            return;
+        }
+        SaveFont.IsEnabled = false;
+        Say("Making it…");
+        (int code, _, string error) = await FontTool.Run(Arguments(path));
+        SaveFont.IsEnabled = true;
+        if (code != 0)
+        {
+            Say(error.Length > 0 ? error.Split('\n')[0] : $"cook font ended with {code}", true);
+            return;
+        }
+        (int _, string info, string _) = await FontTool.Run(["font", "--info", path]);
+        string[] lines = info.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Say($"{Path.GetFileName(path)}: {lines.FirstOrDefault(l => l.Contains("characters"))?.Trim()}, {new FileInfo(path).Length / 1024 + 1} KB");
+    }
+
+    private void Say(string text, bool wrong = false)
+    {
+        Status.Text = text;
+        Status.Foreground = SolidColorBrush.Parse(wrong ? "#F0625D" : "#E8ECF5");
+    }
+}

@@ -122,6 +122,31 @@ NxFont* nx_font_open(const unsigned char* data, size_t size, int pixels)
         nx_font_close(font);
         return NULL;
     }
+    /* ssfn reads a colour map as the machine's own words, which it wrote little-endian: on a big-endian machine, as the
+       Xbox 360, they are turned round once here. A font not gzipped is read where it is, so it must be the caller's
+       own copy. */
+    {
+        const unsigned int one = 1;
+        int family, i;
+        if (*(const unsigned char*)&one == 0)
+        {
+            for (family = 0; family < 5; family++)
+            {
+                if (font->context.len[family] && font->context.fnt[family][0]->cmap_offs)
+                {
+                    ssfn_font_t* f = (ssfn_font_t*)font->context.fnt[family][0];
+                    unsigned char* map = (unsigned char*)f + le32(f->cmap_offs);
+                    const int count = (int)(le32(f->size) - 4 - le32(f->cmap_offs)) / 4;
+                    for (i = 0; i < count; i++)
+                    {
+                        unsigned char* c = map + i * 4;
+                        unsigned char t = c[0]; c[0] = c[3]; c[3] = t;
+                        t = c[1]; c[1] = c[2]; c[2] = t;
+                    }
+                }
+            }
+        }
+    }
     return font;
 }
 
@@ -173,6 +198,19 @@ int nx_font_beyond(NxFont* font, unsigned last)
         }
     }
     return count;
+}
+
+int nx_font_coloured(NxFont* font)
+{
+    int family;
+    for (family = 0; family < 5; family++)
+    {
+        if (font->context.len[family] && font->context.fnt[family][0]->cmap_offs)
+        {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 int nx_font_kerning(NxFont* font, NxKern* out, int most)

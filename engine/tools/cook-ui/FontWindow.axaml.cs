@@ -70,7 +70,7 @@ public partial class FontWindow : Window
         {
             Title = "Fonts to take glyphs from",
             AllowMultiple = true,
-            FileTypeFilter = [new FilePickerFileType("Fonts") { Patterns = ["*.ttf", "*.otf", "*.ttc", "*.otc", "*.woff", "*.woff2", "*.sfn"] }, FilePickerFileTypes.All],
+            FileTypeFilter = [new FilePickerFileType("Fonts") { Patterns = ["*.ttf", "*.otf", "*.ttc", "*.otc", "*.woff", "*.woff2", "*.sfn", "*.bdf", "*.psf", "*.psfu", "*.gz", "*.hex", "*.fnt", "*.fon"] }, FilePickerFileTypes.All],
         });
         foreach (IStorageFile file in files)
         {

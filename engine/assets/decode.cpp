@@ -189,6 +189,33 @@ namespace nx
         return true;
     }
 
+    void copyGlyph(const u8* scratch, u32 cell, const GlyphCut& cut, u8* image, u32 imageWidth, u32 x, u32 y, bool coloured)
+    {
+        for (u32 py = 0; py < cut.height; py++)
+        {
+            for (u32 px = 0; px < cut.width; px++)
+            {
+                const u8* in = scratch + (static_cast<size_t>(cut.top + py) * cell + cut.left + px) * 4;
+                u8* out = image + (static_cast<size_t>(y + py) * imageWidth + x + px) * 4;
+                if (!coloured)
+                {
+                    out[3] = in[3];
+                    continue;
+                }
+                // The renderer's pixels are words of 0xAARRGGBB, the colour multiplied by the alpha.
+                u32 p;
+                memcpy(&p, in, 4);
+                const u32 a = p >> 24;
+                out[3] = static_cast<u8>(a);
+                for (u32 k = 0; a && k < 3; k++)
+                {
+                    const u32 c = ((p >> (16 - k * 8)) & 0xFF) * 255 / a;
+                    out[k] = static_cast<u8>(c > 255 ? 255 : c);
+                }
+            }
+        }
+    }
+
     bool renderFont(const u8* data, size_t size, u32 pixels, FontData& font, FontImage& image)
     {
         NxFont* source = nx_font_open(data, size, static_cast<int>(pixels));
@@ -198,6 +225,7 @@ namespace nx
         }
         font.pixels = pixels;
         font.more = nx_font_beyond(source, kLastGlyph) > 0;
+        font.coloured = nx_font_coloured(source) != 0;
         // Its kerning, at this size.
         if (const int pairs = nx_font_kerning(source, nullptr, 0); pairs > 0)
         {
@@ -270,13 +298,7 @@ namespace nx
                     fits = false;
                     break;
                 }
-                for (u32 py = 0; py < h; py++)
-                {
-                    for (u32 px = 0; px < w; px++)
-                    {
-                        atlas[(static_cast<size_t>(y + py) * width + x + px) * 4 + 3] = scratch[(static_cast<size_t>(cut.top + py) * cell + cut.left + px) * 4 + 3];
-                    }
-                }
+                copyGlyph(scratch, cell, cut, atlas, width, x, y, font.coloured);
                 // With a clear pixel all round: drawn smaller, an i or an l could otherwise fall between two of
                 // the screen's pixels and not be seen at all.
                 g.x = static_cast<float>(static_cast<int>(cut.left) - cut.penX - 1);

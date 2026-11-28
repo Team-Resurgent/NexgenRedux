@@ -43,3 +43,17 @@ execute_process(COMMAND ${COOK} font -r "No such block" ${FONT} ${OUT}/x.sfn RES
 if(NOT _result EQUAL 2)
   message(FATAL_ERROR "an unknown block should be asked wrongly, not ${_result}")
 endif()
+
+# Bitmap fonts: a BDF of two letters, and the same as Unifont's .hex. They keep their own pixels: a grid 16 high.
+file(WRITE ${OUT}/two.bdf "STARTFONT 2.1\nFONT -test-two\nSIZE 16 75 75\nFONTBOUNDINGBOX 8 16 0 -4\nSTARTPROPERTIES 2\nFONT_ASCENT 12\nFONT_DESCENT 4\nENDPROPERTIES\nCHARS 2\n"
+  "STARTCHAR A\nENCODING 65\nDWIDTH 8 0\nBBX 8 16 0 -4\nBITMAP\n00\n00\n00\n18\n24\n42\n42\n7E\n42\n42\n42\n42\n00\n00\n00\n00\nENDCHAR\n"
+  "STARTCHAR B\nENCODING 66\nDWIDTH 8 0\nBBX 8 16 0 -4\nBITMAP\n00\n00\n00\n7C\n42\n42\n7C\n42\n42\n42\n42\n7C\n00\n00\n00\n00\nENDCHAR\nENDFONT\n")
+cook_font(${OUT}/two.bdf ${OUT}/two-bdf.sfn)
+cook_info(${OUT}/two-bdf.sfn "grid 8 by 16, baseline 12")
+cook_info(${OUT}/two-bdf.sfn "U+0041-0042")
+file(WRITE ${OUT}/two.hex "0041:00000018244242427E424242420000000000\n0042:0000007C42427C424242427C0000000000\n")
+cook_font(${OUT}/two.hex ${OUT}/two-hex.sfn)
+cook_info(${OUT}/two-hex.sfn "2 characters")
+# With outlines, bitmaps are scaled to their grid.
+cook_font(-r 97 122 ${FONT} ${OUT}/two.bdf ${OUT}/mixed.sfn)
+cook_info(${OUT}/mixed.sfn "U+0041-0042 U+0061-007A")

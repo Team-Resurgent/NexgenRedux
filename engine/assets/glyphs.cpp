@@ -361,14 +361,7 @@ namespace nx
                 {
                     continue;
                 }
-                for (u32 py = 0; py < h; py++)
-                {
-                    for (u32 px = 0; px < w; px++)
-                    {
-                        e->pixels[(static_cast<size_t>(e->y + py) * e->width + e->x + px) * 4 + 3] =
-                            e->scratch[(static_cast<size_t>(cut.top + py) * e->cell + cut.left + px) * 4 + 3];
-                    }
-                }
+                copyGlyph(e->scratch, e->cell, cut, e->pixels, e->width, e->x, e->y, font->coloured);
                 // As Latin-1's are: a clear pixel all round.
                 g.x = static_cast<float>(static_cast<int>(cut.left) - cut.penX - 1);
                 g.y = static_cast<float>(static_cast<int>(cut.top) - cut.penY - 1);

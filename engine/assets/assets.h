@@ -42,6 +42,7 @@ namespace nx
         KernPair* kerning = nullptr;   // by left, then right
         u32 kernings = 0;
         bool more = false;     // an SSFN font with characters beyond Latin-1, made when they are first drawn
+        bool coloured = false; // glyphs with colours of their own, which text's colour tints; others are white
         u32 pixels = 0;        // the size its glyphs are made at
         char path[128] = {};   // its file, read again for those
     };

@@ -316,7 +316,7 @@ if(NOT XBOXOG AND NOT XBOX360 AND NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
   else()
     target_compile_options(nx_vorbisenc PRIVATE -w)
   endif()
-  add_executable(cook tools/cook/cook.cpp tools/cook/font.cpp tools/cook/third_party.c)
+  add_executable(cook tools/cook/cook.cpp tools/cook/font.cpp tools/cook/font_bitmaps.cpp tools/cook/third_party.c)
   if(WIN32)
     target_sources(cook PRIVATE tools/cook/cook.manifest tools/cook/cook.rc)  # names of files in every language, and an icon
   endif()

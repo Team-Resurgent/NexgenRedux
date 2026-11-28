@@ -80,7 +80,7 @@
               </ListBox.ItemTemplate>
             </ListBox>
             <TextBlock x:Name="Empty" Classes="label" HorizontalAlignment="Center" TextAlignment="Center" IsHitTestVisible="False" FontSize="15"
-                       Text="Add a TrueType (.ttf, .ttc), OpenType (.otf), WOFF or SSFN (.sfn) font, or drop one here.&#10;Then keep what is wanted: by block, one by one, or the characters of a text.&#10;A glyph can be copied and pasted to another code point." />
+                       Text="Add a TrueType (.ttf, .ttc), OpenType (.otf), WOFF or SSFN (.sfn) font, or a bitmap font (BDF, PSF, .hex, BMFont, .fon), or drop one here.&#10;Then keep what is wanted: by block, one by one, or the characters of a text.&#10;A glyph can be copied and pasted to another code point." />
           </Grid>
         </Grid>
       </Border>

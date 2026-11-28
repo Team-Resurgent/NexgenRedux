@@ -7,6 +7,7 @@
 // with stb_truetype, so that nothing else has to be brought in.
 #include "assets/decode.h"
 #include "base/types.h"
+#include "tools/cook/font.h"
 
 #include "third_party/stb/stb_truetype.h"
 
@@ -24,14 +25,23 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using namespace nx;
+using nx::crc32Of;
+using nx::deflateBytes;
+using nx::freeImage;
+using nx::i16;
+using nx::inflateBytes;
+using nx::uncompressBytes;
+using namespace cookfont;
+
+
+bool cookfont::g_replace = false;
 
 namespace
 {
-    using Bytes = std::vector<u8>;
 
     const char kFontHelp[] =
-        "Makes an SSFN font (.sfn), which the engine draws text with, from TrueType, OpenType, WOFF and SSFN fonts.\n"
+        "Makes an SSFN font (.sfn), which the engine draws text with, from TrueType, OpenType, WOFF and SSFN fonts, and\n"
+        "from bitmap fonts: BDF, PSF, Unifont .hex, BMFont .fnt, Windows .fon and .fnt, and image fonts.\n"
         "\n"
         "  cook font [options] [<choice>...] <font> [[<choice>...] <font>...] <new.sfn>\n"
         "  cook font --info <font.sfn>                  what an SSFN font is, and which characters it has\n"
@@ -43,12 +53,14 @@ namespace
         "      --codes LIST      code points and ranges, as 65,0x41-0x5A,U+00C0-U+00FF\n"
         "      --sample FILE     only the characters in a text file (UTF-8), as the words of a game\n"
         "      --scale N         make its glyphs N times as large, to match another font's\n"
-        "      --face N          which font of a collection (.ttc), from 0\n"
+        "      --face N          which font of a collection (.ttc) or of a .fon's sizes, from 0\n"
+        "      --glyphs TEXT     a picture is an image font: these characters side by side, as the engine's imageFont\n"
         "Then, for the whole font:\n"
         "  -S, --skip CODE       leave a code point out; can be given again\n"
         "  -c, --copy FROM=TO    a glyph again at another code point, as U+0041=U+E000; can be given again\n"
         "  -R, --replace         a later font's glyph replaces an earlier one's (otherwise the first is kept)\n"
-        "  -B, --bitmap PIXELS   a bitmap of that height, not outlines: sharp at that size, blocky at others\n"
+        "  -B, --bitmap PIXELS   a bitmap of that height, not outlines: sharp at that size, blocky at others. Bitmap fonts\n"
+        "                        alone keep their own pixels unless this is given; with outlines, they are scaled\n"
         "  -L, --lines           curves as straight lines: smaller, and rougher when large\n"
         "  -M, --monospace N     advances rounded up to a multiple of N (of the grid's 255)\n"
         "  -K, --no-kerning      leave out how pairs of letters sit closer\n"
@@ -60,8 +72,9 @@ namespace
         "  -U, --uncompressed    not gzipped (the engine reads either)\n"
         "  -q, --quiet           only errors\n"
         "\n"
-        "Kerning is written in the font, though the engine does not use it yet. A font that gives none of the characters\n"
-        "asked for, or a glyph too big for the grid, is said; 0 if all went well, 1 if something failed, 2 if asked wrongly.\n";
+        "Bitmaps of one colour are kept as SSFN bitmaps; those with colours, as pixel maps with a colour map. A font that\n"
+        "gives none of the characters asked for, or a glyph too big for the grid, is said; 0 if all went well, 1 if\n"
+        "something failed, 2 if asked wrongly.\n";
 
     // Unicode blocks that are asked for by name.
     struct Block { const char* name; u32 from, to; };
@@ -83,55 +96,7 @@ namespace
         { "Miscellaneous Symbols and Pictographs", 0x1F300, 0x1F5FF }, { "Emoticons", 0x1F600, 0x1F64F },
     };
 
-    // In "line" units: x to the right from where the pen is, y up from the baseline, 1 the height of a line.
-    struct Point { float x, y; };
-    struct Command { u8 kind; Point to, c1, c2; };   // SSFN_CONTOUR_MOVE, LINE, QUAD or CUBIC
-    struct Glyph
-    {
-        std::vector<std::vector<Command>> contours;
-        float advance = 0;
-    };
-
-    struct Font
-    {
-        std::map<u32, Glyph> glyphs;
-        std::map<std::pair<u32, u32>, float> kerning;
-        std::string names[6];   // unique name, family, subfamily, version, maker, licence
-        int type = -1;          // family and style, from the first font that says
-        float underline = 0;    // below the baseline, in line units; 0 if not known
-        float ascent = 0, descent = 0;   // the most of any font given: the grid is at least this high
-    };
-
-    struct Choice
-    {
-        std::vector<std::pair<u32, u32>> ranges;
-        std::set<u32> sample;
-        bool hasSample = false;
-        float scale = 1;
-        int face = 0;   // of a collection (.ttc)
-        bool wants(u32 code) const
-        {
-            if (hasSample && sample.count(code) == 0)
-            {
-                return false;
-            }
-            if (ranges.empty())
-            {
-                return true;
-            }
-            for (const auto& r : ranges)
-            {
-                if (code >= r.first && code <= r.second)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-    };
-
     bool g_quiet = false;
-    bool g_replace = false;
     std::set<u32> g_skip;
 
     bool readAll(const fs::path& path, Bytes& out)
@@ -564,12 +529,16 @@ namespace
             Glyph g;
             // The advance it keeps has the overlap in it, which the renderer takes off.
             g.advance = (static_cast<float>(advance) - static_cast<float>(overlap)) * unit;
+            u32 colour = 0xFFFFFFFFu;   // for the fragment after a colour
             const auto place = [&](u32 x, u32 y, u32 dx, u32 dy) { return Point{ (static_cast<float>(x + dx) - overlap) * unit, (static_cast<float>(baseline) - static_cast<float>(y + dy)) * unit }; };
             for (u32 n = 0; n < count; n++, d += large ? 6 : 5)
             {
                 if (d[0] == 255 && d[1] == 255)
                 {
-                    continue;   // a colour for what follows: outlines here are one colour
+                    // A colour for what follows. Outlines here are one colour; bitmaps keep theirs.
+                    const u32 map = le32(&data[28]);
+                    colour = map && d[2] < 254 && map + d[2] * 4u + 4 <= size ? le32(&data[map + d[2] * 4u]) : 0xFFFFFFFFu;
+                    continue;
                 }
                 const u32 offset = large ? le32(d + 2) : (d[2] | (d[3] << 8) | (d[4] << 16));
                 if (offset >= characters)
@@ -604,10 +573,52 @@ namespace
                     }
                     continue;
                 }
+                if ((f[0] & 0xE0) == 0x80 || (f[0] & 0xE0) == 0xA0)
+                {
+                    // A bitmap, or a pixel map of colours.
+                    Bitmap b;
+                    b.pixel = unit;
+                    b.left = (static_cast<float>(d[0]) - static_cast<float>(overlap)) * unit;
+                    b.top = (static_cast<float>(baseline) - static_cast<float>(d[1])) * unit;
+                    if ((f[0] & 0xE0) == 0x80)
+                    {
+                        const u32 pitch = (f[0] & 0x1Fu) + 1;
+                        b.width = pitch * 8;
+                        b.height = f[1] + 1u;
+                        b.pixels.assign(static_cast<size_t>(b.width) * b.height, 0);
+                        for (u32 y = 0; y < b.height; y++)
+                            for (u32 x = 0; x < b.width; x++)
+                                if (f + 2 + y * pitch + x / 8 < end && (f[2 + y * pitch + x / 8] & (1 << (x & 7)))) b.pixels[y * b.width + x] = colour;
+                    }
+                    else
+                    {
+                        const u32 packed = ((f[0] & 0x1Fu) << 8 | f[1]) + 1;
+                        b.width = f[2] + 1u;
+                        b.height = f[3] + 1u;
+                        Bytes indices;
+                        for (const u8* q = f + 4; q < f + 4 + packed && q < end && indices.size() < static_cast<size_t>(b.width) * b.height;)
+                        {
+                            const u32 run = (q[0] & 0x7Fu) + 1;
+                            if (q[0] & 0x80) { indices.insert(indices.end(), run, q[1]); q += 2; }
+                            else { indices.insert(indices.end(), q + 1, q + 1 + run); q += 1 + run; }
+                        }
+                        indices.resize(static_cast<size_t>(b.width) * b.height, 0xFF);
+                        const u32 map = le32(&data[28]);
+                        b.pixels.resize(indices.size());
+                        for (size_t i = 0; i < indices.size(); i++)
+                        {
+                            const u8 k = indices[i];
+                            b.pixels[i] = k == 0xFF ? 0 : k == 0xFE || !map || map + k * 4u + 4 > size ? colour : le32(&data[map + k * 4u]);
+                        }
+                    }
+                    g.bitmaps.push_back(std::move(b));
+                    bitmaps++;
+                    colour = 0xFFFFFFFFu;
+                    continue;
+                }
                 if (f[0] & 0x80)
                 {
-                    if ((f[0] & 0xE0) == 0x80 || (f[0] & 0xE0) == 0xA0) bitmaps++;
-                    continue;   // hinting is made again; bitmaps and pixel maps are left
+                    continue;   // hinting is made again
                 }
                 u32 j = f[0] & 0x3F;
                 if (f[0] & 0x40) { j = (j << 8) | f[1]; f++; }
@@ -647,16 +658,31 @@ namespace
     }
 
     // Any font cook reads: SSFN, TrueType, OpenType, a collection of them, or WOFF.
-    bool readFont(const Bytes& file, const Choice& choice, bool kerning, Font& font, u32& added, u32& bitmaps, std::string& why)
+    bool readFont(const Bytes& file, const fs::path& path, const Choice& choice, bool kerning, Font& font, u32& added, u32& bitmaps, std::string& why)
     {
         if (file.size() < 12)
         {
             why = "too short to be a font";
             return false;
         }
-        if (memcmp(file.data(), "SFN", 3) == 0 || (file[0] == 0x1F && file[1] == 0x8B))
+        if (file[0] == 0x1F && file[1] == 0x8B)
+        {
+            // Gzipped: an SSFN font, or another kind, as Linux keeps its console fonts (.psf.gz).
+            Bytes unpacked;
+            if (unpackSsfn(file, unpacked) || unpacked.empty())
+            {
+                return readSsfn(file, choice, font, added, bitmaps, why);
+            }
+            const fs::path inner = path.extension() == ".gz" ? path.parent_path() / path.stem() : path;
+            return readFont(unpacked, inner, choice, kerning, font, added, bitmaps, why);
+        }
+        if (memcmp(file.data(), "SFN", 3) == 0)
         {
             return readSsfn(file, choice, font, added, bitmaps, why);
+        }
+        if (isBitmapFont(file, path, choice))
+        {
+            return readBitmapFont(file, path, choice, font, added, why);
         }
         if (memcmp(file.data(), "wOFF", 4) == 0)
         {
@@ -674,7 +700,7 @@ namespace
     // How many fonts a file has: more than one only for a collection.
     int facesOf(const Bytes& file)
     {
-        const int faces = file.size() >= 12 && memcmp(file.data(), "ttcf", 4) == 0 ? stbtt_GetNumberOfFonts(file.data()) : 1;
+        const int faces = file.size() >= 12 && memcmp(file.data(), "ttcf", 4) == 0 ? stbtt_GetNumberOfFonts(file.data()) : bitmapFaces(file);
         return faces > 0 ? faces : 1;
     }
 
@@ -808,9 +834,20 @@ namespace
         // How big everything is, in line units, to fit it all in the grid: at least a line of the font, so that a
         // few of its characters are drawn as large as all of them would be.
         float top = font.ascent, bottom = font.descent, wide = 0;
+        bool outlines = false;
+        float nativePixel = 0;   // of a font of bitmaps only: one of its pixels is one of the grid's
         for (const auto& [code, g] : font.glyphs)
         {
             float left = 0, right = g.advance;
+            outlines = outlines || !g.contours.empty();
+            for (const Bitmap& b : g.bitmaps)
+            {
+                nativePixel = nativePixel > 0 ? nativePixel : b.pixel;
+                top = std::max(top, b.top);
+                bottom = std::min(bottom, b.top - static_cast<float>(b.height) * b.pixel);
+                left = std::min(left, b.left);
+                right = std::max(right, b.left + static_cast<float>(b.width) * b.pixel);
+            }
             for (const auto& contour : g.contours)
             {
                 for (const Command& c : contour)
@@ -827,8 +864,10 @@ namespace
             wide = std::max(wide, right - left);
         }
         const float tall = top - bottom;
-        // Outlines fill the grid (its larger side is 255); a bitmap is as many pixels high as asked.
-        const float scale = s.bitmap ? static_cast<float>(s.bitmap) / tall : 254.0f / std::max(tall, wide);
+        // Outlines fill the grid (its larger side is 255); a bitmap is as many pixels high as asked; a font of bitmaps
+        // alone keeps its own pixels, if they fit.
+        const bool native = !s.bitmap && !outlines && nativePixel > 0 && std::max(tall, wide) / nativePixel <= 255.5f;
+        const float scale = s.bitmap ? static_cast<float>(s.bitmap) / tall : native ? 1.0f / nativePixel : 254.0f / std::max(tall, wide);
         if (s.bitmap && wide * scale > 255)
         {
             why = "a glyph would be wider than 255 pixels: ask for a smaller bitmap";
@@ -836,11 +875,40 @@ namespace
         }
         const u8 gridHigh = static_cast<u8>(std::min(255.0f, ceilf(tall * scale)));
         const u8 baseline = s.baseline >= 0 ? static_cast<u8>(s.baseline) : clampByte(top * scale);
-        const u8 underline = s.underline >= 0 ? static_cast<u8>(s.underline) : clampByte(baseline + (font.underline > 0 ? font.underline : tall * 0.08f) * scale);
+        const u8 underline = s.underline >= 0 ? static_cast<u8>(s.underline)
+                                              : std::min<u8>(clampByte(baseline + (font.underline > 0 ? font.underline : tall * 0.08f) * scale), static_cast<u8>(gridHigh > 0 ? gridHigh - 1 : 0));
         const auto gx = [&](float x, float origin) { return (x - origin) * scale; };
         const auto gy = [&](float y) { return (top - y) * scale; };
 
         Writer w;
+        const auto plain = [](const Bitmap& b) {
+            for (const u32 c : b.pixels) if ((c >> 24) != 0 && c != 0xFFFFFFFFu) return false;
+            return true;
+        };
+        std::set<u32> colours;
+        for (const auto& [code, g] : font.glyphs)
+            for (const Bitmap& b : g.bitmaps)
+                if (!plain(b))
+                    for (const u32 c : b.pixels) if ((c >> 24) != 0 && c != 0xFFFFFFFFu) colours.insert(c);
+        // Fewer bits of each channel until there are no more than 254: index 254 is the text's own colour, 255 none.
+        u32 drop = 0;
+        const auto reduce = [&](u32 c, u32 bits) {
+            if (bits == 0) return c;
+            const u32 keep = (0xFFu << bits) & 0xFFu, half = 1u << (bits - 1);
+            u32 out = 0;
+            for (u32 k = 0; k < 32; k += 8) out |= std::min(255u, (((c >> k) & 0xFFu) & keep) + half) << k;
+            return out;
+        };
+        for (; drop < 8; drop++)
+        {
+            std::set<u32> fewer;
+            for (const u32 c : colours) fewer.insert(reduce(c, drop));
+            if (fewer.size() <= 254) { colours = fewer; break; }
+        }
+        std::map<u32, u8> palette;
+        for (const u32 c : colours) palette[c] = static_cast<u8>(palette.size());
+        u32 tooColourful = 0;
+
         struct Record { u32 code; Bytes header; std::vector<std::pair<std::pair<u8, u8>, u32>> parts; };
         std::vector<Record> records;
         u8 gridWide = 0;
@@ -848,11 +916,73 @@ namespace
         {
             float left = 0;
             for (const auto& contour : g.contours) for (const Command& c : contour) for (const Point& p : { c.to, c.c1, c.c2 }) left = std::min(left, p.x);
-            const u32 overlap = static_cast<u32>(std::min(63.0f, ceilf(-left * scale)));
+            const u32 overlap = static_cast<u32>(std::min(63.0f, ceilf(-left * scale - 0.01f)));
             const float origin = -static_cast<float>(overlap) / scale;
+            for (const Bitmap& b : g.bitmaps) left = std::min(left, b.left);
             Record r;
             r.code = code;
             u32 glyphWide = 0, glyphHigh = 0;
+            const auto emitBitmap = [&](const Bitmap& b, float originX) {
+                const u32 tw = static_cast<u32>(std::max(1L, lroundf(static_cast<float>(b.width) * b.pixel * scale)));
+                const u32 th = static_cast<u32>(std::max(1L, lroundf(static_cast<float>(b.height) * b.pixel * scale)));
+                const long x0 = std::max(0L, lroundf(gx(b.left, originX))), y0 = std::max(0L, lroundf(gy(b.top)));
+                if (tw > 256 || th > 256 || x0 > 255 || y0 > 255)
+                {
+                    tooBig++;
+                    return;
+                }
+                // Nearest pixel: bitmaps made larger or smaller stay sharp.
+                std::vector<u32> px(static_cast<size_t>(tw) * th);
+                for (u32 y = 0; y < th; y++)
+                    for (u32 x = 0; x < tw; x++)
+                        px[y * tw + x] = b.pixels[static_cast<size_t>(std::min(b.height - 1, y * b.height / th)) * b.width + std::min(b.width - 1, x * b.width / tw)];
+                Bytes bytes;
+                if (!plain(b))
+                {
+                    Bytes indices(px.size());
+                    for (size_t i = 0; i < px.size(); i++)
+                    {
+                        const u32 c = px[i];
+                        indices[i] = (c >> 24) == 0 ? 0xFF : c == 0xFFFFFFFFu ? 0xFE : palette[reduce(c, drop)];
+                    }
+                    Bytes packed;
+                    for (size_t i = 0; i < indices.size();)
+                    {
+                        size_t same = 1;
+                        while (i + same < indices.size() && same < 128 && indices[i + same] == indices[i]) same++;
+                        if (same >= 2) { packed.push_back(static_cast<u8>(0x80 | (same - 1))); packed.push_back(indices[i]); i += same; continue; }
+                        size_t n = 1;
+                        while (i + n < indices.size() && n < 128 && !(i + n + 1 < indices.size() && indices[i + n] == indices[i + n + 1])) n++;
+                        packed.push_back(static_cast<u8>(n - 1));
+                        packed.insert(packed.end(), indices.begin() + static_cast<long>(i), indices.begin() + static_cast<long>(i + n));
+                        i += n;
+                    }
+                    if (packed.size() <= 8192 && tw <= 256 && th <= 256)
+                    {
+                        bytes = { static_cast<u8>(0xA0 | ((packed.size() - 1) >> 8)), static_cast<u8>((packed.size() - 1) & 0xFF), static_cast<u8>(tw - 1), static_cast<u8>(th - 1) };
+                        bytes.insert(bytes.end(), packed.begin(), packed.end());
+                    }
+                    else
+                    {
+                        tooColourful++;   // too much for a pixel map: one colour
+                    }
+                }
+                if (bytes.empty())
+                {
+                    const u32 pitch = (tw + 7) / 8;
+                    bytes = { static_cast<u8>(0x80 | (pitch - 1)), static_cast<u8>(th - 1) };
+                    for (u32 y = 0; y < th; y++)
+                        for (u32 x = 0; x < pitch; x++)
+                        {
+                            u8 byte = 0;
+                            for (u32 k = 0; k < 8 && x * 8 + k < tw; k++) if ((px[y * tw + x * 8 + k] >> 24) >= 128) byte |= static_cast<u8>(1 << k);
+                            bytes.push_back(byte);
+                        }
+                }
+                r.parts.push_back({ { static_cast<u8>(x0), static_cast<u8>(y0) }, w.fragment(bytes) });
+                glyphWide = std::max<u32>(glyphWide, std::min(255u, static_cast<u32>(x0) + tw));
+                glyphHigh = std::max<u32>(glyphHigh, std::min(255u, static_cast<u32>(y0) + th));
+            };
             if (s.bitmap)
             {
                 // Drawn by stb_truetype's rasteriser, and cut at half: SSFN bitmaps have one bit a pixel.
@@ -873,6 +1003,10 @@ namespace
                 u32 right = 0;
                 for (const stbtt_vertex& x : v) right = std::max(right, static_cast<u32>(std::max(0, (x.x + 15) / 16)));
                 const u32 pixelsWide = std::min(256u, std::max(1u, right + 1)), pitch = (pixelsWide + 7) / 8;
+                for (const Bitmap& b : g.bitmaps)
+                {
+                    emitBitmap(b, origin);
+                }
                 if (!v.empty())
                 {
                     Bytes pixels(pitch * 8 * gridHigh);
@@ -889,8 +1023,8 @@ namespace
                         }
                     }
                     r.parts.push_back({ { u8(0), u8(0) }, w.fragment(bits) });
-                    glyphWide = pixelsWide;
-                    glyphHigh = gridHigh;
+                    glyphWide = std::max(glyphWide, pixelsWide);
+                    glyphHigh = std::max<u32>(glyphHigh, gridHigh);
                 }
             }
             else
@@ -942,6 +1076,10 @@ namespace
                         }
                     }
                     r.parts.push_back({ { static_cast<u8>(minX), static_cast<u8>(minY) }, w.fragment(bytes) });
+                }
+                for (const Bitmap& b : g.bitmaps)
+                {
+                    emitBitmap(b, origin);
                 }
             }
             // The renderer takes the overlap off the advance, as it draws the glyph that much to the left.
@@ -1058,6 +1196,12 @@ namespace
         out.insert(out.end(), characters.begin(), characters.end());
         const u32 kerningAt = w.kerningTable.empty() ? 0 : static_cast<u32>(out.size());
         out.insert(out.end(), w.kerningTable.begin(), w.kerningTable.end());
+        const u32 coloursAt = palette.empty() ? 0 : static_cast<u32>(out.size());
+        for (const auto& [c, index] : palette)
+        {
+            (void)index;   // in the order the map gives them, which is their index
+            for (u32 k = 0; k < 4; k++) out.push_back(static_cast<u8>(c >> (k * 8)));
+        }
         put(out, "2NFS");
         const auto set32 = [&](u32 at, u32 v) { for (u32 k = 0; k < 4; k++) out[at + k] = static_cast<u8>(v >> (k * 8)); };
         set32(4, static_cast<u32>(out.size()));
@@ -1065,6 +1209,11 @@ namespace
         out[15] = static_cast<u8>(fragmentsAt >> 8);
         set32(16, charactersAt);
         set32(24, kerningAt);
+        set32(28, coloursAt);
+        if (tooColourful)
+        {
+            fprintf(stderr, "%u bitmaps had too much colour for a pixel map, and are one colour\n", tooColourful);
+        }
         return true;
     }
 
@@ -1107,7 +1256,7 @@ namespace
         all.face = face;
         std::string why;
         u32 added = 0, bitmaps = 0;
-        if (!readFont(data, all, false, font, added, bitmaps, why))
+        if (!readFont(data, path, all, false, font, added, bitmaps, why))
         {
             fprintf(stderr, "%s: %s\n", path.string().c_str(), why.c_str());
             return 1;
@@ -1131,6 +1280,23 @@ namespace
                     line += number;
                 }
                 line += "Z";
+            }
+            for (const Bitmap& b : g.bitmaps)
+            {
+                for (u32 y = 0; y < b.height; y++)
+                {
+                    for (u32 x = 0; x < b.width;)
+                    {
+                        if ((b.pixels[y * b.width + x] >> 24) < 128) { x++; continue; }
+                        u32 to = x;
+                        while (to < b.width && (b.pixels[y * b.width + to] >> 24) >= 128) to++;
+                        const float l = b.left + static_cast<float>(x) * b.pixel, r = b.left + static_cast<float>(to) * b.pixel;
+                        const float t = b.top - static_cast<float>(y) * b.pixel, u = t - b.pixel;
+                        snprintf(number, sizeof(number), "M%.4g %.4gL%.4g %.4gL%.4g %.4gL%.4g %.4gZ", l, t, r, t, r, u, l, u);
+                        line += number;
+                        x = to;
+                    }
+                }
             }
             printf("{\"code\":%u,\"advance\":%.4f,\"path\":\"%s\"}\n", code, g.advance, line.c_str());
         }
@@ -1258,6 +1424,7 @@ int cookFont(int argc, char** argv)
             codesOf(text, choice.sample);
             choice.hasSample = true;
         }
+        else if (a == "--glyphs") { choice.glyphs = value(); if (choice.glyphs.empty()) return wrong("--glyphs needs the characters of the picture"); }
         else if (a == "--face") { choice.face = atoi(value().c_str()); if (choice.face < 0) return wrong("--face is 0 or more"); }
         else if (a == "--scale") { choice.scale = static_cast<float>(atof(value().c_str())); if (choice.scale <= 0) return wrong("--scale is more than 0"); }
         else if (is("-S", "--skip")) { u32 c; if (!parseCode(value(), c)) return wrong("--skip needs a code point"); g_skip.insert(c); }
@@ -1324,7 +1491,7 @@ int cookFont(int argc, char** argv)
             failed = true;
             continue;
         }
-        if (!readFont(data, which, s.kerning, font, added, bitmaps, why))
+        if (!readFont(data, from, which, s.kerning, font, added, bitmaps, why))
         {
             fprintf(stderr, "%s: %s\n", name.c_str(), why.c_str());
             failed = true;

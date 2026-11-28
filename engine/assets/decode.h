@@ -43,6 +43,8 @@ namespace nx
         float advance = 0;
     };
     bool cutGlyph(NxFont* source, u32 code, u8* scratch, u32 cell, GlyphCut& cut);
+    // The inked part of a glyph cut, into an RGBA image at x, y: white with its shape in alpha, or in its own colours.
+    void copyGlyph(const u8* scratch, u32 cell, const GlyphCut& cut, u8* image, u32 imageWidth, u32 x, u32 y, bool coloured);
     // The cell cutGlyph needs for a font made at a size.
     inline u32 glyphCell(u32 pixels) { return pixels * 2 + 4; }
 }

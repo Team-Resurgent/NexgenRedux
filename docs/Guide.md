@@ -1061,8 +1061,13 @@ instrument has channels of its own, side by side, as many as it plays notes at o
 aren't enough, those with the biggest chords give some up and the lowest notes of a chord are left out, which it says. Each MIDI
 channel is a sample of its own, named for the channel and what it is; the drums share channels, but each drum key is a sample of
 its own, so the sample says which it is. `--info` lists them, a line of JSON each, with the notes each plays at once. Each is a
-sound made by script for its kind (piano, bells, organ, guitar, bass, strings, brass, reed, lead, pad, synth; kick, snare, clap,
-closed hat, open hat, crash, ride, tom) unless it is given another: `--sound 2=bass` for a channel, `--drum 42=open hat` for a
+sound made for what General MIDI says it is, each of its 128 instruments the nearest of piano, epiano, bells, vibes, marimba,
+organ, guitar, pluck, harp, bass, sid bass, strings, brass, reed, flute, lead, sid lead, chip, pad, synth and steel, and each drum
+the nearest of kick, snare, clap, closed hat, open hat, crash, ride, tom, cowbell, shaker and conga. Those that hold their note
+are looped a second long and move as they are held, strings and pads with a chorus of voices a little apart, leads with their
+width swinging as the SID's did, organs with a tremolo, reeds and flutes with vibrato, each moving a whole number of times in the
+loop so that it joins without a click; the struck ones are sound lines, the electric piano and marimba by FM, the SID bass by its
+filter sweeping. Each is that unless it is given another: `--sound 2=bass` for a channel, `--drum 42=open hat` for a
 drum key, and either can be `wav:FILE`, `line:LINE` (as cook sound reads it), or `mod:SONG.mod:3`, a MOD's own sample with its
 loop and finetune, so that a MIDI file can be played by a song's instruments. `--transpose 2=-12` moves a channel's notes, and
 `--transpose d42=5` a drum key's, for a sample tuned to another note than C. Its tempo, and its changes, are the MOD's. Nexgen

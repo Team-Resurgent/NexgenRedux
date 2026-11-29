@@ -30,9 +30,16 @@ public partial class MidiImportWindow : Window
         ["organ"] = "sine 261.6 1s vol 0.4 fade 0", ["strings"] = "saw 261.6 1s vol 0.35 soft 0.4 fade 0", ["brass"] = "saw 261.6 1s vol 0.4 soft 0.2 fade 0",
         ["reed"] = "triangle 261.6 1s vol 0.45 fade 0", ["lead"] = "square 261.6 1s vol 0.35 fade 0", ["pad"] = "triangle 261.6 1s vol 0.4 vibrato 0.01 5 fade 0",
         ["synth"] = "square 261.6 1s vol 0.35 duty 0.25 fade 0",
+        ["epiano"] = "sine 261.6 1.6s vol 0.45 fm 1 0.35 fade 2.2", ["marimba"] = "sine 261.6 0.6s vol 0.5 fm 4 0.25 fade 3.5",
+        ["vibes"] = "sine 261.6 2s vol 0.4 fm 4 0.12 tremolo 0.35 5 fade 1.4", ["harp"] = "triangle 261.6 1.4s vol 0.45 soft 0.3 fade 2.5",
+        ["pluck"] = "saw 261.6 0.7s vol 0.4 filter low 3000>300 0.3 fade 2", ["steel"] = "sine 261.6 1s vol 0.45 fm 1.5 0.5 fade 2.2",
+        ["flute"] = "sine 261.6 1s vol 0.45 vibrato 0.006 5 fade 0", ["chip"] = "square 261.6 1s vol 0.3 duty 0.125 fade 0",
+        ["sid bass"] = "saw 261.6 0.8s vol 0.35 filter low 2500>200 0.8 fade 1", ["sid lead"] = "square 261.6 2s vol 0.3 pwm 0.35 2 vibrato 0.008 6 fade 0.3",
         ["kick"] = "sine 160>45 0.3s vol 0.9 fade 1.5", ["snare"] = "noise 0 0.22s vol 0.7 soft 0.3 grit 0.3 fade 1.8", ["clap"] = "noise 0 0.16s vol 0.6 soft 0.15 fade 2.2",
         ["closed hat"] = "noise 0 0.07s vol 0.4 fade 2.5", ["open hat"] = "noise 0 0.35s vol 0.35 fade 1.2", ["crash"] = "noise 0 1.2s vol 0.45 soft 0.05 fade 1",
         ["ride"] = "noise 3200 0.6s vol 0.3 fade 1.4", ["tom"] = "sine 220>110 0.3s vol 0.8 fade 1.5",
+        ["cowbell"] = "square 540 0.3s vol 0.35 fm 1.48 0.4 soft 0.3 fade 2.5", ["shaker"] = "noise 0 0.09s vol 0.3 attack 0.02 fade 1.5",
+        ["conga"] = "sine 300>200 0.25s vol 0.7 fm 1.5 0.15 fade 2",
     };
 
     private const string OwnLine = "a line of my own";
@@ -164,9 +171,14 @@ public partial class MidiImportWindow : Window
         ("kick", ["kick", "bd", "bass drum", "bassdrum"]), ("snare", ["snare", "sd", "snr"]), ("clap", ["clap"]),
         ("closed hat", ["closed hat", "hh", "hihat", "hi-hat", "hat", "chh"]), ("open hat", ["open hat", "ohh", "open"]),
         ("crash", ["crash", "cymbal", "cym"]), ("ride", ["ride"]), ("tom", ["tom"]),
-        ("bass", ["bass"]), ("lead", ["lead", "melody", "solo"]), ("piano", ["piano", "keys", "ep"]), ("strings", ["string", "violin", "cello"]),
-        ("pad", ["pad", "choir", "chord"]), ("organ", ["organ"]), ("guitar", ["guitar", "gtr"]), ("brass", ["brass", "trumpet", "horn"]),
-        ("bells", ["bell", "chime", "glock"]), ("reed", ["flute", "sax", "reed", "clarinet"]), ("synth", ["synth", "arp"]),
+        ("cowbell", ["cowbell", "cow"]), ("shaker", ["shaker", "tambourine", "maracas", "shk"]), ("conga", ["conga", "bongo"]),
+        ("bass", ["bass"]), ("sid bass", ["sid bass", "synth bass", "acid", "303"]), ("lead", ["lead", "melody", "solo"]),
+        ("sid lead", ["sid lead", "sid", "c64"]), ("piano", ["piano", "keys"]), ("epiano", ["epiano", "e-piano", "rhodes", "ep"]),
+        ("strings", ["string", "violin", "cello"]), ("harp", ["harp"]), ("pad", ["pad", "choir", "chord"]), ("organ", ["organ"]),
+        ("guitar", ["guitar", "gtr"]), ("pluck", ["pluck", "harpsichord", "pizz", "banjo"]), ("brass", ["brass", "trumpet", "horn"]),
+        ("bells", ["bell", "chime", "glock"]), ("vibes", ["vibes", "vibraphone"]), ("marimba", ["marimba", "xylo", "kalimba"]),
+        ("steel", ["steel"]), ("flute", ["flute", "pipe", "whistle"]), ("reed", ["sax", "reed", "clarinet", "oboe"]),
+        ("chip", ["chip", "square", "8bit", "8-bit"]), ("synth", ["synth", "arp"]),
     ];
 
     private void Auto()

@@ -227,30 +227,54 @@ namespace
 
     signed char clip8(double v) { return static_cast<signed char>(std::max(-127.0, std::min(127.0, std::round(v * 127)))); }
 
-    // A held tone: whole waves of 32 samples, so that it is C-2 at period 428 and loops without a click. MIDI's note 60
-    // is C-2 then.
-    Instrument held(const std::string& name, int harmonics, double bright, double pulse)
+    // What a held tone has besides its wave, as a SID voice might: voices beside it a cycle apart over the loop (a
+    // chorus), vibrato, a pulse's width swinging, the loudness wobbling. Each moves a whole number of times in the loop,
+    // so that it comes round where it began, and the loop joins without a click.
+    struct Moving
+    {
+        int voices = 1;               // 3: one a cycle sharp and one a cycle flat, besides
+        double vibrato = 0;           // of a wave, either way
+        int vibratoTimes = 0;         // in the loop, about a second: so many times a second
+        double pwm = 0;
+        int pwmTimes = 0;
+        double tremolo = 0;
+        int tremoloTimes = 0;
+    };
+
+    // A held tone: whole waves of 32 samples, so that it is C-2 at period 428, 256 of them looped, about a second. MIDI's
+    // note 60 is C-2 then.
+    Instrument held(const std::string& name, int harmonics, double bright, double pulse, const Moving& moving)
     {
         Instrument i;
         i.name = name;
         i.loops = true;
-        const int n = 32 * 64;
-        for (int k = 0; k < n; k++)
-        {
-            const double f = (k % 32) / 32.0;
-            double v = 0;
+        const int cycles = 256, n = 32 * cycles;
+        const auto wave = [&](double f, double width) {
+            f -= std::floor(f);
             if (pulse > 0)
             {
-                v = (f < pulse ? 1 : -1) * 0.6 + std::sin(kTwoPi * f) * 0.4;
+                return (f < width ? 1 : -1) * 0.6 + std::sin(kTwoPi * f) * 0.4;
             }
-            else
+            double v = 0;
+            for (int h = 1; h <= harmonics; h++)
             {
-                for (int h = 1; h <= harmonics; h++)
-                {
-                    v += std::sin(kTwoPi * f * h) * std::pow(bright, h - 1) / h;
-                }
-                v *= 0.7;
+                v += std::sin(kTwoPi * f * h) * std::pow(bright, h - 1) / h;
             }
+            return v * 0.7;
+        };
+        for (int k = 0; k < n; k++)
+        {
+            const double at = static_cast<double>(k) / n;   // through the loop, 0 to 1
+            const double shake = moving.vibrato * std::sin(kTwoPi * moving.vibratoTimes * at);
+            const double width = std::min(0.95, std::max(0.05, pulse + moving.pwm * std::sin(kTwoPi * moving.pwmTimes * at)));
+            double v = 0;
+            for (int voice = 0; voice < moving.voices; voice++)
+            {
+                const int c = cycles + (voice == 1 ? 1 : voice == 2 ? -1 : 0);
+                v += wave(c * at + shake, width);
+            }
+            v /= std::pow(static_cast<double>(moving.voices), 0.8);   // voices lining up now and then, not clipping
+            v *= 1 - moving.tremolo * 0.5 * (1 - std::cos(kTwoPi * moving.tremoloTimes * at));
             i.data.push_back(clip8(v * 0.8));
         }
         return i;
@@ -276,17 +300,75 @@ namespace
         return i;
     }
 
-    // The sounds there are to choose, by name; a program's family is one of the first eleven.
-    const char* const kSounds[] = { "piano", "bells", "organ", "guitar", "bass", "strings", "brass", "reed", "lead", "pad", "synth",
-                                    "kick", "snare", "clap", "closed hat", "open hat", "crash", "ride", "tom" };
+    // The sounds there are to choose, by name: each from a line as cook sound reads them, struck and dying away, or
+    // held, of so many harmonics so bright, or a pulse so wide, looped.
+    struct Made
+    {
+        const char* name;
+        const char* line;
+        int harmonics;
+        double bright, pulse;
+        Moving moving;
+    };
+    const Made kMade[] = {
+        { "piano", "triangle 261.6 1.6s vol 0.45 grit 0.02 fade 2.2", 0, 0, 0, {} },
+        { "bells", "sine 261.6 1.4s vol 0.45 fade 1.6", 0, 0, 0, {} },
+        { "organ", nullptr, 6, 0.8, 0, { .tremolo = 0.18, .tremoloTimes = 6 } },
+        { "guitar", "saw 261.6 1.2s vol 0.35 soft 0.5 fade 2", 0, 0, 0, {} },
+        { "bass", "saw 261.6 1.0s vol 0.45 soft 0.6 fade 1.4", 0, 0, 0, {} },
+        { "strings", nullptr, 10, 0.75, 0, { .voices = 3, .vibrato = 0.02, .vibratoTimes = 5 } },
+        { "brass", nullptr, 8, 0.9, 0, { .vibrato = 0.025, .vibratoTimes = 5 } },
+        { "reed", nullptr, 3, 0.5, 0, { .vibrato = 0.03, .vibratoTimes = 5 } },
+        { "lead", nullptr, 0, 0, 0.5, { .vibrato = 0.02, .vibratoTimes = 6, .pwm = 0.2, .pwmTimes = 2 } },
+        { "pad", nullptr, 4, 0.4, 0, { .voices = 3, .tremolo = 0.15, .tremoloTimes = 1 } },
+        { "synth", nullptr, 0, 0, 0.25, { .pwm = 0.15, .pwmTimes = 3 } },
+        { "epiano", "sine 261.6 1.6s vol 0.45 fm 1 0.35 fade 2.2", 0, 0, 0, {} },
+        { "marimba", "sine 261.6 0.6s vol 0.5 fm 4 0.25 fade 3.5", 0, 0, 0, {} },
+        { "vibes", "sine 261.6 2s vol 0.4 fm 4 0.12 tremolo 0.35 5 fade 1.4", 0, 0, 0, {} },
+        { "harp", "triangle 261.6 1.4s vol 0.45 soft 0.3 fade 2.5", 0, 0, 0, {} },
+        { "pluck", "saw 261.6 0.7s vol 0.4 filter low 3000>300 0.3 fade 2", 0, 0, 0, {} },
+        { "steel", "sine 261.6 1s vol 0.45 fm 1.5 0.5 fade 2.2", 0, 0, 0, {} },
+        { "flute", nullptr, 2, 0.15, 0, { .vibrato = 0.04, .vibratoTimes = 5 } },
+        { "chip", nullptr, 0, 0, 0.125, {} },
+        { "sid bass", "saw 261.6 0.8s vol 0.35 filter low 2500>200 0.8 fade 1", 0, 0, 0, {} },
+        { "sid lead", "square 261.6 2s vol 0.3 pwm 0.35 2 vibrato 0.008 6 fade 0.3", 0, 0, 0, {} },
+        { "kick", "sine 160>45 0.3s vol 0.9 fade 1.5", 0, 0, 0, {} },
+        { "snare", "noise 0 0.22s vol 0.7 soft 0.3 grit 0.3 fade 1.8", 0, 0, 0, {} },
+        { "clap", "noise 0 0.16s vol 0.6 soft 0.15 fade 2.2", 0, 0, 0, {} },
+        { "closed hat", "noise 0 0.07s vol 0.4 fade 2.5", 0, 0, 0, {} },
+        { "open hat", "noise 0 0.35s vol 0.35 fade 1.2", 0, 0, 0, {} },
+        { "crash", "noise 0 1.2s vol 0.45 soft 0.05 fade 1", 0, 0, 0, {} },
+        { "ride", "noise 3200 0.6s vol 0.3 fade 1.4", 0, 0, 0, {} },
+        { "tom", "sine 220>110 0.3s vol 0.8 fade 1.5", 0, 0, 0, {} },
+        { "cowbell", "square 540 0.3s vol 0.35 fm 1.48 0.4 soft 0.3 fade 2.5", 0, 0, 0, {} },
+        { "shaker", "noise 0 0.09s vol 0.3 attack 0.02 fade 1.5", 0, 0, 0, {} },
+        { "conga", "sine 300>200 0.25s vol 0.7 fm 1.5 0.15 fade 2", 0, 0, 0, {} },
+    };
     const char* const kFamilies[] = { "Piano", "Chromatic", "Organ", "Guitar", "Bass", "Strings", "Ensemble", "Brass", "Reed", "Pipe",
                                       "Synth lead", "Synth pad", "Synth effects", "Ethnic", "Percussive", "Sound effects" };
 
+    // General MIDI's 128, each the made sound nearest it.
     const char* soundForProgram(int program)
     {
-        static const char* const byFamily[16] = { "piano", "bells", "organ", "guitar", "bass", "strings", "strings", "brass", "reed", "reed",
-                                                  "lead", "pad", "synth", "synth", "bells", "synth" };
-        return byFamily[(program / 8) & 15];
+        static const char* const byProgram[128] = {
+            "piano", "piano", "piano", "piano", "epiano", "epiano", "pluck", "pluck",                    // pianos
+            "bells", "bells", "bells", "vibes", "marimba", "marimba", "bells", "pluck",                  // chromatic
+            "organ", "organ", "organ", "organ", "organ", "reed", "reed", "reed",                         // organs
+            "guitar", "guitar", "guitar", "guitar", "pluck", "lead", "lead", "guitar",                   // guitars
+            "bass", "bass", "bass", "bass", "bass", "bass", "sid bass", "sid bass",                      // basses
+            "strings", "strings", "strings", "strings", "strings", "pluck", "harp", "tom",               // strings
+            "strings", "strings", "strings", "strings", "pad", "pad", "pad", "brass",                    // ensembles
+            "brass", "brass", "brass", "brass", "brass", "brass", "brass", "brass",                      // brass
+            "reed", "reed", "reed", "reed", "reed", "reed", "reed", "reed",                              // reeds
+            "flute", "flute", "flute", "flute", "flute", "flute", "flute", "flute",                      // pipes
+            "chip", "lead", "sid lead", "flute", "sid lead", "pad", "lead", "sid bass",                  // synth leads
+            "pad", "pad", "pad", "pad", "pad", "pad", "pad", "pad",                                      // synth pads
+            "synth", "synth", "bells", "pad", "synth", "synth", "synth", "synth",                        // synth effects
+            "pluck", "pluck", "pluck", "pluck", "marimba", "reed", "strings", "reed",                    // ethnic
+            "bells", "cowbell", "steel", "marimba", "tom", "tom", "tom", "crash",                        // percussive
+            "synth", "synth", "synth", "synth", "synth", "synth", "synth", "crash",                      // sound effects
+        };
+        return byProgram[program & 127];
     }
 
     // Drums by what is hit, as General MIDI's drum keys are.
@@ -301,6 +383,9 @@ namespace
         case 46: return "open hat";
         case 49: case 52: case 55: case 57: return "crash";
         case 51: case 53: case 59: return "ride";
+        case 56: return "cowbell";
+        case 54: case 69: case 70: case 82: return "shaker";
+        case 60: case 61: case 62: case 63: case 64: return "conga";
         default: return "tom";
         }
     }
@@ -447,31 +532,14 @@ namespace
             why = out.data.empty() ? "\"" + choice.substr(5) + "\" isn't a sound's line: cook sound --help" : "";
             return !out.data.empty();
         }
-        static const char* const lines[] = {
-            "triangle 261.6 1.6s vol 0.45 grit 0.02 fade 2.2", "sine 261.6 1.4s vol 0.45 fade 1.6", nullptr, "saw 261.6 1.2s vol 0.35 soft 0.5 fade 2",
-            "saw 261.6 1.0s vol 0.45 soft 0.6 fade 1.4", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-            "sine 160>45 0.3s vol 0.9 fade 1.5", "noise 0 0.22s vol 0.7 soft 0.3 grit 0.3 fade 1.8", "noise 0 0.16s vol 0.6 soft 0.15 fade 2.2",
-            "noise 0 0.07s vol 0.4 fade 2.5", "noise 0 0.35s vol 0.35 fade 1.2", "noise 0 1.2s vol 0.45 soft 0.05 fade 1",
-            "noise 3200 0.6s vol 0.3 fade 1.4", "sine 220>110 0.3s vol 0.8 fade 1.5",
-        };
-        for (size_t k = 0; k < sizeof(kSounds) / sizeof(kSounds[0]); k++)
+        for (const Made& m : kMade)
         {
-            if (choice != kSounds[k]) continue;
-            switch (k)
-            {
-            case 2: out = held("", 6, 0.8, 0); break;
-            case 5: out = held("", 10, 0.75, 0); break;
-            case 6: out = held("", 8, 0.9, 0); break;
-            case 7: out = held("", 3, 0.5, 0); break;
-            case 8: out = held("", 0, 0, 0.5); break;
-            case 9: out = held("", 4, 0.4, 0); break;
-            case 10: out = held("", 0, 0, 0.25); break;
-            default: out = struck("", lines[k]); break;
-            }
+            if (choice != m.name) continue;
+            out = m.line ? struck("", m.line) : held("", m.harmonics, m.bright, m.pulse, m.moving);
             return true;
         }
-        why = "there is no sound called \"" + choice + "\": " + std::string(kSounds[0]);
-        for (size_t k = 1; k < sizeof(kSounds) / sizeof(kSounds[0]); k++) why += std::string(", ") + kSounds[k];
+        why = "there is no sound called \"" + choice + "\": " + std::string(kMade[0].name);
+        for (size_t k = 1; k < sizeof(kMade) / sizeof(kMade[0]); k++) why += std::string(", ") + kMade[k].name;
         why += ", wav:FILE, line:LINE or mod:FILE:SAMPLE";
         return false;
     }

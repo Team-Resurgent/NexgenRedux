@@ -198,10 +198,13 @@ public partial class SoundWindow : Window
         };
         Presets.SelectionChanged += (_, _) =>
         {
-            if (Presets.SelectedIndex >= 0 && Presets.SelectedIndex < _presets.Count && SoundLine.Parse(_presets[Presets.SelectedIndex].Line).Sound is { } s)
+            if (_setting) return;   // the list narrowed, not a sound chosen
+            // By its name, as the list may be only some of them.
+            int at =Presets.SelectedItem is string chosen ? _presets.FindIndex(p => p.Name == chosen) : -1;
+            if (at >= 0 && SoundLine.Parse(_presets[at].Line).Sound is { } s)
             {
                 _sound = s;
-                _name = _presets[Presets.SelectedIndex].Name;
+                _name = _presets[at].Name;
                 Changed(true);
             }
         };
@@ -211,6 +214,18 @@ public partial class SoundWindow : Window
         CopyScript.Click += async (_, _) => await Copy();
         SaveWav.Click += async (_, _) => await Save();
         Opened += async (_, _) => await LoadPresets();
+        PresetFilter.TextChanged += (_, _) => ShowPresets();
+        PresetFilter.KeyDown += (_, e) =>
+        {
+            if (e.Key == Avalonia.Input.Key.Escape) PresetFilter.Text = "";
+            // Enter or Down: into the list, at the first found.
+            if (e.Key is Avalonia.Input.Key.Enter or Avalonia.Input.Key.Down && Presets.ItemCount > 0)
+            {
+                Presets.SelectedIndex = Math.Max(0, Presets.SelectedIndex);
+                Presets.Focus();
+                e.Handled = true;
+            }
+        };
         Closed += (_, _) => _temp.Dispose();
         Changed(false);
     }
@@ -231,12 +246,22 @@ public partial class SoundWindow : Window
                 _presets.Add((row[..gap], row[gap..].Trim()));
             }
         }
-        Presets.ItemsSource = _presets.Select(p => p.Name).ToList();
-        int select = _presets.FindIndex(p => p.Name == "select");
+        ShowPresets();
         if (!_seeded)
         {
-            Presets.SelectedIndex = select >= 0 ? select : 0;
+            Presets.SelectedItem = _presets.Any(p => p.Name == "select") ? "select" : _presets.FirstOrDefault().Name;
         }
+    }
+
+    // The sounds to start from whose names have what is typed in them; the one chosen kept if it is among them.
+    private void ShowPresets()
+    {
+        string find = (PresetFilter.Text ?? "").Trim();
+        _setting = true;
+        List<string> shown = _presets.Where(p => find.Length == 0 || p.Name.Contains(find, StringComparison.OrdinalIgnoreCase)).Select(p => p.Name).ToList();
+        Presets.ItemsSource = shown;
+        Presets.SelectedItem = shown.Contains(_name) ? _name : null;   // the one the sound began from, when it is shown
+        _setting = false;
     }
 
     private void PitchChosen()

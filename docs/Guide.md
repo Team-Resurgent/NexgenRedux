@@ -1194,6 +1194,10 @@ Pads rumble: `Input::rumble(0.6f, 0.2f)` shakes every pad for a fifth of a secon
 pad)` sets the slow, heavy motor and the quick, light one each. It stops when the engine's menu opens and when the screen changes,
 and players can turn it off in Settings (`Input::rumbleOn`, kept with the other settings).
 
+A touch screen's fingers, on Windows so far: `Input::touches` is how many are down, `Input::touch(i)` where each is in design
+units, in the order they came, `Input::touchId(i)` a number that stays with a finger while it is down, and
+`Input::touchStarted(i)` whether it has just come down. The first finger is a mouse too, so menus and buttons work by touch.
+
 ## Paths and noise
 
 A `Path` is a smooth way through points, passing through every one, for things to follow at a steady speed:

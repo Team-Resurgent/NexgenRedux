@@ -1045,6 +1045,14 @@ namespace nx
         void inputSetWantsPointer(bool on) { services().input->setWantsPointer(on); }
         Vec2 inputMouse() { const InputState& i = services().input->raw(); return services().canvas->toDesign(i.mouseX, i.mouseY); }
         bool inputMouseDown(u32 button) { return button < 3 && services().input->raw().mouseButtons[button]; }
+        u32 inputTouches() { return services().input->raw().touchCount; }
+        Vec2 inputTouch(u32 i)
+        {
+            const InputState& s = services().input->raw();
+            return i < s.touchCount ? services().canvas->toDesign(s.touches[i].x, s.touches[i].y) : Vec2{ -1, -1 };
+        }
+        u32 inputTouchId(u32 i) { const InputState& s = services().input->raw(); return i < s.touchCount ? s.touches[i].id : 0; }
+        bool inputTouchStarted(u32 i) { return services().input->touchStarted(i); }
         float inputWheel() { return services().input->wheel(); }
         // In design units, as the pointer is.
         Vec2 inputTurn()
@@ -1487,6 +1495,10 @@ namespace nx
             b.function("void set_wantsPointer(bool) property", NX_FN(inputSetWantsPointer), "Says this screen has a use for a pointer, such as clicking in a 3D view: then, if the player chose it, the stick moves one. Where nothing else shows a pointer, it is drawn. Off again when the screen closes.");
             b.function("Vec2 get_mouse() property", NX_FN(inputMouse), "Where the mouse is, in design units.");
             b.function("bool mouseDown(uint button)", NX_FN(inputMouseDown), "Left is 0, right 1, middle 2.");
+            b.function("uint get_touches() property", NX_FN(inputTouches), "How many fingers are on a touch screen now, up to 10. The first is a mouse too, so menus work by touch. Windows only, so far.");
+            b.function("Vec2 touch(uint finger)", NX_FN(inputTouch), "Where one is, from 0, in design units: in the order they came down. -1, -1 if there aren't that many.");
+            b.function("uint touchId(uint finger)", NX_FN(inputTouchId), "A finger's own number, which stays the same while it is down, as others come and go.");
+            b.function("bool touchStarted(uint finger)", NX_FN(inputTouchStarted), "Whether it has just come down, in this step: a tap begins.");
             b.function("Vec2 get_mouseMove() property", NX_FN(inputTurn), "How far the mouse has just moved, in design units, even while it is locked.");
             b.function("void lockMouse(bool locked)", NX_FN(inputLock), "Hides the pointer and keeps it in the window, for looking about. It is let go when the window is left, and when the screen closes.");
             b.function("float get_wheel() property", NX_FN(inputWheel), "How far the mouse's wheel has just turned: up is more than 0.");

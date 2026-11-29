@@ -79,6 +79,43 @@ namespace nx
         bool mouseButtons[3] = {};     // left, right, middle
         bool hasMouse = false;
         Gamepad pads[kMaxPads];
+        // Fingers on a touch screen now, in the order they came: each keeps its id while it stays down.
+        struct Touch
+        {
+            u32 id = 0;
+            float x = 0, y = 0;   // pixels from the top left
+        };
+        static constexpr u32 kTouches = 10;
+        Touch touches[kTouches];
+        u32 touchCount = 0;
+
+        void touch(u32 id, float x, float y, bool down)
+        {
+            for (u32 i = 0; i < touchCount; i++)
+            {
+                if (touches[i].id == id)
+                {
+                    if (down)
+                    {
+                        touches[i].x = x;
+                        touches[i].y = y;
+                    }
+                    else
+                    {
+                        for (u32 k = i + 1; k < touchCount; k++)
+                        {
+                            touches[k - 1] = touches[k];
+                        }
+                        touchCount--;
+                    }
+                    return;
+                }
+            }
+            if (down && touchCount < kTouches)
+            {
+                touches[touchCount++] = { id, x, y };
+            }
+        }
         // What a keyboard types, after layouts and Shift: the latest, round and round. Backspace is 8, Enter 13.
         static constexpr u32 kTyped = 32;
         u32 typed[kTyped] = {};

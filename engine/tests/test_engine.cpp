@@ -662,3 +662,25 @@ NX_TEST(everythingIsGivenBack)
     }
     NX_EXPECT(memStatsTotal().count == before);
 }
+
+NX_TEST(fingersComeAndGo)
+{
+    Input input;
+    InputState s;
+    s.touch(7, 10, 20, true);
+    input.update(s, 0.016f);
+    NX_EXPECT(input.raw().touchCount == 1 && input.touchStarted(0));
+    s.touch(9, 30, 40, true);
+    s.touch(7, 12, 22, true);   // moved
+    input.update(s, 0.016f);
+    NX_EXPECT(input.raw().touchCount == 2 && !input.touchStarted(0) && input.touchStarted(1));
+    NX_EXPECT(input.raw().touches[0].x == 12 && input.raw().touches[1].id == 9);
+    s.touch(7, 0, 0, false);    // the first lifted: the second is first now
+    input.update(s, 0.016f);
+    NX_EXPECT(input.raw().touchCount == 1 && input.raw().touches[0].id == 9 && !input.touchStarted(0));
+    for (u32 id = 100; id < 120; id++)
+    {
+        s.touch(id, 1, 1, true);
+    }
+    NX_EXPECT(s.touchCount == InputState::kTouches);
+}

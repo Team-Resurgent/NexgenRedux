@@ -51,6 +51,22 @@ namespace nx
         Vec2 move() const { return m_move; }
 
         const InputState& raw() const { return m_raw; }
+        // Whether a finger came down in this step: it wasn't down in the last.
+        bool touchStarted(u32 i) const
+        {
+            if (i >= m_raw.touchCount)
+            {
+                return false;
+            }
+            for (u32 k = 0; k < m_touchesWere; k++)
+            {
+                if (m_touchWas[k] == m_raw.touches[i].id)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
 
         // The last device used, so prompts can match it.
         bool usingPad() const { return m_usingPad; }
@@ -139,6 +155,8 @@ namespace nx
         float m_backHeldFor = 0;
         Vec2 m_move;
         InputState m_raw;
+        u32 m_touchWas[InputState::kTouches] = {};   // the fingers down in the step before
+        u32 m_touchesWere = 0;
         bool m_stickPointer = false, m_wantsPointer = false, m_stickPointing = false;
         float m_pointerX = -1, m_pointerY = -1, m_screenWidth = 1280, m_screenHeight = 720, m_mouseWasX = -1, m_mouseWasY = -1;
         bool m_usingPad = false;

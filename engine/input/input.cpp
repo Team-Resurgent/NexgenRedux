@@ -250,6 +250,11 @@ namespace nx
         {
             r.left = r.left > dt ? r.left - dt : 0;
         }
+        m_touchesWere = m_raw.touchCount;
+        for (u32 i = 0; i < m_raw.touchCount; i++)
+        {
+            m_touchWas[i] = m_raw.touches[i].id;
+        }
         // The stick moves a pointer, if it is to: faster the further it is pushed. A mouse that moves takes over.
         InputState state = given;
         m_stickPointing = false;

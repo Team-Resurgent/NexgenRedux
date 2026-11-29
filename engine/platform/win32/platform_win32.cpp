@@ -494,6 +494,22 @@ namespace nx
                         m_input.type(static_cast<u32>(wParam));
                     }
                     return 0;
+                case WM_POINTERDOWN:
+                case WM_POINTERUPDATE:
+                case WM_POINTERUP:
+                case WM_POINTERCAPTURECHANGED:
+                {
+                    const UINT32 id = GET_POINTERID_WPARAM(wParam);
+                    POINTER_INPUT_TYPE kind = PT_POINTER;
+                    if (GetPointerType(id, &kind) && kind == PT_TOUCH)
+                    {
+                        POINT at = { static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)) };   // on the screen
+                        ScreenToClient(window, &at);
+                        const bool down = message != WM_POINTERUP && message != WM_POINTERCAPTURECHANGED && IS_POINTER_INCONTACT_WPARAM(wParam);
+                        m_input.touch(id, static_cast<float>(at.x), static_cast<float>(at.y), down);
+                    }
+                    break;
+                }
                 case WM_MOUSEMOVE:
                     m_input.hasMouse = true;
                     m_input.mouseX = static_cast<float>(static_cast<short>(LOWORD(lParam)));

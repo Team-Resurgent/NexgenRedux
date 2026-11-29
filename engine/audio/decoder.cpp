@@ -1,6 +1,7 @@
 #include "audio/decoder.h"
 #include "assets/formats.h"
 #include "audio/third_party.h"
+#include "audio/tracker.h"
 #include "base/log.h"
 #include "base/memory.h"
 
@@ -59,6 +60,7 @@ namespace nx
     {
         const SoundData* sound = nullptr;
         NxOgg* ogg = nullptr;
+        TrackerSong* song = nullptr;
         // ADPCM
         u32 frame = 0;
         u32 block = 0xFFFFFFFF;
@@ -97,6 +99,17 @@ namespace nx
             }
             nx_ogg_close(ogg);
             return sane(channels, rate) ? keep(SoundKind::Ogg, channels, rate, frames, file, size) : nullptr;
+        }
+        if (isTracker(file, size))
+        {
+            // Read once to know it can be; each voice plays its own.
+            TrackerSong* song = openTracker(file, size);
+            if (song == nullptr)
+            {
+                return nullptr;
+            }
+            closeTracker(song);
+            return keep(SoundKind::Tracker, 2, kMixRate, 0, file, size);
         }
         if (memcmp(file, "RIFF", 4) == 0)
         {
@@ -144,7 +157,11 @@ namespace nx
         {
             d->ogg = nx_ogg_open(sound.data, static_cast<int>(sound.bytes), &channels, &rate, &frames);
         }
-        if (sound.kind == SoundKind::Ogg && d->ogg == nullptr)
+        if (sound.kind == SoundKind::Tracker)
+        {
+            d->song = openTracker(sound.data, sound.bytes);
+        }
+        if ((sound.kind == SoundKind::Ogg && d->ogg == nullptr) || (sound.kind == SoundKind::Tracker && d->song == nullptr))
         {
             destroy(d);
             return nullptr;
@@ -157,6 +174,7 @@ namespace nx
         if (d)
         {
             nx_ogg_close(d->ogg);
+            closeTracker(d->song);
             destroy(d);
         }
     }
@@ -180,6 +198,8 @@ namespace nx
             }
             return got;
         }
+        case SoundKind::Tracker:
+            return playTracker(*d.song, samples, frames);
         case SoundKind::Adpcm:
         {
             u32 got = 0;
@@ -248,6 +268,10 @@ namespace nx
         if (d.ogg)
         {
             nx_ogg_rewind(d.ogg);
+        }
+        if (d.song)
+        {
+            rewindTracker(*d.song);
         }
         return true;
     }

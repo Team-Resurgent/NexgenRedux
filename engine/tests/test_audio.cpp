@@ -559,3 +559,69 @@ NX_TEST(mixingRunsOnItsOwnThread)
     freeSound(sounds[0]);
     freeSound(sounds[1]);
 }
+
+namespace
+{
+    // A MOD of one pattern, four channels: a square wave at C-4 (period 428), then at C-5 from row 32.
+    std::string makeMod()
+    {
+        std::string m(1084, '\0');
+        memcpy(&m[0], "test", 4);
+        // Sample 1: 32 samples a wave, 64 of them, looped all through.
+        const u32 words = 32 * 64 / 2;
+        m[20 + 22] = static_cast<char>(words >> 8);
+        m[20 + 23] = static_cast<char>(words & 0xFF);
+        m[20 + 25] = 64;
+        m[20 + 28] = static_cast<char>(words >> 8);
+        m[20 + 29] = static_cast<char>(words & 0xFF);
+        m[950] = 1;   // one order: pattern 0
+        memcpy(&m[1080], "M.K.", 4);
+        std::string pattern(64 * 4 * 4, '\0');
+        const auto note = [&](int row, int period) {
+            char* c = &pattern[static_cast<size_t>(row) * 16];
+            c[0] = static_cast<char>(period >> 8);
+            c[1] = static_cast<char>(period & 0xFF);
+            c[2] = 0x10;   // sample 1
+        };
+        note(0, 428);
+        note(32, 214);
+        m += pattern;
+        for (u32 i = 0; i < words * 2; i++)
+        {
+            m += static_cast<char>(i % 32 < 16 ? 100 : -100);
+        }
+        return m;
+    }
+
+    // How often a sound crosses zero going up, a second, in so many frames from one.
+    double pitch(const i16* stereo, u32 from, u32 count)
+    {
+        u32 ups = 0;
+        for (u32 i = from + 1; i < from + count; i++)
+        {
+            ups += stereo[(i - 1) * 2] < 0 && stereo[i * 2] >= 0;
+        }
+        return ups * 48000.0 / count;
+    }
+}
+
+NX_TEST(trackerMusicPlaysItsNotesAndEnds)
+{
+    const std::string file = makeMod();
+    SoundData* sound = load(file);
+    NX_EXPECT(sound && sound->kind == SoundKind::Tracker && sound->channels == 2 && sound->rate == kMixRate);
+    u32 frames = 0;
+    i16* all = sound ? decodeAll(*sound, frames) : nullptr;
+    // 64 rows of 6 ticks, each 960 frames at 125 a minute: then it would play its one order again, and has ended.
+    NX_EXPECT(all && frames == 64 * 6 * 960);
+    // C-4 is 8363 samples a second through 32 a wave, 261 a second; C-5 twice that.
+    const double low = all ? pitch(all, 4800, 48000) : 0, high = all ? pitch(all, 32 * 6 * 960 + 4800, 48000) : 0;
+    NX_EXPECT(low > 255 && low < 268);
+    NX_EXPECT(high > 512 && high < 534);
+    memFree(all);
+    freeSound(sound);
+    // Not a song: the mark is wrong.
+    std::string broken = file;
+    memcpy(&broken[1080], "NOPE", 4);
+    NX_EXPECT(load(broken) == nullptr);
+}

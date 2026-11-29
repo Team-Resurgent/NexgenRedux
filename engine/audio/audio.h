@@ -14,6 +14,7 @@ namespace nx
         Pcm,    // samples in memory: short effects
         Adpcm,  // cooked: a quarter of the size, decoded while playing
         Ogg,    // compressed in memory, decoded while playing
+        Tracker,  // MOD or XM, its patterns played while playing
         Stream  // made as it plays, by a video: its data is a SoundStream
     };
 
@@ -48,7 +49,7 @@ namespace nx
         size_t bytes = 0;
     };
 
-    // Takes a whole file: WAV, Ogg Vorbis or cooked (MP3 and FLAC are made into these by the cook tool). WAV becomes samples; the others stay as they
+    // Takes a whole file: WAV, Ogg Vorbis, MOD, XM or cooked (MP3 and FLAC are made into these by the cook tool). WAV becomes samples; the others stay as they
     // are. nullptr if it can't be read. Free with freeSound.
     SoundData* loadSound(const u8* file, size_t size);
     void freeSound(SoundData* sound);

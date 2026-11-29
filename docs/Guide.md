@@ -1030,6 +1030,11 @@ music.stop(1.5f);                // fading out
 
 A `Voice` is safe to use after the sound has ended. A screen's sounds pause while it is covered and stop when it closes.
 
+Tracker music plays as any other sound: `Assets::sound("asset:tune.xm").playMusic()`. The engine plays MOD (ProTracker and
+the like, 4 to 32 channels) and XM (FastTracker 2) itself, its patterns as it goes, so a whole song is the size of its
+samples: small enough for the original Xbox. A song ends where it would go back to a part already played; looping, it plays
+from its start again. S3M and IT aren't read: save them as XM in a tracker (OpenMPT does). The cook tool copies them as they are.
+
 Everything on a bus can be heard through effects, each gliding to its new setting over the seconds given:
 
 ```cpp

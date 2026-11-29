@@ -85,6 +85,7 @@ public partial class MusicWindow : Window
         PlayPattern.Click += async (_, _) => await Play(Playing.Pattern);
         PlayHere.Click += async (_, _) => await Play(Playing.Here);
         StopIt.Click += (_, _) => Stop();
+        EditMode.IsCheckedChanged += (_, _) => { if (EditMode.IsChecked != Grid.Editing) SetEditing(EditMode.IsChecked == true); Grid.Focus(); };
         Grid.Clicked += (_, _) => Grid.InvalidateVisual();
         _timer.Tick += (_, _) => Follow();
         AddHandler(KeyDownEvent, OnKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
@@ -272,7 +273,8 @@ public partial class MusicWindow : Window
             case Key.F6: _ = Play(Playing.Pattern); e.Handled = true; return;
             case Key.F7: _ = Play(Playing.Here); e.Handled = true; return;
             case Key.F8: Stop(); e.Handled = true; return;
-            case Key.Space: if (_timer.IsEnabled) Stop(); else _ = Play(Playing.Song); e.Handled = true; return;
+            // Space: stops what plays; otherwise into edit mode, or out of it.
+            case Key.Space: if (_timer.IsEnabled) Stop(); else SetEditing(!Grid.Editing); e.Handled = true; return;
         }
         if (control)
         {
@@ -317,7 +319,20 @@ public partial class MusicWindow : Window
             e.Handled = true;
             return;
         }
-        ModCell cell = Pattern[Grid.Row, Grid.Channel];
+        // Out of edit mode the keys are a piano to play the sample chosen, and nothing is written.
+        if (!Grid.Editing)
+        {
+            if (Piano.TryGetValue(e.Key, out int played))
+            {
+                if (!_timer.IsEnabled)
+                    _ = Preview(new ModCell { Period = ModSong.PeriodOf(Math.Clamp((int)(Octave.Value ?? 2) * 12 + played, 0, 59)), Sample = _sample });
+                e.Handled = true;
+            }
+            return;
+        }
+        // While it plays, a note is written where it is heard: recorded, as it is played in.
+        bool recording = _timer.IsEnabled && Grid.PlayRow >= 0;
+        ModCell cell = Pattern[recording ? Grid.PlayRow : Grid.Row, Grid.Channel];
         if (e.Key is Key.Delete or Key.Back or Key.OemPeriod)
         {
             Remember();
@@ -341,8 +356,15 @@ public partial class MusicWindow : Window
             int note = Math.Clamp((int)(Octave.Value ?? 2) * 12 + key, 0, 59);
             cell.Period = ModSong.PeriodOf(note);
             cell.Sample = _sample;
-            _ = Preview(cell.Copy());
-            Down();
+            if (recording)
+            {
+                Grid.InvalidateVisual();   // heard the next time round; a preview now would stop the song
+            }
+            else
+            {
+                _ = Preview(cell.Copy());
+                Down();
+            }
             e.Handled = true;
             return;
         }
@@ -371,6 +393,14 @@ public partial class MusicWindow : Window
             }
             e.Handled = true;
         }
+    }
+
+    private void SetEditing(bool on)
+    {
+        Grid.Editing = on;
+        EditMode.IsChecked = on;
+        Grid.InvalidateVisual();
+        Status.Text = on ? "Editing: keys write notes, and record them while it plays. Space to stop editing" : "Not editing: keys play the sample chosen. Space to edit";
     }
 
     private static int Hex(Key k) => k switch

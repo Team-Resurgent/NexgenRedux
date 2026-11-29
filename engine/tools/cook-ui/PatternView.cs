@@ -15,6 +15,7 @@ public sealed class PatternView : Control
     public int Row, Channel;
     public int Part;              // 0 note, 1 and 2 the sample's digits, 3 the effect, 4 and 5 its value's digits
     public int PlayRow = -1;      // the row heard now, or -1
+    public bool Editing;          // keys write notes; otherwise they only play them
     public (int Row, int Channel)? Anchor;   // where a box being chosen began
     public event Action<int, int>? Clicked;
 
@@ -62,6 +63,10 @@ public sealed class PatternView : Control
         context.FillRectangle(new SolidColorBrush(Color.Parse("#0C111B")), new Rect(Bounds.Size));
         if (Song is null)
             return;
+        if (Editing)
+        {
+            context.DrawRectangle(new Pen(new SolidColorBrush(Color.Parse("#E07A2E")), 2), new Rect(1, 1, Bounds.Width - 2, Bounds.Height - 2));
+        }
         Follow();
         ModCell[,] p = Song.Pattern(PatternIndex);
         IBrush plain = new SolidColorBrush(Color.Parse("#C9D1E6")), dim = new SolidColorBrush(Color.Parse("#4A5672")),

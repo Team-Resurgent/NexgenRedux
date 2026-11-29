@@ -296,20 +296,31 @@ public partial class MusicWindow : Window
                         if (p[r, c].Effect == 0xF && p[r, c].Param == was)
                             p[r, c].Param = value;
         }
+        int placed = 0;
         if (have.Count == 0 && value != plain)
         {
-            int free = Enumerable.Range(0, _song.Channels).FirstOrDefault(c => first[0, c].Effect == 0 && first[0, c].Param == 0, -1);
-            if (free < 0)
+            // On the first row with room for it: the first, if a channel there has no effect; else as soon after as one
+            // has, the rows before it at what every song begins with.
+            (int Row, int Channel) room = (-1, -1);
+            for (int r = 0; r < ModSong.Rows && room.Row < 0; r++)
+                for (int c = 0; c < _song.Channels && room.Row < 0; c++)
+                    if (first[r, c].Effect == 0 && first[r, c].Param == 0)
+                        room = (r, c);
+            if (room.Row < 0)
             {
-                Status.Text = "Every channel has an effect on the first row: there is no room for the " + (tempo ? "tempo" : "speed");
+                Step(_undo, _redo);   // nothing changed after all
+                _redo.RemoveAt(_redo.Count - 1);
+                Status.Text = $"Every channel has an effect on every row of the first pattern: there is no room for the {(tempo ? "tempo" : "speed")}. Clear one, and try again";
                 ShowTiming();
                 return;
             }
-            first[0, free].Effect = 0xF;
-            first[0, free].Param = value;
+            first[room.Row, room.Channel].Effect = 0xF;
+            first[room.Row, room.Channel].Param = value;
+            placed = room.Row;
         }
-        Status.Text = tempo ? $"Tempo {value}: the whole song {(value > was ? "faster" : "slower")}, by {Math.Abs(value * 100 / was - 100)}%"
-                            : $"Speed {value}" + (have.Count > 0 ? ", wherever the song said what it was" : ", from its first row");
+        Status.Text = (tempo ? $"Tempo {value}: the whole song {(value > was ? "faster" : "slower")}, by {Math.Abs(value * 100 / was - 100)}%"
+                             : $"Speed {value}" + (have.Count > 0 ? ", wherever the song said what it was" : ""))
+                      + (placed > 0 ? $"; the first row had no room, so it is on row {placed:D2} of the first pattern" : "");
         // Heard now, not only when the song comes round to its first row: what is in force where it plays.
         if (IsPlaying && TimingAt(_live.Order, _live.Row) is (int speedNow, int tempoNow)) _live.Time(speedNow, tempoNow);
         ShowTiming();

@@ -193,6 +193,10 @@ namespace nx
         // Its inside, in pixels, while it isn't full-screen.
         virtual bool setWindowSize(u32, u32) { return false; }
         virtual void setPointer(PointerShape) {}
+        // A picture as the pointer, RGBA, top row first, pointing with hotX, hotY; nullptr for the shapes again. False
+        // where the system can't show one: the engine draws it then, with the system's own hidden.
+        virtual bool setPointerPicture(const u8*, u32, u32, u32, u32) { return false; }
+        virtual void hidePointer(bool) {}
         virtual bool focused() const { return true; }
         // Waits for it to be answered: true for OK or yes. False at once where there are none.
         virtual bool showMessage(const char*, const char*, bool) { return false; }

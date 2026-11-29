@@ -1,6 +1,7 @@
 #include "assets/decode.h"
 #include "bindings/script_refs.h"
 #include "net/digest.h"
+#include "platform/platform.h"
 #include "save/save.h"
 
 #include <atomic>
@@ -218,13 +219,13 @@ namespace nx
             return adopt(rgba, p->width, p->height);
         }
 
-        // A texture of them, sent again to the GPU when they have changed since it was last asked for.
-        TextureRef* pixelTexture(Pixels* p)
+        // Their texture, sent again to the GPU when they have changed since it was last asked for. False where the GPU can't.
+        bool uploadPixels(Pixels* p)
         {
             Assets& assets = *p->assets;
             if (p->texture == nullptr && (p->texture = assets.dynamicTexture(p->width, p->height)) == nullptr)
             {
-                return nullptr;
+                return false;
             }
             gpu::Device& device = assets.device();
             if (p->changed)
@@ -252,6 +253,40 @@ namespace nx
                 }
                 p->changed = false;
             }
+            return true;
+        }
+
+        // The picture a script made the pointer: the system's own where it can, else drawn by the engine.
+        Pixels* g_pointerPixels = nullptr;
+        i32 g_pointerHotX = 0, g_pointerHotY = 0;
+        bool g_pointerNative = false;
+
+        void windowPointerPicture(Pixels* p, int hotX, int hotY)
+        {
+            forgetPointerPicture();
+            if (p == nullptr || p->width == 0 || p->height == 0 || p->width > 256 || p->height > 256)
+            {
+                return;
+            }
+            p->addRef();
+            g_pointerPixels = p;
+            g_pointerHotX = hotX < 0 ? 0 : hotX >= static_cast<int>(p->width) ? static_cast<int>(p->width) - 1 : hotX;
+            g_pointerHotY = hotY < 0 ? 0 : hotY >= static_cast<int>(p->height) ? static_cast<int>(p->height) - 1 : hotY;
+            g_pointerNative = services().platform->setPointerPicture(p->rgba, p->width, p->height, static_cast<u32>(g_pointerHotX), static_cast<u32>(g_pointerHotY));
+            if (!g_pointerNative)
+            {
+                services().platform->hidePointer(true);
+            }
+        }
+
+        // A texture of them, to draw.
+        TextureRef* pixelTexture(Pixels* p)
+        {
+            if (!uploadPixels(p))
+            {
+                return nullptr;
+            }
+            Assets& assets = *p->assets;
             assets.addRef(p->texture);
             TextureRef* handle = create<TextureRef>(MemTag::Script);
             if (handle == nullptr)
@@ -572,6 +607,35 @@ namespace nx
         return adopt(rgba, w, h);
     }
 
+
+    void forgetPointerPicture()
+    {
+        if (g_pointerPixels)
+        {
+            if (g_pointerNative)
+            {
+                services().platform->setPointerPicture(nullptr, 0, 0, 0, 0);
+            }
+            else
+            {
+                services().platform->hidePointer(false);
+            }
+            g_pointerPixels->release();
+            g_pointerPixels = nullptr;
+        }
+    }
+
+    const Asset* drawnPointer(i32& hotX, i32& hotY)
+    {
+        if (g_pointerPixels == nullptr || g_pointerNative || !uploadPixels(g_pointerPixels))
+        {
+            return nullptr;
+        }
+        hotX = g_pointerHotX;
+        hotY = g_pointerHotY;
+        return g_pointerPixels->texture;
+    }
+
     void bindData(Binder& b)
     {
         b.section("Pixels", "Pictures as colours that a script reads and writes, one pixel at a time: made, loaded, drawn and saved.");
@@ -590,6 +654,8 @@ namespace nx
         b.method("Texture@ get_texture() property", NX_OBJ_LAST(pixelTexture), "To draw them: the same texture each time, sent to the GPU again if a pixel has changed since it was last asked for. Change many, then draw. Null where the GPU can't.");
         b.method("string png() const", NX_OBJ_LAST(pixelPng), "As a PNG file, in a string: to send, or to keep in a save.");
         b.method("bool save(const string &in name)", NX_OBJ_LAST(pixelSave), "Keeps them as a PNG with the saves: `saved:` and a short, plain name that ends in .png. Assets::pixels reads it back. On a computer it is a file in the saves' folder. False if it couldn't be.");
+        b.names("Window");
+        b.function("void pointerPicture(Pixels@+ picture, int hotX = 0, int hotY = 0)", NX_FN(windowPointerPicture), "A picture as the pointer, up to 256 pixels a side, the point it points with at hotX, hotY from its top left: the system's own pointer on Windows and macOS, drawn by the engine elsewhere and on a console. Null, or choosing a pointer, goes back to the shapes.");
         b.names("Assets");
         b.function("Pixels@ pixelsFrom(const string &in file)", NX_FN(decodePixels), "A picture's pixels from the bytes of a PNG, JPEG, TGA, BMP or GIF: from a Zip, the web or a save. Null if they aren't one, of up to 2048 pixels a side.");
         b.function("Pixels@ pixels(const string &in name)", NX_FN(loadPixels), "A picture's pixels, read now: `asset:`, `shared:`, `engine:` or `own:`, or `saved:` for one that Pixels.save kept. Null if there is none.");

@@ -299,8 +299,45 @@ namespace nx
             {
                 NSCursor* const shapes[] = { [NSCursor arrowCursor], [NSCursor pointingHandCursor], [NSCursor IBeamCursor], [NSCursor crosshairCursor], [NSCursor arrowCursor],
                                              [NSCursor openHandCursor], [NSCursor resizeLeftRightCursor], [NSCursor resizeUpDownCursor], [NSCursor operationNotAllowedCursor] };
+                m_shape = shape;
                 m_pointer = shapes[static_cast<u32>(shape) < 9 ? static_cast<u32>(shape) : 0];
                 [m_pointer set];
+            }
+
+            // A cursor of the picture, kept until another is chosen.
+            bool setPointerPicture(const u8* rgba, u32 width, u32 height, u32 hotX, u32 hotY) override
+            {
+                if (m_picture != nil)
+                {
+                    [m_picture release];
+                    m_picture = nil;
+                }
+                if (rgba == nullptr)
+                {
+                    setPointer(m_shape);
+                    return true;
+                }
+                @autoreleasepool
+                {
+                    NSBitmapImageRep* rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr pixelsWide:width pixelsHigh:height bitsPerSample:8 samplesPerPixel:4
+                                                                                       hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+                                                                                   bitmapFormat:NSBitmapFormatAlphaNonpremultiplied bytesPerRow:width * 4 bitsPerPixel:32] autorelease];
+                    if (rep == nil || [rep bitmapData] == nullptr)
+                    {
+                        return false;
+                    }
+                    memcpy([rep bitmapData], rgba, static_cast<size_t>(width) * height * 4);
+                    NSImage* image = [[[NSImage alloc] initWithSize:NSMakeSize(width, height)] autorelease];
+                    [image addRepresentation:rep];
+                    m_picture = [[NSCursor alloc] initWithImage:image hotSpot:NSMakePoint(hotX, hotY)];
+                }
+                if (m_picture == nil)
+                {
+                    return false;
+                }
+                m_pointer = m_picture;
+                [m_pointer set];
+                return true;
             }
 
             bool focused() const override { return m_window != nil && [m_window isKeyWindow]; }
@@ -664,6 +701,8 @@ namespace nx
             NSWindow* m_window = nil;
             NSOpenGLContext* m_context = nil;
             NSCursor* m_pointer = nil;
+            NSCursor* m_picture = nil;   // made of a script's picture, ours to release
+            PointerShape m_shape = PointerShape::Arrow;
             void* m_library = nullptr;
             GlWindow m_gl;
             InputState m_input;

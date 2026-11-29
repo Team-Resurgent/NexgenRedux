@@ -639,11 +639,31 @@ namespace nx
                     XFreeCursor(m_display, m_pointer);
                 }
                 m_pointer = XCreateFontCursor(m_display, kShapes[static_cast<u32>(shape) < 9 ? static_cast<u32>(shape) : 0]);
-                if (!m_locked)
+                if (!m_locked && !m_pointerHidden)
                 {
                     XDefineCursor(m_display, m_window, m_pointer);
                     XFlush(m_display);
                 }
+            }
+
+            // X11 has no cursors in colour of its own: hidden, a cursor of no pixels, while the engine draws a picture.
+            void hidePointer(bool hide) override
+            {
+                m_pointerHidden = hide;
+                if (m_display == nullptr || m_locked)
+                {
+                    return;
+                }
+                if (hide && m_blank == 0)
+                {
+                    char nothing = 0;
+                    Pixmap empty = XCreateBitmapFromData(m_display, m_window, &nothing, 1, 1);
+                    XColor black = {};
+                    m_blank = XCreatePixmapCursor(m_display, empty, empty, &black, &black, 0, 0);
+                    XFreePixmap(m_display, empty);
+                }
+                XDefineCursor(m_display, m_window, hide ? m_blank : m_pointer);
+                XFlush(m_display);
             }
 
             bool focused() const override { return m_focused; }
@@ -761,7 +781,11 @@ namespace nx
                 else
                 {
                     XUngrabPointer(m_display, CurrentTime);
-                    if (m_pointer)
+                    if (m_pointerHidden && m_blank)
+                    {
+                        XDefineCursor(m_display, m_window, m_blank);
+                    }
+                    else if (m_pointer)
                     {
                         XDefineCursor(m_display, m_window, m_pointer);
                     }
@@ -840,6 +864,8 @@ namespace nx
             bool m_locked = false, m_seenMouse = false;
             Cursor m_hidden = 0;
             Cursor m_pointer = 0;
+            Cursor m_blank = 0;            // while the engine draws a picture as the pointer
+            bool m_pointerHidden = false;
             void* m_interval = nullptr;   // glXSwapIntervalEXT
             bool m_fullscreen = false;
             bool m_unseen = false;   // opened hidden

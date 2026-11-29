@@ -1410,9 +1410,14 @@ Window::title = "Level 3";
 Window::resize(1600, 900);                 // its inside, in pixels, while it isn't full-screen
 Window::vsync = false;                     // as many frames as it can make; consoles always wait for the refresh
 Window::pointer = PointerHand;             // over a button; PointerText over a field, PointerCrosshair to aim
+Window::pointerPicture(Assets::pixels("asset:sword.png"), 2, 2);   // a picture as the pointer, pointing from 2, 2
 if (!Window::focused) pause();             // the player is in another window
 if (Window::ask("Quit", "Leave without saving?")) Screens::home();   // the system's own box, waited for
 ```
+
+A picture as the pointer is the system's own on Windows and macOS; elsewhere the engine hides the system's and draws the
+picture where it is, and on a console it is drawn instead of the arrow. Up to 256 pixels a side; null, or choosing a pointer,
+goes back to the shapes.
 
 `System` is the same on every machine:
 

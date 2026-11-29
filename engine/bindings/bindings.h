@@ -58,6 +58,12 @@ namespace nx
     // "asset:ship.png" is in the running screen's asset folder, "shared:x" in its game's shared folder (beside its
     // screens), and "engine:x" among the engine's own files.
     bool resolveAsset(const Services& services, const char* name, char* out, size_t size);
+
+    // The picture a script made the pointer, where the engine draws it itself: null if there is none, or the system shows
+    // it. Its hot spot, the point it points with, in its own pixels.
+    const Asset* drawnPointer(i32& hotX, i32& hotY);
+    // Back to the shapes, and the picture let go: before the assets are.
+    void forgetPointerPicture();
     // A script array<string> of these, for passing to a script; let go of it with releaseArray.
     void* makeStringArray(asIScriptEngine* engine, const char** items, u32 count);
     void releaseArray(void* array);

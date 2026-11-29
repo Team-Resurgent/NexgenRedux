@@ -706,8 +706,20 @@ namespace
                     {
                         canvas.begin();
                         screens.draw();
-                        // Where nothing else shows the pointer, it is drawn here: an arrow, outlined.
-                        if ((platform.drawsPointer() && input.raw().hasMouse) || input.stickPointing())
+                        // Where nothing else shows the pointer, it is drawn here: a script's picture, or an arrow, outlined.
+                        i32 hotX = 0, hotY = 0;
+                        const Asset* picture = drawnPointer(hotX, hotY);
+                        if (picture && (input.raw().hasMouse || input.stickPointing()))
+                        {
+                            u32 w = 0, h = 0;
+                            device->size(w, h);
+                            canvas.design(static_cast<float>(w), static_cast<float>(h));
+                            // Its own pixels on a computer; a console's screen is seen from further away.
+                            const float k = platform.drawsPointer() && h > 480 ? static_cast<float>(h) / 480 : 1;
+                            canvas.image(*picture, input.raw().mouseX - static_cast<float>(hotX) * k, input.raw().mouseY - static_cast<float>(hotY) * k,
+                                         static_cast<float>(picture->width) * k, static_cast<float>(picture->height) * k, { 1, 1, 1, 1 });
+                        }
+                        else if ((platform.drawsPointer() && input.raw().hasMouse) || input.stickPointing())
                         {
                             u32 w = 0, h = 0;
                             device->size(w, h);
@@ -762,6 +774,7 @@ namespace
                 }
             }
             screens.shutdown();
+            forgetPointerPicture();
             // No pad goes on shaking after the program has gone.
             for (u32 i = 0; i < kMaxPads; i++)
             {

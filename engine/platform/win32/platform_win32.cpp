@@ -217,7 +217,68 @@ namespace nx
             void setPointer(PointerShape shape) override
             {
                 static const WORD kShapes[] = { 32512, 32649, 32513, 32515, 32514, 32646, 32644, 32645, 32648 };   // IDC_ARROW and the rest
+                m_shape = shape;
                 m_pointer = LoadCursorW(nullptr, MAKEINTRESOURCEW(kShapes[static_cast<u32>(shape) < 9 ? static_cast<u32>(shape) : 0]));
+                showPointerNow();
+            }
+
+            // A cursor of the picture: its colours and alpha, with a mask that hides nothing.
+            bool setPointerPicture(const u8* rgba, u32 width, u32 height, u32 hotX, u32 hotY) override
+            {
+                if (m_picture)
+                {
+                    DestroyIcon(m_picture);
+                    m_picture = nullptr;
+                }
+                if (rgba == nullptr)
+                {
+                    setPointer(m_shape);
+                    return true;
+                }
+                BITMAPINFO info = {};
+                info.bmiHeader.biSize = sizeof(info.bmiHeader);
+                info.bmiHeader.biWidth = static_cast<LONG>(width);
+                info.bmiHeader.biHeight = -static_cast<LONG>(height);   // top row first
+                info.bmiHeader.biPlanes = 1;
+                info.bmiHeader.biBitCount = 32;
+                info.bmiHeader.biCompression = BI_RGB;
+                void* bits = nullptr;
+                HDC screen = GetDC(nullptr);
+                HBITMAP colour = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+                ReleaseDC(nullptr, screen);
+                HBITMAP mask = CreateBitmap(static_cast<int>(width), static_cast<int>(height), 1, 1, nullptr);
+                if (colour && mask && bits)
+                {
+                    u8* to = static_cast<u8*>(bits);
+                    for (u32 i = 0; i < width * height; i++)
+                    {
+                        to[i * 4 + 0] = rgba[i * 4 + 2];
+                        to[i * 4 + 1] = rgba[i * 4 + 1];
+                        to[i * 4 + 2] = rgba[i * 4 + 0];
+                        to[i * 4 + 3] = rgba[i * 4 + 3];
+                    }
+                    ICONINFO icon = {};
+                    icon.fIcon = FALSE;
+                    icon.xHotspot = hotX;
+                    icon.yHotspot = hotY;
+                    icon.hbmMask = mask;
+                    icon.hbmColor = colour;
+                    m_picture = CreateIconIndirect(&icon);
+                }
+                if (colour) DeleteObject(colour);
+                if (mask) DeleteObject(mask);
+                if (m_picture == nullptr)
+                {
+                    return false;
+                }
+                m_pointer = m_picture;
+                showPointerNow();
+                return true;
+            }
+
+            // The pointer as it is chosen, at once if it is over the window.
+            void showPointerNow()
+            {
                 POINT at;
                 RECT inside;
                 if (m_window && GetCursorPos(&at) && ScreenToClient(m_window, &at) && GetClientRect(m_window, &inside) && PtInRect(&inside, at) && !m_locked)
@@ -493,6 +554,8 @@ namespace nx
 
             HWND m_window = nullptr;
             HCURSOR m_pointer = nullptr;
+            HCURSOR m_picture = nullptr;   // made of a script's picture
+            PointerShape m_shape = PointerShape::Arrow;
             TitleBar m_titleBar;
             bool m_coloured = false, m_cornered = false, m_backed = false;   // set once, so put back when asked
             WINDOWPLACEMENT m_placement = {};

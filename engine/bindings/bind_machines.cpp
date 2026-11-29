@@ -100,6 +100,7 @@ namespace nx
             const PointerShape shape = static_cast<PointerShape>(value);
             if (value >= 0 && value < static_cast<int>(PointerShape::Count))
             {
+                forgetPointerPicture();
                 g_pointer = shape;
                 platform().setPointer(shape);
             }

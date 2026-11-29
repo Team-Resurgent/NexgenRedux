@@ -56,8 +56,8 @@ fonts = [
     clip('ui-merge', 2.6, 6, 'glitch', zoom=[1.3, 1.4], focus=[0.55, 0.5]),
     feature('ui-outline', 0.6, 10, 'zoom', 'A GLYPH EDITOR', 'Points, curves, cubic curves and holes', zoom=[1.45, 1.6], focus=[0.5, 0.52]),
     feature('ui-pixels', 0.2, 14, 'glitch', 'AND PIXELS', 'Pen, fill, a wand by closeness, gradients, outlines, shadows', zoom=[1.45, 1.55], focus=[0.42, 0.55]),
-    feature('ui-picture', 0.2, 6, 'flash', 'PICTURES INTO GLYPHS', 'Pasted or opened, their soft edges kept', speed=0.7, zoom=[1.4, 1.5], focus=[0.5, 0.52]),
-    feature('e-zsoft', 3, 8, 'dissolve', 'IN THE ENGINE', 'Glyphs in colour, with alpha, on every platform', zoom=[1.05, 1.15], focus=[0.5, 0.3]),
+    feature('ui-picture', 1.2, 6, 'flash', 'PICTURES INTO GLYPHS', 'Pasted or opened, their soft edges kept', speed=0.7, zoom=[1.4, 1.5], focus=[0.5, 0.52]),
+    feature('e-zsoft', 3, 8, 'dissolve', 'IN THE ENGINE', 'Glyphs in colour, with alpha, on every platform', zoom=[1.05, 1.15], focus=[0.5, 0.12]),
     feature('ui-font-fx', 0.2, 12, 'glitch', 'A WHOLE FONT AT ONCE', 'Pixels of one size, a gradient down the line, an outline, a shadow', zoom=[1.2, 1.35], focus=[0.6, 0.5]),
     feature('e-zfx', 3, 8, 'flash', 'TITLE FONTS', 'From a plain one, in a moment', zoom=[1.25, 1.4], focus=[0.5, 0.35]),
     feature('e-zfit', 3, 8, 'wipe', 'FITTED TO THE PIXELS', 'As hinting does: even stems, square corners', zoom=[1.1, 1.2], focus=[0.3, 0.5]),
@@ -66,7 +66,7 @@ fonts = [
      'sub': 'All of it from the command line too, for scripts and builds', 'textIn': 0.3},
 ] + quick([('ui-pixels', 4.5), ('ui-font-fx', 3.8), ('ui-outline', 2.2), ('ui-kerning', 3.2), ('e-zfx', 6), ('ui-merge', 4), ('e-zsoft', 6),
            ('ui-picture', 1.2)], 2, zoom=[1.3, 1.35], focus=[0.5, 0.5])
-fonts.append(until(clip('e-zfx', 8, 1, 'glitch', zoom=[1.4, 1.45], focus=[0.5, 0.3]), 78.15))
+fonts.append(until(clip('e-zfx', 8, 1, 'glitch', zoom=[1.4, 1.45], focus=[0.5, 0.2]), 78.15))
 breaker = [
     {'to': 82.30, 'in': 'fade', 'inBeats': 1, 'title': 'A GAME OF YOUR OWN', 'titleSize': 96, 'sub': 'Started in a moment', 'textIn': 0.5},
 ]
@@ -76,21 +76,21 @@ games = [
     feature('t-3d-all', 2.6, 6, 'glitch', 'THREE D', 'Gems in a yard, of simple shapes'),
     feature('t-menus-all', 11.5, 6, 'slide', 'MENUS', 'A title, options kept between runs, credits'),
 ]
-games.append(until(clip('t-menus-all', 22, 1, 'glitch'), 99.46))
+games.append(until(clip('t-menus-all', 11.5, 1, 'glitch'), 99.46))
 loudest = [
     feature('t-platformer-play', 3, 8, 'flash', 'PLATFORMER', 'A level of rows of letters', inBeats=0.5),
     feature('t-topdown-play', 3, 8, 'glitch', 'TOP DOWN', 'Keys, doors, slimes and stairs', zoom=[1.1, 1.2]),
     feature('t-digger-play', 3, 4, 'zoom', 'DIGGER', 'A mine where rocks fall: dig, gather, get out'),
-    feature('og-platformer', 9, 8, 'flash', 'ON THE ORIGINAL XBOX', 'Every template, on every platform', fit=1),
+    feature('og-platformer', 1, 8, 'flash', 'ON THE ORIGINAL XBOX', 'Every template, on every platform', fit=1),
 ] + quick([('t-2d-play', 6), ('t-platformer-play', 7), ('t-topdown-play', 8), ('t-3d-play', 8), ('t-digger-play', 7)])
 loudest.append(until(clip('t-platformer-play', 9, 1, 'glitch'), 117.14))
 rest = [
     {'mosaic': [{'file': n + '.mp4', 'from': f} for n, f in [('ui-pixels', 0.1), ('t-platformer-play', 5), ('e-zfx', 3), ('t-topdown-play', 5),
-                                                   ('ui-newgame', 1.5), ('t-3d-play', 5), ('e-zsoft', 3), ('t-2d-play', 5),
-                                                   ('og-platformer', 8), ('e-zfit', 3), ('t-menus-all', 11), ('t-3d-play', 2.6)]],
+                                                   ('t-digger-play', 9), ('t-3d-play', 5), ('e-zsoft', 3), ('t-2d-play', 5),
+                                                   ('og-platformer', 1.5), ('e-zfit', 3), ('t-menus-all', 11), ('t-3d-play', 2.6)]],
      'columns': 4, 'beats': 16, 'in': 'flash', 'inBeats': 0.5, 'title': 'ALL IN COOK', 'titleSize': 96, 'titleY': 0.5,
      'sub': 'The command, and Nexgen Cook, its window', 'textIn': 1},
-    feature('e-zsoft', 3.5, 8, 'dissolve', 'EVERY CHARACTER A FONT HAS', 'Beyond Latin-1, with kerning, in the engine', zoom=[1.1, 1.2], focus=[0.5, 0.3]),
+    feature('e-zsoft', 3.5, 8, 'dissolve', 'EVERY CHARACTER A FONT HAS', 'Beyond Latin-1, with kerning, in the engine', zoom=[1.1, 1.2], focus=[0.5, 0.1]),
     feature('ui-font-grid', 2.5, 8, 'dissolve', 'FOR EVERY OS', 'Windows, macOS and Linux, x64 and arm64', zoom=[1.1, 1.0]),
     {'beats': 8, 'in': 'flash', 'inBeats': 0.5, 'mark': 'NEXGEN 1.0.2', 'markSize': 130, 'markY': 0.45, 'markIn': 0.5,
      'sub': 'Versioned, and released', 'subSize': 40, 'title': ' ', 'titleY': 0.56, 'textIn': 1.5},

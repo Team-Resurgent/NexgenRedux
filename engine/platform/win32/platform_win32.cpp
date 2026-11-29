@@ -70,6 +70,13 @@ namespace nx
                     NX_ERROR("CreateWindow failed (%lu)", GetLastError());
                     return false;
                 }
+                // Windows makes a window no bigger than the screen as it is made. A hidden one, which is drawn to be
+                // recorded, is given the size asked for: its frames must be the size the recorder reads.
+                m_hidden = desc.hidden;
+                if (m_hidden)
+                {
+                    SetWindowPos(m_window, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
                 DragAcceptFiles(m_window, TRUE);
                 applyTitleBar();   // dark, if the system's apps are
                 // How far the mouse moves, as it is told, whatever the pointer does.
@@ -370,6 +377,15 @@ namespace nx
             {
                 switch (message)
                 {
+                case WM_GETMINMAXINFO:
+                    if (m_hidden)
+                    {
+                        MINMAXINFO* sizes = reinterpret_cast<MINMAXINFO*>(lParam);
+                        sizes->ptMaxTrackSize.x = sizes->ptMaxSize.x = 16384;
+                        sizes->ptMaxTrackSize.y = sizes->ptMaxSize.y = 16384;
+                        return 0;
+                    }
+                    break;
                 case WM_CLOSE:
                     m_quit = true;  // the window stays until the GPU has let go of it
                     return 0;
@@ -486,6 +502,7 @@ namespace nx
             bool m_focused = false;
             bool m_wantLocked = false, m_locked = false;
             bool m_quit = false;
+            bool m_hidden = false;
         };
     }
 

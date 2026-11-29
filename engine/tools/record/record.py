@@ -28,13 +28,17 @@ def main(app, video, seconds, screen):
     picture = video + '.part.mp4'
     encoder = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', '%dx%d' % (WIDTH, HEIGHT), '-r', '60', '-i', '-',
                                 '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', picture], stdin=subprocess.PIPE)
-    size, buffer, got = 1 << 22, ctypes.create_string_buffer(1 << 22), ctypes.c_ulong()
+    size, buffer, got, total = 1 << 22, ctypes.create_string_buffer(1 << 22), ctypes.c_ulong(), 0
     while kernel.ReadFile(pipe, buffer, size, ctypes.byref(got), None) and got.value:
         encoder.stdin.write(buffer.raw[:got.value] if got.value < size else buffer)
+        total += got.value
     encoder.stdin.close()
     encoder.wait()
     kernel.CloseHandle(pipe)
     log = game.communicate()[0]
+    # Frames of another size than asked for roll the picture: say so rather than keep it.
+    if total % (WIDTH * HEIGHT * 4):
+        sys.exit('the frames were not %dx%d: %d bytes' % (WIDTH, HEIGHT, total))
     marks = [(l.split('demo: ')[1].split()[0], int(l.split(' frame ')[1]) / 60) for l in log.splitlines() if 'demo: ' in l]
     json.dump(marks, open(os.path.splitext(video)[0] + '.json', 'w'))
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', picture, '-f', 's16le', '-ar', '48000', '-ac', '2', '-i', pcm, '-c:v', 'copy',

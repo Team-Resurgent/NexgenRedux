@@ -162,7 +162,7 @@
     },
     {
       "clip": "ui-picture.mp4",
-      "from": 0.2,
+      "from": 1.2,
       "beats": 6,
       "in": "flash",
       "caption": "PICTURES INTO GLYPHS",
@@ -190,7 +190,7 @@
       ],
       "focus": [
         0.5,
-        0.3
+        0.12
       ]
     },
     {
@@ -388,7 +388,7 @@
       ],
       "focus": [
         0.5,
-        0.3
+        0.2
       ],
       "to": 78.15
     },
@@ -444,7 +444,7 @@
     },
     {
       "clip": "t-menus-all.mp4",
-      "from": 22,
+      "from": 11.5,
       "in": "glitch",
       "to": 99.46
     },
@@ -479,7 +479,7 @@
     },
     {
       "clip": "og-platformer.mp4",
-      "from": 9,
+      "from": 1,
       "beats": 8,
       "in": "flash",
       "caption": "ON THE ORIGINAL XBOX",
@@ -541,8 +541,8 @@
           "from": 5
         },
         {
-          "file": "ui-newgame.mp4",
-          "from": 1.5
+          "file": "t-digger-play.mp4",
+          "from": 9
         },
         {
           "file": "t-3d-play.mp4",
@@ -558,7 +558,7 @@
         },
         {
           "file": "og-platformer.mp4",
-          "from": 8
+          "from": 1.5
         },
         {
           "file": "e-zfit.mp4",
@@ -596,7 +596,7 @@
       ],
       "focus": [
         0.5,
-        0.3
+        0.1
       ]
     },
     {

@@ -9,16 +9,22 @@
     <StackPanel Spacing="4">
       <TextBlock x:Name="Heading" Text="SID into a MOD" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
       <TextBlock x:Name="About" Classes="label" TextWrapping="Wrap" />
+      <StackPanel x:Name="Lengthening" Orientation="Horizontal" Spacing="8" IsVisible="False">
+        <ProgressBar IsIndeterminate="True" Width="90" MinWidth="90" VerticalAlignment="Center" />
+        <TextBlock Classes="label" Text="Following each tune to find how long it is…" />
+      </StackPanel>
       <TextBlock Classes="label" TextWrapping="Wrap"
-                 Text="A SID file can hold several tunes: pick one, hear it as it would be made, and make it. Its three voices become channels, its sounds samples; the SID's filter isn't carried over." />
+                 Text="A SID file can hold several tunes: pick one, hear it as it would be made, and make it. Its three voices become channels, its sounds samples, the SID's filter made into them as near as a simple one can." />
     </StackPanel>
     <Border Grid.Row="1" Classes="card">
       <ListBox x:Name="Tunes" Background="Transparent" />
     </Border>
     <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
-      <TextBlock Classes="label" Text="Seconds" />
-      <NumericUpDown x:Name="Seconds" Minimum="5" Maximum="900" Value="180" Increment="30" Width="130" FormatString="0"
-                     ToolTip.Tip="How much of the tune to make: a SID plays on for ever, so this long of it" />
+      <CheckBox x:Name="Whole" Content="To where it comes round" IsChecked="True"
+                ToolTip.Tip="Made as far as it comes round, if it does, and jumping back there as it would go on; or to its end. Three minutes of one that does neither" />
+      <TextBlock Classes="label" Text="or at most" Margin="8,0,0,0" />
+      <NumericUpDown x:Name="Seconds" Minimum="1" Maximum="600" Value="180" Increment="30" Width="130" FormatString="0" IsEnabled="False"
+                     ToolTip.Tip="Seconds of it: as far as it comes round if that's sooner" />
       <Button x:Name="HearIt" Content="Hear" Margin="12,0,0,0" ToolTip.Tip="The tune chosen, as it would be made; choose another as it plays to hear that one" />
       <Button x:Name="StopIt" Content="Stop" />
     </StackPanel>

@@ -938,6 +938,7 @@ namespace nx
                 const u32 to = static_cast<u32>(s.jumpOrder);
                 const u32 row = static_cast<u32>(s.breakRow < 0 ? 0 : s.breakRow);
                 const bool same = to == s.order;   // a loop within the pattern
+                const bool back = same && row <= s.row;   // to its own start, or before where it is: round again
                 s.jumpOrder = s.breakRow = -1;
                 if (!same && staysInOrder(s))
                 {
@@ -945,6 +946,10 @@ namespace nx
                 }
                 s.order = to < s.orderCount ? to : s.orderCount;
                 s.row = row;
+                if (back)
+                {
+                    cameRound(s);
+                }
                 if (!same)
                 {
                     if (s.order >= s.orderCount)

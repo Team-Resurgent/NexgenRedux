@@ -1075,9 +1075,11 @@ loop and finetune, so that a MIDI file can be played by a song's instruments. `-
 `cook music import tune.sid out.mod` makes a Commodore 64 SID tune (PSID or RSID) a MOD: its 6502 code is run, as a C64 would,
 and what it writes to the SID's three voices each frame becomes notes on three channels. `--info` says its name, author and
 tunes (a SID can hold several), `--tune 3` makes that one (the file's main tune if not said), `--seconds 60` how much of it
-(180 if not said; a SID tune plays on for ever). Its plain notes are each a wave, held; its drums, and sounds made with noise,
+at most (a tune that neither comes round nor ends, 180 if not said). Its plain notes are each a wave, held; its drums, and sounds made with noise,
 sync or ring, are sampled from what they do frame by frame. A tune tuned a little off a piano's notes, as many are, is brought
-to the nearest ones, which it says. The SID's filter isn't carried over. Nexgen
+to the nearest ones, which it says. Notes through the SID's filter are sampled through one like it (as an 8580's, whose
+cutoff goes evenly); a vibrato is the MOD's, 4xy. It is made as far as the tune comes round, with a jump back to where
+it does (B), or to its end; `--info --lengths` says each tune's length, and where it comes round. Nexgen
 Cook's Music window is a tracker for MODs: patterns typed as trackers have them (the letter keys a piano, hex for the samples
 and effects), the order they play in, samples from WAVs or from sound lines, MIDI and SID imported, and all of it heard as the engine
 plays it: live, by `cook music play`, which holds a song playing on the computer's sound and takes what an editor tells it a

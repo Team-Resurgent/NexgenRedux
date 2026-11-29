@@ -2,6 +2,8 @@
 // door, o a coin, s a slime, k a key, H where the hero starts and E the stairs down. Walk into a door with a key and it
 // opens; slimes hurt; the stairs end it. Change the rows and the dungeon changes.
 
+#include "shared:sfx.as"   // sounds made by script, until the game has its own
+
 const int Floor = 2, Door = 3;   // the map's tiles, as its legend has them
 
 PlayScreen@ game;
@@ -29,6 +31,7 @@ class Hero : Behaviour
             {
                 Scene::setTile(ahead, Floor);
                 game.keys--;
+                Sfx::open().play();
                 Scene::burst("glint", ahead, 20);
                 Ui::toast("The door opens");
             }
@@ -44,12 +47,14 @@ class Hero : Behaviour
         if (other.name == "coin")
         {
             game.coins++;
+            Sfx::coin().play();
             Scene::burst("glint", other.position, 8);
             other.destroy();
         }
         else if (other.name == "key")
         {
             game.keys++;
+            Sfx::select().play();
             Scene::burst("glint", other.position, 16);
             other.destroy();
             Ui::toast("A key");
@@ -58,6 +63,7 @@ class Hero : Behaviour
         else if (cast<Slime>(other.behaviour) !is null && hurtFor == 0)
         {
             game.health--;
+            Sfx::hurt().play();
             hurtFor = 1.2f;
             Input::rumble(0.5f, 0.2f);
             entity.position = entity.position + (entity.position - other.position).normalized() * 20;
@@ -110,6 +116,7 @@ class PlayScreen : Screen
         done = true;
         won = down;
         ended = t;
+        (won ? Sfx::win() : Sfx::lose()).play();
         if (won && coins > int(parseInt(Save::get("best", "0"))))
             Save::set("best", formatInt(coins));
     }

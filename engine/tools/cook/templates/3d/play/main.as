@@ -2,6 +2,8 @@
 // Cancel gives up. It is all built of simple shapes: put models of your own in an asset folder
 // beside this file and give the player one with player.model(Assets::model("asset:hero.glb")).
 
+#include "shared:sfx.as"   // sounds made by script, until the game has its own
+
 class Play : Screen
 {
     Font@ font = Assets::font("engine:freesans.sfn", 30);
@@ -103,12 +105,14 @@ class Play : Screen
                     g.destroy();
                     @gems[i] = null;
                     left--;
+                    Sfx::coin().play();
                     Input::rumble(0.3f, 0.1f);
                 }
             }
             if (left == 0)
             {
                 done = t;
+                Sfx::win().play();
                 if (best == 0 || time < best)
                 {
                     best = time;

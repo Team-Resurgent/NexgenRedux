@@ -1,5 +1,7 @@
 // {{TITLE}}: the title screen, over a slowly turning view. Accept (Enter, A or a click) plays; the best time is kept.
 
+#include "shared:sfx.as"   // sounds made by script, until the game has its own
+
 class Title : Screen
 {
     Font@ big = Assets::font("engine:freesans.sfn", 80);
@@ -28,7 +30,10 @@ class Title : Screen
         t += dt;
         Space::camera(Vec3(sin(t * 0.2f) * 9, 4, cos(t * 0.2f) * 9), Vec3(0, 0.5f, 0), 55);
         if (Input::pressed("accept") || Input::pressed("fire"))
+        {
+            Sfx::select().play();
             Screens::push("play");
+        }
     }
 
     void draw(Canvas@ c)

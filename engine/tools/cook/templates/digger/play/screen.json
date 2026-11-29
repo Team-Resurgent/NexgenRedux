@@ -1,0 +1,7 @@
+{
+  "title": "Play",
+  "description": "The mine",
+  "category": "",
+  "order": 1,
+  "demo": "wait:0.6 right:0.8 down:0.5 right:1.2 down:0.9 right:1.5 up:0.4 right:1 down:0.6 left:0.8 down:0.5 right:2"
+}

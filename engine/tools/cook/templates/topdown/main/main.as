@@ -1,5 +1,7 @@
 // {{TITLE}}: the title screen. Accept (Enter, A or a click) plays; the best score is kept.
 
+#include "shared:sfx.as"   // sounds made by script, until the game has its own
+
 class Title : Screen
 {
     Font@ big = Assets::font("engine:freesans.sfn", 80);
@@ -10,7 +12,10 @@ class Title : Screen
     {
         t += dt;
         if (Input::pressed("accept") || Input::pressed("fire"))
+        {
+            Sfx::select().play();
             Screens::push("play");
+        }
     }
 
     void draw(Canvas@ c)

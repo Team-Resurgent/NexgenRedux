@@ -2,6 +2,8 @@
 // opens another screen; change what they say or add more. How the widgets look and sound is the game's theme:
 // shared/theme.json.
 
+#include "shared:sfx.as"   // sounds made by script, until the game has its own
+
 class Title : Screen
 {
     float t = 0;
@@ -24,11 +26,23 @@ class Title : Screen
         menu.child(0).focus();
     }
 
-    void onPlay(Widget@ w) { Screens::push("play"); }
-    void onOptions(Widget@ w) { Screens::push("options"); }
-    void onCredits(Widget@ w) { Screens::push("credits"); }
+    void onPlay(Widget@ w) { Sfx::select().play(); Screens::push("play"); }
+    void onOptions(Widget@ w) { Sfx::select().play(); Screens::push("options"); }
+    void onCredits(Widget@ w) { Sfx::select().play(); Screens::push("credits"); }
 
-    void update(float dt) { t += dt; }
+    Widget@ wasFocused;
+
+    // A blip as the focus moves to another widget.
+    void blip()
+    {
+        if (Ui::focused !is wasFocused)
+        {
+            if (wasFocused !is null) Sfx::blip().play();
+            @wasFocused = Ui::focused;
+        }
+    }
+
+    void update(float dt) { blip(); t += dt; }
 
     void draw(Canvas@ c)
     {

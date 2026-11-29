@@ -18,6 +18,7 @@ Shots (in order; times are within the music as it is cut, beats are the music's)
     "mosaic": a list of videos, each { "file", "from" }, shown together in a grid of "columns"
     neither: black
     "grade": "dark", "mono", "night", "warm", "cold" or "vivid" (default, slightly richer than as recorded)
+    "sharp": true scales a shot's footage keeping its pixels square, for pixel art; otherwise lanczos
     "in": how it comes in: "cut", "flash", "fade", "glitch", "zoom", "slide", "circle", "dissolve", "blur", "wipe"
     "inBeats": how long that takes, in beats
     "title" / "sub": large words in the middle, with a glow; "titleSize", "titleY" (0 top, 1 bottom), "titleColor",
@@ -87,6 +88,21 @@ class Trailer:
             if os.path.exists(p):
                 return os.path.abspath(p)
         return os.path.join(ROOT, name)
+
+    # When and how big each file a shot is made of is: a recording made again makes the shot again.
+    def stamps(self, s):
+        names = [s.get('clip'), s.get('image'), s.get('logo')] + [t.get('file') for t in s.get('mosaic', [])]
+        out = ''
+        for n in names:
+            if not n:
+                continue
+            try:
+                p = self.footage(n)
+            except SystemExit:
+                continue
+            st = os.stat(p)
+            out += '|%s:%d:%d' % (n, st.st_size, int(st.st_mtime))
+        return out
 
     def footage(self, name):
         folder = self.cfg.get('footage', '')
@@ -289,7 +305,7 @@ class Trailer:
         shake = s.get('shake', 0)
         # Bigger, then cut to the frame: the push-in, and room to shake. Never smaller than the frame, even in the
         # frames past the shot's end, or the cut reaches outside the picture and ffmpeg falls over.
-        zoom = "scale=w='trunc(%d*max(1,%f+%f*min(1,t/%f))/2)*2':h=-2:eval=frame" % (W, z0, z1 - z0, L)
+        zoom = "scale=w='trunc(%d*max(1,%f+%f*min(1,t/%f))/2)*2':h=-2:eval=frame:flags=%s" % (W, z0, z1 - z0, L, 'neighbor' if s.get('sharp') else 'lanczos')
         jx = "+%.1f*sin(t*83)*max(0,1-t/%.2f)" % (14 * self.k, shake) if shake else ''
         jy = "+%.1f*sin(t*61+1)*max(0,1-t/%.2f)" % (10 * self.k, shake) if shake else ''
         fx, fy = s.get('focus', [0.5, 0.5])
@@ -298,7 +314,7 @@ class Trailer:
     def render(self, i, s):
         W, H, fps = self.W, self.H, self.fps
         # The shot as written, and this script as it is: a change to either makes it again.
-        recipe = json.dumps({k: v for k, v in s.items()}, sort_keys=True) + '|%d|%d|%d|' % (W, H, fps) + CODE
+        recipe = json.dumps({k: v for k, v in s.items()}, sort_keys=True) + '|%d|%d|%d|' % (W, H, fps) + CODE + self.stamps(s)
         key = hashlib.sha1(recipe.encode()).hexdigest()[:12]
         out = os.path.join(self.work, 'shot-%s.mp4' % key)
         if os.path.exists(out):
@@ -402,7 +418,7 @@ class Trailer:
         open(script, 'w', encoding='utf-8').write(graph)
         frames = int(round(L * fps))
         ffmpeg(inputs + ['-filter_complex_script', os.path.basename(script), '-map', '[out]', '-an', '-frames:v', str(frames),
-                         '-r', str(fps), '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '14', os.path.basename(out)], self.work)
+                         '-r', str(fps), '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(self.cfg.get('quality', {}).get('shotCrf', 14)), os.path.basename(out)], self.work)
         return out
 
     # --- All of it ---
@@ -468,7 +484,8 @@ class Trailer:
         script = os.path.join(self.work, 'final.txt')
         open(script, 'w', encoding='utf-8').write(';'.join(chain))
         ffmpeg(['-i', so_far, '-i', self.find(self.cfg['music']['file']), '-filter_complex_script', 'final.txt', '-map', '[vout]', '-map', '[aout]', '-r', str(self.fps), '-pix_fmt', 'yuv420p',
-                '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-maxrate', '18M', '-bufsize', '36M', '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', self.output], self.work)
+                '-c:v', 'libx264', '-preset', 'slow', '-crf', str(self.cfg.get('quality', {}).get('crf', 18)), '-maxrate', self.cfg.get('quality', {}).get('maxrate', '18M'),
+                '-bufsize', self.cfg.get('quality', {}).get('bufsize', '36M'), '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', self.output], self.work)
         print('made %s, %.1f seconds' % (self.output, self.total))
 
 

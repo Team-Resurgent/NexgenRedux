@@ -2,6 +2,8 @@
 // up through, * a gem, c a crawler, ^ a thorn, H where the hero starts and B the beacon at the end. Change the rows
 // and the level changes. Accept jumps (again off a wall); landing on a crawler squashes it.
 
+#include "shared:sfx.as"   // sounds made by script, until the game has its own
+
 PlayScreen@ game;
 
 class Hero : Behaviour
@@ -31,12 +33,14 @@ class Hero : Behaviour
         if (early > 0 && grace > 0)
         {
             v.y = -660;
+            Sfx::jump().play();
             grace = early = 0;
             squash = -0.3f;
         }
         else if (early > 0 && entity.onWall != 0 && !entity.onGround)
         {
             v = Vec2(-float(entity.onWall) * 380, -580);
+            Sfx::jump().play(1, 0, 1.15f);
             early = 0;
         }
         if (!Input::held("accept") && !Input::held("up") && v.y < -240) v.y = -240;   // a short press is a short jump
@@ -46,6 +50,7 @@ class Hero : Behaviour
         if (entity.onGround && !wasDown)
         {
             squash = 0.3f;
+            Sfx::step().play();
             Scene::burst("dust", entity.position + Vec2(0, 17), 8);
         }
         wasDown = entity.onGround;
@@ -57,6 +62,7 @@ class Hero : Behaviour
     void hurt()
     {
         game.lives--;
+        Sfx::hurt().play();
         Input::rumble(0.5f, 0.25f);
         Scene::burst("pop", entity.position, 30);
         entity.position = home;
@@ -70,6 +76,7 @@ class Hero : Behaviour
         if (other.name == "gem")
         {
             game.gems++;
+            Sfx::coin().play(1, 0, 1 + float(game.gems % 8) * 0.04f);
             Scene::burst("sparkle", other.position, 12);
             other.destroy();
         }
@@ -80,6 +87,7 @@ class Hero : Behaviour
             if (entity.velocity.y > 60 && entity.y < other.y - 8)
             {
                 Scene::burst("pop", other.position, 20);
+                Sfx::thud().play();
                 other.destroy();
                 entity.velocity = Vec2(entity.velocity.x, -440);
                 game.gems += 2;
@@ -139,6 +147,7 @@ class PlayScreen : Screen
         done = true;
         won = reached;
         ended = t;
+        (won ? Sfx::win() : Sfx::lose()).play();
         if (won)
         {
             Scene::burst("sparkle", Scene::find("hero").position, 80);

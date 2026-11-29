@@ -26,7 +26,10 @@ Drop a folder or a file on it, choose the platform and press Cook. With "Again a
 | 3d | A title screen, and a game in space: a capsule that walks a yard of crates and gathers gems; a best time kept |
 | platformer | A title screen, and a level of rows of letters in a scene file: run, jump, wall-jump, squash crawlers, light the beacon |
 | topdown | A title screen, and a dungeon seen from above, of a scene file: coins, slimes, a key for locked doors, stairs down |
+| digger | A title screen, and a mine of rows of letters: dig, gather gems, keep from under falling rocks, get out |
 | menus | A game's shell of the engine's widgets: a title menu, options kept between runs, credits, and a screen for the game |
+
+Every game has sounds made by script in `shared/sfx.as`, which its screens play until it has recordings of its own.
  It writes a `media` folder with the engine's own files
 (`media/engine`), a `game.json` naming the game, and the game's screens and a `shared` folder for what they share. Given an
 engine download, it copies its program too, and the game runs at once.

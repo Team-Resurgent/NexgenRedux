@@ -51,6 +51,7 @@ namespace
         { "3d", "a title screen, and a game in space: a capsule that walks a yard of crates and gathers gems; a best time kept" },
         { "platformer", "a title screen, and a level of a scene file: run, jump, wall-jump, squash crawlers, gather gems, light the beacon" },
         { "topdown", "a title screen, and a dungeon seen from above, of a scene file: coins, slimes, a key for locked doors, stairs down" },
+        { "digger", "a title screen, and a mine of rows of letters: dig, gather gems, keep from under falling rocks, get out" },
         { "menus", "a game's shell of the engine's widgets: a title menu, options kept between runs, credits, and a screen for the game" },
     };
 
@@ -196,6 +197,12 @@ int cookNew(int argc, char** argv)
         if (strncmp(f.path, "engine/", 7) == 0)
         {
             where = media / pathOf(f.path);
+        }
+        else if (strncmp(f.path, "common/", 7) == 0)
+        {
+            // What every template's game has: its shared sounds, made by script.
+            where = media / folder / pathOf(f.path + 7);
+            count++;
         }
         else if (strncmp(f.path, prefix.c_str(), prefix.size()) == 0)
         {

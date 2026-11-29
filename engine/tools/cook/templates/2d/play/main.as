@@ -2,6 +2,8 @@
 // Cancel gives up. Everything is drawn with the canvas, so there is nothing to load: put pictures in
 // an asset folder beside this file and draw them with Assets::texture("asset:player.png") when you have them.
 
+#include "shared:sfx.as"   // sounds made by script, until the game has its own
+
 class Hazard
 {
     Vec2 place, speed;
@@ -66,6 +68,7 @@ class Play : Screen
         if (player.distance(star) < 50)
         {
             score++;
+            Sfx::coin().play();
             placeStar();
             if (score % 10 == 0)
                 addHazard();
@@ -83,6 +86,8 @@ class Play : Screen
             {
                 lives--;
                 hurt = 1.5f;
+                Sfx::hurt().play();
+                if (lives <= 0) Sfx::lose().play();
                 Input::rumble(0.6f, 0.3f);
             }
         }

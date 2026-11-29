@@ -1,6 +1,8 @@
 // {{TITLE}}: options. The volumes, and whether pads rumble, are the engine's settings, kept between runs by it; the
 // difficulty is the game's own, kept with Save. Cancel goes back.
 
+#include "shared:sfx.as"   // sounds made by script, until the game has its own
+
 class Options : Screen
 {
     array<string> difficulties = { "Gentle", "Fair", "Fierce" };
@@ -32,18 +34,32 @@ class Options : Screen
         return rest;
     }
 
-    void onVolume(Widget@ w) { Audio::masterVolume = w.value; }
-    void onMusic(Widget@ w) { Audio::setVolume(BusMusic, w.value); }
+    void onVolume(Widget@ w) { Sfx::select().play(); Audio::masterVolume = w.value; }
+    void onMusic(Widget@ w) { Sfx::select().play(); Audio::setVolume(BusMusic, w.value); }
     void onRumble(Widget@ w)
     {
+        Sfx::select().play();
         Input::rumbleOn = w.checked;
         Input::rumble(0.5f, 0.2f);   // so that it can be felt
     }
-    void onDifficulty(Widget@ w) { Save::set("difficulty", formatInt(w.chosen)); }
-    void onBack(Widget@ w) { Screens::pop(); }
+    void onDifficulty(Widget@ w) { Sfx::select().play(); Save::set("difficulty", formatInt(w.chosen)); }
+    void onBack(Widget@ w) { Sfx::select().play(); Screens::pop(); }
+
+    Widget@ wasFocused;
+
+    // A blip as the focus moves to another widget.
+    void blip()
+    {
+        if (Ui::focused !is wasFocused)
+        {
+            if (wasFocused !is null) Sfx::blip().play();
+            @wasFocused = Ui::focused;
+        }
+    }
 
     void update(float dt)
     {
+        blip();
         if (!Ui::busy && Input::pressed("cancel"))
             Screens::pop();
     }

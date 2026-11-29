@@ -24,9 +24,15 @@
   },
   "look": {
     "letterbox": 0.11,
-    "grain": 6,
+    "grain": 2,
     "vignette": true,
     "fadeOut": 2
+  },
+  "quality": {
+    "shotCrf": 10,
+    "crf": 14,
+    "maxrate": "40M",
+    "bufsize": "80M"
   },
   "shots": [
     {
@@ -179,11 +185,11 @@
       "caption": "IN THE ENGINE",
       "captionSub": "Glyphs in colour, with alpha, on every platform",
       "zoom": [
-        1.1,
-        1.25
+        1.05,
+        1.15
       ],
       "focus": [
-        0.35,
+        0.5,
         0.3
       ]
     },
@@ -401,7 +407,7 @@
       "beats": 12,
       "in": "flash",
       "caption": "COOK NEW",
-      "captionSub": "A game to start from: six templates",
+      "captionSub": "A game to start from: seven templates",
       "inBeats": 0.5,
       "zoom": [
         1.35,
@@ -418,7 +424,7 @@
       "beats": 6,
       "in": "glitch",
       "caption": "TWO D",
-      "captionSub": "Drawn on the canvas"
+      "captionSub": "Stars to gather, drawn on the canvas"
     },
     {
       "clip": "t-3d-all.mp4",
@@ -426,7 +432,7 @@
       "beats": 6,
       "in": "glitch",
       "caption": "THREE D",
-      "captionSub": "In space, of simple shapes"
+      "captionSub": "Gems in a yard, of simple shapes"
     },
     {
       "clip": "t-menus-all.mp4",
@@ -464,12 +470,12 @@
       ]
     },
     {
-      "clip": "t-3d-play.mp4",
-      "from": 4,
+      "clip": "t-digger-play.mp4",
+      "from": 3,
       "beats": 4,
       "in": "zoom",
-      "caption": "GEMS IN A YARD",
-      "captionSub": "Crates to push about"
+      "caption": "DIGGER",
+      "captionSub": "A mine where rocks fall: dig, gather, get out"
     },
     {
       "clip": "og-platformer.mp4",
@@ -505,8 +511,8 @@
       "in": "glitch"
     },
     {
-      "clip": "t-menus-options.mp4",
-      "from": 6,
+      "clip": "t-digger-play.mp4",
+      "from": 7,
       "beats": 1,
       "in": "glitch"
     },
@@ -585,11 +591,11 @@
       "caption": "EVERY CHARACTER A FONT HAS",
       "captionSub": "Beyond Latin-1, with kerning, in the engine",
       "zoom": [
-        1.3,
-        1.4
+        1.1,
+        1.2
       ],
       "focus": [
-        0.2,
+        0.5,
         0.3
       ]
     },

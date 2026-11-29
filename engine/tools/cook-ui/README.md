@@ -38,6 +38,15 @@ gap as you like. Colours: a picture brought down to so many colours, dithered or
 beside how it was. Pixels: a picture of up to 256 a side drawn on pixel by pixel, with the font editor's pen, fill, picker,
 wand and box, flipped or outlined, and saved bigger by whole pixels. It is `cook picture` underneath.
 
+"Music…" opens a tracker for ProTracker MODs. The pattern in the middle: arrows move, Tab goes to the next channel; in a
+note, the keys Z to M are a piano's white and black keys at the octave chosen, Q to I the octave above; in the sample and
+effect columns, hex digits; Delete clears; Shift and the arrows choose a box, which Ctrl+C, X and V copy, cut and paste and
+Ctrl+Up and Down (with Shift, by octaves) transpose; Ctrl+Z and Y undo and redo. The order list on the left is the patterns
+in the order they play. The samples on the right: a WAV, or a sound line as the Sounds window makes them (looped, for an
+instrument that holds its note), with volume, loop and finetune. F5 or Space plays the song, F6 the pattern, F7 from the
+cursor, F8 stops, and a line follows what is heard. Each note typed is heard too. Import MIDI… makes a MIDI file into a MOD
+to work on. All of it is cook music underneath, and the engine's own player, so it sounds as it will in the game.
+
 "Make a sound…" opens the Sounds window, for sounds made from a line that says how they go: `square 260>720 0.18s vol 0.3`.
 Start from one that every game has, or from "Any sound", and change it: the wave, its pitch (one, sliding, or notes in turn),
 length, loudness, grit, softness, how it comes in and dies away, a wobble and a square's width. "A little different" changes

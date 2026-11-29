@@ -278,6 +278,20 @@ namespace
     }
 }
 
+// A sound's line made into samples at 48000 a second, for the rest of cook (music import's instruments). False, and
+// why, if the line can't be read.
+bool makeSoundLine(const std::string& line, std::vector<float>& out, std::string& why)
+{
+    Sound s;
+    why = parse(line, s);
+    if (!why.empty())
+    {
+        return false;
+    }
+    out = make(s);
+    return true;
+}
+
 int cookSound(int argc, char** argv)
 {
     std::string line, to;

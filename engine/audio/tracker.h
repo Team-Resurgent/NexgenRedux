@@ -19,6 +19,10 @@ namespace nx
     // a part it has played already, or past its last.
     u32 playTracker(TrackerSong& song, i16* stereo, u32 frames);
     void rewindTracker(TrackerSong& song);
+    // From a part of the song: an order (which of its patterns, in turn) and a row of it. For an editor.
+    void seekTracker(TrackerSong& song, u32 order, u32 row);
+    // Where it is: the order and the row being played.
+    void trackerPosition(const TrackerSong& song, u32& order, u32& row);
 
     // How many channels it has, and its name, for those who ask.
     u32 trackerChannels(const TrackerSong& song);

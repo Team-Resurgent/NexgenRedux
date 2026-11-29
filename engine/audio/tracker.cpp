@@ -1181,6 +1181,44 @@ namespace nx
 
     void rewindTracker(TrackerSong& s) { start(s); }
 
+    void seekTracker(TrackerSong& s, u32 order, u32 row)
+    {
+        start(s);
+        if (order >= s.orderCount)
+        {
+            return;
+        }
+        // The speed and tempo as they would be by then: every change before it, in the order played.
+        for (u32 o = 0; o <= order; o++)
+        {
+            s.order = o;
+            const Pattern& p = patternNow(s);
+            const u32 rows = o < order ? p.rows : (row < p.rows ? row : 0);
+            for (u32 r = 0; r < rows; r++)
+            {
+                for (u32 c = 0; c < s.channels; c++)
+                {
+                    const Cell& cell = p.cells[static_cast<size_t>(r) * s.channels + c];
+                    if (cell.effect == 0xF && cell.param)
+                    {
+                        if (cell.param < 32) s.speed = cell.param;
+                        else s.tempo = cell.param;
+                    }
+                }
+            }
+        }
+        s.order = order;
+        s.row = row < patternNow(s).rows ? row : 0;
+        memset(s.played, 0, sizeof(s.played));
+        s.played[s.order] = 1;
+    }
+
+    void trackerPosition(const TrackerSong& s, u32& order, u32& row)
+    {
+        order = s.order;
+        row = s.row;
+    }
+
     u32 trackerChannels(const TrackerSong& s) { return s.channels; }
 
     const char* trackerName(const TrackerSong& s) { return s.name; }

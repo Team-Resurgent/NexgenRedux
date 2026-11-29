@@ -47,6 +47,7 @@ public partial class MainWindow : Window
         Open.Click += (_, _) => ShowFolder();
         MakeFont.Click += (_, _) => new FontWindow().Show(this);
         MakeSound.Click += (_, _) => new SoundWindow().Show(this);
+        MakeMusic.Click += (_, _) => new MusicWindow().Show(this);
         MakePictures.Click += (_, _) => new PicturesWindow().Show(this);
         NewGame.Click += (_, _) => new NewGameWindow().Show(this);
         VersionText.Text = Version();

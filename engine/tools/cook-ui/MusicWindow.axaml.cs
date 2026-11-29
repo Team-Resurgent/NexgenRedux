@@ -1,0 +1,639 @@
+using System.Diagnostics;
+using System.Globalization;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+
+namespace NexgenCook;
+
+// Tracker music, ProTracker's MOD: patterns of notes typed the way trackers have them, the order they play in, and
+// samples from recordings or from the Sounds window's lines. What is heard is the engine's own player, through
+// cook music render, so a song sounds here as it will in the game.
+public partial class MusicWindow : Window
+{
+    private ModSong _song = MakeNew();
+    private string? _path;
+    private int _order;                 // which order is shown
+    private int _sample = 1;            // the sample notes are typed with, 1 to 31
+    private bool _setting;
+    private readonly List<byte[]> _undo = [], _redo = [];
+    private List<ModCell[,]>? _copied;  // [one pattern-sized box] copied
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "nexgen-cook-music");
+    private int _made;
+    // Playing: when each row is heard, and since when.
+    private readonly List<(double T, int Order, int Row)> _timeline = [];
+    private readonly Stopwatch _clock = new();
+    private double _length;
+    private bool _following;            // the song, its orders followed; or one pattern
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(30) };
+
+    // Keys as a piano: the lower row from Z, the upper from Q, an octave higher.
+    private static readonly Dictionary<Key, int> Piano = new()
+    {
+        [Key.Z] = 0, [Key.S] = 1, [Key.X] = 2, [Key.D] = 3, [Key.C] = 4, [Key.V] = 5, [Key.G] = 6, [Key.B] = 7, [Key.H] = 8, [Key.N] = 9, [Key.J] = 10, [Key.M] = 11,
+        [Key.Q] = 12, [Key.D2] = 13, [Key.W] = 14, [Key.D3] = 15, [Key.E] = 16, [Key.R] = 17, [Key.D5] = 18, [Key.T] = 19, [Key.D6] = 20, [Key.Y] = 21, [Key.D7] = 22, [Key.U] = 23, [Key.I] = 24,
+    };
+
+    public MusicWindow()
+    {
+        InitializeComponent();
+        Directory.CreateDirectory(_folder);
+        Grid.Song = _song;
+        NewSong.Click += (_, _) => { Remember(); _song = MakeNew(); _path = null; Shown(); };
+        OpenSong.Click += async (_, _) => await Open();
+        SaveSong.Click += async (_, _) => await Save(false);
+        SaveSongAs.Click += async (_, _) => await Save(true);
+        ImportMidi.Click += async (_, _) => await Import();
+        SongTitle.TextChanged += (_, _) => { if (!_setting) _song.Title = SongTitle.Text ?? ""; };
+        Orders.SelectionChanged += (_, _) =>
+        {
+            if (_setting || Orders.SelectedIndex < 0) return;
+            _order = Orders.SelectedIndex;
+            ShowOrder();
+        };
+        OrderPattern.ValueChanged += (_, _) =>
+        {
+            if (_setting || OrderPattern.Value is null) return;
+            Remember();
+            _song.Orders[_order] = (byte)(int)OrderPattern.Value;
+            _song.Pattern(_song.Orders[_order]);
+            ShowOrders();
+            ShowOrder();
+        };
+        OrderAdd.Click += (_, _) => AddOrder(fresh: true);
+        OrderCopy.Click += (_, _) => AddOrder(fresh: false);
+        OrderRemove.Click += (_, _) => RemoveOrder();
+        SampleList.SelectionChanged += (_, _) =>
+        {
+            if (_setting || SampleList.SelectedIndex < 0) return;
+            _sample = SampleList.SelectedIndex + 1;
+            ShowSample();
+        };
+        SampleName.TextChanged += (_, _) => { if (!_setting) { Current.Title = SampleName.Text ?? ""; ShowSampleNames(); } };
+        SampleVolume.ValueChanged += (_, _) => { if (!_setting) { Current.Volume = (int)SampleVolume.Value; SampleVolumeText.Text = Current.Volume.ToString(); } };
+        LoopStart.ValueChanged += (_, _) => { if (!_setting) { Current.LoopStart = (int)(LoopStart.Value ?? 0) & ~1; } };
+        LoopLength.ValueChanged += (_, _) => { if (!_setting) { Current.LoopLength = Math.Max(2, (int)(LoopLength.Value ?? 0) & ~1); } };
+        FineTune.ValueChanged += (_, _) => { if (!_setting) { Current.FineTune = (int)(FineTune.Value ?? 0) & 15; } };
+        SampleWav.Click += async (_, _) => await LoadWav();
+        SampleClear.Click += (_, _) => { Remember(); _song.Samples[_sample - 1] = new ModSample(); ShowSample(); ShowSampleNames(); };
+        SampleHear.Click += async (_, _) => await Preview(new ModCell { Period = ModSong.PeriodOf((int)(Octave.Value ?? 2) * 12 + 12), Sample = _sample });
+        SampleFromLine.Click += async (_, _) => await FromLine();
+        PlaySong.Click += async (_, _) => await Play(Playing.Song);
+        PlayPattern.Click += async (_, _) => await Play(Playing.Pattern);
+        PlayHere.Click += async (_, _) => await Play(Playing.Here);
+        StopIt.Click += (_, _) => Stop();
+        Grid.Clicked += (_, _) => Grid.InvalidateVisual();
+        _timer.Tick += (_, _) => Follow();
+        AddHandler(KeyDownEvent, OnKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Closed += (_, _) =>
+        {
+            Stop();
+            try
+            {
+                Directory.Delete(_folder, true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Still playing: the next time.
+            }
+        };
+        Shown();
+        Opened += (_, _) => Grid.Focus();
+    }
+
+    private static ModSong MakeNew()
+    {
+        ModSong s = ModSong.New();
+        s.Title = "new song";
+        return s;
+    }
+
+    private ModSample Current => _song.Samples[_sample - 1];
+
+    private ModCell[,] Pattern => _song.Pattern(_song.Orders[_order]);
+
+    // --- Showing what there is ---
+
+    private void Shown()
+    {
+        _order = Math.Clamp(_order, 0, Math.Max(0, _song.SongLength - 1));
+        Grid.Song = _song;
+        _setting = true;
+        SongTitle.Text = _song.Title;
+        _setting = false;
+        ShowOrders();
+        ShowOrder();
+        ShowSampleNames();
+        ShowSample();
+        Status.Text = $"{_song.Channels} channels, {_song.SongLength} orders, {_song.PatternCount} patterns" + (_path is null ? "" : $": {Path.GetFileName(_path)}");
+    }
+
+    private void ShowOrders()
+    {
+        _setting = true;
+        Orders.ItemsSource = Enumerable.Range(0, _song.SongLength).Select(i => $"{i:D2}  {_song.Orders[i]:D2}").ToList();
+        Orders.SelectedIndex = _order;
+        _setting = false;
+    }
+
+    private void ShowOrder()
+    {
+        _setting = true;
+        OrderPattern.Value = _song.Orders[_order];
+        _setting = false;
+        Grid.PatternIndex = _song.Orders[_order];
+        Grid.InvalidateVisual();
+    }
+
+    private void ShowSampleNames()
+    {
+        _setting = true;
+        int keep = _sample - 1;
+        SampleList.ItemsSource = _song.Samples.Select((m, i) => $"{i + 1:X2} {(m.Title.Length > 0 ? m.Title : m.Data.Length > 0 ? "(sample)" : "")}").ToList();
+        SampleList.SelectedIndex = keep;
+        _setting = false;
+    }
+
+    private void ShowSample()
+    {
+        _setting = true;
+        ModSample m = Current;
+        SampleName.Text = m.Title;
+        SampleVolume.Value = m.Volume;
+        SampleVolumeText.Text = m.Volume.ToString();
+        LoopStart.Value = m.LoopStart;
+        LoopLength.Value = m.Loops ? m.LoopLength : 0;
+        FineTune.Value = m.FineTune > 7 ? m.FineTune - 16 : m.FineTune;
+        SampleWave.Samples = m.Data.Select(v => v / 128f).ToArray();
+        _setting = false;
+    }
+
+    // --- Undo: the whole song before each change ---
+
+    private void Remember()
+    {
+        _undo.Add(Snapshot(_song));
+        if (_undo.Count > 200) _undo.RemoveAt(0);
+        _redo.Clear();
+    }
+
+    private static byte[] Snapshot(ModSong s)
+    {
+        // The song as written, then every pattern, those not yet in its orders too.
+        using var o = new MemoryStream();
+        byte[] body = s.Write();
+        o.Write(BitConverter.GetBytes(body.Length));
+        o.Write(body);
+        // The patterns themselves, all of them, after it.
+        o.Write(BitConverter.GetBytes(s.Patterns.Count));
+        foreach (ModCell[,] p in s.Patterns)
+            foreach (ModCell c in p)
+                o.Write([(byte)(c.Period >> 8), (byte)c.Period, (byte)c.Sample, (byte)c.Effect, (byte)c.Param]);
+        return o.ToArray();
+    }
+
+    private static ModSong FromSnapshot(byte[] b)
+    {
+        int length = BitConverter.ToInt32(b, 0);
+        ModSong s = ModSong.Read(b[4..(4 + length)]);
+        int at = 4 + length;
+        int count = BitConverter.ToInt32(b, at);
+        at += 4;
+        s.Patterns.Clear();
+        for (int p = 0; p < count; p++)
+        {
+            var cells = ModSong.EmptyPattern(s.Channels);
+            for (int r = 0; r < ModSong.Rows; r++)
+                for (int c = 0; c < s.Channels; c++, at += 5)
+                    cells[r, c] = new ModCell { Period = b[at] << 8 | b[at + 1], Sample = b[at + 2], Effect = b[at + 3], Param = b[at + 4] };
+            s.Patterns.Add(cells);
+        }
+        return s;
+    }
+
+    private void Step(List<byte[]> from, List<byte[]> to)
+    {
+        if (from.Count == 0) return;
+        to.Add(Snapshot(_song));
+        _song = FromSnapshot(from[^1]);
+        from.RemoveAt(from.Count - 1);
+        Shown();
+    }
+
+    // --- Orders ---
+
+    private void AddOrder(bool fresh)
+    {
+        if (_song.SongLength >= 128) return;
+        Remember();
+        int pattern = fresh ? _song.PatternCount : _song.Orders[_order];
+        if (pattern > 63)
+        {
+            Status.Text = "64 patterns at most";
+            return;
+        }
+        for (int i = _song.SongLength; i > _order + 1; i--)
+            _song.Orders[i] = _song.Orders[i - 1];
+        _song.Orders[_order + 1] = (byte)pattern;
+        _song.Pattern(pattern);
+        _song.SongLength++;
+        _order++;
+        ShowOrders();
+        ShowOrder();
+    }
+
+    private void RemoveOrder()
+    {
+        if (_song.SongLength <= 1) return;
+        Remember();
+        for (int i = _order; i < 127; i++)
+            _song.Orders[i] = _song.Orders[i + 1];
+        _song.Orders[127] = 0;
+        _song.SongLength--;
+        _order = Math.Min(_order, _song.SongLength - 1);
+        ShowOrders();
+        ShowOrder();
+    }
+
+    // --- Typing ---
+
+    private void OnKey(object? sender, KeyEventArgs e)
+    {
+        // Keys in the text boxes are theirs.
+        if (e.Source is TextBox || e.Source is NumericUpDown || (e.Source as Control)?.FindAncestorOfType<NumericUpDown>() is not null)
+            return;
+        bool control = e.KeyModifiers.HasFlag(KeyModifiers.Control), shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        switch (e.Key)
+        {
+            case Key.F5: _ = Play(Playing.Song); e.Handled = true; return;
+            case Key.F6: _ = Play(Playing.Pattern); e.Handled = true; return;
+            case Key.F7: _ = Play(Playing.Here); e.Handled = true; return;
+            case Key.F8: Stop(); e.Handled = true; return;
+            case Key.Space: if (_timer.IsEnabled) Stop(); else _ = Play(Playing.Song); e.Handled = true; return;
+        }
+        if (control)
+        {
+            switch (e.Key)
+            {
+                case Key.S: _ = Save(false); break;
+                case Key.Z: Step(_undo, _redo); break;
+                case Key.Y: Step(_redo, _undo); break;
+                case Key.C: CopyBox(false); break;
+                case Key.X: CopyBox(true); break;
+                case Key.V: PasteBox(); break;
+                case Key.Up: Transpose(shift ? 12 : 1); break;
+                case Key.Down: Transpose(shift ? -12 : -1); break;
+                default: return;
+            }
+            e.Handled = true;
+            Grid.InvalidateVisual();
+            return;
+        }
+        // Moving, and choosing a box with Shift.
+        int row = Grid.Row, channel = Grid.Channel, part = Grid.Part;
+        switch (e.Key)
+        {
+            case Key.Up: row--; break;
+            case Key.Down: row++; break;
+            case Key.PageUp: row -= 16; break;
+            case Key.PageDown: row += 16; break;
+            case Key.Home: row = 0; break;
+            case Key.End: row = ModSong.Rows - 1; break;
+            case Key.Left: part--; if (part < 0) { part = 5; channel--; } break;
+            case Key.Right: part++; if (part > 5) { part = 0; channel++; } break;
+            case Key.Tab: channel += shift ? -1 : 1; part = 0; break;
+            default: row = -100; break;
+        }
+        if (row != -100)
+        {
+            Grid.Anchor = shift && e.Key != Key.Tab ? Grid.Anchor ?? (Grid.Row, Grid.Channel) : null;
+            Grid.Row = Math.Clamp(row, 0, ModSong.Rows - 1);
+            Grid.Channel = Math.Clamp(channel, 0, _song.Channels - 1);
+            Grid.Part = part;
+            Grid.InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+        ModCell cell = Pattern[Grid.Row, Grid.Channel];
+        if (e.Key is Key.Delete or Key.Back or Key.OemPeriod)
+        {
+            Remember();
+            if (Grid.Box is { } b)
+            {
+                for (int r = b.Row0; r <= b.Row1; r++)
+                    for (int c = b.Ch0; c <= b.Ch1; c++)
+                        Pattern[r, c] = new ModCell();
+                Grid.Anchor = null;
+            }
+            else if (Grid.Part == 0) { cell.Period = 0; cell.Sample = 0; }
+            else if (Grid.Part <= 2) cell.Sample = 0;
+            else { cell.Effect = 0; cell.Param = 0; }
+            Down();
+            e.Handled = true;
+            return;
+        }
+        if (Grid.Part == 0 && Piano.TryGetValue(e.Key, out int key))
+        {
+            Remember();
+            int note = Math.Clamp((int)(Octave.Value ?? 2) * 12 + key, 0, 59);
+            cell.Period = ModSong.PeriodOf(note);
+            cell.Sample = _sample;
+            _ = Preview(cell.Copy());
+            Down();
+            e.Handled = true;
+            return;
+        }
+        int digit = Hex(e.Key);
+        if (Grid.Part > 0 && digit >= 0)
+        {
+            Remember();
+            switch (Grid.Part)
+            {
+                case 1: cell.Sample = Math.Min(31, digit << 4 | (cell.Sample & 15)); break;
+                case 2: cell.Sample = Math.Min(31, (cell.Sample & 0xF0) | digit); break;
+                case 3: cell.Effect = digit; break;
+                case 4: cell.Param = digit << 4 | (cell.Param & 15); break;
+                case 5: cell.Param = (cell.Param & 0xF0) | digit; break;
+            }
+            // Along the field, digit by digit; down a row after its last, back to its first.
+            if (Grid.Part is 1 or 3 or 4)
+            {
+                Grid.Part++;
+                Grid.InvalidateVisual();
+            }
+            else
+            {
+                Grid.Part = Grid.Part == 2 ? 1 : 3;
+                Down();
+            }
+            e.Handled = true;
+        }
+    }
+
+    private static int Hex(Key k) => k switch
+    {
+        >= Key.D0 and <= Key.D9 => k - Key.D0,
+        >= Key.NumPad0 and <= Key.NumPad9 => k - Key.NumPad0,
+        >= Key.A and <= Key.F => 10 + (k - Key.A),
+        _ => -1,
+    };
+
+    private void Down()
+    {
+        Grid.Row = Math.Min(ModSong.Rows - 1, Grid.Row + (int)(EditStep.Value ?? 1));
+        Grid.InvalidateVisual();
+    }
+
+    private void CopyBox(bool cut)
+    {
+        var b = Grid.Box ?? (Grid.Row, Grid.Row, Grid.Channel, Grid.Channel);
+        var box = new ModCell[b.Row1 - b.Row0 + 1, b.Ch1 - b.Ch0 + 1];
+        if (cut) Remember();
+        for (int r = b.Row0; r <= b.Row1; r++)
+            for (int c = b.Ch0; c <= b.Ch1; c++)
+            {
+                box[r - b.Row0, c - b.Ch0] = Pattern[r, c].Copy();
+                if (cut) Pattern[r, c] = new ModCell();
+            }
+        _copied = [box];
+        Status.Text = $"{box.GetLength(0)} rows of {box.GetLength(1)} channels copied";
+    }
+
+    private void PasteBox()
+    {
+        if (_copied is null) return;
+        Remember();
+        ModCell[,] box = _copied[0];
+        for (int r = 0; r < box.GetLength(0) && Grid.Row + r < ModSong.Rows; r++)
+            for (int c = 0; c < box.GetLength(1) && Grid.Channel + c < _song.Channels; c++)
+                Pattern[Grid.Row + r, Grid.Channel + c] = box[r, c].Copy();
+    }
+
+    // The notes in the box, or the cell, up or down by semitones.
+    private void Transpose(int by)
+    {
+        Remember();
+        var b = Grid.Box ?? (Grid.Row, Grid.Row, Grid.Channel, Grid.Channel);
+        for (int r = b.Row0; r <= b.Row1; r++)
+            for (int c = b.Ch0; c <= b.Ch1; c++)
+                if (Pattern[r, c].Period > 0)
+                    Pattern[r, c].Period = ModSong.PeriodOf(Math.Clamp(ModSong.NoteOf(Pattern[r, c].Period) + by, 0, 59));
+    }
+
+    // --- Hearing it: the engine's player, through cook music ---
+
+    private enum Playing { Song, Pattern, Here }
+
+    private string Temp(string ending) => Path.Combine(_folder, $"{_made++ % 16}{ending}");
+
+    private async Task Play(Playing what)
+    {
+        Stop();
+        string song = Temp(".mod"), wav = Temp(".wav"), times = Temp(".json");
+        await File.WriteAllBytesAsync(song, _song.Write());
+        List<string> a = ["music", "render", song, wav, "--timeline", times];
+        if (what == Playing.Pattern) a.AddRange(["--from", $"{_order},0", "--seconds", "60"]);
+        if (what == Playing.Here) a.AddRange(["--from", $"{_order},{Grid.Row}"]);
+        (int code, string output, string error) = await FontTool.Run(a);
+        if (code != 0)
+        {
+            Status.Text = error.Trim();
+            return;
+        }
+        _timeline.Clear();
+        foreach (string line in await File.ReadAllLinesAsync(times))
+        {
+            double t = Number(line, "\"t\":");
+            _timeline.Add((t, (int)Number(line, "\"order\":"), (int)Number(line, "\"row\":")));
+        }
+        // A pattern alone: until its order is over.
+        int last = _timeline.FindIndex(x => what == Playing.Pattern && x.Order != _order);
+        _length = last > 0 ? _timeline[last].T : _timeline.Count > 0 ? double.Parse(output.Split(':')[^1].Replace("seconds", "").Trim(), CultureInfo.InvariantCulture) : 0;
+        if (last > 0) _timeline.RemoveRange(last, _timeline.Count - last);
+        _following = what != Playing.Pattern;
+        Player.Play(wav);
+        _clock.Restart();
+        _timer.Start();
+        Status.Text = what == Playing.Song ? "Playing the song" : what == Playing.Pattern ? $"Playing pattern {_song.Orders[_order]}" : $"Playing from row {Grid.Row}";
+    }
+
+    private static double Number(string line, string key)
+    {
+        int at = line.IndexOf(key, StringComparison.Ordinal) + key.Length;
+        int end = at;
+        while (end < line.Length && (char.IsDigit(line[end]) || line[end] == '.')) end++;
+        return double.Parse(line[at..end], CultureInfo.InvariantCulture);
+    }
+
+    private void Follow()
+    {
+        double now = _clock.Elapsed.TotalSeconds;
+        if (now >= _length)
+        {
+            Stop();
+            return;
+        }
+        int i = _timeline.FindLastIndex(x => x.T <= now);
+        if (i < 0) return;
+        (_, int order, int row) = _timeline[i];
+        if (_following && order != _order && order < _song.SongLength)
+        {
+            _order = order;
+            _setting = true;
+            Orders.SelectedIndex = order;
+            _setting = false;
+            ShowOrder();
+        }
+        Grid.PlayRow = row;
+        Grid.InvalidateVisual();
+    }
+
+    private void Stop()
+    {
+        _timer.Stop();
+        Player.Stop();
+        Grid.PlayRow = -1;
+        Grid.InvalidateVisual();
+    }
+
+    // A note as it is typed: that sample at that pitch, as the engine plays it.
+    private async Task Preview(ModCell cell)
+    {
+        if (cell.Sample < 1 || _song.Samples[cell.Sample - 1].Data.Length == 0)
+            return;
+        ModSong one = ModSong.Read(_song.Write());
+        one.SongLength = 1;
+        one.Orders = new byte[128];
+        one.Patterns = [ModSong.EmptyPattern(one.Channels)];
+        one.Patterns[0][0, 0] = cell;
+        string song = Temp(".mod"), wav = Temp(".wav");
+        await File.WriteAllBytesAsync(song, one.Write());
+        if ((await FontTool.Run(["music", "render", song, wav, "--seconds", "1.2"])).Code == 0 && !_timer.IsEnabled)
+            Player.Play(wav);
+    }
+
+    // --- Files ---
+
+    private static readonly FilePickerFileType ModFiles = new("ProTracker MOD") { Patterns = ["*.mod"] };
+
+    private async Task Open()
+    {
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "A song", FileTypeFilter = [ModFiles] });
+        if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
+        OpenPath(path);
+    }
+
+    public void OpenPath(string path)
+    {
+        try
+        {
+            ModSong s = ModSong.Read(File.ReadAllBytes(path));
+            Remember();
+            _song = s;
+            _path = path;
+            _order = 0;
+            Shown();
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            Status.Text = e.Message;
+        }
+    }
+
+    private async Task Save(bool asked)
+    {
+        string? path = _path;
+        if (asked || path is null)
+        {
+            IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Save the song", DefaultExtension = "mod", SuggestedFileName = (_song.Title.Length > 0 ? _song.Title : "song").Replace(' ', '-') + ".mod", FileTypeChoices = [ModFiles],
+            });
+            path = file?.TryGetLocalPath();
+        }
+        if (path is null) return;
+        await File.WriteAllBytesAsync(path, _song.Write());
+        _path = path;
+        Status.Text = $"Saved {Path.GetFileName(path)}";
+    }
+
+    private async Task Import()
+    {
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "A MIDI file", FileTypeFilter = [new FilePickerFileType("MIDI") { Patterns = ["*.mid", "*.midi"] }],
+        });
+        if (files.FirstOrDefault()?.TryGetLocalPath() is not { } midi) return;
+        string to = Temp(".mod");
+        Status.Text = "Making it into a MOD…";
+        (int code, string output, string error) = await FontTool.Run(["music", "import", midi, to]);
+        if (code != 0)
+        {
+            Status.Text = error.Trim();
+            return;
+        }
+        OpenPath(to);
+        _path = null;   // saved where the user says, not the made one
+        Status.Text = output.Trim()[(output.Trim().LastIndexOf(": ", StringComparison.Ordinal) + 2)..];
+    }
+
+    // --- Samples ---
+
+    private const int MostSample = 131070;   // ProTracker's longest
+    private const int SampleRate = 8363;     // heard at its own pitch at C-2
+
+    private void UseSamples(float[] mono, int rate, string name, bool loop)
+    {
+        // Brought to the rate a MOD's C-2 plays at, and to 8 bits.
+        int n = Math.Min(MostSample, (int)((long)mono.Length * SampleRate / rate)) & ~1;
+        var data = new sbyte[n];
+        for (int i = 0; i < n; i++)
+        {
+            double at = (double)i * rate / SampleRate;
+            int k = (int)at;
+            float a = mono[Math.Min(k, mono.Length - 1)], b = mono[Math.Min(k + 1, mono.Length - 1)];
+            data[i] = (sbyte)Math.Clamp(Math.Round((a + (b - a) * (float)(at - k)) * 127), -128, 127);
+        }
+        Remember();
+        ModSample m = Current;
+        m.Data = data;
+        m.Title = name.Length > 22 ? name[..22] : name;
+        m.Volume = 64;
+        m.LoopStart = 0;
+        m.LoopLength = loop ? n : 2;
+        ShowSample();
+        ShowSampleNames();
+        Status.Text = $"Sample {_sample:X2}: {n} samples" + (mono.Length * SampleRate / rate > MostSample ? ", cut to ProTracker's longest" : "");
+    }
+
+    private async Task LoadWav()
+    {
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "A recording", FileTypeFilter = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }],
+        });
+        if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
+        if (Wav.ReadAny(path, out int rate) is not { } mono)
+        {
+            Status.Text = "That WAV can't be read: 8, 16, 24 or 32-bit PCM, or float";
+            return;
+        }
+        UseSamples(mono, rate, Path.GetFileNameWithoutExtension(path), false);
+    }
+
+    private async Task FromLine()
+    {
+        string line = (SoundLine.Text ?? "").Trim();
+        if (line.Length == 0) return;
+        string wav = Temp(".wav");
+        (int code, _, string error) = await FontTool.Run(["sound", line, wav]);
+        if (code != 0 || Wav.ReadAny(wav, out int rate) is not { } mono)
+        {
+            Status.Text = error.Trim();
+            return;
+        }
+        UseSamples(mono, rate, line, LoopMade.IsChecked == true);
+    }
+}

@@ -116,9 +116,71 @@ public sealed class SoundLine
     }
 }
 
-// The samples of a WAV that cook sound wrote: 16-bit, one channel.
+// The samples of a WAV: Read, as cook sound writes them, 16-bit and one channel; ReadAny, any PCM or float WAV, its
+// channels mixed to one.
 public static class Wav
 {
+    public static float[]? ReadAny(string path, out int rate)
+    {
+        rate = 0;
+        byte[] b;
+        try
+        {
+            b = File.ReadAllBytes(path);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        if (b.Length < 12 || b[0] != 'R' || b[8] != 'W')
+        {
+            return null;
+        }
+        int channels = 0, bits = 0, format = 0, at = 12;
+        while (at + 8 <= b.Length)
+        {
+            int size = BitConverter.ToInt32(b, at + 4);
+            string id = System.Text.Encoding.ASCII.GetString(b, at, 4);
+            if (id == "fmt " && size >= 16)
+            {
+                format = BitConverter.ToUInt16(b, at + 8);
+                channels = BitConverter.ToUInt16(b, at + 10);
+                rate = BitConverter.ToInt32(b, at + 12);
+                bits = BitConverter.ToUInt16(b, at + 22);
+                if (format == 0xFFFE && size >= 26)
+                {
+                    format = BitConverter.ToUInt16(b, at + 32);   // the sub-format's first two bytes
+                }
+            }
+            else if (id == "data" && channels > 0 && bits > 0)
+            {
+                int bytes = bits / 8, frames = Math.Min(size, b.Length - at - 8) / (bytes * channels);
+                var mono = new float[frames];
+                for (int f = 0; f < frames; f++)
+                {
+                    float sum = 0;
+                    for (int c = 0; c < channels; c++)
+                    {
+                        int p = at + 8 + (f * channels + c) * bytes;
+                        sum += (format, bits) switch
+                        {
+                            (3, 32) => BitConverter.ToSingle(b, p),
+                            (_, 8) => (b[p] - 128) / 128f,
+                            (_, 16) => BitConverter.ToInt16(b, p) / 32768f,
+                            (_, 24) => (b[p] | b[p + 1] << 8 | (sbyte)b[p + 2] << 16) / 8388608f,
+                            (_, 32) => BitConverter.ToInt32(b, p) / 2147483648f,
+                            _ => 0,
+                        };
+                    }
+                    mono[f] = sum / channels;
+                }
+                return rate > 0 ? mono : null;
+            }
+            at += 8 + size + (size & 1);
+        }
+        return null;
+    }
+
     public static float[] Read(string path)
     {
         byte[] b = File.ReadAllBytes(path);
@@ -150,6 +212,27 @@ public static partial class Player
     private static partial bool PlaySound(string? sound, IntPtr module, uint flags);
 
     private static Process? _playing;
+
+    // Whatever is playing, stopped.
+    public static void Stop()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            PlaySound(null, IntPtr.Zero, 0);
+            return;
+        }
+        try
+        {
+            if (_playing is { HasExited: false })
+            {
+                _playing.Kill();
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // It had ended.
+        }
+    }
 
     public static void Play(string path)
     {

@@ -268,6 +268,30 @@ if (shot !is null) shot.save("saved:shot.png");    // a PNG with the saves; Asse
 `paste` puts one on another, `copy` makes another, and `png()` is the PNG file in a string, to send. Up to 2048 a side. The Life
 demo draws Conway's Life this way.
 
+### Sheets and atlases
+
+A sheet is frames of one size in rows, drawn one at a time: `c.sprite(walk, 4, 3, frame, x, y, w, h)`, or a scene's `"sheet"`.
+`cook picture sheet walk.png frames/` makes one of a folder of pictures, in the order of their names, and says its columns and
+rows; `--trim` cuts away the space every frame leaves clear, so they stay lined up.
+
+An atlas is pictures of any size packed into one, which draws many of them for the cost of one: `cook picture atlas
+things.png pictures/` writes `things.png` and `things.json`, where each is. `engine:atlas.as` draws them by name:
+
+```cpp
+#include "engine:atlas.as"
+
+Atlas things("asset:things.json");
+things.draw(c, "coin", 100, 80);              // at its own size
+things.draw(c, "coin", 100, 80, 64, 64);      // as big as asked
+```
+
+A picture trimmed as it was packed is drawn where it was in its picture. `c.imagePart` draws any part of a picture, given in its
+own pixels, for those who keep their own lists.
+
+`cook picture colours in.png out.png --colours 16 --dither` brings a picture down to so many colours, or with `--palette` to a
+game's own; `scale --times 3` makes it bigger by whole pixels, sharp; `cut --frame 32x32` cuts a sheet back into frames.
+Nexgen Cook's Pictures window does all of it, and draws on pictures pixel by pixel.
+
 ## Scenes
 
 `Canvas` draws whatever you tell it to each frame. For things that move, collide and come and go, let the engine keep them:

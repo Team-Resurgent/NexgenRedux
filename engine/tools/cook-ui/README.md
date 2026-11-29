@@ -31,6 +31,12 @@ Drop a folder or a file on it, choose the platform and press Cook. With "Again a
 
 Every game has sounds made by script in `shared/sfx.as`, which its screens play until it has recordings of its own.
 
+"Pictures…" opens the Pictures window. Sheet or atlas: add pictures (or drop them, or a folder) and see them made into a sheet
+of equal frames, for `Canvas.sprite`, or packed into an atlas with a `.json` of where each is, for `engine:atlas.as`; trim and
+gap as you like. Colours: a picture brought down to so many colours, dithered or not, or to the colours of a palette picture,
+beside how it was. Pixels: a picture of up to 256 a side drawn on pixel by pixel, with the font editor's pen, fill, picker,
+wand and box, flipped or outlined, and saved bigger by whole pixels. It is `cook picture` underneath.
+
 "Make a sound…" opens the Sounds window, for sounds made from a line that says how they go: `square 260>720 0.18s vol 0.3`.
 Start from one that every game has, or from "Any sound", and change it: the wave, its pitch (one, sliding, or notes in turn),
 length, loudness, grit, softness, how it comes in and dies away, a wobble and a square's width. "A little different" changes

@@ -614,6 +614,7 @@ public sealed class PixelView : Control
 
     public PixelGlyph Pixels = new(8, 16, 0, 0.75, 1.0 / 16);
     public double Advance = 0.5, Ascent = 0.8, Descent = -0.2;
+    public bool Glyph { get; set; } = true;   // a glyph's lines and advance, and growing as it is drawn beyond; not for a picture
     public Tool Using = Tool.Pen;
     public uint Colour = 0xFFFFFFFFu;
     public double Closeness = 10;      // the wand's and fill's, a percentage
@@ -693,14 +694,17 @@ public sealed class PixelView : Control
             for (int x = 0; x <= g.Width; x++) context.DrawLine(Grid, CellRect(x, 0).TopLeft, CellRect(x, g.Height).TopLeft);
             for (int y = 0; y <= g.Height; y++) context.DrawLine(Grid, CellRect(0, y).TopLeft, CellRect(g.Width, y).TopLeft);
         }
-        foreach (double y in new[] { Ascent, Descent })
+        if (Glyph)
         {
-            context.DrawLine(Guide, new Point(0, ToView(0, y).Y), new Point(Bounds.Width, ToView(0, y).Y));
+            foreach (double y in new[] { Ascent, Descent })
+            {
+                context.DrawLine(Guide, new Point(0, ToView(0, y).Y), new Point(Bounds.Width, ToView(0, y).Y));
+            }
+            context.DrawLine(Base, new Point(0, ToView(0, 0).Y), new Point(Bounds.Width, ToView(0, 0).Y));
+            context.DrawLine(Guide, new Point(ToView(0, 0).X, 0), new Point(ToView(0, 0).X, Bounds.Height));
+            double ax = ToView(Advance, 0).X;
+            context.DrawLine(AdvancePen, new Point(ax, 0), new Point(ax, Bounds.Height));
         }
-        context.DrawLine(Base, new Point(0, ToView(0, 0).Y), new Point(Bounds.Width, ToView(0, 0).Y));
-        context.DrawLine(Guide, new Point(ToView(0, 0).X, 0), new Point(ToView(0, 0).X, Bounds.Height));
-        double ax = ToView(Advance, 0).X;
-        context.DrawLine(AdvancePen, new Point(ax, 0), new Point(ax, Bounds.Height));
         if (Chosen is { } chosen && chosen.Length == g.Data.Length)
         {
             for (int y = 0; y < g.Height; y++)
@@ -731,10 +735,11 @@ public sealed class PixelView : Control
     private void Paint(Point v, bool erase)
     {
         (int x, int y) = PixelAt(v);
-        if (!erase && Chosen is null)
+        if (!erase && Chosen is null && Glyph)
         {
             (x, y) = Pixels.Reach(x, y);
         }
+        if (x < 0 || y < 0 || x >= Pixels.Width || y >= Pixels.Height) return;
         if (!Allowed(x, y)) return;
         uint want = erase ? 0 : Colour;
         if (Pixels[x, y] != want)
@@ -758,7 +763,7 @@ public sealed class PixelView : Control
             e.Pointer.Capture(this);
             return;
         }
-        if (point.Properties.IsLeftButtonPressed && Math.Abs(v.X - ToView(Advance, 0).X) < 5)
+        if (Glyph && point.Properties.IsLeftButtonPressed && Math.Abs(v.X - ToView(Advance, 0).X) < 5)
         {
             Changing?.Invoke();
             _draggingAdvance = true;

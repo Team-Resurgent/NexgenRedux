@@ -351,6 +351,7 @@ namespace
         "  cook font ...                                 an SSFN font from TrueType, OpenType and SSFN fonts: cook font --help\n"
         "  cook new <template> <folder>                  a game to start from: cook new --help\n"
         "  cook sound \"<line>\" <out.wav>                 a sound from a line saying how it goes: cook sound --help\n"
+        "  cook picture sheet|atlas|colours|scale|cut ...  pictures made ready for a game: cook picture --help\n"
         "\n"
         "  -p, --platform NAME   desktop, or xboxog for the original Xbox (desktop if not said)\n"
         "  -s, --skip WHAT       leave images, sounds or models as they are; can be given again\n"
@@ -684,6 +685,7 @@ namespace
 int cookFont(int argc, char** argv);
 int cookNew(int argc, char** argv);
 int cookSound(int argc, char** argv);
+int cookPicture(int argc, char** argv);
 
 int main(int argc, char** argv)
 {
@@ -698,6 +700,10 @@ int main(int argc, char** argv)
     if (argc > 1 && strcmp(argv[1], "sound") == 0)
     {
         return cookSound(argc - 2, argv + 2);
+    }
+    if (argc > 1 && strcmp(argv[1], "picture") == 0)
+    {
+        return cookPicture(argc - 2, argv + 2);
     }
     Options& o = g_options;
     for (int i = 1; i < argc; i++)

@@ -22,26 +22,35 @@
       </Border>
       <Border Grid.Column="1" Classes="card">
         <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
+          <!-- Each name with what it names, wrapping together. -->
           <WrapPanel Orientation="Horizontal">
-            <TextBlock Classes="label" Text="Wave" Margin="0,0,10,6" />
-            <ComboBox x:Name="WaveKind" Width="130" Margin="0,0,24,6" />
-            <TextBlock Classes="label" Text="Pitch" Margin="0,0,10,6" />
-            <ComboBox x:Name="PitchKind" Width="130" Margin="0,0,12,6">
-              <ComboBoxItem Content="One" />
-              <ComboBoxItem Content="Sliding" />
-              <ComboBoxItem Content="Notes in turn" />
-            </ComboBox>
-            <TextBox x:Name="NotesText" Width="230" IsVisible="False" Margin="0,0,24,6" PlaceholderText="Notes: C5,E5,G5 (C4 is middle C), or hertz" ToolTip.Tip="Notes in turn, by name: C4 is middle C, A4 440; with # or b, F#3, Bb2. Or in hertz" />
-            <TextBlock Classes="label" Text="Filter" Margin="0,0,10,6" />
-            <ComboBox x:Name="FilterKind" Width="130" Margin="0,0,24,6" ToolTip.Tip="A resonant filter, as the C64's SID chip has: its cutoff can slide over the sound">
-              <ComboBoxItem Content="None" />
-              <ComboBoxItem Content="Low pass" />
-              <ComboBoxItem Content="Band pass" />
-              <ComboBoxItem Content="High pass" />
-            </ComboBox>
-            <TextBlock Classes="label" Text="Chord" Margin="0,0,10,6" />
-            <TextBox x:Name="ArpText" Width="110" Margin="0,0,0,6" VerticalAlignment="Center" PlaceholderText="0,4,7"
-                     ToolTip.Tip="A chord in one voice, as C64 music has them: semitones above the note, played in turn very fast. 0,4,7 major, 0,3,7 minor, 0,12 octaves" />
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,24,6">
+              <TextBlock Classes="label" Text="Wave" />
+              <ComboBox x:Name="WaveKind" Width="130" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,24,6">
+              <TextBlock Classes="label" Text="Pitch" />
+              <ComboBox x:Name="PitchKind" Width="150">
+                <ComboBoxItem Content="One" />
+                <ComboBoxItem Content="Sliding" />
+                <ComboBoxItem Content="Notes in turn" />
+              </ComboBox>
+              <TextBox x:Name="NotesText" Width="230" IsVisible="False" VerticalAlignment="Center" PlaceholderText="Notes: C5,E5,G5 (C4 is middle C), or hertz" ToolTip.Tip="Notes in turn, by name: C4 is middle C, A4 440; with # or b, F#3, Bb2. Or in hertz" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,24,6">
+              <TextBlock Classes="label" Text="Filter" />
+              <ComboBox x:Name="FilterKind" Width="130" ToolTip.Tip="A resonant filter, as the C64's SID chip has: its cutoff can slide over the sound">
+                <ComboBoxItem Content="None" />
+                <ComboBoxItem Content="Low pass" />
+                <ComboBoxItem Content="Band pass" />
+                <ComboBoxItem Content="High pass" />
+              </ComboBox>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,6">
+              <TextBlock Classes="label" Text="Chord" />
+              <TextBox x:Name="ArpText" Width="110" VerticalAlignment="Center" PlaceholderText="0,4,7"
+                       ToolTip.Tip="A chord in one voice, as C64 music has them: semitones above the note, played in turn very fast. 0,4,7 major, 0,3,7 minor, 0,12 octaves" />
+            </StackPanel>
           </WrapPanel>
           <TextBlock x:Name="Hint" Grid.Row="1" Classes="label" FontSize="12" Opacity="0.8" IsVisible="False" />
           <ScrollViewer Grid.Row="2">

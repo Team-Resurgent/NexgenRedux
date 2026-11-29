@@ -1,4 +1,6 @@
+using System.Globalization;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
 
@@ -41,8 +43,15 @@ public partial class SoundWindow : Window
     private bool _seeded;   // opened on a line of another window's, which the presets don't replace
 
     // Opened to change a sound another window has, as a line: Use in the song hands it back.
-    public SoundWindow(string line, Action<string> use) : this()
+    private Action<string>? _live;   // told of each sound as it is made, for another window to hear it at once
+
+    public SoundWindow(string line, Action<string> use, Action<string>? live = null) : this()
     {
+        _live = live;
+        if (live is not null)
+        {
+            PlayOnChange.IsChecked = false;   // what is heard is the other window's: the song, with this sound in it
+        }
         if (SoundLine.Parse(line).Sound is { } s)
         {
             _sound = s;
@@ -60,6 +69,7 @@ public partial class SoundWindow : Window
 
     public SoundWindow()
     {
+        AddHandler(KeyDownEvent, OnKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         InitializeComponent();
         Directory.CreateDirectory(_folder);
         static string Hz(float v) => v <= 0 ? "white" : v < 1000 ? $"{v:0} Hz" : $"{v / 1000:0.00} kHz";
@@ -257,6 +267,26 @@ public partial class SoundWindow : Window
     }
 
     // cook sound makes it, a little after the last change, so that a slider dragged doesn't make every step of it.
+    // The keys as a piano: Z is the sound as it is, the keys along from it a semitone each, Q to I an octave up. Not
+    // while the line is being typed.
+    private void OnKey(object? sender, KeyEventArgs e)
+    {
+        if (e.Source is TextBox || e.KeyModifiers != KeyModifiers.None || !MusicWindow.Piano.TryGetValue(e.Key, out int semitones))
+            return;
+        e.Handled = true;
+        _ = PlayAt(semitones);
+    }
+
+    private async Task PlayAt(int semitones)
+    {
+        SoundLine s = _sound.Copy();
+        double ratio = Math.Pow(2, semitones / 12.0);
+        s.Notes = s.Notes.Select(n => (float)(n * ratio)).ToList();
+        string path = Path.Combine(_folder, $"key{_made++ % 8}.wav");
+        if ((await FontTool.Run(["sound", s.ToString(), path])).Code == 0)
+            Player.Play(path);
+    }
+
     private async Task Make(bool play)
     {
         _making?.Cancel();
@@ -283,6 +313,7 @@ public partial class SoundWindow : Window
         }
         _wav = path;
         Wave.Samples = Wav.Read(path);
+        _live?.Invoke(line);
         Status.Text = $"{_sound.Seconds:0.00} seconds";
         if (play)
         {

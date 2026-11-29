@@ -10,7 +10,7 @@
     <StackPanel Spacing="4">
       <TextBlock Text="Sounds" FontSize="24" FontWeight="SemiBold" />
       <TextBlock Classes="label" TextWrapping="Wrap"
-                 Text="A sound made from a line that says how it goes: saved as a WAV, or made by the game's script itself with Sfx::sound, from shared/sfx.as. Both make the same sound." />
+                 Text="A sound made from a line that says how it goes: saved as a WAV, or made by the game's script itself with Sfx::sound, from shared/sfx.as. Both make the same sound. The keys Z to M and Q to I play it as a piano, Z as it is." />
     </StackPanel>
 
     <Grid Grid.Row="1" ColumnDefinitions="190,*" ColumnSpacing="12">

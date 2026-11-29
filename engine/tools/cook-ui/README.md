@@ -46,8 +46,11 @@ in the order they play. The samples on the right: a WAV, or a sound line as the 
 instrument that holds its note), with volume, loop and finetune. Space goes into edit mode and out of it: out of it, the keys only play the sample chosen, to try notes; in it, they write them, and while the song plays they are written on the row heard. F5 plays the song, F6 the pattern, F7 from the
 cursor, F8 stops, and a line follows what is heard. Each note typed is heard too. Import MIDI… lists a MIDI file's channels and drums and lets each be a
 sample: one the open song has (Auto gives each the song's sample whose name says it is one: kick, snare, hat, bass, lead and
-so on), a sound made for its kind, or a line of one's own, changed in the Sounds window with Edit…; then it makes the MOD,
-with channels enough for every note. Edit sound… does the same for a sample made from a line here. All of it is cook music underneath, and the engine's own player, so it sounds as it will in the game.
+so on), a sound made for its kind, or a line of one's own, changed in the Sounds window with Edit…; each can be moved by semitones, for a sample tuned to
+another note; Hear plays it as it would be made, and goes on from where it was as anything is changed, so a line's sound can be
+changed in the Sounds window while it plays; then it makes the MOD, with channels enough for every note. Edit sound… does the
+same for a sample made from a line here: each change in the Sounds window is the sample at once, and the song, playing, goes on
+with it, with nothing to save. In the Sounds window the keys Z to M and Q to I play the sound as a piano, Z as it is. All of it is cook music underneath, and the engine's own player, so it sounds as it will in the game.
 
 "Make a sound…" opens the Sounds window, for sounds made from a line that says how they go: `square 260>720 0.18s vol 0.3`.
 Start from one that every game has, or from "Any sound", and change it: the wave, its pitch (one, sliding, or notes in turn),

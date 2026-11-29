@@ -30,7 +30,7 @@ public partial class MusicWindow : Window
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(30) };
 
     // Keys as a piano: the lower row from Z, the upper from Q, an octave higher.
-    private static readonly Dictionary<Key, int> Piano = new()
+    internal static readonly Dictionary<Key, int> Piano = new()
     {
         [Key.Z] = 0, [Key.S] = 1, [Key.X] = 2, [Key.D] = 3, [Key.C] = 4, [Key.V] = 5, [Key.G] = 6, [Key.B] = 7, [Key.H] = 8, [Key.N] = 9, [Key.J] = 10, [Key.M] = 11,
         [Key.Q] = 12, [Key.D2] = 13, [Key.W] = 14, [Key.D3] = 15, [Key.E] = 16, [Key.R] = 17, [Key.D5] = 18, [Key.T] = 19, [Key.D6] = 20, [Key.Y] = 21, [Key.D7] = 22, [Key.U] = 23, [Key.I] = 24,
@@ -460,20 +460,33 @@ public partial class MusicWindow : Window
 
     private string Temp(string ending) => Path.Combine(_folder, $"{_made++ % 16}{ending}");
 
-    private async Task Play(Playing what)
+    private Playing _playing;
+    private int _asked;   // each time it is asked to play: only the latest is
+
+    // From the start, the pattern, or the cursor; or, given, from an order and a row, as it is played again after a
+    // change, carrying on from where it was.
+    private async Task Play(Playing what, int fromOrder = -1, int fromRow = 0)
     {
         Stop();
+        if (fromOrder < 0)
+        {
+            fromOrder = what == Playing.Song ? 0 : _order;
+            fromRow = what == Playing.Here ? Grid.Row : 0;
+        }
+        _playing = what;
+        int asked = ++_asked;
         string song = Temp(".mod"), wav = Temp(".wav"), times = Temp(".json");
         await File.WriteAllBytesAsync(song, _song.Write());
         List<string> a = ["music", "render", song, wav, "--timeline", times];
-        if (what == Playing.Pattern) a.AddRange(["--from", $"{_order},0", "--seconds", "60"]);
-        if (what == Playing.Here) a.AddRange(["--from", $"{_order},{Grid.Row}"]);
+        if (fromOrder > 0 || fromRow > 0) a.AddRange(["--from", $"{fromOrder},{fromRow}"]);
+        if (what == Playing.Pattern) a.AddRange(["--seconds", "60"]);
         (int code, string output, string error) = await FontTool.Run(a);
         if (code != 0)
         {
             Status.Text = error.Trim();
             return;
         }
+        if (asked != _asked) return;
         _timeline.Clear();
         foreach (string line in await File.ReadAllLinesAsync(times))
         {
@@ -481,14 +494,31 @@ public partial class MusicWindow : Window
             _timeline.Add((t, (int)Number(line, "\"order\":"), (int)Number(line, "\"row\":")));
         }
         // A pattern alone: until its order is over.
-        int last = _timeline.FindIndex(x => what == Playing.Pattern && x.Order != _order);
+        int last = _timeline.FindIndex(x => what == Playing.Pattern && x.Order != fromOrder);
         _length = last > 0 ? _timeline[last].T : _timeline.Count > 0 ? double.Parse(output.Split(':')[^1].Replace("seconds", "").Trim(), CultureInfo.InvariantCulture) : 0;
         if (last > 0) _timeline.RemoveRange(last, _timeline.Count - last);
+        if (asked != _asked) return;   // a later change is being played
         _following = what != Playing.Pattern;
         Player.Play(wav);
         _clock.Restart();
         _timer.Start();
         Status.Text = what == Playing.Song ? "Playing the song" : what == Playing.Pattern ? $"Playing pattern {_song.Orders[_order]}" : $"Playing from row {Grid.Row}";
+    }
+
+    // Where it is now: the order and row heard; null if nothing plays.
+    private (int Order, int Row)? Now()
+    {
+        if (!_timer.IsEnabled) return null;
+        double now = _clock.Elapsed.TotalSeconds;
+        int i = _timeline.FindLastIndex(x => x.T <= now);
+        return i < 0 ? null : (_timeline[i].Order, _timeline[i].Row);
+    }
+
+    // After a change to what is heard: played again from where it was, as if it hadn't stopped.
+    private async Task Again()
+    {
+        if (Now() is { } at)
+            await Play(_playing, at.Order, at.Row);
     }
 
     private static double Number(string line, string key)
@@ -624,7 +654,7 @@ public partial class MusicWindow : Window
     private const int MostSample = 131070;   // ProTracker's longest
     private const int SampleRate = 8363;     // heard at its own pitch at C-2
 
-    private void UseSamples(float[] mono, int rate, string name, bool loop)
+    private void UseSamples(float[] mono, int rate, string name, bool loop, bool quietly = false)
     {
         // Brought to the rate a MOD's C-2 plays at, and to 8 bits.
         int n = Math.Min(MostSample, (int)((long)mono.Length * SampleRate / rate)) & ~1;
@@ -636,7 +666,7 @@ public partial class MusicWindow : Window
             float a = mono[Math.Min(k, mono.Length - 1)], b = mono[Math.Min(k + 1, mono.Length - 1)];
             data[i] = (sbyte)Math.Clamp(Math.Round((a + (b - a) * (float)(at - k)) * 127), -128, 127);
         }
-        Remember();
+        if (!quietly) Remember();   // a live change is one change, not one for each slider's step
         ModSample m = Current;
         m.Data = data;
         m.Title = name.Length > 22 ? name[..22] : name;
@@ -663,7 +693,7 @@ public partial class MusicWindow : Window
         UseSamples(mono, rate, Path.GetFileNameWithoutExtension(path), false);
     }
 
-    private async Task FromLine()
+    private async Task FromLine(bool quietly = false)
     {
         string line = (SoundLine.Text ?? "").Trim();
         if (line.Length == 0) return;
@@ -674,7 +704,7 @@ public partial class MusicWindow : Window
             Status.Text = error.Trim();
             return;
         }
-        UseSamples(mono, rate, line, LoopMade.IsChecked == true);
+        UseSamples(mono, rate, line, LoopMade.IsChecked == true, quietly);
         _lines[_sample] = line;
     }
 
@@ -686,11 +716,17 @@ public partial class MusicWindow : Window
         int sample = _sample;
         string line = _lines.GetValueOrDefault(sample, (SoundLine.Text ?? "").Trim());
         if (line.Length == 0) line = "square 261.6 0.5s vol 0.5 fade 0";
-        new SoundWindow(line, made =>
+        async Task Remake(string made)
         {
+            int was = _sample;
             _sample = sample;
             SoundLine.Text = made;
-            _ = FromLine();
-        }).Show(this);
+            await FromLine(quietly: true);
+            _sample = was;
+            ShowSample();
+            await Again();
+        }
+        new SoundWindow(line, made => _ = Remake(made), made => _ = Remake(made)).Show(this);
+        Status.Text = "Changes in the Sounds window are heard in the song as they are made: play it, and move the sliders";
     }
 }

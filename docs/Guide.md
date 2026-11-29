@@ -1064,7 +1064,8 @@ its own, so the sample says which it is. `--info` lists them, a line of JSON eac
 sound made by script for its kind (piano, bells, organ, guitar, bass, strings, brass, reed, lead, pad, synth; kick, snare, clap,
 closed hat, open hat, crash, ride, tom) unless it is given another: `--sound 2=bass` for a channel, `--drum 42=open hat` for a
 drum key, and either can be `wav:FILE`, `line:LINE` (as cook sound reads it), or `mod:SONG.mod:3`, a MOD's own sample with its
-loop and finetune, so that a MIDI file can be played by a song's instruments. Its tempo, and its changes, are the MOD's. Nexgen
+loop and finetune, so that a MIDI file can be played by a song's instruments. `--transpose 2=-12` moves a channel's notes, and
+`--transpose d42=5` a drum key's, for a sample tuned to another note than C. Its tempo, and its changes, are the MOD's. Nexgen
 Cook's Music window is a tracker for MODs: patterns typed as trackers have them (the letter keys a piano, hex for the samples
 and effects), the order they play in, samples from WAVs or from sound lines, MIDI imported, and all of it heard as the engine
 plays it.

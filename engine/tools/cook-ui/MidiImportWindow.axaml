@@ -13,17 +13,19 @@
     </StackPanel>
     <Border Grid.Row="1" Classes="card">
       <ScrollViewer>
-        <Grid x:Name="Rows" ColumnDefinitions="300,260,*,Auto" ColumnSpacing="10" RowSpacing="8" />
+        <Grid x:Name="Rows" ColumnDefinitions="290,240,96,*,Auto" ColumnSpacing="10" RowSpacing="8" />
       </ScrollViewer>
     </Border>
-    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
       <Button x:Name="AutoAll" Content="Auto" ToolTip.Tip="Each the song's sample whose name says it is one; those with none keep what they had" />
       <Button x:Name="MadeAll" Grid.Column="1" Content="All made here" ToolTip.Tip="Each the sound made here for its instrument or drum" />
       <TextBlock Grid.Column="2" Classes="label" Text="Channels" Margin="12,0,0,0" />
       <NumericUpDown x:Name="Channels" Grid.Column="3" Minimum="4" Maximum="32" Value="8" Width="110" FormatString="0" ToolTip.Tip="Of the MOD: each instrument has its own, as many as it plays at once, if there are enough" />
-      <TextBlock x:Name="Status" Grid.Column="4" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#A8B2CB" />
-      <Button x:Name="Cancel" Grid.Column="5" Content="Cancel" />
-      <Button x:Name="MakeIt" Grid.Column="6" Content="Make the MOD" Classes="accent" />
+      <Button x:Name="HearIt" Grid.Column="4" Content="Hear" Margin="12,0,0,0" ToolTip.Tip="As it would be made, now: and again as sounds are changed" />
+      <Button x:Name="StopIt" Grid.Column="5" Content="Stop" />
+      <TextBlock x:Name="Status" Grid.Column="6" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#A8B2CB" />
+      <Button x:Name="Cancel" Grid.Column="7" Content="Cancel" />
+      <Button x:Name="MakeIt" Grid.Column="8" Content="Make the MOD" Classes="accent" />
     </Grid>
   </Grid>
 </Window>

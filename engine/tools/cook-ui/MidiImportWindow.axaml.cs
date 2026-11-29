@@ -19,6 +19,7 @@ public partial class MidiImportWindow : Window
         public ComboBox Choice = null!;
         public TextBox Line = null!;
         public Button Edit = null!;
+        public NumericUpDown Shift = null!;
     }
 
     // Made sounds as lines, to begin a line of one's own from.
@@ -63,7 +64,10 @@ public partial class MidiImportWindow : Window
         _choices.Add(OwnLine);
         AutoAll.Click += (_, _) => Auto();
         MadeAll.Click += (_, _) => { foreach (Part p in _parts) p.Choice.SelectedItem = "made: " + p.Made; };
-        Cancel.Click += (_, _) => Close();
+        Cancel.Click += (_, _) => { Stop(); Close(); };
+        HearIt.Click += async (_, _) => await Hear();
+        StopIt.Click += (_, _) => { Stop(); Status.Text = ""; };
+        Closed += (_, _) => Stop();
         MakeIt.Click += (_, _) => Finish();
         Opened += async (_, _) => await Read();
     }
@@ -76,6 +80,15 @@ public partial class MidiImportWindow : Window
             Status.Text = error.Trim();
             MakeIt.IsEnabled = false;
             return;
+        }
+        // What each column is.
+        Rows.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        string[] heads = ["MIDI", "Sample", "Semitones"];
+        for (int c = 0; c < heads.Length; c++)
+        {
+            var head = new TextBlock { Text = heads[c], Classes = { "label" } };
+            Grid.SetColumn(head, c);
+            Rows.Children.Add(head);
         }
         foreach (string line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
@@ -120,14 +133,22 @@ public partial class MidiImportWindow : Window
             if (own && string.IsNullOrWhiteSpace(part.Line.Text))
                 part.Line.Text = MadeLines.GetValueOrDefault(part.Made, "square 261.6 1s vol 0.4 fade 0");
         };
-        part.Edit.Click += (_, _) => new SoundWindow(part.Line.Text ?? "", line => part.Line.Text = line).Show(this);
+        part.Shift = new NumericUpDown { Minimum = -48, Maximum = 48, Value = 0, FormatString = "+0;-0;0", Increment = 1 };
+        ToolTip.SetTip(part.Shift, "Semitones up or down: for a sample tuned to another note than C, 12 an octave");
+        part.Shift.ValueChanged += (_, _) => _ = Again();
+        part.Choice.SelectionChanged += (_, _) => _ = Again();
+        // Each change in the Sounds window heard at once, in the song as it plays.
+        part.Edit.Click += (_, _) => new SoundWindow(part.Line.Text ?? "", line => { part.Line.Text = line; _ = Again(); }, line => { part.Line.Text = line; _ = Again(); }).Show(this);
         Grid.SetRow(label, row);
         Grid.SetRow(part.Choice, row);
         Grid.SetRow(part.Line, row);
         Grid.SetRow(part.Edit, row);
+        Grid.SetRow(part.Shift, row);
         Grid.SetColumn(part.Choice, 1);
-        Grid.SetColumn(part.Line, 2);
-        Grid.SetColumn(part.Edit, 3);
+        Grid.SetColumn(part.Shift, 2);
+        Grid.SetColumn(part.Line, 3);
+        Grid.SetColumn(part.Edit, 4);
+        Rows.Children.Add(part.Shift);
         Rows.Children.Add(label);
         Rows.Children.Add(part.Choice);
         Rows.Children.Add(part.Line);
@@ -170,7 +191,8 @@ public partial class MidiImportWindow : Window
         return words.Any(w => n.Contains(" " + w + " ", StringComparison.Ordinal) || (w.Length > 3 && n.Contains(w, StringComparison.Ordinal)));
     }
 
-    private void Finish()
+    // cook's options for what is chosen; null, with why, if something chosen can't be.
+    private List<string>? Chosen()
     {
         var a = new List<string> { "--channels", ((int)(Channels.Value ?? 8)).ToString(CultureInfo.InvariantCulture) };
         foreach (Part p in _parts)
@@ -182,12 +204,92 @@ public partial class MidiImportWindow : Window
             if (sound == "line:")
             {
                 Status.Text = "A line of one's own wants a line";
-                return;
+                return null;
             }
             a.Add(p.Channel > 0 ? "--sound" : "--drum");
             a.Add($"{(p.Channel > 0 ? p.Channel : p.Drum)}={sound}");
+            int shift = (int)(p.Shift.Value ?? 0);
+            if (shift != 0)
+            {
+                a.Add("--transpose");
+                a.Add(p.Channel > 0 ? $"{p.Channel}={shift}" : $"d{p.Drum}={shift}");
+            }
         }
+        return a;
+    }
+
+    private void Finish()
+    {
+        if (Chosen() is not { } a) return;
+        Stop();
         Arguments = a;
         Close();
+    }
+
+    // --- Hearing it as it would be made ---
+
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "nexgen-cook-midi");
+    private int _made;
+    private readonly List<(double T, int Order, int Row)> _timeline = [];
+    private readonly System.Diagnostics.Stopwatch _clock = new();
+    private double _length;
+    private bool _hearing;
+    private int _asked;   // each time it is asked to be heard: only the latest is
+
+    private string Temp(string ending) => Path.Combine(_folder, $"{_made++ % 16}{ending}");
+
+    private async Task Hear(int fromOrder = 0, int fromRow = 0)
+    {
+        if (Chosen() is not { } chosen) return;
+        int asked = ++_asked;
+        Directory.CreateDirectory(_folder);
+        string mod = Temp(".mod"), wav = Temp(".wav"), times = Temp(".json");
+        Status.Text = "Making it…";
+        (int code, _, string error) = await FontTool.Run(["music", "import", _midi, mod, .. chosen]);
+        if (code == 0)
+        {
+            List<string> render = ["music", "render", mod, wav, "--timeline", times];
+            if (fromOrder > 0 || fromRow > 0) render.AddRange(["--from", $"{fromOrder},{fromRow}"]);
+            (code, string output, error) = await FontTool.Run(render);
+            if (code == 0)
+            {
+                if (asked != _asked) return;
+                _timeline.Clear();
+                foreach (string line in await File.ReadAllLinesAsync(times))
+                {
+                    using JsonDocument d = JsonDocument.Parse(line);
+                    _timeline.Add((d.RootElement.GetProperty("t").GetDouble(), d.RootElement.GetProperty("order").GetInt32(), d.RootElement.GetProperty("row").GetInt32()));
+                }
+                _length = double.Parse(output.Trim().Split(':')[^1].Replace("seconds", "").Trim(), CultureInfo.InvariantCulture);
+                if (asked != _asked) return;   // a later change is being made
+                Player.Play(wav);
+                _clock.Restart();
+                _hearing = true;
+                Status.Text = "Playing it as it would be made: change a sound, and it is heard at once";
+                return;
+            }
+        }
+        Status.Text = error.Trim();
+    }
+
+    // After a change: made again, and heard from where it was.
+    private async Task Again()
+    {
+        if (!_hearing) return;
+        double now = _clock.Elapsed.TotalSeconds;
+        if (now >= _length)
+        {
+            _hearing = false;
+            return;
+        }
+        int i = _timeline.FindLastIndex(x => x.T <= now);
+        await Hear(i < 0 ? 0 : _timeline[i].Order, i < 0 ? 0 : _timeline[i].Row);
+    }
+
+    private void Stop()
+    {
+        _asked++;
+        _hearing = false;
+        Player.Stop();
     }
 }

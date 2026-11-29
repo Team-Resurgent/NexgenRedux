@@ -503,12 +503,29 @@ int musicImport(int argc, char** argv)
     bool info = false;
     std::string channelSound[16];         // chosen for a MIDI channel, from 1
     std::vector<std::pair<int, std::string>> drumSound;   // chosen for a drum key
+    int channelShift[16] = {};                            // semitones, for a MIDI channel
+    std::vector<std::pair<int, int>> drumShift;           // semitones, for a drum key
     for (int i = 0; i < argc; i++)
     {
         const std::string a = argv[i];
         if (a == "--info")
         {
             info = true;
+        }
+        else if (a == "--transpose" && i + 1 < argc)
+        {
+            // 2=-12 for a channel, d42=5 for a drum key.
+            const std::string v = argv[++i];
+            const size_t eq = v.find('=');
+            const bool drumKey = !v.empty() && v[0] == 'd';
+            const int n = eq == std::string::npos ? 0 : atoi(v.substr(drumKey ? 1 : 0, eq - (drumKey ? 1 : 0)).c_str());
+            const int by = eq == std::string::npos ? 0 : atoi(v.c_str() + eq + 1);
+            if (eq == std::string::npos || by < -48 || by > 48 || (!drumKey && (n < 1 || n > 16)) || (drumKey && (n < 1 || n > 127)))
+            {
+                return wrongArgs("--transpose wants a MIDI channel or d and a drum key, and semitones: 2=-12, d42=5");
+            }
+            if (drumKey) drumShift.push_back({ n, by });
+            else channelShift[n - 1] = by;
         }
         else if ((a == "--sound" || a == "--drum") && i + 1 < argc)
         {
@@ -765,6 +782,9 @@ int musicImport(int argc, char** argv)
         if (chosen < 0) { dropped++; continue; }
         // MIDI's 60 is C-2, as each sample is made.
         int note = n.channel == 9 ? 24 : n.key - 36;
+        note += channelShift[n.channel];
+        for (const auto& d : drumShift)
+            if (n.channel == 9 && d.first == n.key) note += d.second;
         while (note < 0) note += 12;
         while (note > 59) note -= 12;
         Cell& c = at(start, chosen);

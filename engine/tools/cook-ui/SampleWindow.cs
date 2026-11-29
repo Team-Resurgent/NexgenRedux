@@ -218,29 +218,46 @@ public sealed class SampleWindow : Window
         MinHeight = 440;
         Background = new SolidColorBrush(Color.Parse("#10141F"));
 
+        // The buttons in groups, each named, that wrap as wholes.
         WrapPanel buttons = new();
+        StackPanel? row = null;
+        void Group(string name)
+        {
+            row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            buttons.Children.Add(new StackPanel
+            {
+                Margin = new Thickness(0, 0, 22, 10),
+                Spacing = 4,
+                Children = { new TextBlock { Text = name, FontSize = 12, Foreground = new SolidColorBrush(Color.Parse("#8A94AE")) }, row },
+            });
+        }
         void Add(string text, string tip, Action does)
         {
-            var b = new Button { Content = text, Margin = new Thickness(0, 0, 6, 6) };
+            var b = new Button { Content = text };
             ToolTip.SetTip(b, tip);
             b.Click += (_, _) => { does(); _view.Focus(); };
-            buttons.Children.Add(b);
+            row!.Children.Add(b);
         }
-        Add("Hear", "Space: the part chosen, or all of it, at C-2", Hear);
+        Group("Hear");
+        Add("Hear", "Space, held: the part chosen; or all of it as a note plays it, round its loop", () => Hear());
+        Group("Choose");
         Add("All", "Ctrl+A: choose all of it", () => Choose(0, _view.Data.Length));
+        Add("Zoom to it", "The part chosen, across", () => { if (_view.From >= 0) { _view.ViewFrom = _view.From; _view.ViewTo = Math.Max(_view.From + 64, _view.To); _view.InvalidateVisual(); Say(); } });
+        Add("Whole", "All of it, across", () => { _view.Whole(); Say(); });
+        Group("Cut and shape");
         Add("Keep only this", "The part chosen, the rest gone", () => Change("Kept the part chosen", d => d[Part.From..Part.To], need: true));
         Add("Cut", "Delete: the part chosen taken out", () => Change("Cut", d => [.. d[..Part.From], .. d[Part.To..]], need: true));
         Add("Silence", "The part chosen, or all of it, made silent", () => Change("Silenced", d => Each(d, (v, _) => 0)));
+        Add("Reverse", "Backwards", () => Change("Reversed", d => { sbyte[] p = d[Part.From..Part.To]; Array.Reverse(p); return [.. d[..Part.From], .. p, .. d[Part.To..]]; }));
+        Group("Loudness");
         Add("Fade in", "From nothing to as it is", () => Change("Faded in", d => Each(d, (v, t) => v * t)));
         Add("Fade out", "From as it is to nothing", () => Change("Faded out", d => Each(d, (v, t) => v * (1 - t))));
         Add("Normalise", "As loud as it can be without clipping", Normalise);
         Add("Louder", "Half again as loud, clipped at the most", () => Change("Louder", d => Each(d, (v, _) => v * 1.5)));
         Add("Quieter", "Two thirds as loud", () => Change("Quieter", d => Each(d, (v, _) => v / 1.5)));
-        Add("Reverse", "Backwards", () => Change("Reversed", d => { sbyte[] p = d[Part.From..Part.To]; Array.Reverse(p); return [.. d[..Part.From], .. p, .. d[Part.To..]]; }));
+        Group("Loop");
         Add("Loop this", "The loop made the part chosen", LoopChosen);
         Add("No loop", "Plays once", () => SetLoop(0, 2, "No loop"));
-        Add("Zoom to it", "The part chosen, across", () => { if (_view.From >= 0) { _view.ViewFrom = _view.From; _view.ViewTo = Math.Max(_view.From + 64, _view.To); _view.InvalidateVisual(); Say(); } });
-        Add("Whole", "All of it, across", () => { _view.Whole(); Say(); });
 
         Content = new Grid
         {
@@ -260,6 +277,14 @@ public sealed class SampleWindow : Window
         _view.Chosen += () => Say();
         _view.LoopDragged += (start, length) => SetLoop(start, length, "Loop moved");
         AddHandler(KeyDownEvent, OnKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, (_, e) =>
+        {
+            if (e.Key == Key.Space && _holding)
+            {
+                _holding = false;
+                Player.Stop();
+            }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Closed += (_, _) =>
         {
             try { Directory.Delete(_folder, true); }
@@ -393,14 +418,40 @@ public sealed class SampleWindow : Window
         Say(done);
     }
 
-    // The part chosen, or all, as it sounds at C-2: a WAV of it, played.
+    // As it sounds at C-2: a part chosen (not the loop), once; otherwise all of it, as a note plays it, through to its
+    // loop's end and round the loop for a while, dying away at the last.
     private void Hear()
     {
-        (int from, int to) = Part;
-        if (to <= from) return;
+        if (HeardWav() is { } path) Player.Play(path);
+    }
+
+    private string? HeardWav()
+    {
+        sbyte[] d = _view.Data;
+        if (d.Length == 0) return null;
+        bool part = _view.From >= 0 && _view.To > _view.From && !(_view.Loops && _view.From == _view.LoopStart && _view.To == _view.LoopStart + _view.LoopLength);
+        List<sbyte> heard = [];
+        if (part)
+        {
+            heard.AddRange(d[_view.From.._view.To]);
+        }
+        else
+        {
+            int end = _view.Loops ? Math.Min(d.Length, _view.LoopStart + _view.LoopLength) : d.Length;
+            heard.AddRange(d[..end]);
+            if (_view.Loops)
+            {
+                sbyte[] loop = d[_view.LoopStart..end];
+                while (heard.Count < Rate * 3) heard.AddRange(loop);
+                // The last tenth of a second dying away, rather than stopping mid-wave.
+                int fade = Math.Min(heard.Count, Rate / 10);
+                for (int i = 0; i < fade; i++)
+                    heard[heard.Count - fade + i] = (sbyte)(heard[heard.Count - fade + i] * (fade - i) / fade);
+            }
+        }
         Directory.CreateDirectory(_folder);
         string path = Path.Combine(_folder, $"{_made++ % 8}.wav");
-        int n = to - from;
+        int n = heard.Count;
         using (var w = new BinaryWriter(File.Create(path)))
         {
             w.Write("RIFF"u8);
@@ -415,17 +466,22 @@ public sealed class SampleWindow : Window
             w.Write((short)8);
             w.Write("data"u8);
             w.Write(n);
-            for (int i = from; i < to; i++) w.Write((byte)(_view.Data[i] + 128));   // 8-bit WAVs are unsigned
+            foreach (sbyte v in heard) w.Write((byte)(v + 128));   // 8-bit WAVs are unsigned
         }
-        Player.Play(path);
+        return path;
     }
+
+    private bool _holding;   // Space held: heard until it is let go
 
     private void OnKey(object? sender, KeyEventArgs e)
     {
         bool control = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         switch (e.Key)
         {
-            case Key.Space: Hear(); break;
+            case Key.Space:
+                if (!_holding) Hear();   // once, not again as the key repeats
+                _holding = true;
+                break;
             case Key.A when control: Choose(0, _view.Data.Length); break;
             case Key.Z when control: _undo(true); break;
             case Key.Y when control: _undo(false); break;

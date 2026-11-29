@@ -666,14 +666,17 @@ namespace
     // The filter's cutoff in hertz, as an 8580's goes (a 6581's differs from chip to chip): 30 to 12,000, evenly.
     double cutoffHz(unsigned cutoff) { return 30 + cutoff * 5.84; }
 
-    // A voice's filter, a frame, for telling sounds apart: its kinds, resonance, and cutoff in half octaves from the
-    // voice's pitch (what it does to a note is the same at any pitch). 0 if it doesn't go through the filter.
+    // A voice's filter, a frame, for telling sounds apart: its kinds, resonance (to a quarter), and cutoff in octaves
+    // from the voice's pitch (what it does to a note is the same at any pitch); coarsely, so that a sweep doesn't make
+    // each note an instrument of its own. 0 if it doesn't go through the filter, or one that lets nearly all of it by
+    // (a low pass four octaves or more above the note, a high pass three below).
     int filterOf(const Frame& fr, int v, const Voice& vo)
     {
         if (!((fr.route >> v) & 1) || fr.kinds == 0) return 0;
         const double hz = std::max(1.0, vo.freq * 985248.0 / 16777216.0);
-        const int from = std::max(-8, std::min(10, static_cast<int>(lround(2 * log2(cutoffHz(fr.cutoff) / hz)))));
-        return fr.kinds << 12 | fr.resonance << 8 | (from + 16);
+        const int from = std::max(-3, std::min(4, static_cast<int>(lround(log2(cutoffHz(fr.cutoff) / hz)))));
+        if ((fr.kinds == 1 && from >= 4) || (fr.kinds == 4 && from <= -3)) return 0;
+        return fr.kinds << 12 | (fr.resonance >> 2) << 8 | (from + 16);
     }
 
     struct Cell
@@ -963,6 +966,9 @@ int musicImportSid(int argc, char** argv)
         int instrument = 0;
         bool drum = false;         // noise, or sync or ring, in its first frames: its frames made a sample of their own
         int sound = -1;            // a plain note's wave
+        int filter = 0;            // and its filter, as filterOf: a sample of its wave through it
+        double cutoff = 0;         // the filter's cutoff from the note's pitch, times over
+        u8 kinds = 0, resonance = 0;
     };
     std::vector<Played> played;
     const size_t most = 24;   // frames of a note looked at for its instrument: half a second
@@ -993,13 +999,22 @@ int musicImportSid(int argc, char** argv)
             n.pitch = best;
             // A plain note: a wave, held. A drum, or a sound like one: what its first frames do, as a sample.
             for (size_t f = noteFrom; f < std::min(to, noteFrom + 8); f++)
-                n.drum = n.drum || soundOf(frames[f].voice[v]) == 0 || (frames[f].voice[v].control & 6) || filterOf(frames[f], v, frames[f].voice[v]) != 0;
+                n.drum = n.drum || soundOf(frames[f].voice[v]) == 0 || (frames[f].voice[v].control & 6);
             if (!n.drum)
             {
                 for (size_t f = noteFrom; f < to && n.sound < 0; f++) n.sound = soundOf(frames[f].voice[v]);
                 n.attack = 0;
                 n.loop = 1;
                 n.signature = "plain " + std::to_string(n.sound);
+                // Through the filter: as it is where the note begins (its sweeps, after, not carried over).
+                for (size_t f = noteFrom; f < std::min(to, noteFrom + 8) && !n.filter; f++)
+                    if (soundOf(frames[f].voice[v]) > 0 && (n.filter = filterOf(frames[f], v, frames[f].voice[v])) != 0)
+                    {
+                        n.cutoff = cutoffHz(frames[f].cutoff) / std::max(1.0, hertzOf(frames[f].voice[v].freq, s.ntsc));
+                        n.kinds = frames[f].kinds;
+                        n.resonance = frames[f].resonance;
+                        n.signature += " filter " + std::to_string(n.filter);
+                    }
                 played.push_back(n);
                 return;
             }
@@ -1125,6 +1140,26 @@ int musicImportSid(int argc, char** argv)
             smp.loopStart = 0;
             smp.loopLength = smp.data.size() & ~static_cast<size_t>(1);
             smp.name = n->sound >= 0 ? kSoundNames[n->sound] : "silence";
+            if (n->filter && n->sound > 0)
+            {
+                // Its waves through the filter, over and over till it has settled, then as they come out: the
+                // cutoff as many times the note's pitch as it was, a wave being so many samples.
+                const double wave = static_cast<double>(32 << octaves);
+                const double cutoffTune = 2 * sin(3.14159265 * std::min(0.2, n->cutoff / wave));
+                const double damp = 1 / (0.707 * pow(2.0, n->resonance / 8.0));
+                double low = 0, band = 0;
+                std::vector<double> out(smp.data.size());
+                for (int pass = 0; pass < 8; pass++)
+                    for (size_t k = 0; k < smp.data.size(); k++)
+                    {
+                        low += cutoffTune * band;
+                        const double high = smp.data[k] / 127.0 - low - damp * band;
+                        band += tune * high;
+                        out[k] = ((n->kinds & 1) ? low : 0) + ((n->kinds & 2) ? band : 0) + ((n->kinds & 4) ? high : 0);
+                    }
+                for (size_t k = 0; k < out.size(); k++) smp.data[k] = static_cast<signed char>(lround(std::max(-1.0, std::min(1.0, out[k])) * 127));
+                smp.name += n->kinds & 1 ? " lp" : n->kinds & 2 ? " bp" : " hp";
+            }
             made_samples.push_back(smp);
             continue;
         }
@@ -1335,10 +1370,11 @@ int musicImportSid(int argc, char** argv)
                     }
                 }
                 // A vibrato: its pitch going up and down about where it is, a while either side of the row, past its
-                // first frames; as how far, and how many frames a time round.
+                // first frames; as how far, and how many frames a time round. A plain note's only: one sampled has its
+                // pitch's moves in its sample.
                 double vibratoBy = 0, vibratoMean = 0;
                 int vibratoFrames = 0;
-                if (r > row && !chorded)
+                if (r > row && !chorded && !n.drum)
                 {
                     std::vector<double> q;
                     for (size_t f = std::max(n.from + n.attack, f0 > 16 ? f0 - 16 : 0); f < std::min(n.to, f1 + 16) && f < frames.size(); f++)
@@ -1382,7 +1418,7 @@ int musicImportSid(int argc, char** argv)
                     }
                 }
                 const int level = static_cast<int>(lround(loud[static_cast<size_t>(v)][(f0 + f1 - 1) / 2] * 64));
-                if (cr.effect == 0 && cr.param == 0 && (r == row || abs(level - volume) >= 6))
+                if (cr.effect == 0 && cr.param == 0 && (r == row || abs(level - volume) >= 6 || (level <= 1 && volume > level)))
                 {
                     cr.effect = 0xC;
                     cr.param = level;

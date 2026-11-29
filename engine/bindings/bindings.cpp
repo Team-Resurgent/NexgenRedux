@@ -1,6 +1,7 @@
 #include "bindings/bindings.h"
 #include "audio/decoder.h"
 #include "base/version.h"
+#include "input/pad_mapping.h"
 #include "script/debugger.h"
 #include "bindings/script_refs.h"
 #include "screens/screens.h"
@@ -1046,6 +1047,7 @@ namespace nx
         Vec2 inputMouse() { const InputState& i = services().input->raw(); return services().canvas->toDesign(i.mouseX, i.mouseY); }
         bool inputMouseDown(u32 button) { return button < 3 && services().input->raw().mouseButtons[button]; }
         u32 inputTouches() { return services().input->raw().touchCount; }
+        bool inputAddPadMapping(const std::string& line) { return addPadMappings(line.c_str()) > 0; }
         Vec2 inputTouch(u32 i)
         {
             const InputState& s = services().input->raw();
@@ -1504,6 +1506,7 @@ namespace nx
             b.function("float get_wheel() property", NX_FN(inputWheel), "How far the mouse's wheel has just turned: up is more than 0.");
             b.function("bool key(const string &in name)", NX_FN(inputKey), "Whether a key is down, by its name: `A`, `1`, `Up`, `Space`, `Shift`, `Control`. Not while someone is typing. Actions are better for playing with, as they can be changed.");
             b.function("bool padConnected(uint pad)", NX_FN(padConnected), "Whether a gamepad (0 to 3) is plugged in.");
+            b.function("bool addPadMapping(const string &in line)", NX_FN(inputAddPadMapping), "Which of a gamepad's buttons and axes is which, as a line of SDL's gamecontrollerdb.txt, for pads plugged in after it: on Windows and Linux, for pads that aren't XInput's or the kernel's own gamepads. False if it isn't one, or is for another system. A gamecontrollerdb.txt in the game's shared folder is read as the engine starts.");
             b.function("Vec2 padLeft(uint pad)", NX_FN(padLeft), "Left stick, -1 to 1, y up.");
             b.function("Vec2 padRight(uint pad)", NX_FN(padRight), "Right stick, -1 to 1, y up.");
             b.function("Vec2 padTriggers(uint pad)", NX_FN(padTriggers), "Left and right triggers, 0 to 1.");

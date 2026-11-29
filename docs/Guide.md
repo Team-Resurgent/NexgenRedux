@@ -1194,6 +1194,12 @@ Pads rumble: `Input::rumble(0.6f, 0.2f)` shakes every pad for a fifth of a secon
 pad)` sets the slow, heavy motor and the quick, light one each. It stops when the engine's menu opens and when the screen changes,
 and players can turn it off in Settings (`Input::rumbleOn`, kept with the other settings).
 
+Gamepads: XInput's on Windows, the kernel's gamepads on Linux and Apple's on macOS work as they are. Others, as a
+PlayStation pad on Windows or a joystick on Linux, are read as they are and turned into the engine's buttons and sticks by a
+line of SDL's gamecontrollerdb.txt. The engine knows PlayStation 4 and 5 pads itself; a `gamecontrollerdb.txt` in the game's
+shared folder (the community's, or lines of your own) adds the rest as the engine starts, and `Input::addPadMapping(line)`
+one at a time. A pad nothing knows is taken as the common layout: buttons 0 to 3 the four on its face, its first axes the sticks.
+
 A touch screen's fingers, on Windows so far: `Input::touches` is how many are down, `Input::touch(i)` where each is in design
 units, in the order they came, `Input::touchId(i)` a number that stays with a finger while it is down, and
 `Input::touchStarted(i)` whether it has just come down. The first finger is a mouse too, so menus and buttons work by touch.

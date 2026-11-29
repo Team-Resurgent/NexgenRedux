@@ -1,5 +1,6 @@
 #include "base/log.h"
 #include "gpu/gl/gl_window.h"
+#include "input/pad_mapping.h"
 #include "platform/linux/icon.h"
 #include "platform/posix/platform_posix.h"
 
@@ -71,6 +72,14 @@ namespace nx
             u32 buttons = 0;
             bool rumbles = false;   // it has motors, and may be written to
             int effect = -1;        // the rumble given to it, which is changed rather than made again
+            // For a pad the gamepad database knows: its own buttons and axes, numbered as SDL numbers them on Linux, so
+            // that the database's lines fit. Without one, the kernel's names for its buttons are used.
+            const PadMapping* mapping = nullptr;
+            RawPad raw;
+            u16 buttonCodes[RawPad::kButtons] = {};
+            u32 buttonCount = 0;
+            u16 axisCodes[RawPad::kAxes] = {};
+            u32 axisCount = 0;
 
             bool open(const char* device)
             {
@@ -89,10 +98,44 @@ namespace nx
                 rumbles = writable && ioctl(file, EVIOCGBIT(EV_FF, sizeof(forces)), forces) >= 0 && (forces[FF_RUMBLE / 8] & (1 << (FF_RUMBLE % 8)));
                 u8 keys[KEY_CNT / 8 + 1] = {};
                 ioctl(file, EVIOCGBIT(EV_KEY, sizeof(keys)), keys);
-                if (!(keys[BTN_GAMEPAD / 8] & (1 << (BTN_GAMEPAD % 8))))
+                u8 absolutes[ABS_CNT / 8 + 1] = {};
+                ioctl(file, EVIOCGBIT(EV_ABS, sizeof(absolutes)), absolutes);
+                const auto hasKey = [&](u32 code) { return (keys[code / 8] & (1 << (code % 8))) != 0; };
+                const auto hasAbs = [&](u32 code) { return (absolutes[code / 8] & (1 << (code % 8))) != 0; };
+                input_id id = {};
+                if (ioctl(file, EVIOCGID, &id) >= 0)
+                {
+                    char guid[33];
+                    padGuid(id.bustype, id.vendor, id.product, id.version, guid);
+                    mapping = findPadMapping(guid);
+                }
+                // A gamepad, as the kernel says, or a joystick that the database knows.
+                if (!hasKey(BTN_GAMEPAD) && !(mapping && (hasKey(BTN_JOYSTICK) || hasKey(BTN_TRIGGER))))
                 {
                     close();
                     return false;
+                }
+                // SDL's order: the joystick's own buttons and the rest of the keys, then those below them.
+                for (u32 code = BTN_JOYSTICK; code < KEY_MAX && buttonCount < RawPad::kButtons; code++)
+                {
+                    if (hasKey(code))
+                    {
+                        buttonCodes[buttonCount++] = static_cast<u16>(code);
+                    }
+                }
+                for (u32 code = BTN_MISC; code < BTN_JOYSTICK && buttonCount < RawPad::kButtons; code++)
+                {
+                    if (hasKey(code))
+                    {
+                        buttonCodes[buttonCount++] = static_cast<u16>(code);
+                    }
+                }
+                for (u32 code = 0; code < ABS_MAX && axisCount < RawPad::kAxes; code++)
+                {
+                    if (hasAbs(code) && !(code >= ABS_HAT0X && code <= ABS_HAT3Y))
+                    {
+                        axisCodes[axisCount++] = static_cast<u16>(code);
+                    }
                 }
                 for (u32 i = 0; i < ABS_CNT; i++)
                 {
@@ -114,7 +157,18 @@ namespace nx
                 {
                     ::close(file);
                 }
-                *this = EvdevPad();
+                // Each part as it was, one by one: GCC takes a whole new one copied over as writing past the end.
+                file = -1;
+                path[0] = 0;
+                memset(low, 0, sizeof(low));
+                memset(high, 0, sizeof(high));
+                memset(axes, 0, sizeof(axes));
+                buttons = 0;
+                rumbles = false;
+                effect = -1;
+                mapping = nullptr;
+                raw = RawPad();
+                buttonCount = axisCount = 0;
             }
 
             void rumble(float heavy, float light)
@@ -166,9 +220,34 @@ namespace nx
                     if (event.type == EV_ABS && event.code < ABS_CNT)
                     {
                         axes[event.code] = scale(event.code, event.value);
+                        if (event.code >= ABS_HAT0X && event.code <= ABS_HAT3Y)
+                        {
+                            const u32 hat = (event.code - ABS_HAT0X) / 2;
+                            const bool across = (event.code - ABS_HAT0X) % 2 == 0;
+                            u8& bits = raw.hats[hat];
+                            bits = static_cast<u8>(bits & (across ? ~(2 | 8) : ~(1 | 4)));
+                            if (event.value != 0)
+                            {
+                                bits = static_cast<u8>(bits | (across ? (event.value > 0 ? 2 : 8) : (event.value > 0 ? 4 : 1)));
+                            }
+                        }
+                        for (u32 i = 0; i < axisCount; i++)
+                        {
+                            if (axisCodes[i] == event.code)
+                            {
+                                raw.axes[i] = axes[event.code];
+                            }
+                        }
                     }
                     else if (event.type == EV_KEY)
                     {
+                        for (u32 i = 0; i < buttonCount; i++)
+                        {
+                            if (buttonCodes[i] == event.code)
+                            {
+                                raw.buttons[i] = event.value != 0;
+                            }
+                        }
                         for (const auto& m : map)
                         {
                             if (m.code == event.code)
@@ -187,6 +266,10 @@ namespace nx
 
             Gamepad state() const
             {
+                if (mapping)
+                {
+                    return mapPad(*mapping, raw);
+                }
                 Gamepad pad;
                 pad.connected = true;
                 pad.buttons = buttons;

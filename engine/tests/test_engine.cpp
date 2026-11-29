@@ -5,6 +5,7 @@
 
 #include "assets/bitmap_font.h"
 #include "assets/decode.h"
+#include "input/pad_mapping.h"
 #include "base/json.h"
 
 using namespace nx;
@@ -683,4 +684,41 @@ NX_TEST(fingersComeAndGo)
         s.touch(id, 1, 1, true);
     }
     NX_EXPECT(s.touchCount == InputState::kTouches);
+}
+
+NX_TEST(padMappingsReadAndMap)
+{
+    PadMapping m;
+    // A line for this system, and one for another, which is left out.
+    char line[300];
+    snprintf(line, sizeof(line), "03000000aaaa0000bbbb000001000000,Test Pad,a:b2,b:b0,start:b9,leftx:a0,lefty:a1~,righttrigger:a5,lefttrigger:+a4,dpup:h0.1,dpleft:-a2,platform:%s", padPlatform());
+    NX_EXPECT(parsePadMapping(line, m) && !strcmp(m.name, "Test Pad"));
+    NX_EXPECT(!parsePadMapping("03000000aaaa0000bbbb000001000000,Elsewhere,a:b0,platform:Nowhere", m));
+    NX_EXPECT(!parsePadMapping("# a comment", m) && !parsePadMapping("short,Pad,a:b0", m));
+    NX_EXPECT(addPadMappings(line) == 1);
+    char guid[33];
+    padGuid(3, 0xaaaa, 0xbbbb, 1, guid);
+    NX_EXPECT(!strcmp(guid, "03000000aaaa0000bbbb000001000000"));
+    padGuid(3, 0xaaaa, 0xbbbb, 7, guid);   // another version: found all the same
+    const PadMapping* found = findPadMapping(guid);
+    NX_EXPECT(found && !strcmp(found->name, "Test Pad"));
+    RawPad raw;
+    raw.buttons[2] = true;     // A
+    raw.axes[0] = 1;           // right
+    raw.axes[1] = 1;           // turned over: up, which is down to SDL, so down to the engine
+    raw.axes[5] = 1;           // a whole axis: all the way
+    raw.axes[4] = -1;          // half of one: none
+    raw.axes[2] = -0.9f;       // the d-pad's left, from an axis
+    raw.hats[0] = 1;
+    const Gamepad pad = mapPad(*found, raw);
+    NX_EXPECT(pad.down(Button::A) && !pad.down(Button::B) && pad.down(Button::Up) && pad.down(Button::Left) && !pad.down(Button::Start));
+    NX_EXPECT(pad.leftX > 0.99f && pad.leftY > 0.99f && pad.rightTrigger > 0.99f && pad.leftTrigger == 0);
+    // The engine's own: a PS4 pad's cross is A, its triangle Y.
+    padGuid(3, 0x054c, 0x09cc, 0, guid);
+    const PadMapping* ps4 = findPadMapping(guid);
+#if defined(_WIN32)
+    NX_EXPECT(ps4 && ps4->from[PadMapping::A].kind == 1 && ps4->from[PadMapping::A].index == 1 && ps4->from[PadMapping::Y].index == 3);
+#else
+    (void)ps4;
+#endif
 }

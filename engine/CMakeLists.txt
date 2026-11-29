@@ -101,7 +101,7 @@ add_library(nx_script STATIC script/binder.cpp script/coroutines.cpp script/scri
 target_link_libraries(nx_script PUBLIC nx_base nx_angelscript)
 nx_options(nx_script)
 
-add_library(nx_input STATIC input/input.cpp)
+add_library(nx_input STATIC input/input.cpp input/pad_mapping.cpp)
 target_link_libraries(nx_input PUBLIC nx_base)
 nx_options(nx_input)
 
@@ -225,7 +225,7 @@ if(NX_PLATFORM)
     set(_platform platform/macos/platform_macos.mm platform/posix/platform_posix.cpp)
   endif()
   add_library(nx_platform STATIC ${_platform})
-  target_link_libraries(nx_platform PUBLIC nx_base)
+  target_link_libraries(nx_platform PUBLIC nx_base nx_input)
   if(NX_PLATFORM STREQUAL "win32")
     target_link_libraries(nx_platform PRIVATE xinput)
   elseif(NX_PLATFORM STREQUAL "linux")

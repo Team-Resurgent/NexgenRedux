@@ -1,5 +1,6 @@
 #include "platform/windows/platform_windows.h"
 #include "base/log.h"
+#include "input/pad_mapping.h"
 #include "platform/machines.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -10,11 +11,87 @@
 #include <string.h>
 #include <wchar.h>
 
+#include <vector>
+
 namespace nx
 {
     namespace
     {
         constexpr wchar_t kWindowClass[] = L"NexgenWindow";
+
+        // --- Gamepads that aren't XInput's: a PlayStation pad and the like, as raw HID, through hid.dll's parser, which
+        // is loaded when the first is seen. Which of its buttons and axes is which comes from input/pad_mapping. ---
+
+        struct HidCaps   // HIDP_CAPS
+        {
+            USHORT usage, usagePage, inputLength, outputLength, featureLength, reserved[17];
+            USHORT links, inputButtonCaps, inputValueCaps, inputIndices, outputButtonCaps, outputValueCaps, outputIndices, featureButtonCaps, featureValueCaps, featureIndices;
+        };
+
+        struct HidValueCaps   // HIDP_VALUE_CAPS
+        {
+            USHORT usagePage;
+            UCHAR reportId;
+            BOOLEAN isAlias;
+            USHORT bitField, linkCollection, linkUsage, linkUsagePage;
+            BOOLEAN isRange, isStringRange, isDesignatorRange, isAbsolute, hasNull;
+            UCHAR reserved;
+            USHORT bitSize, reportCount, reserved2[5];
+            ULONG unitsExp, units;
+            LONG logicalMin, logicalMax, physicalMin, physicalMax;
+            USHORT usageMin, usageMax, stringMin, stringMax, designatorMin, designatorMax, indexMin, indexMax;   // usageMin is the usage, if not a range
+        };
+
+        using HidGetCaps = LONG(WINAPI*)(void*, HidCaps*);
+        using HidGetValueCaps = LONG(WINAPI*)(int, HidValueCaps*, USHORT*, void*);
+        using HidGetUsages = LONG(WINAPI*)(int, USHORT, USHORT, USHORT*, ULONG*, void*, char*, ULONG);
+        using HidGetUsageValue = LONG(WINAPI*)(int, USHORT, USHORT, USHORT, ULONG*, void*, char*, ULONG);
+        constexpr LONG kHidOk = 0x00110000;
+
+        struct Hid
+        {
+            HMODULE library = nullptr;
+            HidGetCaps getCaps = nullptr;
+            HidGetValueCaps getValueCaps = nullptr;
+            HidGetUsages getUsages = nullptr;
+            HidGetUsageValue getUsageValue = nullptr;
+            bool tried = false;
+
+            bool ready()
+            {
+                if (!tried)
+                {
+                    tried = true;
+                    library = LoadLibraryW(L"hid.dll");
+                    if (library)
+                    {
+                        getCaps = reinterpret_cast<HidGetCaps>(reinterpret_cast<void*>(GetProcAddress(library, "HidP_GetCaps")));
+                        getValueCaps = reinterpret_cast<HidGetValueCaps>(reinterpret_cast<void*>(GetProcAddress(library, "HidP_GetValueCaps")));
+                        getUsages = reinterpret_cast<HidGetUsages>(reinterpret_cast<void*>(GetProcAddress(library, "HidP_GetUsages")));
+                        getUsageValue = reinterpret_cast<HidGetUsageValue>(reinterpret_cast<void*>(GetProcAddress(library, "HidP_GetUsageValue")));
+                    }
+                }
+                return getCaps && getValueCaps && getUsages && getUsageValue;
+            }
+        };
+
+        struct HidPad
+        {
+            HANDLE device = nullptr;
+            std::vector<char> parsed;   // the device's own description of its reports
+            struct Value
+            {
+                USHORT page, usage;
+                LONG low, high;
+                USHORT bits;
+                int axis;      // which of RawPad's axes, or -1
+                int hat;       // which of its hats, or -1
+            };
+            std::vector<Value> values;
+            const PadMapping* mapping = nullptr;
+            RawPad raw;
+        };
+
         class PlatformWin32 final : public PlatformWindows
         {
         public:
@@ -80,11 +157,18 @@ namespace nx
                 DragAcceptFiles(m_window, TRUE);
                 applyTitleBar();   // dark, if the system's apps are
                 // How far the mouse moves, as it is told, whatever the pointer does.
-                RAWINPUTDEVICE mouse = {};
-                mouse.usUsagePage = 1;
-                mouse.usUsage = 2;
-                mouse.hwndTarget = m_window;
-                RegisterRawInputDevices(&mouse, 1, sizeof(mouse));
+                RAWINPUTDEVICE devices[3] = {};
+                devices[0].usUsagePage = 1;
+                devices[0].usUsage = 2;   // the mouse
+                devices[0].hwndTarget = m_window;
+                for (int i = 1; i < 3; i++)
+                {
+                    devices[i].usUsagePage = 1;
+                    devices[i].usUsage = static_cast<USHORT>(i == 1 ? 4 : 5);   // joysticks and gamepads
+                    devices[i].dwFlags = RIDEV_DEVNOTIFY;
+                    devices[i].hwndTarget = m_window;
+                }
+                RegisterRawInputDevices(devices, 3, sizeof(RAWINPUTDEVICE));
                 if (!desc.hidden)
                 {
                     ShowWindow(m_window, SW_SHOW);
@@ -338,14 +422,16 @@ namespace nx
                 }
                 for (u32 i = 0; i < kMaxPads; i++)
                 {
-                    if (!m_input.pads[i].connected && !look)
+                    if (!m_xinput[i] && !look)
                     {
                         continue;
                     }
                     Gamepad pad;
                     XINPUT_STATE state = {};
+                    m_xinput[i] = false;
                     if (XInputGetState(i, &state) == ERROR_SUCCESS)
                     {
+                        m_xinput[i] = true;
                         static const struct { WORD mask; Button button; } map[] = {
                             { XINPUT_GAMEPAD_DPAD_UP, Button::Up }, { XINPUT_GAMEPAD_DPAD_DOWN, Button::Down },
                             { XINPUT_GAMEPAD_DPAD_LEFT, Button::Left }, { XINPUT_GAMEPAD_DPAD_RIGHT, Button::Right },
@@ -378,6 +464,190 @@ namespace nx
                         pad.connected = connected;
                     }
                     m_input.pads[i] = pad;
+                }
+                u32 slot = 0;
+                for (HidPad& h : m_hidPads)
+                {
+                    while (slot < kMaxPads && m_xinput[slot])
+                    {
+                        slot++;
+                    }
+                    if (slot >= kMaxPads)
+                    {
+                        break;
+                    }
+                    Gamepad pad = mapPad(h.mapping ? *h.mapping : genericPadMapping(), h.raw);
+                    if (!m_focused)
+                    {
+                        pad = {};
+                        pad.connected = true;
+                    }
+                    m_input.pads[slot++] = pad;
+                }
+            }
+
+            // A HID pad as it comes: what it is, whether XInput has it already, and how its reports are laid out.
+            HidPad* hidPad(HANDLE device)
+            {
+                for (HidPad& h : m_hidPads)
+                {
+                    if (h.device == device)
+                    {
+                        return &h;
+                    }
+                }
+                for (HANDLE seen : m_notPads)
+                {
+                    if (seen == device)
+                    {
+                        return nullptr;
+                    }
+                }
+                m_notPads.push_back(device);   // until it proves to be one
+                wchar_t name[512] = L"";
+                UINT length = 512;
+                RID_DEVICE_INFO info = {};
+                info.cbSize = sizeof(info);
+                UINT infoSize = sizeof(info);
+                UINT parsedSize = 0;
+                if (!m_hid.ready() || GetRawInputDeviceInfoW(device, RIDI_DEVICENAME, name, &length) == static_cast<UINT>(-1) || wcsstr(name, L"IG_") ||
+                    GetRawInputDeviceInfoW(device, RIDI_DEVICEINFO, &info, &infoSize) == static_cast<UINT>(-1) || info.dwType != RIM_TYPEHID ||
+                    GetRawInputDeviceInfoW(device, RIDI_PREPARSEDDATA, nullptr, &parsedSize) != 0 || parsedSize == 0)
+                {
+                    return nullptr;   // XInput's own (IG_ in its name), or not one that can be read
+                }
+                HidPad h;
+                h.device = device;
+                h.parsed.resize(parsedSize);
+                if (GetRawInputDeviceInfoW(device, RIDI_PREPARSEDDATA, h.parsed.data(), &parsedSize) == static_cast<UINT>(-1))
+                {
+                    return nullptr;
+                }
+                HidCaps caps = {};
+                if (m_hid.getCaps(h.parsed.data(), &caps) != kHidOk)
+                {
+                    return nullptr;
+                }
+                std::vector<HidValueCaps> values(caps.inputValueCaps);
+                USHORT count = caps.inputValueCaps;
+                if (count && m_hid.getValueCaps(0, values.data(), &count, h.parsed.data()) != kHidOk)
+                {
+                    return nullptr;
+                }
+                // Axes in the order of their usages, X, Y, Z, Rx, Ry, Rz, sliders and dials, as DirectInput has them;
+                // the hat apart.
+                for (USHORT usage = 0x30; usage <= 0x39; usage++)
+                {
+                    for (USHORT k = 0; k < count; k++)
+                    {
+                        const HidValueCaps& v = values[k];
+                        const bool has = v.usagePage == 1 && (v.isRange ? usage >= v.usageMin && usage <= v.usageMax : usage == v.usageMin);
+                        if (!has || usage == 0x38)
+                        {
+                            continue;
+                        }
+                        HidPad::Value value = { 1, usage, v.logicalMin, v.logicalMax, v.bitSize, -1, -1 };
+                        int axes = 0, hats = 0;
+                        for (const HidPad::Value& o : h.values)
+                        {
+                            axes += o.axis >= 0;
+                            hats += o.hat >= 0;
+                        }
+                        if (usage == 0x39)
+                        {
+                            value.hat = hats < static_cast<int>(RawPad::kHats) ? hats : -1;
+                        }
+                        else
+                        {
+                            value.axis = axes < static_cast<int>(RawPad::kAxes) ? axes : -1;
+                        }
+                        h.values.push_back(value);
+                        break;
+                    }
+                }
+                char guid[33];
+                padGuid(3, static_cast<u16>(info.hid.dwVendorId), static_cast<u16>(info.hid.dwProductId), 0, guid);
+                h.mapping = findPadMapping(guid);
+                NX_INFO("gamepad %s: %s", guid, h.mapping ? h.mapping->name : "not known, as a common one: a gamecontrollerdb.txt in the game's shared folder can say");
+                m_notPads.pop_back();
+                m_hidPads.push_back(h);
+                return &m_hidPads.back();
+            }
+
+            void readHid(const RAWINPUT& raw)
+            {
+                HidPad* h = hidPad(raw.header.hDevice);
+                if (h == nullptr)
+                {
+                    return;
+                }
+                const DWORD size = raw.data.hid.dwSizeHid;
+                for (DWORD r = 0; r < raw.data.hid.dwCount; r++)
+                {
+                    char* report = const_cast<char*>(reinterpret_cast<const char*>(raw.data.hid.bRawData)) + r * size;
+                    USHORT down[RawPad::kButtons];
+                    ULONG downCount = RawPad::kButtons;
+                    if (m_hid.getUsages(0, 9, 0, down, &downCount, h->parsed.data(), report, size) == kHidOk)
+                    {
+                        for (bool& b : h->raw.buttons)
+                        {
+                            b = false;
+                        }
+                        for (ULONG i = 0; i < downCount; i++)
+                        {
+                            if (down[i] >= 1 && down[i] <= RawPad::kButtons)
+                            {
+                                h->raw.buttons[down[i] - 1] = true;
+                            }
+                        }
+                    }
+                    for (const HidPad::Value& v : h->values)
+                    {
+                        ULONG value = 0;
+                        if (m_hid.getUsageValue(0, v.page, 0, v.usage, &value, h->parsed.data(), report, size) != kHidOk)
+                        {
+                            continue;
+                        }
+                        // Read as unsigned; a range below 0 is taken as the bits give it.
+                        LONG low = v.low, high = v.high;
+                        if (high < low || (low < 0 && v.bits < 32))
+                        {
+                            const LONG top = v.bits >= 31 ? 0x7FFFFFFF : (1L << v.bits) - 1;
+                            low = 0;
+                            high = top;
+                        }
+                        if (v.hat >= 0)
+                        {
+                            // 0 up, then round clockwise in eighths; outside, nothing.
+                            static const u8 kDirections[8] = { 1, 3, 2, 6, 4, 12, 8, 9 };
+                            const LONG at = static_cast<LONG>(value) - low;
+                            h->raw.hats[v.hat] = at >= 0 && at < 8 && high - low >= 7 ? kDirections[at] : 0;
+                        }
+                        else if (v.axis >= 0 && high > low)
+                        {
+                            h->raw.axes[v.axis] = (static_cast<float>(static_cast<LONG>(value) - low) / static_cast<float>(high - low)) * 2 - 1;
+                        }
+                    }
+                }
+            }
+
+            void forgetHid(HANDLE device)
+            {
+                for (size_t i = 0; i < m_hidPads.size(); i++)
+                {
+                    if (m_hidPads[i].device == device)
+                    {
+                        m_hidPads.erase(m_hidPads.begin() + static_cast<long>(i));
+                        break;
+                    }
+                }
+                for (size_t i = 0; i < m_notPads.size(); i++)
+                {
+                    if (m_notPads[i] == device)
+                    {
+                        m_notPads.erase(m_notPads.begin() + static_cast<long>(i));
+                        break;
+                    }
                 }
             }
 
@@ -532,16 +802,30 @@ namespace nx
                 }
                 case WM_INPUT:
                 {
-                    RAWINPUT raw;
-                    UINT size = sizeof(raw);
-                    if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) != static_cast<UINT>(-1) && raw.header.dwType == RIM_TYPEMOUSE &&
-                        !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) && m_focused)
+                    // Room for a mouse's, or a gamepad's reports.
+                    alignas(8) char buffer[1024];
+                    RAWINPUT& raw = *reinterpret_cast<RAWINPUT*>(buffer);
+                    UINT size = sizeof(buffer);
+                    if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, buffer, &size, sizeof(RAWINPUTHEADER)) != static_cast<UINT>(-1))
                     {
-                        m_input.turnX += static_cast<float>(raw.data.mouse.lLastX);
-                        m_input.turnY += static_cast<float>(raw.data.mouse.lLastY);
+                        if (raw.header.dwType == RIM_TYPEMOUSE && !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) && m_focused)
+                        {
+                            m_input.turnX += static_cast<float>(raw.data.mouse.lLastX);
+                            m_input.turnY += static_cast<float>(raw.data.mouse.lLastY);
+                        }
+                        else if (raw.header.dwType == RIM_TYPEHID)
+                        {
+                            readHid(raw);
+                        }
                     }
                     return DefWindowProcW(window, message, wParam, lParam);
                 }
+                case WM_INPUT_DEVICE_CHANGE:
+                    if (wParam == GIDC_REMOVAL)
+                    {
+                        forgetHid(reinterpret_cast<HANDLE>(lParam));
+                    }
+                    return 0;
                 case WM_MOUSEWHEEL:
                     m_input.wheel += static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA;
                     return 0;
@@ -570,6 +854,10 @@ namespace nx
 
             HWND m_window = nullptr;
             HCURSOR m_pointer = nullptr;
+            Hid m_hid;
+            std::vector<HidPad> m_hidPads;
+            std::vector<HANDLE> m_notPads;   // raw input devices that aren't pads to read
+            bool m_xinput[kMaxPads] = {};    // the slots XInput's pads have
             HCURSOR m_picture = nullptr;   // made of a script's picture
             PointerShape m_shape = PointerShape::Arrow;
             TitleBar m_titleBar;

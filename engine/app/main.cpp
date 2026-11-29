@@ -10,6 +10,7 @@
 #include "net/secure.h"
 #include "gpu/gpu.h"
 #include "input/input.h"
+#include "input/pad_mapping.h"
 #include "platform/platform.h"
 #include "screens/screens.h"
 #include "script/debugger.h"
@@ -526,9 +527,30 @@ namespace
         return game;
     }
 
+    // Gamepads the engine doesn't know, from SDL's gamecontrollerdb.txt: the engine's own folder's, then the game's
+    // shared folder's, which wins. Looked for first, so that none says nothing.
+    void readPadMappings(Platform& platform, const char* folder)
+    {
+        char shared[96];
+        snprintf(shared, sizeof(shared), "%s/shared", folder);
+        for (const char* where : { "engine", static_cast<const char*>(shared) })
+        {
+            bool there = false;
+            platform.list(where, false, [](const char* name, void* user) { *static_cast<bool*>(user) = *static_cast<bool*>(user) || strcmp(name, "gamecontrollerdb.txt") == 0; }, &there);
+            char path[128];
+            snprintf(path, sizeof(path), "%s/gamecontrollerdb.txt", where);
+            FileData file;
+            if (there && platform.readFile(path, file, MemTag::General))
+            {
+                NX_INFO("%s: %u gamepads", path, addPadMappings(reinterpret_cast<const char*>(file.data)));
+            }
+        }
+    }
+
     bool run(Platform& platform, const Options& options)
     {
         const Game game = readGame(platform);
+        readPadMappings(platform, game.folder);
         WindowDesc window;
         window.title = game.title;
         window.width = options.width;

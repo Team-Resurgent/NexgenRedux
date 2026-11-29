@@ -40,6 +40,12 @@ public partial class MidiImportWindow : Window
         ["ride"] = "noise 3200 0.6s vol 0.3 fade 1.4", ["tom"] = "sine 220>110 0.3s vol 0.8 fade 1.5",
         ["cowbell"] = "square 540 0.3s vol 0.35 fm 1.48 0.4 soft 0.3 fade 2.5", ["shaker"] = "noise 0 0.09s vol 0.3 attack 0.02 fade 1.5",
         ["conga"] = "sine 300>200 0.25s vol 0.7 fm 1.5 0.15 fade 2",
+        ["choir"] = "triangle 261.6 1s vol 0.4 soft 0.3 vibrato 0.006 5 fade 0", ["trumpet"] = "saw 261.6 1s vol 0.4 vibrato 0.005 5 fade 0",
+        ["accordion"] = "square 261.6 1s vol 0.35 duty 0.4 tremolo 0.2 6 fade 0", ["dist guitar"] = "saw 261.6 1.5s vol 1 filter low 2200 0.3 fade 0.7",
+        ["sitar"] = "saw 261.6 1.3s vol 0.45 fm 2 0.3 filter band 2000>800 0.4 fade 2", ["timpani"] = "sine 261.6>250 1.2s vol 0.45 fm 1.5 0.12 fade 2.5",
+        ["rim"] = "square 1800 0.03s vol 0.4 soft 0.4 fade 3", ["triangle"] = "sine 4200 1s vol 0.25 fm 2.76 0.3 fade 2",
+        ["woodblock"] = "sine 900 0.06s vol 0.6 fm 2.3 0.3 fade 3", ["timbale"] = "triangle 420>380 0.35s vol 0.5 ring 1.6 fade 2.5",
+        ["splash"] = "noise 0 0.5s vol 0.4 soft 0.02 fade 1.6", ["guiro"] = "noise 2500 0.25s vol 0.3 tremolo 1 40 fade 1",
     };
 
     private const string OwnLine = "a line of my own";
@@ -172,6 +178,10 @@ public partial class MidiImportWindow : Window
         ("closed hat", ["closed hat", "hh", "hihat", "hi-hat", "hat", "chh"]), ("open hat", ["open hat", "ohh", "open"]),
         ("crash", ["crash", "cymbal", "cym"]), ("ride", ["ride"]), ("tom", ["tom"]),
         ("cowbell", ["cowbell", "cow"]), ("shaker", ["shaker", "tambourine", "maracas", "shk"]), ("conga", ["conga", "bongo"]),
+        ("rim", ["rim", "stick", "sidestick"]), ("triangle", ["triangle", "tri"]), ("woodblock", ["woodblock", "wood", "block", "clave"]),
+        ("timbale", ["timbale", "timb"]), ("splash", ["splash", "china"]), ("guiro", ["guiro", "scrape"]),
+        ("choir", ["choir", "voice", "vox", "aah", "ooh"]), ("trumpet", ["trumpet", "trombone", "tpt"]), ("accordion", ["accordion", "harmonica", "accord"]),
+        ("dist guitar", ["dist", "distortion", "overdrive", "drive"]), ("sitar", ["sitar"]), ("timpani", ["timpani", "timp", "kettle"]),
         ("bass", ["bass"]), ("sid bass", ["sid bass", "synth bass", "acid", "303"]), ("lead", ["lead", "melody", "solo"]),
         ("sid lead", ["sid lead", "sid", "c64"]), ("piano", ["piano", "keys"]), ("epiano", ["epiano", "e-piano", "rhodes", "ep"]),
         ("strings", ["string", "violin", "cello"]), ("harp", ["harp"]), ("pad", ["pad", "choir", "chord"]), ("organ", ["organ"]),

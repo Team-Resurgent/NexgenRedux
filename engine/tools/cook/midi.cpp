@@ -333,6 +333,12 @@ namespace
         { "chip", nullptr, 0, 0, 0.125, {}, "square 261.6 1s vol 0.3 duty 0.125 fade 0" },
         { "sid bass", "saw 261.6 0.8s vol 0.35 filter low 2500>200 0.8 fade 1", 0, 0, 0, {} },
         { "sid lead", "square 261.6 2s vol 0.3 pwm 0.35 2 vibrato 0.008 6 fade 0.3", 0, 0, 0, {} },
+        { "choir", nullptr, 5, 0.35, 0, { .voices = 3, .vibrato = 0.025, .vibratoTimes = 5 }, "triangle 261.6 1s vol 0.4 soft 0.3 vibrato 0.006 5 fade 0" },
+        { "trumpet", nullptr, 12, 0.95, 0, { .vibrato = 0.02, .vibratoTimes = 5 }, "saw 261.6 1s vol 0.4 vibrato 0.005 5 fade 0" },
+        { "accordion", nullptr, 5, 0.7, 0, { .voices = 3, .tremolo = 0.1, .tremoloTimes = 6 }, "square 261.6 1s vol 0.35 duty 0.4 tremolo 0.2 6 fade 0" },
+        { "dist guitar", "saw 261.6 1.5s vol 1 filter low 2200 0.3 fade 0.7", 0, 0, 0, {} },
+        { "sitar", "saw 261.6 1.3s vol 0.45 fm 2 0.3 filter band 2000>800 0.4 fade 2", 0, 0, 0, {} },
+        { "timpani", "sine 261.6>250 1.2s vol 0.45 fm 1.5 0.12 fade 2.5", 0, 0, 0, {} },
         { "kick", "sine 160>45 0.3s vol 0.9 fade 1.5", 0, 0, 0, {} },
         { "snare", "noise 0 0.22s vol 0.7 soft 0.3 grit 0.3 fade 1.8", 0, 0, 0, {} },
         { "clap", "noise 0 0.16s vol 0.6 soft 0.15 fade 2.2", 0, 0, 0, {} },
@@ -344,6 +350,12 @@ namespace
         { "cowbell", "square 540 0.3s vol 0.35 fm 1.48 0.4 soft 0.3 fade 2.5", 0, 0, 0, {} },
         { "shaker", "noise 0 0.09s vol 0.3 attack 0.02 fade 1.5", 0, 0, 0, {} },
         { "conga", "sine 300>200 0.25s vol 0.7 fm 1.5 0.15 fade 2", 0, 0, 0, {} },
+        { "rim", "square 1800 0.03s vol 0.4 soft 0.4 fade 3", 0, 0, 0, {} },
+        { "triangle", "sine 4200 1s vol 0.25 fm 2.76 0.3 fade 2", 0, 0, 0, {} },
+        { "woodblock", "sine 900 0.06s vol 0.6 fm 2.3 0.3 fade 3", 0, 0, 0, {} },
+        { "timbale", "triangle 420>380 0.35s vol 0.5 ring 1.6 fade 2.5", 0, 0, 0, {} },
+        { "splash", "noise 0 0.5s vol 0.4 soft 0.02 fade 1.6", 0, 0, 0, {} },
+        { "guiro", "noise 2500 0.25s vol 0.3 tremolo 1 40 fade 1", 0, 0, 0, {} },
     };
     const char* const kFamilies[] = { "Piano", "Chromatic", "Organ", "Guitar", "Bass", "Strings", "Ensemble", "Brass", "Reed", "Pipe",
                                       "Synth lead", "Synth pad", "Synth effects", "Ethnic", "Percussive", "Sound effects" };
@@ -374,18 +386,18 @@ namespace
         static const char* const byProgram[128] = {
             "piano", "piano", "piano", "piano", "epiano", "epiano", "pluck", "pluck",                    // pianos
             "bells", "bells", "bells", "vibes", "marimba", "marimba", "bells", "pluck",                  // chromatic
-            "organ", "organ", "organ", "organ", "organ", "reed", "reed", "reed",                         // organs
-            "guitar", "guitar", "guitar", "guitar", "pluck", "lead", "lead", "guitar",                   // guitars
+            "organ", "organ", "organ", "organ", "organ", "accordion", "accordion", "accordion",          // organs
+            "guitar", "guitar", "guitar", "guitar", "pluck", "dist guitar", "dist guitar", "guitar",     // guitars
             "bass", "bass", "bass", "bass", "bass", "bass", "sid bass", "sid bass",                      // basses
-            "strings", "strings", "strings", "strings", "strings", "pluck", "harp", "tom",               // strings
-            "strings", "strings", "strings", "strings", "pad", "pad", "pad", "brass",                    // ensembles
-            "brass", "brass", "brass", "brass", "brass", "brass", "brass", "brass",                      // brass
+            "strings", "strings", "strings", "strings", "strings", "pluck", "harp", "timpani",           // strings
+            "strings", "strings", "strings", "strings", "choir", "choir", "choir", "brass",              // ensembles
+            "trumpet", "trumpet", "brass", "trumpet", "brass", "brass", "brass", "brass",                // brass
             "reed", "reed", "reed", "reed", "reed", "reed", "reed", "reed",                              // reeds
             "flute", "flute", "flute", "flute", "flute", "flute", "flute", "flute",                      // pipes
             "chip", "lead", "sid lead", "flute", "sid lead", "pad", "lead", "sid bass",                  // synth leads
-            "pad", "pad", "pad", "pad", "pad", "pad", "pad", "pad",                                      // synth pads
+            "pad", "pad", "pad", "choir", "pad", "pad", "pad", "pad",                                    // synth pads
             "synth", "synth", "bells", "pad", "synth", "synth", "synth", "synth",                        // synth effects
-            "pluck", "pluck", "pluck", "pluck", "marimba", "reed", "strings", "reed",                    // ethnic
+            "sitar", "pluck", "pluck", "pluck", "marimba", "reed", "strings", "reed",                    // ethnic
             "bells", "cowbell", "steel", "marimba", "tom", "tom", "tom", "crash",                        // percussive
             "synth", "synth", "synth", "synth", "synth", "synth", "synth", "crash",                      // sound effects
         };
@@ -398,15 +410,21 @@ namespace
         switch (key)
         {
         case 35: case 36: return "kick";
-        case 37: case 38: case 40: return "snare";
+        case 37: return "rim";
+        case 38: case 40: return "snare";
         case 39: return "clap";
         case 42: case 44: return "closed hat";
         case 46: return "open hat";
-        case 49: case 52: case 55: case 57: return "crash";
+        case 49: case 57: return "crash";
+        case 52: case 55: return "splash";
         case 51: case 53: case 59: return "ride";
         case 56: return "cowbell";
         case 54: case 69: case 70: case 82: return "shaker";
         case 60: case 61: case 62: case 63: case 64: return "conga";
+        case 65: case 66: return "timbale";
+        case 73: case 74: return "guiro";
+        case 75: case 76: case 77: return "woodblock";
+        case 80: case 81: return "triangle";
         default: return "tom";
         }
     }
@@ -616,7 +634,8 @@ int musicInstruments()
                 programs += std::string(programs.empty() ? "\"" : ",\"") + kGeneralMidiDrums[key - 35] + "\"";
             }
         }
-        static const char* const drums[] = { "kick", "snare", "clap", "closed hat", "open hat", "crash", "ride", "tom", "cowbell", "shaker", "conga" };
+        static const char* const drums[] = { "kick", "snare", "clap", "closed hat", "open hat", "crash", "ride", "tom", "cowbell", "shaker", "conga",
+                                             "rim", "triangle", "woodblock", "timbale", "splash", "guiro" };
         bool drum = false;
         for (const char* d : drums) drum = drum || !strcmp(d, m.name);
         printf("{\"name\":\"%s\",\"line\":\"%s\",\"held\":%s,\"drum\":%s,\"programs\":[%s]}\n", m.name, m.line ? m.line : m.like,

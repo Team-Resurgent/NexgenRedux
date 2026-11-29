@@ -1062,8 +1062,9 @@ aren't enough, those with the biggest chords give some up and the lowest notes o
 channel is a sample of its own, named for the channel and what it is; the drums share channels, but each drum key is a sample of
 its own, so the sample says which it is. `--info` lists them, a line of JSON each, with the notes each plays at once. Each is a
 sound made for what General MIDI says it is, each of its 128 instruments the nearest of piano, epiano, bells, vibes, marimba,
-organ, guitar, pluck, harp, bass, sid bass, strings, brass, reed, flute, lead, sid lead, chip, pad, synth and steel, and each drum
-the nearest of kick, snare, clap, closed hat, open hat, crash, ride, tom, cowbell, shaker and conga. Those that hold their note
+organ, accordion, guitar, dist guitar, pluck, sitar, harp, bass, sid bass, strings, choir, brass, trumpet, reed, flute, lead,
+sid lead, chip, pad, synth, steel and timpani, and each drum the nearest of kick, snare, rim, clap, closed hat, open hat, crash,
+splash, ride, tom, timbale, conga, cowbell, shaker, triangle, woodblock and guiro. Those that hold their note
 are looped a second long and move as they are held, strings and pads with a chorus of voices a little apart, leads with their
 width swinging as the SID's did, organs with a tremolo, reeds and flutes with vibrato, each moving a whole number of times in the
 loop so that it joins without a click; the struck ones are sound lines, the electric piano and marimba by FM, the SID bass by its

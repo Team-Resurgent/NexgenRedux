@@ -49,6 +49,12 @@ public partial class MusicWindow : Window
             if (_setting || Orders.SelectedIndex < 0) return;
             _order = Orders.SelectedIndex;
             ShowOrder();
+            // A pattern playing by itself: the one chosen now, from the row it was on, so the beat goes on.
+            if (IsPlaying && LoopHow() is "pattern" or "once")
+            {
+                _live.Play(_order, Math.Max(0, Grid.PlayRow));
+                ShowPlaying();
+            }
         };
         OrderPattern.ValueChanged += (_, _) =>
         {

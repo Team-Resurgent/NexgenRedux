@@ -5,5 +5,6 @@
         <ColorPaletteResources x:Key="Dark" Accent="#458CF5" RegionColor="#10141F" />
       </FluentTheme.Palettes>
     </FluentTheme>
+    <StyleInclude Source="avares://Avalonia.Controls.ColorPicker/Themes/Fluent/Fluent.xaml" />
   </Application.Styles>
 </Application>

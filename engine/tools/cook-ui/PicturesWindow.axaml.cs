@@ -92,6 +92,20 @@ public partial class PicturesWindow : Window
         };
         PaletteRemove.Click += (_, _) => RemoveSwatch();
         PaletteHex.KeyDown += (_, e) => { if (e.Key == Key.Enter) TakeHex(); };
+        // The wheels: each colour as it is moved, the hex beside them in step.
+        PaletteWheel.ColorChanged += (_, e) =>
+        {
+            if (_wheeling || _swatch < 0 || _swatch >= _colours.Count) return;
+            uint c = e.NewColor.ToUInt32() | 0xFF000000;
+            if (c == _colours[_swatch]) return;
+            _colours[_swatch] = c;
+            PaletteChanged();
+        };
+        PxWheel.ColorChanged += (_, e) =>
+        {
+            if (_wheeling) return;
+            PxColour.Text = $"#{e.NewColor.ToUInt32():X8}";
+        };
         PaletteHex.LostFocus += (_, _) => TakeHex();
         PaletteSave.Click += async (_, _) =>
         {
@@ -145,7 +159,12 @@ public partial class PicturesWindow : Window
             if (PixelGlyph.TryColour(PxColour.Text, out uint c))
             {
                 Paint.Colour = c;
-                PxSwatch.Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromUInt32(c));
+                if (PxWheel.Color.ToUInt32() != c)
+                {
+                    _wheeling = true;
+                    PxWheel.Color = Avalonia.Media.Color.FromUInt32(c);
+                    _wheeling = false;
+                }
             }
         };
         Paint.Picked += c => { PxColour.Text = $"#{c:X8}"; UseTool(PixelView.Tool.Pen); };
@@ -373,6 +392,7 @@ public partial class PicturesWindow : Window
     // --- The palette ---
 
     private readonly List<uint> _colours = [];   // ARGB, opaque
+    private bool _wheeling;                      // a wheel being set to show a colour, not a colour chosen on it
     private int _swatch = -1;                    // the one chosen
 
     private static List<uint> Distinct(uint[] pixels) => pixels.Where(c => c >> 24 != 0).Select(c => c | 0xFF000000).Distinct().ToList();
@@ -430,6 +450,13 @@ public partial class PicturesWindow : Window
             PaletteSwatches.Children.Add(swatch);
         }
         PaletteHex.Text = _swatch >= 0 && _swatch < _colours.Count ? $"#{_colours[_swatch] & 0xFFFFFF:X6}" : "";
+        PaletteWheel.IsEnabled = _swatch >= 0 && _swatch < _colours.Count;
+        if (PaletteWheel.IsEnabled && PaletteWheel.Color.ToUInt32() != _colours[_swatch])
+        {
+            _wheeling = true;
+            PaletteWheel.Color = Avalonia.Media.Color.FromUInt32(_colours[_swatch]);
+            _wheeling = false;
+        }
         PaletteSays.Text = _colours.Count == 0 ? "No colours yet: start from this picture's best, or from a picture" : $"{_colours.Count} colour{(_colours.Count == 1 ? "" : "s")}; click one to change it";
         PaletteRemove.IsEnabled = _colours.Count > 1 && _swatch >= 0;
         if (ColourFrom.SelectedIndex == 1 && _colours.Count > 0)

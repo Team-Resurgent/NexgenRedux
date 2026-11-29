@@ -36,7 +36,7 @@ Every game has sounds made by script in `shared/sfx.as`, which its screens play 
 of equal frames, for `Canvas.sprite`, or packed into an atlas with a `.json` of where each is, for `engine:atlas.as`; trim and
 gap as you like. Open atlas… takes an atlas made before back to its pictures, by its `.json`, each as big as it was and
 named as it was, to add more to and make again. Colours: a picture brought down, dithered or not, to so many of its own
-colours, or to a palette: its colours as swatches, each clicked to change, added or taken out, started from the picture's
+colours, or to a palette: its colours as swatches, each clicked to change by a colour wheel or its hex, added or taken out, started from the picture's
 best or from another picture, and saved as a PNG a pixel each colour, which `cook picture --palette` reads. Pixels: a
 picture of up to 256 a side drawn on pixel by pixel, with the tools at the side (pen P, eraser E, fill F, picker I, wand W,
 box B), the colours the picture has as swatches to draw with, flipped across or down, turned a quarter either way, outlined, Ctrl+Z and Y, and saved bigger by whole

@@ -999,7 +999,8 @@ int musicImportSid(int argc, char** argv)
             n.pitch = best;
             // A plain note: a wave, held. A drum, or a sound like one: what its first frames do, as a sample.
             for (size_t f = noteFrom; f < std::min(to, noteFrom + 8); f++)
-                n.drum = n.drum || soundOf(frames[f].voice[v]) == 0 || (frames[f].voice[v].control & 6);
+                n.drum = n.drum || soundOf(frames[f].voice[v]) == 0 || (frames[f].voice[v].control & 6) ||
+                         (soundOf(frames[f].voice[v]) > 0 && (frames[f].voice[v].control & 0x40) && (frames[f].voice[v].control & 0x30));
             if (!n.drum)
             {
                 for (size_t f = noteFrom; f < to && n.sound < 0; f++) n.sound = soundOf(frames[f].voice[v]);
@@ -1029,7 +1030,8 @@ int musicImportSid(int argc, char** argv)
                 // Synced or ringed: what it sounds is also the pitch of the voice before it, from its own.
                 const Voice& source = frames[f].voice[(v + 2) % 3];
                 if ((vo.control & 6) && source.freq && vo.freq) offset += 1000 * std::round(pitchOf(source) - pitchOf(vo));
-                steps.push_back({ sound, offset, filterOf(frames[f], v, vo) });
+                const int with = sound > 0 && (vo.control & 0x40) ? (vo.control >> 4) & 3 : 0;   // a pulse's triangle or saw
+                steps.push_back({ sound + 8 * with, offset, filterOf(frames[f], v, vo) });
             }
             // What it comes to: the fewest last frames that go over again before them.
             // What it comes to: the fewest last frames that go over again, a chord heard through sync or ring (the
@@ -1171,12 +1173,18 @@ int musicImportSid(int argc, char** argv)
             const Voice& vo = frames[f].voice[n->voice];
             // Through the filter (a state variable one): its cutoff as the sample plays, its resonance a Q of 0.7 to 2.6.
             const Frame& fr = frames[f];
-            const bool through = ((fr.route >> n->voice) & 1) && fr.kinds;
+            // A low pass above what the sample can hold lets all of it by.
+            const double norm = cutoffHz(fr.cutoff) / playedAt;
+            const bool through = ((fr.route >> n->voice) & 1) && fr.kinds && !(fr.kinds == 1 && norm >= 0.2);
             filtered = filtered || through;
-            const double tune = 2 * sin(3.14159265 * std::min(0.2, cutoffHz(fr.cutoff) / playedAt));
+            const double tune = 2 * sin(3.14159265 * std::min(0.2, norm));
             const double damp = 1 / (0.707 * pow(2.0, fr.resonance / 8.0));
             const Voice& source = frames[f].voice[(n->voice + 2) % 3];
             const int sound = soundOf(vo);
+            // A pulse with a triangle or saw: as the SID mixes them, the other wave while the pulse is high, nothing
+            // while it is low (a triangle so ringed, its pitch the ring's, as is heard).
+            const int waves = vo.control >> 4;
+            const bool combined = sound > 0 && (waves & 4) && (waves & 3);
             const double hz = hzFor > 0 ? hzFor : vo.freq ? base * pow(2.0, (pitchOf(vo) - n->pitch) / 12.0) : base;
             const double sourceHz = sourceFor > 0 ? sourceFor : source.freq ? base * pow(2.0, (pitchOf(source) - n->pitch) / 12.0) : 0;
             const bool sync = hzFor == 0 && (vo.control & 2), ring = hzFor == 0 && (vo.control & 4);
@@ -1197,6 +1205,11 @@ int musicImportSid(int argc, char** argv)
                 {
                     if (floor(phase * 16) != floor(was * 16)) noise = noise * 1103515245u + 12345u;   // sixteen a wave
                     out = (static_cast<int>(noise >> 24 & 0xFF) - 128) / 128.0 * 0.6;
+                }
+                else if (combined)
+                {
+                    const double other = (waves & 1) ? (1 - 4 * fabs(ph - 0.5)) * (ring && sourcePhase >= 0.5 ? -1 : 1) : 2 * ph - 1;
+                    out = ph >= vo.pulse / 4096.0 ? other * 0.8 : 0;
                 }
                 else if (sound > 0 && sound <= 5) out = ph < widths[sound] ? 0.8 : -0.8;
                 else if (sound == 6) out = (2 * ph - 1) * 0.8;
@@ -1298,6 +1311,7 @@ int musicImportSid(int argc, char** argv)
             if (sound == lastSound || sound < 0) continue;
             if (!name.empty()) name += ">";
             name += shortNames[sound];
+            if (sound > 0 && (frames[n->from + k].voice[n->voice].control & 0x40)) name += (frames[n->from + k].voice[n->voice].control & 0x10) ? "+tri" : (frames[n->from + k].voice[n->voice].control & 0x20) ? "+saw" : "";
             if (frames[n->from + k].voice[n->voice].control & 6) name += (frames[n->from + k].voice[n->voice].control & 4) ? " ring" : " sync";
             if (const int fk = filterOf(frames[n->from + k], n->voice, frames[n->from + k].voice[n->voice]) >> 12) name += fk & 1 ? " lp" : fk & 2 ? " bp" : " hp";
             lastSound = sound;

@@ -90,6 +90,17 @@ public partial class SoundWindow : Window
             new Knob { Name = "Wobble", Min = 0, Max = 0.5f, Get = s => s.Depth, Set = (s, v) => { s.Depth = v; if (v > 0 && s.Rate <= 0) s.Rate = 8; } },
             new Knob { Name = "Wobble speed", Min = 0, Max = 40, Say = v => $"{v:0.0} Hz", Get = s => s.Rate, Set = (s, v) => s.Rate = v, Shown = s => s.Depth > 0 },
             new Knob { Name = "Width", Min = 0.05f, Max = 0.95f, Get = s => s.Duty, Set = (s, v) => s.Duty = v, Shown = s => s.Wave == 0 },
+            new Knob { Name = "Width swing", Min = 0, Max = 0.45f, Say = v => v < 0.005f ? "none" : v.ToString("0.00"), Get = s => s.Pwm, Set = (s, v) => { s.Pwm = v < 0.005f ? 0 : v; if (s.Pwm > 0 && s.PwmRate <= 0) s.PwmRate = 3; }, Shown = s => s.Wave == 0 },
+            new Knob { Name = "Swing speed", Min = 0.1f, Max = 20, Log = true, Say = v => $"{v:0.0} Hz", Get = s => s.PwmRate, Set = (s, v) => s.PwmRate = v, Shown = s => s.Wave == 0 && s.Pwm > 0 },
+            new Knob { Name = "Tremolo", Min = 0, Max = 1, Say = v => v < 0.005f ? "none" : v.ToString("0.00"), Get = s => s.Tremolo, Set = (s, v) => { s.Tremolo = v < 0.005f ? 0 : v; if (s.Tremolo > 0 && s.TremoloRate <= 0) s.TremoloRate = 8; } },
+            new Knob { Name = "Tremolo speed", Min = 0.1f, Max = 40, Log = true, Say = v => $"{v:0.0} Hz", Get = s => s.TremoloRate, Set = (s, v) => s.TremoloRate = v, Shown = s => s.Tremolo > 0 },
+            new Knob { Name = "FM", Min = 0, Max = 3, Say = v => v < 0.005f ? "none" : v.ToString("0.00"), Get = s => s.FmDepth, Set = (s, v) => { s.FmDepth = v < 0.005f ? 0 : v; if (s.FmDepth > 0 && s.FmRatio <= 0) s.FmRatio = 2; }, Shown = s => s.Wave != 4 },
+            new Knob { Name = "FM ratio", Min = 0.25f, Max = 8, Log = true, Say = v => $"× {v:0.00}", Get = s => s.FmRatio, Set = (s, v) => s.FmRatio = Math.Max(v, 0.25f), Shown = s => s.Wave != 4 && s.FmDepth > 0 },
+            new Knob { Name = "Ring", Min = 0, Max = 8, Say = v => v < 0.01f ? "none" : $"× {v:0.00}", Get = s => s.Ring, Set = (s, v) => s.Ring = v < 0.01f ? 0 : v },
+            new Knob { Name = "Chord speed", Min = 2, Max = 100, Log = true, Say = v => $"{v:0} a second", Get = s => s.ArpRate, Set = (s, v) => s.ArpRate = Math.Max(v, 2), Shown = s => s.Arp.Count > 0 },
+            new Knob { Name = "Cutoff", Min = 20, Max = 8000, Log = true, Say = Hz, Get = s => s.Cutoff, Set = (s, v) => { bool steady = Math.Abs(s.Cutoff - s.CutoffTo) < 0.5f; s.Cutoff = Math.Max(v, 20); if (steady) s.CutoffTo = s.Cutoff; }, Shown = s => s.Filter > 0 },
+            new Knob { Name = "Cutoff to", Min = 20, Max = 8000, Log = true, Say = Hz, Get = s => s.CutoffTo, Set = (s, v) => s.CutoffTo = Math.Max(v, 20), Shown = s => s.Filter > 0 },
+            new Knob { Name = "Resonance", Min = 0, Max = 0.98f, Get = s => s.Resonance, Set = (s, v) => s.Resonance = v, Shown = s => s.Filter > 0 },
         ];
         for (int i = 0; i < _knobs.Count; i++)
         {
@@ -126,6 +137,31 @@ public partial class SoundWindow : Window
             }
         };
         PitchKind.SelectionChanged += (_, _) => { if (!_setting) PitchChosen(); };
+        FilterKind.SelectionChanged += (_, _) =>
+        {
+            if (_setting || FilterKind.SelectedIndex < 0) return;
+            if (_sound.Filter == 0 && FilterKind.SelectedIndex > 0)
+            {
+                // A start that is heard: a sweep down, singing a little.
+                (_sound.Cutoff, _sound.CutoffTo, _sound.Resonance) = FilterKind.SelectedIndex == 3 ? (200f, 2000f, 0.5f) : (2500f, 300f, 0.6f);
+            }
+            _sound.Filter = FilterKind.SelectedIndex;
+            Changed(true);
+        };
+        ArpText.TextChanged += (_, _) =>
+        {
+            if (_setting) return;
+            string text = (ArpText.Text ?? "").Trim();
+            List<float> steps = [];
+            foreach (string part in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (!float.TryParse(part, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float v)) return;
+                steps.Add(v);
+            }
+            _sound.Arp = steps;
+            if (steps.Count > 0 && _sound.ArpRate <= 0) _sound.ArpRate = 50;
+            Changed(true, lineToo: true, notesToo: false);
+        };
         NotesText.TextChanged += (_, _) =>
         {
             if (_setting || NotesText.Text == _notesShown || PitchKind.SelectedIndex != 2)
@@ -245,6 +281,9 @@ public partial class SoundWindow : Window
     {
         _setting = true;
         WaveKind.SelectedIndex = _sound.Wave;
+        FilterKind.SelectedIndex = _sound.Filter;
+        string chord = string.Join(",", _sound.Arp.Select(v => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)));
+        if (!ArpText.IsFocused && ArpText.Text != chord) ArpText.Text = chord;
         PitchKind.SelectedIndex = _sound.Slide ? 1 : _sound.Notes.Count > 1 ? 2 : 0;
         NotesText.IsVisible = PitchKind.SelectedIndex == 2;
         if (notesToo)

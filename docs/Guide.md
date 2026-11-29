@@ -1152,8 +1152,17 @@ with `#` or `b`, `F#3`, `Bb2`); how long, `0.18s`; `vol` how loud, `grit` noise 
 `attack` seconds to come in, `fade` how it dies away (0 not at all, 1 evenly, 2 quickly at first), `vibrato` how much and how
 fast it wobbles, `duty` a square's width, `seed` other noise. Noise at a pitch changes that often; `noise 0` is white.
 
+Much of what the Commodore 64's SID chip did is there too: `tremolo 0.5 8` the loudness wobbling, how much (0 to 1) and how
+fast; `fm 3.5 0.8` another wave, at 3.5 times the pitch, shaking this one's by 0.8 of a turn, for bells, zaps and electric
+pianos; `pwm 0.3 4` a square's width swinging 0.3 either way of its duty, 4 times a second, the C64's swirling leads; `ring
+2.5` the sound multiplied by a sine at 2.5 times the pitch, for metal and gongs; `arp 0,4,7 50` a chord in one voice, the note
+and 4 and 7 semitones above it in turn 50 times a second; and `filter low 2000>200 0.7`, a resonant filter, `low`, `band` or
+`high` pass, its cutoff in hertz sliding from one to the other (or steady, if one), and its resonance, 0 to 1, singing as it
+nears 1: `saw C2 0.5s filter low 3000>150 0.85` is a SID bass.
+
 `cook sound "<line>" out.wav` makes the same sound as a WAV, sample for sample; `cook sound --list` gives the lines of the ones
-every game has (coin, jump, hurt, thud, crunch, step, win, lose, blip, select, open, pop, laser, explosion, powerup). Nexgen
+every game has (coin, jump, hurt, thud, crunch, step, win, lose, blip, select, open, pop, laser, explosion, powerup, bell,
+alarm, chip, engine, zap, squelch, chord, gong, wah). Nexgen
 Cook's Sounds window makes them by ear: start from one of those or from chance, move the sliders and hear it as it changes,
 then copy it as script or save a WAV.
 

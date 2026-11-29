@@ -18,6 +18,13 @@ public sealed class SoundLine
     public bool Slide;
     public float Seconds = 0.2f, Volume = 0.4f, Grit, Soft, Attack = 0.004f, Fade = 2, Depth, Rate, Duty = 0.5f;
     public uint Seed = 1234567;
+    // As the SID chip's voices have them: the loudness wobbling, another wave shaking the phase, a square's width
+    // swinging, multiplied by a sine, a chord in one voice, and a resonant filter.
+    public float Tremolo, TremoloRate, FmRatio, FmDepth, Pwm, PwmRate, Ring, ArpRate;
+    public List<float> Arp = [];
+    public int Filter;   // 0 none, 1 low, 2 band, 3 high pass
+    public float Cutoff = 1000, CutoffTo = 1000, Resonance;
+    public static readonly string[] Filters = ["", "low", "band", "high"];
 
     private static string N(float v) => v.ToString("0.###", CultureInfo.InvariantCulture);
 
@@ -29,7 +36,9 @@ public sealed class SoundLine
         if (hz <= 0) return null;
         double midi = 69 + 12 * Math.Log2(hz / 440.0);
         int near = (int)Math.Round(midi);
-        if (Math.Abs(midi - near) > 0.01 || near < 12 || near > 131) return null;
+        // Only a note's own pitch, as a name gives it (to a float's rounding): 988 stays 988, not B5's 987.77.
+        double exact = 440 * Math.Pow(2, (near - 69) / 12.0);
+        if (Math.Abs(hz - exact) > exact * 1e-6 || near < 12 || near > 131) return null;
         return NoteNames[near % 12] + (near / 12 - 1);
     }
 
@@ -76,6 +85,8 @@ public sealed class SoundLine
     {
         Wave = Wave, Notes = [.. Notes], Slide = Slide, Seconds = Seconds, Volume = Volume, Grit = Grit, Soft = Soft,
         Attack = Attack, Fade = Fade, Depth = Depth, Rate = Rate, Duty = Duty, Seed = Seed,
+        Tremolo = Tremolo, TremoloRate = TremoloRate, FmRatio = FmRatio, FmDepth = FmDepth, Pwm = Pwm, PwmRate = PwmRate, Ring = Ring,
+        Arp = [.. Arp], ArpRate = ArpRate, Filter = Filter, Cutoff = Cutoff, CutoffTo = CutoffTo, Resonance = Resonance,
     };
 
     public override string ToString()
@@ -88,6 +99,12 @@ public sealed class SoundLine
         if (Depth > 0) w.Add($"vibrato {N(Depth)} {N(Rate)}");
         if (Wave == 0 && Math.Abs(Duty - 0.5f) > 0.001f) w.Add("duty " + N(Duty));
         if (Seed != 1234567 && (Wave == 4 || Grit > 0)) w.Add("seed " + Seed);
+        if (Tremolo > 0) w.Add($"tremolo {N(Tremolo)} {N(TremoloRate)}");
+        if (FmDepth > 0) w.Add($"fm {N(FmRatio)} {N(FmDepth)}");
+        if (Wave == 0 && Pwm > 0) w.Add($"pwm {N(Pwm)} {N(PwmRate)}");
+        if (Ring > 0) w.Add("ring " + N(Ring));
+        if (Arp.Count > 0) w.Add($"arp {string.Join(",", Arp.Select(N))} {N(ArpRate)}");
+        if (Filter > 0) w.Add($"filter {Filters[Filter]} {(Math.Abs(Cutoff - CutoffTo) < 0.5f ? N(Cutoff) : $"{N(Cutoff)}>{N(CutoffTo)}")} {N(Resonance)}");
         return string.Join(' ', w);
     }
 
@@ -133,6 +150,57 @@ public sealed class SoundLine
                 if (!Value(out s.Depth) || !Value(out s.Rate))
                 {
                     return (null, "\"vibrato\" wants how much and how fast");
+                }
+                continue;
+            }
+            if (w is "tremolo" or "pwm" or "fm")
+            {
+                if (!Value(out float a) || !Value(out float b))
+                {
+                    return (null, $"\"{w}\" wants " + (w == "fm" ? "a ratio and how much" : "how much and how fast"));
+                }
+                if (w == "tremolo") (s.Tremolo, s.TremoloRate) = (a, b);
+                else if (w == "pwm") (s.Pwm, s.PwmRate) = (a, b);
+                else (s.FmRatio, s.FmDepth) = (a, b);
+                continue;
+            }
+            if (w == "ring")
+            {
+                if (!Value(out s.Ring))
+                {
+                    return (null, "\"ring\" wants a ratio of the pitch");
+                }
+                continue;
+            }
+            if (w == "arp")
+            {
+                s.Arp = [];
+                if (i + 1 < words.Length)
+                {
+                    foreach (string part in words[++i].Split(','))
+                    {
+                        if (!Number(part, out float v)) return (null, "\"arp\" wants semitones, as 0,4,7, and how fast");
+                        s.Arp.Add(v);
+                    }
+                }
+                if (s.Arp.Count == 0 || !Value(out s.ArpRate))
+                {
+                    return (null, "\"arp\" wants semitones, as 0,4,7, and how fast");
+                }
+                continue;
+            }
+            if (w == "filter")
+            {
+                s.Filter = i + 1 < words.Length ? Array.IndexOf(Filters, words[i + 1]) : -1;
+                if (s.Filter <= 0)
+                {
+                    return (null, "\"filter\" wants low, band or high, a cutoff and a resonance");
+                }
+                i++;
+                string[] cut = i + 1 < words.Length ? words[++i].Split('>') : [];
+                if (cut.Length is 0 or > 2 || !Number(cut[0], out s.Cutoff) || !Number(cut[^1], out s.CutoffTo) || !Value(out s.Resonance))
+                {
+                    return (null, "\"filter\" wants low, band or high, a cutoff and a resonance");
                 }
                 continue;
             }

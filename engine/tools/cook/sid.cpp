@@ -1,7 +1,8 @@
 // cook music import, for a Commodore 64's SID tune (.sid, PSID or RSID): its 6502 code run, a tune of it chosen, and what
 // it has the SID chip play, frame by frame, made into a MOD to change in a tracker: each of the SID's three voices a
 // channel, its notes on rows, its pitch moving and its loudness as effects, its waves as samples. The tune as written,
-// not its sound exactly: its filter is a simple one, made into the samples of the notes that go through it, and a
+// not its sound exactly: an 8580's filter is a simple one, made into the samples of the notes that go through it (a
+// 6581's not at all), and a
 // held note's sound doesn't change as the SID's might.
 #include <math.h>
 #include <stdio.h>
@@ -351,6 +352,7 @@ namespace
     struct Sid
     {
         bool rsid = false, ntsc = false;
+        bool for8580 = false;   // the later SID, whose filter is the one made here
         int version = 0, songs = 1, start = 1;
         u16 load = 0, init = 0, play = 0;
         unsigned speed = 0;
@@ -394,6 +396,7 @@ namespace
         if (s.version >= 2 && f.size() >= 0x7C)
         {
             s.ntsc = ((be(0x76) >> 2) & 3) == 2;
+            s.for8580 = ((be(0x76) >> 4) & 3) == 2;
         }
         if (offset >= f.size())
         {
@@ -482,6 +485,9 @@ namespace
             fr.kinds = (c.sid[0x18] >> 4) & 7;
             for (int v = 0; v < 3; v++)
                 fr.voice[v].muted = ((fr.route >> v) & 1) ? fr.kinds == 0 : v == 2 && (c.sid[0x18] & 0x80);
+            // The filter only for a tune written for the 8580: a 6581's differs from chip to chip, its cutoff far
+            // from evenly, and one made as an 8580's makes its tunes sound wrong.
+            if (!s.for8580) fr.route = 0;
         }
         return true;
     }
@@ -1185,19 +1191,19 @@ int musicImportSid(int argc, char** argv)
             static const double widths[] = { 0, 0.0625, 0.125, 0.25, 0.375, 0.5 };
             for (size_t k = 0; k < count; k++)
             {
-                // Synced: begun again as the voice before reaches the top half of its wave (its highest bit set, as
-                // reSID has it), when, ringed, its triangle turns over too.
-                const bool lower = sourcePhase < 0.5;
+                // Synced: begun again as the voice before comes round (so a held one's loop, whole waves of that
+                // voice from the start of one, joins).
                 sourcePhase += sourceHz / 8363.0;
+                const bool wrapped = sourcePhase >= 1;
                 sourcePhase -= floor(sourcePhase);
-                if (sync && lower && sourcePhase >= 0.5) phase = floor(phase);
+                if (sync && wrapped) phase = floor(phase);
                 const double was = phase;
                 phase += hz / 8363.0;
                 const double ph = phase - floor(phase);
                 double out = 0;
                 if (sound == 0)
                 {
-                    if (floor(phase * 16) != floor(was * 16)) noise = noise * 1103515245u + 12345u;   // sixteen a wave
+                    if (floor(phase * 8) != floor(was * 8)) noise = noise * 1103515245u + 12345u;
                     out = (static_cast<int>(noise >> 24 & 0xFF) - 128) / 128.0 * 0.6;
                 }
                 else if (sound > 0 && sound <= 5) out = ph < widths[sound] ? 0.8 : -0.8;

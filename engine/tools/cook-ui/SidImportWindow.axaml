@@ -14,7 +14,7 @@
         <TextBlock Classes="label" Text="Following each tune to find how long it is…" />
       </StackPanel>
       <TextBlock Classes="label" TextWrapping="Wrap"
-                 Text="A SID file can hold several tunes: pick one, hear it as it would be made, and make it. Its three voices become channels, its sounds samples, the SID's filter made into them as near as a simple one can." />
+                 Text="A SID file can hold several tunes: pick one, hear it as it would be made, and make it. Its three voices become channels, its sounds samples, the filter of an 8580's tune made into them as near as a simple one can (a 6581's isn't)." />
     </StackPanel>
     <Border Grid.Row="1" Classes="card">
       <ListBox x:Name="Tunes" Background="Transparent" />

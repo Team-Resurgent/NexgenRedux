@@ -1077,8 +1077,8 @@ and what it writes to the SID's three voices each frame becomes notes on three c
 tunes (a SID can hold several), `--tune 3` makes that one (the file's main tune if not said), `--seconds 60` how much of it
 at most (a tune that neither comes round nor ends, 180 if not said). Its plain notes are each a wave, held; its drums, and sounds made with noise,
 sync or ring, are sampled from what they do frame by frame. A tune tuned a little off a piano's notes, as many are, is brought
-to the nearest ones, which it says. Notes through the SID's filter are sampled through one like it (as an 8580's, whose
-cutoff goes evenly); a vibrato is the MOD's, 4xy. It is made as far as the tune comes round, with a jump back to where
+to the nearest ones, which it says. In a tune written for the 8580 (as its file says), notes through the SID's filter are
+sampled through one like the 8580's; a 6581's filter differs from chip to chip and isn't carried over; a vibrato is the MOD's, 4xy. It is made as far as the tune comes round, with a jump back to where
 it does (B), or to its end; `--info --lengths` says each tune's length, and where it comes round. Nexgen
 Cook's Music window is a tracker for MODs: patterns typed as trackers have them (the letter keys a piano, hex for the samples
 and effects), the order they play in, samples from WAVs or from sound lines, MIDI and SID imported, and all of it heard as the engine

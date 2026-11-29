@@ -144,6 +144,13 @@
             </ListBox>
             <TextBlock x:Name="Empty" Classes="label" HorizontalAlignment="Center" TextAlignment="Center" IsHitTestVisible="False" FontSize="15"
                        Text="Add a TrueType (.ttf, .ttc), OpenType (.otf), WOFF or SSFN (.sfn) font, or a bitmap font (BDF, PSF, .hex, BMFont, .fon), or drop one here.&#10;Then keep what is wanted: by block, one by one, or the characters of a text.&#10;A glyph can be copied and pasted to another code point." />
+            <!-- While a font is read and its glyphs drawn: a spinner, over the grid. -->
+            <Border x:Name="Loading" IsVisible="False" Background="#10141F" CornerRadius="8">
+              <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                <ProgressBar IsIndeterminate="True" Width="240" />
+                <TextBlock x:Name="LoadingText" HorizontalAlignment="Center" Foreground="#C9D1E6" />
+              </StackPanel>
+            </Border>
           </Grid>
         </Grid>
       </Border>

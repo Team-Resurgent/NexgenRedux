@@ -114,12 +114,37 @@ public partial class FontWindow : Window
             }
         }
         Say($"Reading {Path.GetFileName(path)}…");
+        Busy(+1, $"Reading {Path.GetFileName(path)}…");
+        try
+        {
+            await AddRead(path, face, characters);
+        }
+        finally
+        {
+            Busy(-1);
+        }
+    }
+
+    // While fonts are read, and their glyphs drawn: the spinner over the grid, for as long as any is.
+    private int _busy;
+
+    private void Busy(int by, string? what = null)
+    {
+        _busy = Math.Max(0, _busy + by);
+        if (what is not null) LoadingText.Text = what;
+        Loading.IsVisible = _busy > 0;
+    }
+
+    private async Task AddRead(string path, int face, string? characters)
+    {
         (SourceFont? font, string error) = await FontTool.List(path, face, characters ?? "");
         if (font is null)
         {
             Say($"{Path.GetFileName(path)}: {error}", true);
             return;
         }
+        LoadingText.Text = $"Drawing {font.Name}'s {font.Glyphs.Count} glyphs…";
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Render);   // the words above seen before the drawing
         font.Tint = SolidColorBrush.Parse(Tints[_sources.Count % Tints.Length]);
         _sources.Add(font);
         // All of it, where no font before has a character.

@@ -2,6 +2,7 @@
 // for an editor, when each row of it is heard.
 #include "audio/audio.h"
 #include "audio/tracker.h"
+#include "tools/cook/third_party.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,7 +25,7 @@ namespace
     const char kMusicHelp[] =
         "Tracker music, MOD and XM, as the engine plays it.\n"
         "\n"
-        "  cook music render <song> <out.wav> [options]\n"
+        "  cook music render <song> <out.wav> [options]   or out.ogg, as Ogg Vorbis\n"
         "      --from ORDER[,ROW]   from that part of the song: an order (from 0) and a row of its pattern\n"
         "      --pattern N          only pattern N, once\n"
         "      --seconds S          no longer than this (10 minutes at most)\n"
@@ -256,7 +257,26 @@ namespace
             }
         }
         nx::closeTracker(song);
-        if (!writeWav(to, stereo))
+        // Ogg Vorbis, if that is what it is to be called; a WAV otherwise.
+        std::string ending = to.size() >= 4 ? to.substr(to.size() - 4) : "";
+        for (char& ch : ending)
+        {
+            ch = static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch + 32 : ch);
+        }
+        if (ending == ".ogg")
+        {
+            size_t size = 0;
+            unsigned char* ogg = cook_ogg(stereo.data(), stereo.size() / 2, 2, nx::kMixRate, 0.5f, &size);
+            std::ofstream out(std::filesystem::path(std::u8string(to.begin(), to.end())), std::ios::binary);
+            const bool written = ogg && out.write(reinterpret_cast<const char*>(ogg), static_cast<std::streamsize>(size)) && out.flush();
+            cook_free(ogg);
+            if (!written)
+            {
+                fprintf(stderr, "cannot write %s\n", to.c_str());
+                return 1;
+            }
+        }
+        else if (!writeWav(to, stereo))
         {
             fprintf(stderr, "cannot write %s\n", to.c_str());
             return 1;

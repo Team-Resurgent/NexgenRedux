@@ -15,6 +15,8 @@ public partial class MusicWindow : Window
 {
     private ModSong _song = MakeNew();
     private string? _path;
+    private byte[]? _clean;   // the song as last saved or opened; null, made here and never saved
+    private bool _closing;    // asked already, and closing
     private int _order;                 // which order is shown
     private int _sample = 1;            // the sample notes are typed with, 1 to 31
     private bool _setting;
@@ -37,7 +39,29 @@ public partial class MusicWindow : Window
         InitializeComponent();
         Directory.CreateDirectory(_folder);
         Grid.Song = _song;
-        NewSong.Click += (_, _) => { Stop(); Unmute(); Remember(); _song = MakeNew(); _path = null; Shown(); };
+        NewSong.Click += async (_, _) =>
+        {
+            if (!await MayReplace("starting another")) return;
+            Stop();
+            Unmute();
+            Remember();
+            _song = MakeNew();
+            _path = null;
+            _clean = _song.Write();   // nothing in it to lose
+            Shown();
+        };
+        _clean = _song.Write();
+        // Changes not saved: asked about before the window goes.
+        Closing += async (_, e) =>
+        {
+            if (_closing || !Unsaved) return;
+            e.Cancel = true;
+            if (await MayReplace("closing"))
+            {
+                _closing = true;
+                Close();
+            }
+        };
         OpenSong.Click += async (_, _) => await Open();
         SaveSong.Click += async (_, _) => await Save(false);
         SaveSongAs.Click += async (_, _) => await Save(true);
@@ -639,8 +663,26 @@ public partial class MusicWindow : Window
 
     private static readonly FilePickerFileType ModFiles = new("ProTracker MOD") { Patterns = ["*.mod"] };
 
+    // Whether the song has changes not saved.
+    private bool Unsaved => _clean is null || !_song.Write().AsSpan().SequenceEqual(_clean);
+
+    // Before the song is replaced: if it has changes not saved, whether to save them first, or not, or not go on.
+    private async Task<bool> MayReplace(string doing)
+    {
+        if (!Unsaved) return true;
+        string name = _path is not null ? Path.GetFileName(_path) : _song.Title.Trim().Length > 0 ? _song.ShownTitle.Trim() : "This song";
+        string? answer = await Ask.Show(this, $"{name} has changes that aren't saved. Save them before {doing}?", "Save", "Don't save", "Cancel");
+        if (answer == "Save")
+        {
+            await Save(false);
+            return !Unsaved;   // not if the saving was given up
+        }
+        return answer == "Don't save";
+    }
+
     private async Task Open()
     {
+        if (!await MayReplace("opening another")) return;
         IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "A song", FileTypeFilter = [ModFiles] });
         if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
         OpenPath(path);
@@ -656,6 +698,7 @@ public partial class MusicWindow : Window
             Remember();
             _song = s;
             _path = path;
+            _clean = _song.Write();
             _order = 0;
             Shown();
         }
@@ -665,6 +708,11 @@ public partial class MusicWindow : Window
         }
     }
 
+    private static readonly FilePickerFileType WavFiles = new("WAV, the song heard, once through") { Patterns = ["*.wav"] };
+    private static readonly FilePickerFileType OggFiles = new("Ogg Vorbis, the song heard, once through") { Patterns = ["*.ogg"] };
+
+    // As a MOD; or, asked where, as it sounds, a WAV or Ogg, from its start, once through: the MOD still the one
+    // being changed.
     private async Task Save(bool asked)
     {
         string? path = _path;
@@ -672,13 +720,25 @@ public partial class MusicWindow : Window
         {
             IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "Save the song", DefaultExtension = "mod", SuggestedFileName = (_song.Title.Length > 0 ? _song.Title : "song").Replace(' ', '-') + ".mod", FileTypeChoices = [ModFiles],
+                Title = "Save the song", DefaultExtension = "mod", SuggestedFileName = (_song.Title.Length > 0 ? _song.ShownTitle.Trim() : "song").Replace(' ', '-') + ".mod",
+                FileTypeChoices = asked ? [ModFiles, WavFiles, OggFiles] : [ModFiles],
             });
             path = file?.TryGetLocalPath();
         }
         if (path is null) return;
+        string ending = Path.GetExtension(path).ToLowerInvariant();
+        if (ending is ".wav" or ".ogg")
+        {
+            string song = Temp(".mod");
+            await File.WriteAllBytesAsync(song, _song.Write());
+            Status.Text = $"Making {Path.GetFileName(path)}…";
+            (int code, string output, string error) = await FontTool.Run(["music", "render", song, path]);
+            Status.Text = code == 0 ? $"Saved {Path.GetFileName(path)}, {output.Trim()[(output.Trim().LastIndexOf(": ", StringComparison.Ordinal) + 2)..]}" : error.Trim();
+            return;
+        }
         await File.WriteAllBytesAsync(path, _song.Write());
         _path = path;
+        _clean = _song.Write();
         Status.Text = $"Saved {Path.GetFileName(path)}";
     }
 
@@ -696,6 +756,7 @@ public partial class MusicWindow : Window
         var choose = new MidiImportWindow(midi, _song, mine);
         await choose.ShowDialog(this);
         if (choose.Arguments is not { } chosen) return;
+        if (!await MayReplace("the MIDI replaces it")) return;
         string to = Temp(".mod");
         Status.Text = "Making it into a MOD…";
         (int code, string output, string error) = await FontTool.Run(["music", "import", midi, to, .. chosen]);
@@ -706,6 +767,7 @@ public partial class MusicWindow : Window
         }
         OpenPath(to);
         _path = null;   // saved where the user says, not the made one
+        _clean = null;  // and not saved yet
         Status.Text = output.Trim()[(output.Trim().LastIndexOf(": ", StringComparison.Ordinal) + 2)..];
     }
 

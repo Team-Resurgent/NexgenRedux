@@ -3,6 +3,7 @@
 #include "assets/formats.h"
 #include "audio/audio.h"
 #include "audio/decoder.h"
+#include "audio/tracker.h"
 #include "base/memory.h"
 #include "base/thread.h"
 
@@ -562,8 +563,9 @@ NX_TEST(mixingRunsOnItsOwnThread)
 
 namespace
 {
-    // A MOD of one pattern, four channels: a square wave at C-4 (period 428), then at C-5 from row 32.
-    std::string makeMod()
+    // A MOD of one pattern, four channels: a square wave at C-4 (period 428), then at C-5 from row 32. Its wave is 32
+    // samples, or as many as asked.
+    std::string makeMod(u32 wave = 32)
     {
         std::string m(1084, '\0');
         memcpy(&m[0], "test", 4);
@@ -588,7 +590,7 @@ namespace
         m += pattern;
         for (u32 i = 0; i < words * 2; i++)
         {
-            m += static_cast<char>(i % 32 < 16 ? 100 : -100);
+            m += static_cast<char>(i % wave < wave / 2 ? 100 : -100);
         }
         return m;
     }
@@ -624,4 +626,61 @@ NX_TEST(trackerMusicPlaysItsNotesAndEnds)
     std::string broken = file;
     memcpy(&broken[1080], "NOPE", 4);
     NX_EXPECT(load(broken) == nullptr);
+}
+
+NX_TEST(trackerLoopsMutesAndTakesChangesAsItPlays)
+{
+    const std::string file = makeMod(), slower = makeMod(64);
+    const u32 pattern = 64 * 6 * 960;
+    std::string out(static_cast<size_t>(pattern) * 2 * 2 * 2, '\0');
+    i16* stereo = reinterpret_cast<i16*>(&out[0]);
+    TrackerSong* song = openTracker(reinterpret_cast<const u8*>(file.data()), file.size());
+    NX_EXPECT(song != nullptr);
+    if (song == nullptr)
+    {
+        return;
+    }
+    // The pattern again and again: twice it, and on.
+    loopTracker(*song, TrackerLoop::Pattern);
+    NX_EXPECT(playTracker(*song, stereo, pattern * 2) == pattern * 2);
+    // Once: it ends where the pattern does, on its last row.
+    seekTracker(*song, 0, 60);
+    loopTracker(*song, TrackerLoop::PatternOnce);
+    NX_EXPECT(playTracker(*song, stereo, pattern) == 4 * 6 * 960);
+    u32 order = 9, row = 0;
+    trackerPosition(*song, order, row);
+    NX_EXPECT(order == 0 && row == 63);
+    // The song round again as it would end.
+    seekTracker(*song, 0, 0);
+    loopTracker(*song, TrackerLoop::Song);
+    NX_EXPECT(playTracker(*song, stereo, pattern * 2) == pattern * 2);
+    // Muted, its one channel isn't heard.
+    seekTracker(*song, 0, 0);
+    muteTracker(*song, 0, true);
+    playTracker(*song, stereo, 48000);
+    bool silent = true;
+    for (u32 i = 0; i < 48000 * 2; i++)
+    {
+        silent = silent && stereo[i] == 0;
+    }
+    NX_EXPECT(silent);
+    muteTracker(*song, 0, false);
+    // Changed as it plays: its sample a wave twice as long, heard an octave lower, the note going on.
+    seekTracker(*song, 0, 0);
+    playTracker(*song, stereo, 9600);
+    TrackerSong* edited = openTracker(reinterpret_cast<const u8*>(slower.data()), slower.size());
+    NX_EXPECT(edited && updateTracker(*song, *edited));
+    closeTracker(edited);
+    playTracker(*song, stereo, 48000);
+    const double heard = pitch(stereo, 4800, 40000);
+    NX_EXPECT(heard > 126 && heard < 136);
+    trackerPosition(*song, order, row);
+    NX_EXPECT(order == 0 && row > 0 && row < 32);
+    // Another kind of song, or other channels, isn't taken.
+    std::string eight = makeMod();
+    memcpy(&eight[1080], "8CHN", 4);
+    TrackerSong* other = openTracker(reinterpret_cast<const u8*>(eight.data()), eight.size());
+    NX_EXPECT(other == nullptr || !updateTracker(*song, *other));
+    closeTracker(other);
+    closeTracker(song);
 }

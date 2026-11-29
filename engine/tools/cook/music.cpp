@@ -13,6 +13,7 @@
 #include <vector>
 
 int musicImport(int argc, char** argv);
+int musicPlay();
 
 using nx::i16;
 using nx::u8;
@@ -39,6 +40,10 @@ namespace
         "      --transpose CH=N     a channel's notes up or down N semitones; dKEY=N a drum key's\n"
         "  cook music import --info <song.mid>   its channels and drum keys, a line of JSON each\n"
         "  cook music info <song>   its name and channels\n"
+        "  cook music play          a song played on this computer's sound, as an editor tells it, a line at a time:\n"
+        "                           open FILE, update FILE (taken in as it plays), play ORDER ROW, stop,\n"
+        "                           loop off|song|pattern|once, mute CHANNEL 0|1, quit; it says \"at ORDER ROW\" as\n"
+        "                           each row is heard, and \"ended\"\n"
         "\n"
         "It ends where the song would go back to a part it has played already, or past its last.\n"
         "0 if all went well, 1 if something failed, 2 if it was asked wrongly.\n";
@@ -275,6 +280,10 @@ int cookMusic(int argc, char** argv)
     if (!strcmp(argv[0], "render"))
     {
         return render(argc - 1, argv + 1);
+    }
+    if (!strcmp(argv[0], "play") && argc == 1)
+    {
+        return musicPlay();
     }
     if (!strcmp(argv[0], "import"))
     {

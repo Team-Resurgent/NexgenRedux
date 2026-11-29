@@ -1068,7 +1068,9 @@ loop and finetune, so that a MIDI file can be played by a song's instruments. `-
 `--transpose d42=5` a drum key's, for a sample tuned to another note than C. Its tempo, and its changes, are the MOD's. Nexgen
 Cook's Music window is a tracker for MODs: patterns typed as trackers have them (the letter keys a piano, hex for the samples
 and effects), the order they play in, samples from WAVs or from sound lines, MIDI imported, and all of it heard as the engine
-plays it.
+plays it: live, by `cook music play`, which holds a song playing on the computer's sound and takes what an editor tells it a
+line at a time (`open`, `update` a song changed, taken in as it plays, `play ORDER ROW`, `stop`, `loop off|song|pattern|once`,
+`mute CHANNEL 0|1`), saying `at ORDER ROW` as each row is heard.
 
 A screen's music stops with it; `keep()` makes a voice play on as screens open and close, as a game's music does across its
 menus, until it is stopped: `if (!Audio::kept.playing) Assets::sound("shared:music/night.mod").playMusic(0.8f, 1).keep();`.

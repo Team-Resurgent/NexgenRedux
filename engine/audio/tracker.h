@@ -24,6 +24,17 @@ namespace nx
     // Where it is: the order and the row being played.
     void trackerPosition(const TrackerSong& song, u32& order, u32& row);
 
+    // How it goes on, for an editor: as the song has it; round again when it would end, from where the song goes
+    // back to; the pattern playing, again and again; or the pattern once, ending as it would go on to another.
+    enum class TrackerLoop : u8 { Off, Song, Pattern, PatternOnce };
+    void loopTracker(TrackerSong& song, TrackerLoop loop);
+    // A channel heard or not (it plays on, unheard, so it is where it would be when heard again).
+    void muteTracker(TrackerSong& song, u32 channel, bool muted);
+    // The song changed as it plays, for an editor: the edited one's patterns, orders and samples taken in, the notes
+    // playing carrying on with them, from where they are. False, nothing changed, if it isn't the same kind of song
+    // with as many channels. The edited one is given what was, to close.
+    bool updateTracker(TrackerSong& playing, TrackerSong& edited);
+
     // How many channels it has, and its name, for those who ask.
     u32 trackerChannels(const TrackerSong& song);
     const char* trackerName(const TrackerSong& song);

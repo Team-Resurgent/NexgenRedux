@@ -22,12 +22,8 @@ public partial class MusicWindow : Window
     private List<ModCell[,]>? _copied;  // [one pattern-sized box] copied
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "nexgen-cook-music");
     private int _made;
-    // Playing: when each row is heard, and since when.
-    private readonly List<(double T, int Order, int Row)> _timeline = [];
-    private readonly Stopwatch _clock = new();
-    private double _length;
-    private bool _following;            // the song, its orders followed; or one pattern
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(30) };
+    // While it plays: changes sent to it, a few times a second.
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(60) };
 
     // Keys as a piano: the lower row from Z, the upper from Q, an octave higher.
     internal static readonly Dictionary<Key, int> Piano = new()
@@ -41,7 +37,7 @@ public partial class MusicWindow : Window
         InitializeComponent();
         Directory.CreateDirectory(_folder);
         Grid.Song = _song;
-        NewSong.Click += (_, _) => { Stop(); Remember(); _song = MakeNew(); _path = null; Shown(); };
+        NewSong.Click += (_, _) => { Stop(); Unmute(); Remember(); _song = MakeNew(); _path = null; Shown(); };
         OpenSong.Click += async (_, _) => await Open();
         SaveSong.Click += async (_, _) => await Save(false);
         SaveSongAs.Click += async (_, _) => await Save(true);
@@ -82,17 +78,23 @@ public partial class MusicWindow : Window
         SampleHear.Click += async (_, _) => await Preview(new ModCell { Period = ModSong.PeriodOf((int)(Octave.Value ?? 2) * 12 + 12), Sample = _sample });
         SampleFromLine.Click += async (_, _) => await FromLine();
         SampleEdit.Click += (_, _) => EditSound();
-        PlaySong.Click += async (_, _) => await Play(Playing.Song);
-        PlayPattern.Click += async (_, _) => await Play(Playing.Pattern);
-        PlayHere.Click += async (_, _) => await Play(Playing.Here);
+        PlaySong.Click += (_, _) => Play(Playing.Song);
+        PlayPattern.Click += (_, _) => Play(Playing.Pattern);
+        PlayHere.Click += (_, _) => Play(Playing.Here);
         StopIt.Click += (_, _) => Stop();
+        LoopIt.IsCheckedChanged += (_, _) => { if (IsPlaying) _live.Loop(LoopHow()); ShowPlaying(); Grid.Focus(); };
+        Grid.HeaderClicked += Mute;
+        _live.At += Heard;
+        _live.Ended += Stop;
+        _live.Failed += why => Status.Text = why;
         EditMode.IsCheckedChanged += (_, _) => { if (EditMode.IsChecked != Grid.Editing) SetEditing(EditMode.IsChecked == true); Grid.Focus(); };
         Grid.Clicked += (_, _) => Grid.InvalidateVisual();
-        _timer.Tick += (_, _) => Follow();
+        _timer.Tick += (_, _) => Tick();
         AddHandler(KeyDownEvent, OnKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Closed += (_, _) =>
         {
             Stop();
+            _live.Dispose();
             try
             {
                 Directory.Delete(_folder, true);
@@ -270,12 +272,13 @@ public partial class MusicWindow : Window
         bool control = e.KeyModifiers.HasFlag(KeyModifiers.Control), shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         switch (e.Key)
         {
-            case Key.F5: _ = Play(Playing.Song); e.Handled = true; return;
-            case Key.F6: _ = Play(Playing.Pattern); e.Handled = true; return;
-            case Key.F7: _ = Play(Playing.Here); e.Handled = true; return;
+            case Key.F5: Play(Playing.Song); e.Handled = true; return;
+            case Key.F6: Play(Playing.Pattern); e.Handled = true; return;
+            case Key.F7: Play(Playing.Here); e.Handled = true; return;
             case Key.F8: Stop(); e.Handled = true; return;
+            case Key.F9: LoopIt.IsChecked = LoopIt.IsChecked != true; e.Handled = true; return;
             // Space: stops what plays; otherwise into edit mode, or out of it.
-            case Key.Space: if (_timer.IsEnabled) Stop(); else SetEditing(!Grid.Editing); e.Handled = true; return;
+            case Key.Space: if (IsPlaying) Stop(); else SetEditing(!Grid.Editing); e.Handled = true; return;
         }
         if (control)
         {
@@ -325,14 +328,14 @@ public partial class MusicWindow : Window
         {
             if (Piano.TryGetValue(e.Key, out int played))
             {
-                if (!_timer.IsEnabled)
+                if (!IsPlaying)
                     _ = Preview(new ModCell { Period = ModSong.PeriodOf(Math.Clamp((int)(Octave.Value ?? 2) * 12 + played, 0, 59)), Sample = _sample });
                 e.Handled = true;
             }
             return;
         }
         // While it plays, a note is written where it is heard: recorded, as it is played in.
-        bool recording = _timer.IsEnabled && Grid.PlayRow >= 0;
+        bool recording = IsPlaying && Grid.PlayRow >= 0;
         ModCell cell = Pattern[recording ? Grid.PlayRow : Grid.Row, Grid.Channel];
         if (e.Key is Key.Delete or Key.Back or Key.OemPeriod)
         {
@@ -454,93 +457,79 @@ public partial class MusicWindow : Window
                     Pattern[r, c].Period = ModSong.PeriodOf(Math.Clamp(ModSong.NoteOf(Pattern[r, c].Period) + by, 0, 59));
     }
 
-    // --- Hearing it: the engine's player, through cook music ---
+    // --- Hearing it: the engine's player, held playing by cook music play ---
 
     private enum Playing { Song, Pattern, Here }
 
     private string Temp(string ending) => Path.Combine(_folder, $"{_made++ % 16}{ending}");
 
+    private readonly LivePlayer _live = new();
     private Playing _playing;
-    private int _asked;   // each time it is asked to play: only the latest is
+    private readonly HashSet<int> _muted = [];
 
-    // From the start, the pattern, or the cursor; or, given, from an order and a row, as it is played again after a
-    // change, carrying on from where it was.
-    private async Task Play(Playing what, int fromOrder = -1, int fromRow = 0)
+    private bool IsPlaying => _live.Playing;
+
+    // How it goes on, as what plays and Loop say.
+    private string LoopHow() => (_playing, LoopIt.IsChecked == true) switch
     {
-        Stop();
-        if (fromOrder < 0)
-        {
-            fromOrder = what == Playing.Song ? 0 : _order;
-            fromRow = what == Playing.Here ? Grid.Row : 0;
-        }
+        (Playing.Song, true) => "song",
+        (Playing.Song, false) => "off",
+        (Playing.Pattern, false) => "once",
+        (Playing.Here, false) => "off",
+        _ => "pattern",
+    };
+
+    // From the start, the pattern, or the cursor.
+    private void Play(Playing what)
+    {
         _playing = what;
-        int asked = ++_asked;
-        string song = Temp(".mod"), wav = Temp(".wav"), times = Temp(".json");
-        await File.WriteAllBytesAsync(song, _song.Write());
-        List<string> a = ["music", "render", song, wav, "--timeline", times];
-        if (fromOrder > 0 || fromRow > 0) a.AddRange(["--from", $"{fromOrder},{fromRow}"]);
-        if (what == Playing.Pattern) a.AddRange(["--seconds", "60"]);
-        (int code, string output, string error) = await FontTool.Run(a);
-        if (code != 0)
-        {
-            Status.Text = error.Trim();
-            return;
-        }
-        if (asked != _asked) return;
-        _timeline.Clear();
-        foreach (string line in await File.ReadAllLinesAsync(times))
-        {
-            double t = Number(line, "\"t\":");
-            _timeline.Add((t, (int)Number(line, "\"order\":"), (int)Number(line, "\"row\":")));
-        }
-        // A pattern alone: until its order is over.
-        int last = _timeline.FindIndex(x => what == Playing.Pattern && x.Order != fromOrder);
-        _length = last > 0 ? _timeline[last].T : _timeline.Count > 0 ? double.Parse(output.Split(':')[^1].Replace("seconds", "").Trim(), CultureInfo.InvariantCulture) : 0;
-        if (last > 0) _timeline.RemoveRange(last, _timeline.Count - last);
-        if (asked != _asked) return;   // a later change is being played
-        _following = what != Playing.Pattern;
-        Player.Play(wav);
-        _clock.Restart();
+        int order = what == Playing.Song ? 0 : _order, row = what == Playing.Here ? Grid.Row : 0;
+        _live.Open(_song.Write());
+        _live.Loop(LoopHow());
+        _live.Play(order, row);
         _timer.Start();
-        Status.Text = what == Playing.Song ? "Playing the song" : what == Playing.Pattern ? $"Playing pattern {_song.Orders[_order]}" : $"Playing from row {Grid.Row}";
+        ShowPlaying();
     }
 
-    // Where it is now: the order and row heard; null if nothing plays.
-    private (int Order, int Row)? Now()
+    // The buttons as what plays is.
+    private void ShowPlaying()
     {
-        if (!_timer.IsEnabled) return null;
-        double now = _clock.Elapsed.TotalSeconds;
-        int i = _timeline.FindLastIndex(x => x.T <= now);
-        return i < 0 ? null : (_timeline[i].Order, _timeline[i].Row);
+        bool on = IsPlaying;
+        PlaySong.Classes.Set("accent", on && _playing == Playing.Song);
+        PlayPattern.Classes.Set("accent", on && _playing == Playing.Pattern);
+        PlayHere.Classes.Set("accent", on && _playing == Playing.Here);
+        StopIt.IsEnabled = on;
+        string looped = LoopIt.IsChecked == true ? ", round and round" : "";
+        Status.Text = !on ? "" : _playing switch
+        {
+            Playing.Song => "Playing the song" + (LoopIt.IsChecked == true ? ", round again as it ends" : ""),
+            Playing.Pattern => $"Playing pattern {_song.Orders[Math.Min(_live.Order, _song.SongLength - 1)]}" + looped,
+            _ => LoopIt.IsChecked == true ? "Playing the pattern from the cursor" + looped : "Playing from the cursor",
+        } + (_muted.Count > 0 ? $"; {_muted.Count} channel{(_muted.Count == 1 ? "" : "s")} muted" : "");
     }
 
-    // After a change to what is heard: played again from where it was, as if it hadn't stopped.
-    private async Task Again()
+    // After a change to what is heard: taken in as it plays.
+    private Task Again()
     {
-        if (Now() is { } at)
-            await Play(_playing, at.Order, at.Row);
+        if (IsPlaying) _live.Update(_song.Write());
+        return Task.CompletedTask;
     }
 
-    private static double Number(string line, string key)
+    // As it plays: each change sent, as it is made.
+    private void Tick()
     {
-        int at = line.IndexOf(key, StringComparison.Ordinal) + key.Length;
-        int end = at;
-        while (end < line.Length && (char.IsDigit(line[end]) || line[end] == '.')) end++;
-        return double.Parse(line[at..end], CultureInfo.InvariantCulture);
-    }
-
-    private void Follow()
-    {
-        double now = _clock.Elapsed.TotalSeconds;
-        if (now >= _length)
+        if (!IsPlaying)
         {
             Stop();
             return;
         }
-        int i = _timeline.FindLastIndex(x => x.T <= now);
-        if (i < 0) return;
-        (_, int order, int row) = _timeline[i];
-        if (_following && order != _order && order < _song.SongLength)
+        _live.Update(_song.Write());
+    }
+
+    private void Heard(int order, int row)
+    {
+        // The song followed through its orders; a pattern alone, kept to.
+        if (_playing != Playing.Pattern && LoopHow() != "pattern" && order != _order && order < _song.SongLength)
         {
             _order = order;
             _setting = true;
@@ -555,9 +544,42 @@ public partial class MusicWindow : Window
     private void Stop()
     {
         _timer.Stop();
+        _live.Stop();
         Player.Stop();
         Grid.PlayRow = -1;
         Grid.InvalidateVisual();
+        ShowPlaying();
+    }
+
+    // Every channel heard: for another song.
+    private void Unmute()
+    {
+        if (_muted.Count == 0) return;
+        foreach (int c in _muted) _live.Mute(c, false);
+        _muted.Clear();
+        Grid.InvalidateVisual();
+    }
+
+    // A channel heard, or not; alone, every other not, and alone again, all heard.
+    private void Mute(int channel, bool alone)
+    {
+        if (alone)
+        {
+            bool already = _muted.Count == _song.Channels - 1 && !_muted.Contains(channel);
+            _muted.Clear();
+            if (!already)
+                for (int c = 0; c < _song.Channels; c++)
+                    if (c != channel) _muted.Add(c);
+        }
+        else if (!_muted.Remove(channel))
+        {
+            _muted.Add(channel);
+        }
+        for (int c = 0; c < 32; c++)
+            _live.Mute(c, _muted.Contains(c));
+        Grid.Muted = _muted;
+        Grid.InvalidateVisual();
+        ShowPlaying();
     }
 
     // A note as it is typed: that sample at that pitch, as the engine plays it.
@@ -572,7 +594,7 @@ public partial class MusicWindow : Window
         one.Patterns[0][0, 0] = cell;
         string song = Temp(".mod"), wav = Temp(".wav");
         await File.WriteAllBytesAsync(song, one.Write());
-        if ((await FontTool.Run(["music", "render", song, wav, "--seconds", "1.2"])).Code == 0 && !_timer.IsEnabled)
+        if ((await FontTool.Run(["music", "render", song, wav, "--seconds", "1.2"])).Code == 0 && !IsPlaying)
             Player.Play(wav);
     }
 
@@ -590,6 +612,7 @@ public partial class MusicWindow : Window
     public void OpenPath(string path)
     {
         Stop();   // the song playing is the one going
+        Unmute();
         try
         {
             ModSong s = ModSong.Read(File.ReadAllBytes(path));

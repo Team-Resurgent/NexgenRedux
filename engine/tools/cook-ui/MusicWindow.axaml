@@ -79,13 +79,14 @@
       </Border>
     </Grid>
 
-    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*" ColumnSpacing="8">
-      <Button x:Name="PlaySong" Content="Play song" Classes="accent" ToolTip.Tip="F5" />
-      <Button x:Name="PlayPattern" Grid.Column="1" Content="Play pattern" ToolTip.Tip="F6" />
-      <Button x:Name="PlayHere" Grid.Column="2" Content="Play from here" ToolTip.Tip="F7: from the cursor's row" />
-      <Button x:Name="StopIt" Grid.Column="3" Content="Stop" ToolTip.Tip="F8, or Space while playing" />
-      <ToggleButton x:Name="EditMode" Grid.Column="4" Content="Edit" ToolTip.Tip="Space. Editing, keys write notes, and record them where the song is while it plays; not, they play the sample chosen" />
-      <TextBlock x:Name="Status" Grid.Column="5" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#A8B2CB" />
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*" ColumnSpacing="8">
+      <Button x:Name="PlaySong" Content="Play song" ToolTip.Tip="F5: from its start" />
+      <Button x:Name="PlayPattern" Grid.Column="1" Content="Play pattern" ToolTip.Tip="F6: the order chosen's pattern, alone" />
+      <Button x:Name="PlayHere" Grid.Column="2" Content="Play from here" ToolTip.Tip="F7: from the cursor's row, on into the song; looped, the pattern from there" />
+      <Button x:Name="StopIt" Grid.Column="3" Content="Stop" IsEnabled="False" ToolTip.Tip="F8, or Space while playing" />
+      <ToggleButton x:Name="LoopIt" Grid.Column="4" Content="Loop" ToolTip.Tip="F9: the pattern round and round, or the song round again when it ends; changed as it plays" />
+      <ToggleButton x:Name="EditMode" Grid.Column="5" Content="Edit" ToolTip.Tip="Space. Editing, keys write notes, and record them where the song is while it plays; not, they play the sample chosen" />
+      <TextBlock x:Name="Status" Grid.Column="6" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#A8B2CB" />
     </Grid>
   </Grid>
 </Window>

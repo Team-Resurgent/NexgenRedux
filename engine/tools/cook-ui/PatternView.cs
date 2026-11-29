@@ -18,6 +18,8 @@ public sealed class PatternView : Control
     public bool Editing;          // keys write notes; otherwise they only play them
     public (int Row, int Channel)? Anchor;   // where a box being chosen began
     public event Action<int, int>? Clicked;
+    public event Action<int, bool>? HeaderClicked;   // a channel's name: muted or heard; alone, with Ctrl or the right button
+    public IReadOnlySet<int> Muted = new HashSet<int>();
 
     static readonly Typeface Mono = new(new FontFamily("Consolas, Menlo, DejaVu Sans Mono, monospace"));
     const double FontSize = 15, LineHeight = 20, RowNumbers = 34;
@@ -76,8 +78,9 @@ public sealed class PatternView : Control
                playing = new SolidColorBrush(Color.Parse("#3A2E18")), chosen = new SolidColorBrush(Color.Parse("#2A4A7A"));
         int shown = (int)(Bounds.Height / LineHeight);
         // The channels' names across the top.
+        IBrush muted = new SolidColorBrush(Color.Parse("#C0504D"));
         for (int c = First; c < Song.Channels; c++)
-            Text(context, $"Channel {c + 1}", RowNumbers + (c - First) * CellWidth + 4, 2, dim);
+            Text(context, Muted.Contains(c) ? $"Ch {c + 1} muted" : $"Channel {c + 1}", RowNumbers + (c - First) * CellWidth + 4, 2, Muted.Contains(c) ? muted : dim);
         var box = Box;
         for (int i = 0; i < shown - 1 && Top + i < ModSong.Rows; i++)
         {
@@ -120,6 +123,12 @@ public sealed class PatternView : Control
             return;
         Point at = e.GetPosition(this);
         int r = Top + (int)(at.Y / LineHeight) - 1, c = First + (int)Math.Floor((at.X - RowNumbers) / CellWidth);
+        if (at.Y < LineHeight && c >= 0 && c < Song.Channels)
+        {
+            bool alone = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.GetCurrentPoint(this).Properties.IsRightButtonPressed;
+            HeaderClicked?.Invoke(c, alone);
+            return;
+        }
         if (r < 0 || r >= ModSong.Rows || c < 0 || c >= Song.Channels)
             return;
         double inside = (at.X - RowNumbers - (c - First) * CellWidth - 4) / CharWidth;

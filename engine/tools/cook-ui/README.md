@@ -44,7 +44,10 @@ effect columns, hex digits; Delete clears; Shift and the arrows choose a box, wh
 Ctrl+Up and Down (with Shift, by octaves) transpose; Ctrl+Z and Y undo and redo. The order list on the left is the patterns
 in the order they play. The samples on the right: a WAV, or a sound line as the Sounds window makes them (looped, for an
 instrument that holds its note), with volume, loop and finetune. Space goes into edit mode and out of it: out of it, the keys only play the sample chosen, to try notes; in it, they write them, and while the song plays they are written on the row heard. F5 plays the song, F6 the pattern, F7 from the
-cursor, F8 stops, and a line follows what is heard. Each note typed is heard too. Import MIDI… lists a MIDI file's channels and drums and lets each be a
+cursor, F8 stops, and a line follows what is heard; the button of what plays is lit. Loop (F9, and changed as it plays) plays the
+pattern round and round, or the song round again as it ends. A channel's name, clicked, mutes it or brings it back; with Ctrl,
+or the right button, it is heard alone, and again, all are. It plays live, held by `cook music play`: what is changed as it
+plays, a note, a sample, is heard at once, where it is, nothing started again. Each note typed is heard too. Import MIDI… lists a MIDI file's channels and drums and lets each be a
 sample: one the open song has (Auto gives each the song's sample whose name says it is one: kick, snare, hat, bass, lead and
 so on), a sound made for its kind, or a line of one's own, changed in the Sounds window with Edit…; each can be moved by semitones, for a sample tuned to
 another note; Hear plays it as it would be made, and goes on from where it was as anything is changed, so a line's sound can be

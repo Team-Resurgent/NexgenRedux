@@ -275,13 +275,15 @@ public static partial class Player
         }
     }
 
-    public static void Play(string path)
+    // Played; and, asked to loop, true if it goes round by itself, with no gap (else it is played once, and whoever
+    // asked plays it again as it ends).
+    public static bool Play(string path, bool loop = false)
     {
         if (OperatingSystem.IsWindows())
         {
-            const uint async = 0x1, nodefault = 0x2, filename = 0x20000;
-            PlaySound(path, IntPtr.Zero, async | nodefault | filename);
-            return;
+            const uint async = 0x1, nodefault = 0x2, looping = 0x8, filename = 0x20000;
+            PlaySound(path, IntPtr.Zero, async | nodefault | filename | (loop ? looping : 0));
+            return loop;
         }
         try
         {
@@ -299,13 +301,14 @@ public static partial class Player
             try
             {
                 _playing = Process.Start(new ProcessStartInfo(with) { ArgumentList = { path }, UseShellExecute = false, CreateNoWindow = true });
-                return;
+                return false;
             }
             catch (System.ComponentModel.Win32Exception)
             {
                 // Not on this system: the next.
             }
         }
+        return false;
     }
 }
 

@@ -104,6 +104,8 @@ namespace nx
         int breakRow = -1, jumpOrder = -1, patternDelay = 0, delayed = 0;
         bool ended = false;
         u8 played[256] = {};   // the orders played, to know it has come round
+        TrackerLoop loop = TrackerLoop::Off;
+        u32 muted = 0;         // a bit a channel
     };
 
     namespace
@@ -851,6 +853,34 @@ namespace nx
             return s.patterns[p < s.patternCount ? p : s.patternCount - (s.mod ? 1 : 0)];
         }
 
+        // Going on to another order: kept in this one, from its start, or ended there, if only its pattern plays.
+        bool staysInOrder(TrackerSong& s)
+        {
+            if (s.loop == TrackerLoop::PatternOnce)
+            {
+                s.ended = true;
+                s.row = patternNow(s).rows - 1;   // where it ended
+                return true;
+            }
+            if (s.loop == TrackerLoop::Pattern)
+            {
+                s.row = 0;
+                return true;
+            }
+            return false;
+        }
+
+        // Come round to a part played already: the end, unless it goes round again.
+        void cameRound(TrackerSong& s)
+        {
+            if (s.loop == TrackerLoop::Song)
+            {
+                memset(s.played, 0, sizeof(s.played));
+                return;
+            }
+            s.ended = true;
+        }
+
         // Onto the next row, or the next order.
         void nextRow(TrackerSong& s)
         {
@@ -866,6 +896,10 @@ namespace nx
                 const u32 row = static_cast<u32>(s.breakRow < 0 ? 0 : s.breakRow);
                 const bool same = to == s.order;   // a loop within the pattern
                 s.jumpOrder = s.breakRow = -1;
+                if (!same && staysInOrder(s))
+                {
+                    return;
+                }
                 s.order = to < s.orderCount ? to : s.orderCount;
                 s.row = row;
                 if (!same)
@@ -876,7 +910,7 @@ namespace nx
                     }
                     if (s.played[s.order])
                     {
-                        s.ended = true;
+                        cameRound(s);
                     }
                     s.played[s.order] = 1;
                 }
@@ -889,6 +923,10 @@ namespace nx
             if (++s.row >= patternNow(s).rows)
             {
                 s.row = 0;
+                if (staysInOrder(s))
+                {
+                    return;
+                }
                 if (++s.order >= s.orderCount)
                 {
                     s.order = s.restart;
@@ -900,7 +938,7 @@ namespace nx
                 }
                 if (s.played[s.order])
                 {
-                    s.ended = true;
+                    cameRound(s);
                 }
                 s.played[s.order] = 1;
             }
@@ -1130,7 +1168,7 @@ namespace nx
 
     u32 playTracker(TrackerSong& s, i16* stereo, u32 frames)
     {
-        float mix[512 * 2];
+        float mix[512 * 2], unheard[512 * 2];
         u32 done = 0;
         // Louder with fewer channels, as a tracker's own mixer is.
         const float master = (s.mod ? 1.0f : 0.65f) * (s.channels <= 4 ? 0.42f : 0.84f / sqrtf(static_cast<float>(s.channels)));
@@ -1150,14 +1188,19 @@ namespace nx
             count = count < s.left ? count : s.left;
             count = count < 512 ? count : 512;
             memset(mix, 0, sizeof(float) * 2 * count);
+            if (s.muted)
+            {
+                memset(unheard, 0, sizeof(float) * 2 * count);
+            }
             for (u32 i = 0; i < s.channels; i++)
             {
                 Channel& c = s.channel[i];
+                float* into = s.muted >> i & 1 ? unheard : mix;
                 // What was cut off before, dying away; then what plays now.
                 for (u32 k = 0; k < count && (c.tailLeft != 0 || c.tailRight != 0); k++)
                 {
-                    mix[k * 2] += c.tailLeft;
-                    mix[k * 2 + 1] += c.tailRight;
+                    into[k * 2] += c.tailLeft;
+                    into[k * 2 + 1] += c.tailRight;
                     c.tailLeft *= 0.993f;
                     c.tailRight *= 0.993f;
                     if (c.tailLeft * c.tailLeft + c.tailRight * c.tailRight < 1e-10f)
@@ -1165,7 +1208,7 @@ namespace nx
                         c.tailLeft = c.tailRight = 0;
                     }
                 }
-                mixChannel(s, c, mix, count);
+                mixChannel(s, c, into, count);
             }
             for (u32 i = 0; i < count * 2; i++)
             {
@@ -1217,6 +1260,80 @@ namespace nx
     {
         order = s.order;
         row = s.row;
+    }
+
+    void loopTracker(TrackerSong& s, TrackerLoop loop)
+    {
+        s.loop = loop;
+        if (loop == TrackerLoop::Song)
+        {
+            s.ended = false;
+        }
+    }
+
+    void muteTracker(TrackerSong& s, u32 channel, bool muted)
+    {
+        if (channel < kMaxChannels)
+        {
+            s.muted = muted ? s.muted | 1u << channel : s.muted & ~(1u << channel);
+        }
+    }
+
+    bool updateTracker(TrackerSong& s, TrackerSong& e)
+    {
+        if (e.channels != s.channels || e.mod != s.mod || e.linear != s.linear)
+        {
+            return false;
+        }
+        // Each channel's instrument and sample, by their places, in the edited song.
+        for (u32 i = 0; i < s.channels; i++)
+        {
+            Channel& c = s.channel[i];
+            const Instrument* instrument = nullptr;
+            const Sample* sample = nullptr;
+            if (c.instrument && s.instruments)
+            {
+                const u32 n = static_cast<u32>(c.instrument - s.instruments);
+                if (n < e.instrumentCount)
+                {
+                    instrument = &e.instruments[n];
+                    const u32 k = c.sample ? static_cast<u32>(c.sample - c.instrument->samples) : 0xFFFFFFFFu;
+                    sample = k < instrument->sampleCount ? &instrument->samples[k] : nullptr;
+                }
+            }
+            c.instrument = instrument;
+            c.sample = sample;
+            if (!sample || !sample->data || c.position >= sample->length)
+            {
+                c.playing = false;
+            }
+        }
+        auto swap = [](auto& a, auto& b) { auto t = a; a = b; b = t; };
+        swap(s.patterns, e.patterns);
+        swap(s.patternCount, e.patternCount);
+        swap(s.instruments, e.instruments);
+        swap(s.instrumentCount, e.instrumentCount);
+        swap(s.orderCount, e.orderCount);
+        swap(s.restart, e.restart);
+        swap(s.startSpeed, e.startSpeed);
+        swap(s.startTempo, e.startTempo);
+        for (u32 i = 0; i < 256; i++)
+        {
+            swap(s.orders[i], e.orders[i]);
+        }
+        for (u32 i = 0; i < sizeof(s.name); i++)
+        {
+            swap(s.name[i], e.name[i]);
+        }
+        if (s.order >= s.orderCount)
+        {
+            s.order = 0;
+        }
+        if (s.row >= patternNow(s).rows)
+        {
+            s.row = 0;
+        }
+        return true;
     }
 
     u32 trackerChannels(const TrackerSong& s) { return s.channels; }

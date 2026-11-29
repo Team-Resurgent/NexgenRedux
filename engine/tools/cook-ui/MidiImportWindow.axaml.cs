@@ -67,7 +67,9 @@ public partial class MidiImportWindow : Window
         Cancel.Click += (_, _) => { Stop(); Close(); };
         HearIt.Click += async (_, _) => await Hear();
         StopIt.Click += (_, _) => { Stop(); Status.Text = ""; };
-        Closed += (_, _) => Stop();
+        Closed += (_, _) => { Stop(); _live.Dispose(); };
+        _live.Ended += () => Status.Text = "";
+        _live.Failed += why => Status.Text = why;
         MakeIt.Click += (_, _) => Finish();
         Opened += async (_, _) => await Read();
     }
@@ -230,66 +232,49 @@ public partial class MidiImportWindow : Window
 
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "nexgen-cook-midi");
     private int _made;
-    private readonly List<(double T, int Order, int Row)> _timeline = [];
-    private readonly System.Diagnostics.Stopwatch _clock = new();
-    private double _length;
-    private bool _hearing;
-    private int _asked;   // each time it is asked to be heard: only the latest is
+    private readonly LivePlayer _live = new();
+    private int _asked;   // each time it is asked to be made: only the latest is heard
 
     private string Temp(string ending) => Path.Combine(_folder, $"{_made++ % 16}{ending}");
 
-    private async Task Hear(int fromOrder = 0, int fromRow = 0)
+    // Made as chosen, and heard: from the start, or, as something is changed while it plays, taken in where it is.
+    private async Task Hear(bool fromStart = true)
     {
         if (Chosen() is not { } chosen) return;
         int asked = ++_asked;
         Directory.CreateDirectory(_folder);
-        string mod = Temp(".mod"), wav = Temp(".wav"), times = Temp(".json");
-        Status.Text = "Making it…";
+        string mod = Temp(".mod");
+        if (fromStart) Status.Text = "Making it…";
         (int code, _, string error) = await FontTool.Run(["music", "import", _midi, mod, .. chosen]);
-        if (code == 0)
+        if (asked != _asked) return;   // a later change is being made
+        if (code != 0)
         {
-            List<string> render = ["music", "render", mod, wav, "--timeline", times];
-            if (fromOrder > 0 || fromRow > 0) render.AddRange(["--from", $"{fromOrder},{fromRow}"]);
-            (code, string output, error) = await FontTool.Run(render);
-            if (code == 0)
-            {
-                if (asked != _asked) return;
-                _timeline.Clear();
-                foreach (string line in await File.ReadAllLinesAsync(times))
-                {
-                    using JsonDocument d = JsonDocument.Parse(line);
-                    _timeline.Add((d.RootElement.GetProperty("t").GetDouble(), d.RootElement.GetProperty("order").GetInt32(), d.RootElement.GetProperty("row").GetInt32()));
-                }
-                _length = double.Parse(output.Trim().Split(':')[^1].Replace("seconds", "").Trim(), CultureInfo.InvariantCulture);
-                if (asked != _asked) return;   // a later change is being made
-                Player.Play(wav);
-                _clock.Restart();
-                _hearing = true;
-                Status.Text = "Playing it as it would be made: change a sound, and it is heard at once";
-                return;
-            }
-        }
-        Status.Text = error.Trim();
-    }
-
-    // After a change: made again, and heard from where it was.
-    private async Task Again()
-    {
-        if (!_hearing) return;
-        double now = _clock.Elapsed.TotalSeconds;
-        if (now >= _length)
-        {
-            _hearing = false;
+            Status.Text = error.Trim();
             return;
         }
-        int i = _timeline.FindLastIndex(x => x.T <= now);
-        await Hear(i < 0 ? 0 : _timeline[i].Order, i < 0 ? 0 : _timeline[i].Row);
+        byte[] song = await File.ReadAllBytesAsync(mod);
+        if (asked != _asked) return;
+        if (fromStart)
+        {
+            _live.Open(song);
+            _live.Play(0, 0);
+        }
+        else
+        {
+            _live.Update(song);
+        }
+        Status.Text = "Playing it as it would be made: change a sound, and it is heard at once";
+    }
+
+    // After a change: made again, and heard where it is.
+    private async Task Again()
+    {
+        if (_live.Playing) await Hear(fromStart: false);
     }
 
     private void Stop()
     {
         _asked++;
-        _hearing = false;
-        Player.Stop();
+        _live.Stop();
     }
 }

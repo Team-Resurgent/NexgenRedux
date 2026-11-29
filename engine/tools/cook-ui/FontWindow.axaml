@@ -31,9 +31,11 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-          <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="8">
-            <Button x:Name="AddFont" Content="Add a font…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-            <Button x:Name="RemoveFont" Grid.Column="1" Content="Remove" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          <Grid Grid.Row="2" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">
+            <Button x:Name="AddFont" Content="Font file…" ToolTip.Tip="A font from its file: TrueType, OpenType, WOFF, SSFN, or a bitmap font or picture of letters" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <Button x:Name="AddInstalled" Grid.Column="1" Content="Installed font…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    ToolTip.Tip="One of the fonts on this computer, found by its name" />
+            <Button x:Name="RemoveFont" Grid.Row="1" Grid.ColumnSpan="2" Content="Remove" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
           </Grid>
           <TextBlock Grid.Row="3" Classes="label" FontSize="12" TextWrapping="Wrap"
                      Text="The first font to have a character gives it; a glyph's menu can take it from another. Drop fonts here too." />
@@ -43,40 +45,71 @@
       <Border Grid.Column="1" Classes="card" Padding="10">
         <Grid RowDefinitions="Auto,*" RowSpacing="8">
           <StackPanel>
+          <!-- In named groups, wrapping as wholes. -->
           <WrapPanel Orientation="Horizontal">
-            <ComboBox x:Name="View" Width="250" Margin="0,0,10,6" ToolTip.Tip="Which characters are shown" />
-            <Button x:Name="Keep" Content="Keep" Margin="0,0,6,6" ToolTip.Tip="Keep those chosen (Enter)" />
-            <Button x:Name="Drop" Content="Leave out" Margin="0,0,14,6" ToolTip.Tip="Leave out those chosen (Delete)" />
-            <Button x:Name="KeepShown" Content="Keep all shown" Margin="0,0,6,6" />
-            <Button x:Name="DropShown" Content="Leave out all shown" Margin="0,0,14,6" />
-            <Button x:Name="OnlyText" Content="Only a text's characters…" Margin="0,0,6,6" ToolTip.Tip="Keep only the characters in a text file, as a game's words" />
-            <Button x:Name="KerningButton" Content="Kerning…" Margin="0,0,14,6" ToolTip.Tip="The pairs drawn nearer together or further apart: see them, change them, add more" />
-            <TextBlock x:Name="Count" Classes="label" Margin="0,0,0,6" />
+            <StackPanel Spacing="3" Margin="0,0,20,8">
+              <TextBlock Classes="label" FontSize="12" Text="Show" />
+              <ComboBox x:Name="View" Width="230" ToolTip.Tip="Which characters are shown" />
+            </StackPanel>
+            <StackPanel Spacing="3" Margin="0,0,20,8">
+              <TextBlock Classes="label" FontSize="12" Text="Those chosen" />
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Button x:Name="Keep" Content="Keep" ToolTip.Tip="Keep those chosen (Enter)" />
+                <Button x:Name="Drop" Content="Leave out" ToolTip.Tip="Leave out those chosen (Delete)" />
+              </StackPanel>
+            </StackPanel>
+            <StackPanel Spacing="3" Margin="0,0,20,8">
+              <TextBlock Classes="label" FontSize="12" Text="All shown" />
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Button x:Name="KeepShown" Content="Keep" ToolTip.Tip="Keep every character shown" />
+                <Button x:Name="DropShown" Content="Leave out" ToolTip.Tip="Leave out every character shown" />
+              </StackPanel>
+            </StackPanel>
+            <StackPanel Spacing="3" Margin="0,0,20,8">
+              <TextBlock Classes="label" FontSize="12" Text="More" />
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Button x:Name="OnlyText" Content="Only a text's characters…" ToolTip.Tip="Keep only the characters in a text file, as a game's words" />
+                <Button x:Name="KerningButton" Content="Kerning…" ToolTip.Tip="The pairs drawn nearer together or further apart: see them, change them, add more" />
+              </StackPanel>
+            </StackPanel>
+            <TextBlock x:Name="Count" Classes="label" VerticalAlignment="Bottom" Margin="0,0,0,14" />
           </WrapPanel>
           <!-- Pixels: the glyphs chosen, or all kept if none are, drawn into pixels of one size, and effects on them. -->
           <WrapPanel x:Name="PixelBar" Orientation="Horizontal">
-            <TextBlock Classes="label" Text="Pixels" Margin="0,0,8,6" />
-            <NumericUpDown x:Name="RowsBox" Minimum="4" Maximum="255" Increment="1" Value="16" FormatString="0" Width="110" Margin="0,0,6,6"
-                           ToolTip.Tip="How many pixels a line of the font is high" />
-            <CheckBox x:Name="FitBox" Content="Fit" IsChecked="True" Margin="0,0,6,6" ToolTip.Tip="Straight edges, tops and bottoms on the pixels' edges first, as hinting does" />
-            <CheckBox x:Name="SoftBox" Content="Soft edges" Margin="0,0,6,6" />
-            <Button x:Name="MakePixels" Content="Make pixels" Margin="0,0,14,6"
-                    ToolTip.Tip="The glyphs chosen, or every glyph kept if none are, drawn into pixels this high: a font of pixels of one size" />
-            <Border x:Name="Swatch" Width="20" Height="20" CornerRadius="4" BorderBrush="#4A5A80" BorderThickness="1" Margin="0,0,4,6" />
-            <TextBox x:Name="ColourBox" Width="92" Text="#FFE45C" Margin="0,0,6,6" ToolTip.Tip="#RRGGBB or #AARRGGBB" />
-            <Border x:Name="Swatch2" Width="20" Height="20" CornerRadius="4" BorderBrush="#4A5A80" BorderThickness="1" Margin="0,0,4,6" />
-            <TextBox x:Name="ColourBox2" Width="92" Text="#F2652A" Margin="0,0,6,6" ToolTip.Tip="Where a gradient ends; an outline's or a shadow's colour" />
-            <Button x:Name="FontEffects" Content="Effects ▾" Margin="0,0,0,6" ToolTip.Tip="On the glyphs chosen, or every glyph kept if none are; they are made pixels first">
-              <Button.Flyout>
-                <MenuFlyout>
-                  <MenuItem x:Name="FxGradient" Header="Gradient down the line, first colour to second" />
-                  <MenuItem x:Name="FxColour" Header="All the first colour" />
-                  <MenuItem x:Name="FxOutline" Header="Outline, in the second colour" />
-                  <MenuItem x:Name="FxShadow" Header="Shadow, in the second colour" />
-                  <MenuItem x:Name="FxThicker" Header="Thicker" />
-                </MenuFlyout>
-              </Button.Flyout>
-            </Button>
+            <StackPanel Spacing="3" Margin="0,0,20,8">
+              <TextBlock Classes="label" FontSize="12" Text="Pixels" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <NumericUpDown x:Name="RowsBox" Minimum="4" Maximum="255" Increment="1" Value="16" FormatString="0" Width="116"
+                               ToolTip.Tip="How many pixels a line of the font is high" />
+                <CheckBox x:Name="FitBox" Content="Fit" IsChecked="True" ToolTip.Tip="Straight edges, tops and bottoms on the pixels' edges first, as hinting does" />
+                <CheckBox x:Name="SoftBox" Content="Soft edges" />
+                <Button x:Name="MakePixels" Content="Make pixels"
+                        ToolTip.Tip="The glyphs chosen, or every glyph kept if none are, drawn into pixels this high: a font of pixels of one size" />
+              </StackPanel>
+            </StackPanel>
+            <StackPanel Spacing="3" Margin="0,0,20,8">
+              <TextBlock Classes="label" FontSize="12" Text="Colours" />
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Border x:Name="Swatch" Width="22" Height="22" CornerRadius="4" BorderBrush="#4A5A80" BorderThickness="1" VerticalAlignment="Center" />
+                <TextBox x:Name="ColourBox" Width="100" Text="#FFE45C" ToolTip.Tip="The first colour: #RRGGBB or #AARRGGBB" />
+                <Border x:Name="Swatch2" Width="22" Height="22" CornerRadius="4" BorderBrush="#4A5A80" BorderThickness="1" Margin="8,0,0,0" VerticalAlignment="Center" />
+                <TextBox x:Name="ColourBox2" Width="100" Text="#F2652A" ToolTip.Tip="The second: where a gradient ends; an outline's or a shadow's colour" />
+              </StackPanel>
+            </StackPanel>
+            <StackPanel Spacing="3" Margin="0,0,0,8">
+              <TextBlock Classes="label" FontSize="12" Text="Effects" />
+                <Button x:Name="FontEffects" Content="Effects ▾" ToolTip.Tip="On the glyphs chosen, or every glyph kept if none are; they are made pixels first">
+                  <Button.Flyout>
+                    <MenuFlyout>
+                      <MenuItem x:Name="FxGradient" Header="Gradient down the line, first colour to second" />
+                      <MenuItem x:Name="FxColour" Header="All the first colour" />
+                      <MenuItem x:Name="FxOutline" Header="Outline, in the second colour" />
+                      <MenuItem x:Name="FxShadow" Header="Shadow, in the second colour" />
+                      <MenuItem x:Name="FxThicker" Header="Thicker" />
+                    </MenuFlyout>
+                  </Button.Flyout>
+                </Button>
+            </StackPanel>
           </WrapPanel>
           </StackPanel>
           <Grid Grid.Row="1">

@@ -33,6 +33,12 @@ public partial class FontWindow : Window
         Sources.ItemsSource = _sources;
         Cells.ItemsSource = _cells;
         AddFont.Click += async (_, _) => await ChooseFonts();
+        AddInstalled.Click += async (_, _) =>
+        {
+            var pick = new InstalledFontWindow();
+            await pick.ShowDialog(this);
+            foreach (InstalledFont f in pick.Chosen) await Add(f.Path, f.Face);
+        };
         RemoveFont.Click += (_, _) => Remove();
         View.SelectionChanged += (_, _) => ShowCells();
         Keep.Click += (_, _) => SetKept(Chosen(), true);

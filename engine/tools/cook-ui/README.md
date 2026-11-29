@@ -70,7 +70,8 @@ each part a little. It plays as it changes. "Copy as script" gives `Sfx::sound("
 engine download, it copies its program too, and the game runs at once.
 
 "Make a font…" opens a window for making an SSFN font, as the scalable-font2 editor does: add TrueType, OpenType, WOFF, SSFN or
-bitmap fonts (BDF, PSF, .hex, BMFont, .fon), or a picture of letters (it asks which characters it has),
+bitmap fonts (BDF, PSF, .hex, BMFont, .fon), or a picture of letters (it asks which characters it has), or one of the fonts installed
+on this computer, found by its name and shown in itself (Installed font…),
 see their glyphs in a grid by Unicode block, keep or leave out each (Enter and Delete, or a whole block at once), keep only the
 characters of a text, take a glyph from another font, and copy a glyph and paste it at another code point. A coloured dot says
 which font each glyph comes from. Double-clicking a glyph opens its outline to change: drag points and controls, make a segment

@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 // Closing the window, or quitting from the menu, only asks: the engine decides when.
 @interface NexgenDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
@@ -168,6 +169,14 @@ namespace nx
                 const size_t length = strlen(base);
                 const bool bundle = length > strlen(tail) && strcmp(base + length - strlen(tail), tail) == 0;
                 snprintf(media, sizeof(media), "%s%s", base, bundle ? "/../Resources/media" : "/media");
+                // A game's media beside the application (as cook new puts it) is the game, over the bundle's own.
+                char beside[kMaxPath];
+                struct stat info;
+                if (bundle && snprintf(beside, sizeof(beside), "%s/../../../media/game.json", base) < static_cast<int>(sizeof(beside)) &&
+                    stat(beside, &info) == 0)
+                {
+                    snprintf(media, sizeof(media), "%s/../../../media", base);
+                }
                 char saves[kMaxPath];
                 const char* home = getenv("HOME");
                 snprintf(saves, sizeof(saves), "%s/Library/Application Support/Nexgen", home ? home : "/tmp");

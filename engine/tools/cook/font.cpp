@@ -65,6 +65,8 @@ namespace
         "  -B, --bitmap PIXELS   a bitmap of that height, not outlines: sharp at that size, blocky at others. Bitmap fonts\n"
         "                        alone keep their own pixels unless this is given; with outlines, they are scaled\n"
         "  -L, --lines           curves as straight lines: smaller, and rougher when large\n"
+        "      --fit             with --bitmap: each glyph's straight edges, tops and bottoms moved onto the pixels'\n"
+        "                        edges first, as hinting does: stems as wide as each other, corners square\n"
         "  -M, --monospace N     advances rounded up to a multiple of N (of the grid's 255)\n"
         "  -K, --no-kerning      leave out how pairs of letters sit closer\n"
         "  -b, --baseline N      where the baseline is, from the top of the grid\n"
@@ -730,6 +732,7 @@ namespace
     {
         u32 bitmap = 0;
         bool lines = false, kerning = true, compress = true;
+        bool fit = false;   // a bitmap's outlines moved onto the pixels' edges first, as hinting does
         u32 monospace = 0;
         int baseline = -1, underline = -1, type = -1;
         std::string names[6];
@@ -769,6 +772,115 @@ namespace
             last = c.to;
         }
         contour = out;
+    }
+
+    // Where an outline is moved to across (or down), to fit the pixels, as Nexgen Cook's pixel editor does it: the places
+    // that matter are those of its straight edges along the other way (a stem's sides, a bar's top and bottom) and where
+    // it turns back (the top of an O); each goes to a pixel's edge, and what is between is stretched to fit. Down, from
+    // the baseline, so that letters' heights agree; across, the glyph's width made whole pixels and each place rounded
+    // from the nearer side, so that an O's sides are alike. A stroke keeps its width rounded once, and places a pixel or
+    // more apart stay a pixel apart. In the grid's pixels.
+    struct Fitting
+    {
+        std::vector<float> from, to;
+
+        float operator()(float v) const
+        {
+            if (from.empty()) return v;
+            if (from.size() == 1 || v <= from.front()) return v - from.front() + to.front();
+            if (v >= from.back()) return v - from.back() + to.back();
+            const size_t i = static_cast<size_t>(std::upper_bound(from.begin(), from.end(), v) - from.begin());
+            const float t = (v - from[i - 1]) / (from[i] - from[i - 1]);
+            return to[i - 1] + (to[i] - to[i - 1]) * t;
+        }
+    };
+
+    Fitting fitting(const std::vector<std::vector<Point>>& rounds, bool across, float baseline)
+    {
+        const auto along = [&](const Point& p) { return across ? p.x : p.y; };
+        const auto other = [&](const Point& p) { return across ? p.y : p.x; };
+        std::vector<float> stops;
+        if (!across) stops.push_back(baseline);
+        for (const auto& r : rounds)
+        {
+            const size_t n = r.size();
+            for (size_t i = 0; i < n; i++)
+            {
+                const Point& before = r[(i + n - 1) % n];
+                const Point& here = r[i];
+                const Point& next = r[(i + 1) % n];
+                if (fabsf(along(next) - along(here)) < 0.02f && fabsf(other(next) - other(here)) > 1.0f / 3) stops.push_back((along(here) + along(next)) / 2);
+                const float d0 = along(here) - along(before), d1 = along(next) - along(here);
+                if (d0 * d1 < 0) stops.push_back(along(here));
+            }
+        }
+        std::sort(stops.begin(), stops.end());
+        Fitting f;
+        for (const float v : stops)
+        {
+            if (f.from.empty() || v - f.from.back() > 0.05f) f.from.push_back(v);
+        }
+        if (f.from.empty()) return f;
+        const float first = f.from.front(), last = f.from.back();
+        const float left = roundf(first), right = left + std::max(1.0f, roundf(last - first));
+        f.to.resize(f.from.size());
+        for (size_t i = 0; i < f.from.size(); i++)
+        {
+            const float v = f.from[i];
+            f.to[i] = !across ? roundf(v) : v - first <= last - v ? left + roundf(v - first) : right - roundf(last - v);
+        }
+        const float middle = (first + last) / 2;
+        for (size_t i = 0; i + 1 < f.from.size(); i++)
+        {
+            const float gap = f.from[i + 1] - f.from[i];
+            if (gap < 0.5f || gap >= 2.5f) continue;
+            const float wide = std::max(1.0f, roundf(gap));
+            if (fabsf(f.from[i + 1] - middle) > fabsf(f.from[i] - middle)) f.to[i] = f.to[i + 1] - wide;
+            else f.to[i + 1] = f.to[i] + wide;
+            i++;
+        }
+        for (size_t i = 1; i < f.from.size(); i++)
+        {
+            if (f.from[i] - f.from[i - 1] >= 0.75f && f.to[i] < f.to[i - 1] + 1) f.to[i] = f.to[i - 1] + 1;
+            else if (f.to[i] < f.to[i - 1]) f.to[i] = f.to[i - 1];
+        }
+        return f;
+    }
+
+    // A contour's points, its curves in short straight pieces.
+    std::vector<Point> flattened(const std::vector<Command>& contour)
+    {
+        std::vector<Point> out;
+        Point at = {};
+        for (const Command& c : contour)
+        {
+            if (c.kind <= 1)
+            {
+                out.push_back(c.to);
+            }
+            else
+            {
+                for (int k = 1; k <= 16; k++)
+                {
+                    const float t = static_cast<float>(k) / 16, u = 1 - t;
+                    Point p;
+                    if (c.kind == 2)
+                    {
+                        p = { u * u * at.x + 2 * u * t * c.c1.x + t * t * c.to.x, u * u * at.y + 2 * u * t * c.c1.y + t * t * c.to.y };
+                    }
+                    else
+                    {
+                        p = { u * u * u * at.x + 3 * u * u * t * c.c1.x + 3 * u * t * t * c.c2.x + t * t * t * c.to.x,
+                              u * u * u * at.y + 3 * u * u * t * c.c1.y + 3 * u * t * t * c.c2.y + t * t * t * c.to.y };
+                    }
+                    out.push_back(p);
+                }
+            }
+            at = c.to;
+        }
+        // The last point is the first again, as a contour closes.
+        if (out.size() > 1 && fabsf(out.back().x - out.front().x) < 1e-5f && fabsf(out.back().y - out.front().y) < 1e-5f) out.pop_back();
+        return out;
     }
 
     bool writeSsfn(Font& font, const Settings& s, Bytes& out, std::string& why, u32& tooBig)
@@ -938,7 +1050,31 @@ namespace
             {
                 // Drawn by stb_truetype's rasteriser, and cut at half: SSFN bitmaps have one bit a pixel.
                 std::vector<stbtt_vertex> v;
-                for (const auto& contour : g.contours)
+                if (s.fit)
+                {
+                    // In the grid's pixels, fitted to them, as lines.
+                    std::vector<std::vector<Point>> rounds;
+                    for (const auto& contour : g.contours)
+                    {
+                        std::vector<Point> line = flattened(contour);
+                        for (Point& p : line) p = { gx(p.x, origin), gy(p.y) };
+                        if (line.size() > 1) rounds.push_back(std::move(line));
+                    }
+                    const Fitting fx = fitting(rounds, true, 0), fy = fitting(rounds, false, gy(0));
+                    for (const auto& ring : rounds)
+                    {
+                        for (size_t i = 0; i <= ring.size(); i++)
+                        {
+                            const Point& p = ring[i % ring.size()];
+                            stbtt_vertex x = {};
+                            x.type = static_cast<unsigned char>(i == 0 ? STBTT_vmove : STBTT_vline);
+                            x.x = static_cast<short>(lroundf(fx(p.x) * 16));
+                            x.y = static_cast<short>(lroundf(-fy(p.y) * 16));
+                            v.push_back(x);
+                        }
+                    }
+                }
+                for (const auto& contour : s.fit ? std::vector<std::vector<Command>>() : g.contours)
                 {
                     for (const Command& c : contour)
                     {
@@ -1569,6 +1705,7 @@ int cookFont(int argc, char** argv)
         else if (is("-R", "--replace")) g_replace = true;
         else if (is("-B", "--bitmap")) { s.bitmap = static_cast<u32>(atoi(value().c_str())); if (s.bitmap < 4 || s.bitmap > 255) return wrong("a bitmap is 4 to 255 pixels high"); }
         else if (is("-L", "--lines")) s.lines = true;
+        else if (a == "--fit") s.fit = true;
         else if (is("-M", "--monospace")) { s.monospace = static_cast<u32>(atoi(value().c_str())); if (s.monospace < 1 || s.monospace > 255) return wrong("--monospace is 1 to 255"); }
         else if (is("-K", "--no-kerning")) s.kerning = false;
         else if (is("-b", "--baseline")) { s.baseline = atoi(value().c_str()); if (s.baseline < 0 || s.baseline > 255) return wrong("--baseline is 0 to 255"); }
@@ -1599,6 +1736,10 @@ int cookFont(int argc, char** argv)
             inputs.push_back({ path(a), choice });
             choice = Choice();
         }
+    }
+    if (s.fit && s.bitmap == 0)
+    {
+        return wrong("--fit is for a bitmap: give --bitmap PIXELS too");
     }
     if (inputs.empty() || (inputs.size() < 2 && edits.empty()))
     {

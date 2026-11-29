@@ -62,3 +62,6 @@ file(WRITE ${OUT}/drawn.txt "67 0.5 bitmap 0.0625 0.5 0.0625 2 2 FFFF0000FF00FF0
 cook_font(--edits ${OUT}/drawn.txt ${OUT}/two.bdf ${OUT}/drawn.sfn)
 cook_info(${OUT}/drawn.sfn "grid 8 by 16, baseline 12")
 cook_info(${OUT}/drawn.sfn "U+0041-0043")
+# A bitmap fitted to its pixels, as hinting does: the same grid as one not fitted.
+cook_font(-B 16 --fit -r "Basic Latin" ${FONT} ${OUT}/fitted.sfn)
+cook_info(${OUT}/fitted.sfn "by 16,")

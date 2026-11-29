@@ -113,7 +113,8 @@ small: `-r` takes code points or a Unicode block by name (or the start of one, a
 `--sample` only the characters in a text file, such as all of a game's words. Several fonts merge into one, each giving what is
 asked of it (the first to give a character keeps it, unless `--replace`): letters from one font, arrows from another, icons from a
 third. `--copy U+0041=U+E000` puts a glyph at another code point, `--skip` leaves one out, `--edits` takes glyphs drawn by hand,
-and `--bitmap 16` makes a bitmap 16 pixels high instead of outlines, sharp at that size.
+and `--bitmap 16` makes a bitmap 16 pixels high instead of outlines, sharp at that size; with `--fit` each glyph is fitted
+to the pixels first, as hinting does: stems as wide as each other, corners square.
 
 ```
 cook font -r "Basic Latin" -r latin-1 MyFont.ttf showcase/shared/myfont.sfn
@@ -988,7 +989,8 @@ it opens on, and the window's title:
 { "title": "Star Quest", "folder": "star-quest", "home": "main" }
 ```
 
-Its saves are kept by its folder's name. Without one, the game is the showcase. `cook new` makes a game to start from (see the
+Its saves are kept by its folder's name. Without one, the game is the showcase. On macOS the media is inside `Nexgen.app`, unless a `media`
+folder with a `game.json` is beside the app: then that is the game. `cook new` makes a game to start from (see the
 cook tool's README): `cook new 2d star-quest --title "Star Quest"` writes a media folder with the engine's files, a `game.json`, and a title screen
 and a game to change. Its templates are blank, 2d (drawn on the canvas), 3d (in space), platformer and topdown (levels of rows of
 letters in a scene file), and menus (a title menu, options and credits made of widgets); `cook new --list` says what each has.

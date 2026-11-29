@@ -229,8 +229,8 @@ int cookNew(int argc, char** argv)
         "made in the editor, animation states and those the game moves; `freesans.sfn` is a font, and\n"
         "`certificates.pem` lets the game reach secure sites.\n\n"
         "`media/game.json` names the game: the window's title, and its saves are kept by its folder's name.\n\n"
-        "To run it, put the engine's program (`nexgen.exe` or `nexgen`, from an engine download) beside `media`, and\n"
-        "start it with `--dev`: each script is loaded again as it is saved. For the original Xbox,\n"
+        "To run it, put the engine's program (`nexgen.exe`, `nexgen` or `Nexgen.app`, from an engine download) beside\n"
+        "`media`, and start it with `--dev`: each script is loaded again as it is saved. For the original Xbox,\n"
         "`cook --platform xboxog media <folder>` makes its media, to put beside the Xbox's `default.xbe`.\n") || failed;
     if (!program.empty())
     {

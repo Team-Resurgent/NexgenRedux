@@ -349,7 +349,7 @@ namespace
         const char* m_only;
         float m_left = kAtHome;
         u32 m_next = 0;
-        char m_script[400] = {};
+        char m_script[Screens::kMostDemo] = {};
         float m_length = 0;
         const char* m_at = m_script;
         float m_hold = 0;

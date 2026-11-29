@@ -54,6 +54,16 @@ namespace nx
         return open(*first);
     }
 
+    Screens::~Screens()
+    {
+        shutdown();
+        for (char*& demo : m_demos)
+        {
+            memFree(demo);
+            demo = nullptr;
+        }
+    }
+
     void Screens::shutdown()
     {
         if (m_services == nullptr)
@@ -96,7 +106,17 @@ namespace nx
         snprintf(info.id, sizeof(info.id), "%s", folderName);
         jsonString(text, "description", info.description, sizeof(info.description));
         jsonString(text, "category", info.category, sizeof(info.category));
-        jsonString(text, "demo", info.demo, sizeof(info.demo));
+        char demo[kMostDemo];
+        if (jsonString(text, "demo", demo, sizeof(demo)) && demo[0])
+        {
+            const size_t length = strlen(demo) + 1;
+            m_demos[m_count] = static_cast<char*>(memAlloc(length, MemTag::General));
+            if (m_demos[m_count])
+            {
+                memcpy(m_demos[m_count], demo, length);
+                info.demo = m_demos[m_count];
+            }
+        }
         double seconds = 0;
         jsonNumber(text, "seconds", seconds);
         info.seconds = static_cast<float>(seconds);

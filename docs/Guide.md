@@ -1027,7 +1027,7 @@ Its saves are kept by its folder's name. Without one, the game is the showcase. 
 folder with a `game.json` is beside the app: then that is the game. `cook new` makes a game to start from (see the
 cook tool's README): `cook new 2d star-quest --title "Star Quest"` writes a media folder with the engine's files, a `game.json`, and a title screen
 and a game to change. Its templates are blank, 2d (drawn on the canvas), 3d (in space), platformer and topdown (levels of rows of
-letters in a scene file), digger (a mine where rocks fall), and menus (a title menu, options and credits made of widgets); `cook new --list` says what each has. Every game it makes has `shared/sfx.as`, sounds made by script (chimes, jumps, thuds, a win
+letters in a scene file), digger (a mine where rocks fall), menus (a title menu, options and credits made of widgets), and lantern, a whole small game to learn from (a garden puzzle of mirrors and lanterns: eight gardens in `shared/levels.txt`, a title, a garden list, options, credits, the gardens reached and fewest moves saved, and its own tracker music, made by `engine/tools/make_lantern_music.py`); `cook new --list` says what each has. Every game it makes has `shared/sfx.as`, sounds made by script (chimes, jumps, thuds, a win
 and a loss) that its screens `#include` and play until the game has recordings of its own: see Sounds from a line.
 
 A name can be an address too: `Assets::texture("https://...")` fetches a picture from the web.

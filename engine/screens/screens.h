@@ -17,7 +17,7 @@ namespace nx
         char title[64] = {};
         char description[160] = {};
         char category[32] = {};
-        char demo[400] = {};  // what to press when it is shown off by itself
+        const char* demo = "";  // what to press when it is shown off by itself, kept apart: a puzzle's way through can be long
         float seconds = 0;    // and for how long, if it needs more than the others
         int order = 0;
     };
@@ -28,7 +28,8 @@ namespace nx
     class Screens : NonCopyable
     {
     public:
-        ~Screens() { shutdown(); }
+        static constexpr size_t kMostDemo = 2000;
+        ~Screens();
 
         // Folder holds one folder per screen. The first screen opened is the home screen.
         bool init(Services& services, const char* folder, const char* home);
@@ -112,6 +113,7 @@ namespace nx
         Services* m_services = nullptr;
         char m_folder[64] = {};
         ScreenInfo m_infos[kMaxScreens];
+        char* m_demos[kMaxScreens] = {};   // the demos' text, made only for those that have one
         u32 m_count = 0;
 
         Entry m_stack[kMaxDepth];

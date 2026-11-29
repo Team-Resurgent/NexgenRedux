@@ -28,6 +28,7 @@ Drop a folder or a file on it, choose the platform and press Cook. With "Again a
 | topdown | A title screen, and a dungeon seen from above, of a scene file: coins, slimes, a key for locked doors, stairs down |
 | digger | A title screen, and a mine of rows of letters: dig, gather gems, keep from under falling rocks, get out |
 | menus | A game's shell of the engine's widgets: a title menu, options kept between runs, credits, and a screen for the game |
+| lantern | A whole small game to learn from: a garden puzzle of mirrors and lanterns, eight gardens, a title, garden list, options, credits, saves, sounds and its own tracker music |
 
 Every game has sounds made by script in `shared/sfx.as`, which its screens play until it has recordings of its own.
 

@@ -53,6 +53,7 @@ namespace
         { "topdown", "a title screen, and a dungeon seen from above, of a scene file: coins, slimes, a key for locked doors, stairs down" },
         { "digger", "a title screen, and a mine of rows of letters: dig, gather gems, keep from under falling rocks, get out" },
         { "menus", "a game's shell of the engine's widgets: a title menu, options kept between runs, credits, and a screen for the game" },
+        { "lantern", "a whole small game to learn from: a garden puzzle of mirrors and lanterns, eight gardens, a title, garden list, options and credits, saves, sounds and its own tracker music" },
     };
 
     fs::path pathOf(const std::string& text) { return fs::path(std::u8string(text.begin(), text.end())); }

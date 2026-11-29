@@ -641,8 +641,9 @@ public sealed class PixelView : Control
     {
         get
         {
-            double high = Math.Max(Ascent - Descent, Pixels.Height * Pixels.Pixel) * 1.3;
-            double wide = Math.Max(Math.Max(Advance, 0.4), Pixels.Left + Pixels.Width * Pixels.Pixel) * 1.5;
+            // A glyph has room about it, for its lines and advance; a picture fills the view, but for a little edge.
+            double high = Math.Max(Ascent - Descent, Pixels.Height * Pixels.Pixel) * (Glyph ? 1.3 : 1.04);
+            double wide = Math.Max(Math.Max(Advance, 0.4), Pixels.Left + Pixels.Width * Pixels.Pixel) * (Glyph ? 1.5 : 1.04);
             return Math.Min(Bounds.Width / wide, Bounds.Height / high) * _zoom;
         }
     }

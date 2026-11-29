@@ -1,10 +1,12 @@
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 
 namespace NexgenCook;
 
@@ -38,6 +40,7 @@ public partial class PicturesWindow : Window
             FramesChanged();
         };
         ClearFrames.Click += (_, _) => { _frames.Clear(); FramesChanged(); };
+        OpenAtlas.Click += async (_, _) => await OpenAnAtlas();
         AsSheet.IsCheckedChanged += (_, _) => { Gap.Value = AsAtlas.IsChecked == true ? 2 : 0; Repack(); };
         Columns.ValueChanged += (_, _) => Repack();
         Gap.ValueChanged += (_, _) => Repack();
@@ -54,16 +57,58 @@ public partial class PicturesWindow : Window
         };
         ColourCount.ValueChanged += (_, _) => { ColourCountText.Text = ((int)ColourCount.Value).ToString(); Recolour(); };
         Dither.IsCheckedChanged += (_, _) => Recolour();
-        UsePalette.Click += async (_, _) =>
+        // Colours from the picture itself, as few as said; or from a palette, made and changed here.
+        ColourFrom.SelectionChanged += async (_, _) =>
         {
-            if (await Pick("A picture whose colours are the palette") is { } p)
-            {
-                _palette = p;
-                PaletteName.Text = "Palette: " + Path.GetFileName(p);
-                Recolour();
-            }
+            bool palette = ColourFrom.SelectedIndex == 1;
+            CountPanel.IsVisible = !palette;
+            PalettePanel.IsVisible = palette;
+            if (palette && _colours.Count == 0 && _colourSource is not null) await PaletteFromThisPicture();
+            PaletteChanged();
         };
-        NoPalette.Click += (_, _) => { _palette = null; PaletteName.Text = ""; Recolour(); };
+        PaletteFromThis.Click += async (_, _) => await PaletteFromThisPicture();
+        PaletteFromPicture.Click += async (_, _) =>
+        {
+            if (await Pick("A picture whose colours are the palette") is not { } p || Load(p) is not { } bitmap) return;
+            List<uint> found = Distinct(PixelGlyph.Read(bitmap).Pixels);
+            if (found.Count > 256)
+            {
+                Status.Text = $"{Path.GetFileName(p)} has {found.Count} colours: a palette has 256 at most";
+                return;
+            }
+            _colours.Clear();
+            _colours.AddRange(found);
+            _swatch = _colours.Count > 0 ? 0 : -1;
+            PaletteChanged();
+        };
+        PaletteAdd.Click += (_, _) =>
+        {
+            if (_colours.Count >= 256) return;
+            _colours.Insert(_swatch + 1, _swatch >= 0 ? _colours[_swatch] : 0xFFFFFFFF);
+            _swatch++;
+            PaletteChanged();
+            PaletteHex.Focus();
+            PaletteHex.SelectAll();
+        };
+        PaletteRemove.Click += (_, _) => RemoveSwatch();
+        PaletteHex.KeyDown += (_, e) => { if (e.Key == Key.Enter) TakeHex(); };
+        PaletteHex.LostFocus += (_, _) => TakeHex();
+        PaletteSave.Click += async (_, _) =>
+        {
+            if (_colours.Count == 0) return;
+            IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Save the palette", DefaultExtension = "png", SuggestedFileName = "palette.png",
+                FileTypeChoices = [new FilePickerFileType("PNG picture") { Patterns = ["*.png"] }],
+            });
+            if (file?.TryGetLocalPath() is not { } path) return;
+            WritePng([.. _colours], _colours.Count, 1, 1, path);
+            Status.Text = $"Saved {Path.GetFileName(path)}: {_colours.Count} colours, a pixel each";
+        };
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (PalettePanel.IsVisible && e.Key == Key.Delete && e.Source is not TextBox) { RemoveSwatch(); e.Handled = true; }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         OpenForPixels.Click += async (_, _) =>
         {
@@ -73,10 +118,28 @@ public partial class PicturesWindow : Window
             }
         };
         NewPicture.Click += (_, _) => StartPixels(new uint[(int)NewWidth.Value! * (int)NewHeight.Value!], (int)NewWidth.Value!, (int)NewHeight.Value!, "picture");
-        foreach ((RadioButton b, PixelView.Tool t) in new[] { (PxPen, PixelView.Tool.Pen), (PxEraser, PixelView.Tool.Eraser), (PxFill, PixelView.Tool.Fill), (PxPick, PixelView.Tool.Pick), (PxWand, PixelView.Tool.Wand), (PxBox, PixelView.Tool.Box) })
+        // The tools: one at a time, by its button or its letter.
+        foreach ((ToggleButton b, PixelView.Tool t, Key k) in Tools)
         {
-            b.IsCheckedChanged += (_, _) => { if (b.IsChecked == true) Paint.Using = t; };
+            b.Click += (_, _) => UseTool(t);
         }
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (Tabs.SelectedIndex != 2 || e.Source is TextBox || (e.Source as Control)?.FindAncestorOfType<NumericUpDown>() is not null) return;
+            bool control = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+            if (control && e.Key == Key.Z) { Step(_undo, _redo); e.Handled = true; return; }
+            if (control && e.Key == Key.Y) { Step(_redo, _undo); e.Handled = true; return; }
+            if (control) return;
+            foreach ((ToggleButton _, PixelView.Tool t, Key k) in Tools)
+            {
+                if (e.Key == k)
+                {
+                    UseTool(t);
+                    e.Handled = true;
+                }
+            }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Paint.AddHandler(PointerReleasedEvent, (_, _) => ShowPictureColours(), Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
         PxColour.TextChanged += (_, _) =>
         {
             if (PixelGlyph.TryColour(PxColour.Text, out uint c))
@@ -85,7 +148,7 @@ public partial class PicturesWindow : Window
                 PxSwatch.Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromUInt32(c));
             }
         };
-        Paint.Picked += c => PxColour.Text = $"#{c:X8}";
+        Paint.Picked += c => { PxColour.Text = $"#{c:X8}"; UseTool(PixelView.Tool.Pen); };
         Paint.Changing += () =>
         {
             _undo.Add((uint[])Paint.Pixels.Data.Clone());
@@ -171,6 +234,66 @@ public partial class PicturesWindow : Window
         }
     }
 
+    // An atlas cook made, its pictures cut out again by its .json: each as big as it was, its trimmed edges clear, named
+    // as it was, so that more can be added and the atlas made again, drawn by the same names.
+    private async Task OpenAnAtlas()
+    {
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "An atlas, or its .json",
+            FileTypeFilter = [new FilePickerFileType("Atlas") { Patterns = ["*.png", "*.json"] }],
+        });
+        if (files.FirstOrDefault()?.TryGetLocalPath() is { } picked) await OpenAtlasFile(picked);
+    }
+
+    private async Task OpenAtlasFile(string picked)
+    {
+        string json = Path.ChangeExtension(picked, ".json");
+        if (!File.Exists(json))
+        {
+            Status.Text = $"{Path.GetFileName(json)} isn't beside it: an atlas cook made has one, saying where each picture is";
+            return;
+        }
+        try
+        {
+            using var d = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(json));
+            string image = Path.Combine(Path.GetDirectoryName(json)!, d.RootElement.GetProperty("image").GetString() ?? "");
+            if (Load(image) is not { } bitmap)
+            {
+                Status.Text = $"Can't read {Path.GetFileName(image)}, the atlas its .json names";
+                return;
+            }
+            (uint[] atlas, int aw, int ah) = PixelGlyph.Read(bitmap);
+            string into = Path.Combine(_folder, "atlas-" + _made++);
+            Directory.CreateDirectory(into);
+            int count = 0;
+            foreach (var p in d.RootElement.GetProperty("pictures").EnumerateObject())
+            {
+                int[] v = p.Value.EnumerateArray().Select(e => e.GetInt32()).ToArray();
+                if (v.Length < 8) continue;
+                (int x, int y, int w, int h, int ox, int oy, int pw, int ph) = (v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+                if (pw <= 0 || ph <= 0 || x + w > aw || y + h > ah) continue;
+                uint[] picture = new uint[pw * ph];
+                for (int r = 0; r < h && oy + r < ph; r++)
+                    for (int c = 0; c < w && ox + c < pw; c++)
+                        picture[(oy + r) * pw + ox + c] = atlas[(y + r) * aw + x + c];
+                string path = Path.Combine(into, p.Name + ".png");
+                WritePng(picture, pw, ph, 1, path);
+                // One of the same name already here is this one now.
+                _frames.RemoveAll(f => Path.GetFileNameWithoutExtension(f) == p.Name);
+                _frames.Add(path);
+                count++;
+            }
+            AsAtlas.IsChecked = true;
+            FramesChanged();
+            Status.Text = $"{count} pictures from {Path.GetFileName(image)}: add more, and save it again";
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException or IOException)
+        {
+            Status.Text = $"{Path.GetFileName(json)} isn't an atlas's .json as cook writes it";
+        }
+    }
+
     private void FramesChanged()
     {
         Frames.ItemsSource = _frames.Select(Path.GetFileName).ToList();
@@ -214,7 +337,11 @@ public partial class PicturesWindow : Window
 
     private async void Repack()
     {
-        Columns.IsEnabled = ColumnsLabel.IsEnabled = AsSheet.IsChecked == true;
+        bool sheet = AsSheet.IsChecked == true;
+        Columns.IsVisible = ColumnsLabel.IsVisible = sheet;
+        PackHint.Text = sheet
+            ? "A sheet: every frame as big as the biggest, in rows. Columns is how many frames across a row; 0, as square as it can be. Gap is clear pixels between frames."
+            : "An atlas: pictures of any size packed close, by size, so there are no columns. Gap is pixels between them, filled with each one's edge so that drawn smaller it doesn't take in its neighbours.";
         if (_frames.Count == 0)
         {
             PackPreview.Source = null;
@@ -237,6 +364,80 @@ public partial class PicturesWindow : Window
         said = said.Contains(".png: ") ? said[(said.IndexOf(".png: ", StringComparison.Ordinal) + 6)..] : said;
         int json = said.IndexOf("where each is in ", StringComparison.Ordinal);
         PackAbout.Text = json >= 0 ? said[..json] + "where each is in a .json beside it, of the same name" : said;
+    }
+
+    // --- The palette ---
+
+    private readonly List<uint> _colours = [];   // ARGB, opaque
+    private int _swatch = -1;                    // the one chosen
+
+    private static List<uint> Distinct(uint[] pixels) => pixels.Where(c => c >> 24 != 0).Select(c => c | 0xFF000000).Distinct().ToList();
+
+    private async Task PaletteFromThisPicture()
+    {
+        if (_colourSource is null)
+        {
+            Status.Text = "Open a picture first: Picture…";
+            return;
+        }
+        string to = Temp();
+        if (await Cook(["picture", "colours", _colourSource, to, "--colours", ((int)ColourCount.Value).ToString()]) is not { Code: 0 } || Load(to) is not { } bitmap) return;
+        _colours.Clear();
+        _colours.AddRange(Distinct(PixelGlyph.Read(bitmap).Pixels).OrderBy(c => Brightness(c)));
+        _swatch = _colours.Count > 0 ? 0 : -1;
+        PaletteChanged();
+    }
+
+    static double Brightness(uint c) => 0.3 * (c >> 16 & 255) + 0.59 * (c >> 8 & 255) + 0.11 * (c & 255);
+
+    private void RemoveSwatch()
+    {
+        if (_swatch < 0 || _swatch >= _colours.Count || _colours.Count <= 1) return;
+        _colours.RemoveAt(_swatch);
+        _swatch = Math.Min(_swatch, _colours.Count - 1);
+        PaletteChanged();
+    }
+
+    private void TakeHex()
+    {
+        if (_swatch < 0 || _swatch >= _colours.Count || !PixelGlyph.TryColour(PaletteHex.Text, out uint c)) return;
+        c |= 0xFF000000;
+        if (c == _colours[_swatch]) return;
+        _colours[_swatch] = c;
+        PaletteChanged();
+    }
+
+    // The swatches shown again, the palette written for cook, and the picture brought down to it.
+    private void PaletteChanged()
+    {
+        PaletteSwatches.Children.Clear();
+        for (int i = 0; i < _colours.Count; i++)
+        {
+            int at = i;
+            var swatch = new Button
+            {
+                Width = 30, Height = 30, Padding = new Thickness(0), Margin = new Thickness(0, 0, 4, 4),
+                Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromUInt32(_colours[i])),
+                BorderBrush = Avalonia.Media.Brush.Parse(i == _swatch ? "#FFFFFF" : "#3A4560"),
+                BorderThickness = new Thickness(i == _swatch ? 3 : 1),
+            };
+            ToolTip.SetTip(swatch, $"#{_colours[i] & 0xFFFFFF:X6}");
+            swatch.Click += (_, _) => { _swatch = at; PaletteChanged(); };
+            PaletteSwatches.Children.Add(swatch);
+        }
+        PaletteHex.Text = _swatch >= 0 && _swatch < _colours.Count ? $"#{_colours[_swatch] & 0xFFFFFF:X6}" : "";
+        PaletteSays.Text = _colours.Count == 0 ? "No colours yet: start from this picture's best, or from a picture" : $"{_colours.Count} colour{(_colours.Count == 1 ? "" : "s")}; click one to change it";
+        PaletteRemove.IsEnabled = _colours.Count > 1 && _swatch >= 0;
+        if (ColourFrom.SelectedIndex == 1 && _colours.Count > 0)
+        {
+            _palette = Temp();
+            WritePng([.. _colours], _colours.Count, 1, 1, _palette);
+        }
+        else
+        {
+            _palette = null;
+        }
+        Recolour();
     }
 
     private async void Recolour()
@@ -288,8 +489,41 @@ public partial class PicturesWindow : Window
     }
 
     // The view's frame of the picture: its top at the top, its width the advance.
+    private (ToggleButton Button, PixelView.Tool Tool, Key Key)[] Tools =>
+    [
+        (PxPen, PixelView.Tool.Pen, Key.P), (PxEraser, PixelView.Tool.Eraser, Key.E), (PxFill, PixelView.Tool.Fill, Key.F),
+        (PxPick, PixelView.Tool.Pick, Key.I), (PxWand, PixelView.Tool.Wand, Key.W), (PxBox, PixelView.Tool.Box, Key.B),
+    ];
+
+    private void UseTool(PixelView.Tool tool)
+    {
+        Paint.Using = tool;
+        foreach ((ToggleButton b, PixelView.Tool t, Key _) in Tools) b.IsChecked = t == tool;
+    }
+
+    // The colours the picture has, as swatches to draw with: the most used first.
+    private void ShowPictureColours()
+    {
+        PxPalette.Children.Clear();
+        foreach (uint c in Paint.Pixels.Data.Where(c => c >> 24 != 0).GroupBy(c => c).OrderByDescending(g => g.Count()).Select(g => g.Key).Take(40))
+        {
+            var swatch = new Button
+            {
+                Width = 24, Height = 24, Padding = new Thickness(0), Margin = new Thickness(0, 0, 4, 4),
+                Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromUInt32(c)),
+                BorderBrush = Avalonia.Media.Brush.Parse(c == Paint.Colour ? "#FFFFFF" : "#3A4560"), BorderThickness = new Thickness(c == Paint.Colour ? 2 : 1),
+            };
+            ToolTip.SetTip(swatch, $"#{c:X8}");
+            swatch.Click += (_, _) => { PxColour.Text = $"#{c:X8}"; ShowPictureColours(); };
+            PxPalette.Children.Add(swatch);
+        }
+        if (PxPalette.Children.Count == 0)
+            PxPalette.Children.Add(new TextBlock { Text = "None drawn yet", Classes = { "label" } });
+    }
+
     private void FitPixels()
     {
+        ShowPictureColours();
         PixelGlyph g = Paint.Pixels;
         Paint.Ascent = g.Top;
         Paint.Descent = g.Top - g.Height * g.Pixel;

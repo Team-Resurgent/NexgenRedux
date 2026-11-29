@@ -34,9 +34,13 @@ Every game has sounds made by script in `shared/sfx.as`, which its screens play 
 
 "Pictures…" opens the Pictures window. Sheet or atlas: add pictures (or drop them, or a folder) and see them made into a sheet
 of equal frames, for `Canvas.sprite`, or packed into an atlas with a `.json` of where each is, for `engine:atlas.as`; trim and
-gap as you like. Colours: a picture brought down to so many colours, dithered or not, or to the colours of a palette picture,
-beside how it was. Pixels: a picture of up to 256 a side drawn on pixel by pixel, with the font editor's pen, fill, picker,
-wand and box, flipped or outlined, and saved bigger by whole pixels. It is `cook picture` underneath.
+gap as you like. Open atlas… takes an atlas made before back to its pictures, by its `.json`, each as big as it was and
+named as it was, to add more to and make again. Colours: a picture brought down, dithered or not, to so many of its own
+colours, or to a palette: its colours as swatches, each clicked to change, added or taken out, started from the picture's
+best or from another picture, and saved as a PNG a pixel each colour, which `cook picture --palette` reads. Pixels: a
+picture of up to 256 a side drawn on pixel by pixel, with the tools at the side (pen P, eraser E, fill F, picker I, wand W,
+box B), the colours the picture has as swatches to draw with, flipped or outlined, Ctrl+Z and Y, and saved bigger by whole
+pixels. It is `cook picture` underneath.
 
 "Music…" opens a tracker for ProTracker MODs. The pattern in the middle: arrows move, Tab goes to the next channel; in a
 note, the keys Z to M are a piano's white and black keys at the octave chosen, Q to I the octave above; in the sample and

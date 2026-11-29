@@ -41,7 +41,7 @@ public partial class MusicWindow : Window
         InitializeComponent();
         Directory.CreateDirectory(_folder);
         Grid.Song = _song;
-        NewSong.Click += (_, _) => { Remember(); _song = MakeNew(); _path = null; Shown(); };
+        NewSong.Click += (_, _) => { Stop(); Remember(); _song = MakeNew(); _path = null; Shown(); };
         OpenSong.Click += async (_, _) => await Open();
         SaveSong.Click += async (_, _) => await Save(false);
         SaveSongAs.Click += async (_, _) => await Save(true);
@@ -528,6 +528,7 @@ public partial class MusicWindow : Window
 
     public void OpenPath(string path)
     {
+        Stop();   // the song playing is the one going
         try
         {
             ModSong s = ModSong.Read(File.ReadAllBytes(path));
@@ -567,6 +568,7 @@ public partial class MusicWindow : Window
             Title = "A MIDI file", FileTypeFilter = [new FilePickerFileType("MIDI") { Patterns = ["*.mid", "*.midi"] }],
         });
         if (files.FirstOrDefault()?.TryGetLocalPath() is not { } midi) return;
+        Stop();
         string to = Temp(".mod");
         Status.Text = "Making it into a MOD…";
         (int code, string output, string error) = await FontTool.Run(["music", "import", midi, to]);

@@ -1,0 +1,31 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="NexgenCook.SidImportWindow" Title="Nexgen Cook: SID into a MOD" Icon="avares://nexgen-cook/cook.ico" Width="640" Height="560" MinWidth="520" MinHeight="380"
+        Background="#10141F" WindowStartupLocation="CenterOwner">
+  <Window.Styles>
+    <Style Selector="TextBlock.label"><Setter Property="Foreground" Value="#8A94AE" /><Setter Property="FontSize" Value="13" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
+    <Style Selector="Border.card"><Setter Property="Background" Value="#182032" /><Setter Property="CornerRadius" Value="10" /><Setter Property="Padding" Value="8" /></Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="18" RowSpacing="12">
+    <StackPanel Spacing="4">
+      <TextBlock x:Name="Heading" Text="SID into a MOD" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+      <TextBlock x:Name="About" Classes="label" TextWrapping="Wrap" />
+      <TextBlock Classes="label" TextWrapping="Wrap"
+                 Text="A SID file can hold several tunes: pick one, hear it as it would be made, and make it. Its three voices become channels, its sounds samples; the SID's filter isn't carried over." />
+    </StackPanel>
+    <Border Grid.Row="1" Classes="card">
+      <ListBox x:Name="Tunes" Background="Transparent" />
+    </Border>
+    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
+      <TextBlock Classes="label" Text="Seconds" />
+      <NumericUpDown x:Name="Seconds" Minimum="5" Maximum="900" Value="180" Increment="30" Width="130" FormatString="0"
+                     ToolTip.Tip="How much of the tune to make: a SID plays on for ever, so this long of it" />
+      <Button x:Name="HearIt" Content="Hear" Margin="12,0,0,0" ToolTip.Tip="The tune chosen, as it would be made; choose another as it plays to hear that one" />
+      <Button x:Name="StopIt" Content="Stop" />
+    </StackPanel>
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <TextBlock x:Name="Status" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#A8B2CB" />
+      <Button x:Name="Cancel" Grid.Column="1" Content="Cancel" />
+      <Button x:Name="MakeIt" Grid.Column="2" Content="Make the MOD" Classes="accent" />
+    </Grid>
+  </Grid>
+</Window>

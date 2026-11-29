@@ -18,6 +18,7 @@
           <Button x:Name="SaveSong" Content="Save" ToolTip.Tip="Ctrl+S" />
           <Button x:Name="SaveSongAs" Content="Save as…" ToolTip.Tip="A MOD; or as it sounds, a WAV or Ogg, from its start, once through" />
           <Button x:Name="ImportMidi" Content="Import MIDI…" ToolTip.Tip="A MIDI file made into a MOD: its notes on rows, an instrument for each, its drums as drums" />
+          <Button x:Name="ImportSid" Content="Import SID…" ToolTip.Tip="A Commodore 64 SID tune made into a MOD: the tune of its several you pick, heard first" />
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,0">
           <TextBlock Classes="label" Text="Title" />

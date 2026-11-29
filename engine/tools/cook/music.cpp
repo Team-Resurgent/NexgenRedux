@@ -14,6 +14,7 @@
 #include <vector>
 
 int musicImport(int argc, char** argv);
+int musicImportSid(int argc, char** argv);
 int musicPlay();
 int musicInstruments();
 
@@ -44,6 +45,13 @@ namespace
         "                           cowbell, shaker, conga, rim, triangle, woodblock, timbale, splash, guiro\n"
         "      --transpose CH=N     a channel's notes up or down N semitones; dKEY=N a drum key's\n"
         "  cook music import --info <song.mid>   its channels and drum keys, a line of JSON each\n"
+        "  cook music import <tune.sid> <out.mod> [options]\n"
+        "                           a Commodore 64 SID tune (PSID or RSID) made into a MOD: its code run, and its three\n"
+        "                           voices' notes, pitches and loudness written on rows, their waves as samples\n"
+        "      --tune N             which of its tunes (its main one if not said)\n"
+        "      --seconds S          how much of it (180, up to 600)\n"
+        "      --speed N            frames a row (found from its notes if not said)\n"
+        "  cook music import --info <tune.sid>   its name, author and tunes, a line of JSON each\n"
         "  cook music info <song>   its name and channels\n"
         "  cook music instruments   the sounds made for instruments and drums, a line of JSON each: name, line, held,\n"
         "                           and General MIDI's instruments it is for\n"
@@ -319,6 +327,15 @@ int cookMusic(int argc, char** argv)
     }
     if (!strcmp(argv[0], "import"))
     {
+        // A SID tune, by its name's ending: its own import.
+        for (int i = 1; i < argc; i++)
+        {
+            const size_t n = strlen(argv[i]);
+            if (n > 4 && (!strcmp(argv[i] + n - 4, ".sid") || !strcmp(argv[i] + n - 4, ".SID")))
+            {
+                return musicImportSid(argc - 1, argv + 1);
+            }
+        }
         return musicImport(argc - 1, argv + 1);
     }
     if (!strcmp(argv[0], "info") && argc == 2)

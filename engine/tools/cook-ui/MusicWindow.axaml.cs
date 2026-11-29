@@ -64,6 +64,7 @@ public partial class MusicWindow : Window
         SaveSong.Click += async (_, _) => await Save(false);
         SaveSongAs.Click += async (_, _) => await Save(true);
         ImportMidi.Click += async (_, _) => await Import();
+        ImportSid.Click += async (_, _) => await ImportFromSid();
         // An edit, not the window showing it (which comes later, as text boxes tell): only then are the bytes changed.
         SongTitle.TextChanged += (_, _) => { if (!_setting && SongTitle.Text != _song.ShownTitle) _song.Title = SongTitle.Text ?? ""; };
         Orders.SelectionChanged += (_, _) =>
@@ -1017,9 +1018,30 @@ public partial class MusicWindow : Window
         await choose.ShowDialog(this);
         if (choose.Arguments is not { } chosen) return;
         if (!await MayReplace("the MIDI replaces it")) return;
+        await Imported(midi, chosen);
+    }
+
+    private async Task ImportFromSid()
+    {
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "A SID tune", FileTypeFilter = [new FilePickerFileType("SID") { Patterns = ["*.sid", "*.SID"] }],
+        });
+        if (files.FirstOrDefault()?.TryGetLocalPath() is not { } sid) return;
+        Stop();
+        var choose = new SidImportWindow(sid);
+        await choose.ShowDialog(this);
+        if (choose.Arguments is not { } chosen) return;
+        if (!await MayReplace("the SID tune replaces it")) return;
+        await Imported(sid, chosen);
+    }
+
+    // A MIDI or SID file made into a MOD, with what was chosen, and opened.
+    private async Task Imported(string from, List<string> chosen)
+    {
         string to = Temp(".mod");
         Status.Text = "Making it into a MOD…";
-        (int code, string output, string error) = await FontTool.Run(["music", "import", midi, to, .. chosen]);
+        (int code, string output, string error) = await FontTool.Run(["music", "import", from, to, .. chosen]);
         if (code != 0)
         {
             Status.Text = error.Trim();

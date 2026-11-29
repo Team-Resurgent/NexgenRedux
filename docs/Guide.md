@@ -1071,9 +1071,15 @@ loop so that it joins without a click; the struck ones are sound lines, the elec
 filter sweeping. Each is that unless it is given another: `--sound 2=bass` for a channel, `--drum 42=open hat` for a
 drum key, and either can be `wav:FILE`, `line:LINE` (as cook sound reads it), or `mod:SONG.mod:3`, a MOD's own sample with its
 loop and finetune, so that a MIDI file can be played by a song's instruments. `--transpose 2=-12` moves a channel's notes, and
-`--transpose d42=5` a drum key's, for a sample tuned to another note than C. Its tempo, and its changes, are the MOD's. Nexgen
+`--transpose d42=5` a drum key's, for a sample tuned to another note than C. Its tempo, and its changes, are the MOD's.
+`cook music import tune.sid out.mod` makes a Commodore 64 SID tune (PSID or RSID) a MOD: its 6502 code is run, as a C64 would,
+and what it writes to the SID's three voices each frame becomes notes on three channels. `--info` says its name, author and
+tunes (a SID can hold several), `--tune 3` makes that one (the file's main tune if not said), `--seconds 60` how much of it
+(180 if not said; a SID tune plays on for ever). Its plain notes are each a wave, held; its drums, and sounds made with noise,
+sync or ring, are sampled from what they do frame by frame. A tune tuned a little off a piano's notes, as many are, is brought
+to the nearest ones, which it says. The SID's filter isn't carried over. Nexgen
 Cook's Music window is a tracker for MODs: patterns typed as trackers have them (the letter keys a piano, hex for the samples
-and effects), the order they play in, samples from WAVs or from sound lines, MIDI imported, and all of it heard as the engine
+and effects), the order they play in, samples from WAVs or from sound lines, MIDI and SID imported, and all of it heard as the engine
 plays it: live, by `cook music play`, which holds a song playing on the computer's sound and takes what an editor tells it a
 line at a time (`open`, `update` a song changed, taken in as it plays, `play ORDER ROW`, `stop`, `loop off|song|pattern|once`,
 `mute CHANNEL 0|1`), saying `at ORDER ROW` as each row is heard.

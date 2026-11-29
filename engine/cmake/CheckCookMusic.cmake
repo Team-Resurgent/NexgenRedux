@@ -1,5 +1,5 @@
 # cook music: a song rendered as the engine plays it, from a part of it, one pattern of it, and a MIDI file made into one.
-# cmake -DCOOK=cook -DSONG=night.mod -DMIDI=song.mid -DOUT=folder -P CheckCookMusic.cmake
+# cmake -DCOOK=cook -DSONG=night.mod -DMIDI=song.mid -DSID=two-tunes.sid -DOUT=folder -P CheckCookMusic.cmake
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 function(cook expect)
@@ -30,4 +30,21 @@ execute_process(COMMAND "${COOK}" music render "${SONG}" "${OUT}/x.wav" --patter
 if(NOT code EQUAL 2)
   message(FATAL_ERROR "cook music took a pattern the song hasn't (${code})")
 endif()
-message(STATUS "cook music: render, from, a pattern, and MIDI made into a MOD")
+# A SID of two tunes: what it holds, each made into a MOD, and a tune it hasn't refused.
+execute_process(COMMAND "${COOK}" music import "${SID}" --info RESULT_VARIABLE code OUTPUT_VARIABLE said ERROR_VARIABLE why)
+if(NOT code EQUAL 0 OR NOT said MATCHES "\"songs\":2" OR NOT said MATCHES "\"tune\":2,\"main\":false")
+  message(FATAL_ERROR "cook music import --info said ${said} ${why}")
+endif()
+cook("tune 1 of 2, 20 notes, 1 instruments, 5 frames a row" import "${SID}" "${OUT}/one.mod" --seconds 4)
+cook("tune 2 of 2, 20 notes" import "${SID}" "${OUT}/two.mod" --seconds 4 --tune 2)
+cook("6.40 seconds" render "${OUT}/one.mod" "${OUT}/one.wav")
+file(SHA1 "${OUT}/one.mod" one)
+file(SHA1 "${OUT}/two.mod" two)
+if(one STREQUAL two)
+  message(FATAL_ERROR "the SID's two tunes were made the same")
+endif()
+execute_process(COMMAND "${COOK}" music import "${SID}" "${OUT}/three.mod" --tune 3 RESULT_VARIABLE code OUTPUT_QUIET ERROR_QUIET)
+if(NOT code EQUAL 2)
+  message(FATAL_ERROR "cook music took a tune the SID hasn't (${code})")
+endif()
+message(STATUS "cook music: render, from, a pattern, and MIDI and SID made into a MOD")

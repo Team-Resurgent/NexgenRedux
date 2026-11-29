@@ -38,6 +38,26 @@ public partial class SoundWindow : Window
     private int _made;
     private readonly Random _chance = new();
 
+    private bool _seeded;   // opened on a line of another window's, which the presets don't replace
+
+    // Opened to change a sound another window has, as a line: Use in the song hands it back.
+    public SoundWindow(string line, Action<string> use) : this()
+    {
+        if (SoundLine.Parse(line).Sound is { } s)
+        {
+            _sound = s;
+            _seeded = true;
+            Changed(false);
+        }
+        Title = "Nexgen Cook: a sound for the song";
+        UseIt.IsVisible = true;
+        UseIt.Click += (_, _) =>
+        {
+            use(_sound.ToString());
+            Close();
+        };
+    }
+
     public SoundWindow()
     {
         InitializeComponent();
@@ -176,7 +196,10 @@ public partial class SoundWindow : Window
         }
         Presets.ItemsSource = _presets.Select(p => p.Name).ToList();
         int select = _presets.FindIndex(p => p.Name == "select");
-        Presets.SelectedIndex = select >= 0 ? select : 0;
+        if (!_seeded)
+        {
+            Presets.SelectedIndex = select >= 0 ? select : 0;
+        }
     }
 
     private void PitchChosen()

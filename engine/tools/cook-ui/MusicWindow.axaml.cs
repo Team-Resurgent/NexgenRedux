@@ -81,6 +81,7 @@ public partial class MusicWindow : Window
         SampleClear.Click += (_, _) => { Remember(); _song.Samples[_sample - 1] = new ModSample(); ShowSample(); ShowSampleNames(); };
         SampleHear.Click += async (_, _) => await Preview(new ModCell { Period = ModSong.PeriodOf((int)(Octave.Value ?? 2) * 12 + 12), Sample = _sample });
         SampleFromLine.Click += async (_, _) => await FromLine();
+        SampleEdit.Click += (_, _) => EditSound();
         PlaySong.Click += async (_, _) => await Play(Playing.Song);
         PlayPattern.Click += async (_, _) => await Play(Playing.Pattern);
         PlayHere.Click += async (_, _) => await Play(Playing.Here);
@@ -599,9 +600,15 @@ public partial class MusicWindow : Window
         });
         if (files.FirstOrDefault()?.TryGetLocalPath() is not { } midi) return;
         Stop();
+        // Which sample each channel and drum is to be: the song's own, if it has them, or sounds made here.
+        string mine = Temp(".mod");
+        await File.WriteAllBytesAsync(mine, _song.Write());
+        var choose = new MidiImportWindow(midi, _song, mine);
+        await choose.ShowDialog(this);
+        if (choose.Arguments is not { } chosen) return;
         string to = Temp(".mod");
         Status.Text = "Making it into a MOD…";
-        (int code, string output, string error) = await FontTool.Run(["music", "import", midi, to]);
+        (int code, string output, string error) = await FontTool.Run(["music", "import", midi, to, .. chosen]);
         if (code != 0)
         {
             Status.Text = error.Trim();
@@ -668,5 +675,22 @@ public partial class MusicWindow : Window
             return;
         }
         UseSamples(mono, rate, line, LoopMade.IsChecked == true);
+        _lines[_sample] = line;
+    }
+
+    // The lines samples were made from here, so that they can be changed again.
+    private readonly Dictionary<int, string> _lines = [];
+
+    private void EditSound()
+    {
+        int sample = _sample;
+        string line = _lines.GetValueOrDefault(sample, (SoundLine.Text ?? "").Trim());
+        if (line.Length == 0) line = "square 261.6 0.5s vol 0.5 fade 0";
+        new SoundWindow(line, made =>
+        {
+            _sample = sample;
+            SoundLine.Text = made;
+            _ = FromLine();
+        }).Show(this);
     }
 }

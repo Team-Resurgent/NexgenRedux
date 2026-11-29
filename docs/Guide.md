@@ -1058,10 +1058,13 @@ A `Voice` is safe to use after the sound has ended. A screen's sounds pause whil
 row, `--pattern 2` only that pattern, `--timeline` when each row is heard. `cook music import song.mid out.mod` makes a MIDI file
 into a MOD: its notes on rows, four to a beat (`--rows-per-beat`), over eight channels (`--channels`, up to 32). Each
 instrument has channels of its own, side by side, as many as it plays notes at once, in the order they first play; if there
-aren't enough, those with the biggest chords give some up and the lowest notes of a chord are left out, which it says. Each
-instrument is a sample made by script. The drums share channels, but each drum is a sample of its own, so the sample says which
-it is: kick, snare, clap, closed hat, open hat, crash, ride and tom, as General MIDI's drum keys are. Its tempo, and its changes,
-are the MOD's. Nexgen
+aren't enough, those with the biggest chords give some up and the lowest notes of a chord are left out, which it says. Each MIDI
+channel is a sample of its own, named for the channel and what it is; the drums share channels, but each drum key is a sample of
+its own, so the sample says which it is. `--info` lists them, a line of JSON each, with the notes each plays at once. Each is a
+sound made by script for its kind (piano, bells, organ, guitar, bass, strings, brass, reed, lead, pad, synth; kick, snare, clap,
+closed hat, open hat, crash, ride, tom) unless it is given another: `--sound 2=bass` for a channel, `--drum 42=open hat` for a
+drum key, and either can be `wav:FILE`, `line:LINE` (as cook sound reads it), or `mod:SONG.mod:3`, a MOD's own sample with its
+loop and finetune, so that a MIDI file can be played by a song's instruments. Its tempo, and its changes, are the MOD's. Nexgen
 Cook's Music window is a tracker for MODs: patterns typed as trackers have them (the letter keys a piano, hex for the samples
 and effects), the order they play in, samples from WAVs or from sound lines, MIDI imported, and all of it heard as the engine
 plays it.

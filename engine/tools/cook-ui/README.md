@@ -44,8 +44,10 @@ effect columns, hex digits; Delete clears; Shift and the arrows choose a box, wh
 Ctrl+Up and Down (with Shift, by octaves) transpose; Ctrl+Z and Y undo and redo. The order list on the left is the patterns
 in the order they play. The samples on the right: a WAV, or a sound line as the Sounds window makes them (looped, for an
 instrument that holds its note), with volume, loop and finetune. Space goes into edit mode and out of it: out of it, the keys only play the sample chosen, to try notes; in it, they write them, and while the song plays they are written on the row heard. F5 plays the song, F6 the pattern, F7 from the
-cursor, F8 stops, and a line follows what is heard. Each note typed is heard too. Import MIDI… makes a MIDI file into a MOD
-to work on. All of it is cook music underneath, and the engine's own player, so it sounds as it will in the game.
+cursor, F8 stops, and a line follows what is heard. Each note typed is heard too. Import MIDI… lists a MIDI file's channels and drums and lets each be a
+sample: one the open song has (Auto gives each the song's sample whose name says it is one: kick, snare, hat, bass, lead and
+so on), a sound made for its kind, or a line of one's own, changed in the Sounds window with Edit…; then it makes the MOD,
+with channels enough for every note. Edit sound… does the same for a sample made from a line here. All of it is cook music underneath, and the engine's own player, so it sounds as it will in the game.
 
 "Make a sound…" opens the Sounds window, for sounds made from a line that says how they go: `square 260>720 0.18s vol 0.3`.
 Start from one that every game has, or from "Any sound", and change it: the wave, its pitch (one, sliding, or notes in turn),

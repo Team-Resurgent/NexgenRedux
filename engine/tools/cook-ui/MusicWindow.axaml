@@ -67,6 +67,7 @@
               <Button x:Name="SampleWav" Content="WAV…" Margin="0,0,4,4" ToolTip.Tip="A recording, made 8-bit, as a MOD has them" />
               <Button x:Name="SampleClear" Content="Clear" Margin="0,0,4,4" />
               <Button x:Name="SampleHear" Content="Hear" Margin="0,0,4,4" ToolTip.Tip="At the octave's C" />
+              <Button x:Name="SampleEdit" Content="Edit sound…" Margin="0,0,4,4" ToolTip.Tip="The line this sample was made from, in the Sounds window, heard as it changes; Use in the song makes it again" />
             </WrapPanel>
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
               <TextBox x:Name="SoundLine" FontFamily="Consolas,Menlo,monospace" PlaceholderText="square 262 0.5s vol 0.5 fade 0" ToolTip.Tip="A sound as the Sounds window makes them, as this sample: its pitch is heard at C-2" />

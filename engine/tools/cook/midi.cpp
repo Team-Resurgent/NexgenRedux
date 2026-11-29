@@ -36,6 +36,7 @@ namespace
         std::vector<Note> notes;
         std::vector<Tempo> tempos;
         std::string name;
+        std::string channelNames[16];   // the name of the track that plays each channel, if it has one
     };
 
     unsigned long be(const Bytes& b, size_t at, int n)
@@ -77,6 +78,7 @@ namespace
             size_t p = at + 8;
             unsigned long tick = 0;
             unsigned char status = 0;
+            std::string trackName;
             int programs[16] = {};
             std::vector<Note> open;
             while (p < end)
@@ -128,9 +130,13 @@ namespace
                             m.tempos.push_back({ tick, 60000000.0 / static_cast<double>(microseconds) });
                         }
                     }
-                    else if (type == 0x03 && m.name.empty() && p + length <= end)
+                    else if (type == 0x03 && p + length <= end)
                     {
-                        m.name.assign(reinterpret_cast<const char*>(b.data() + p), length);
+                        trackName.assign(reinterpret_cast<const char*>(b.data() + p), length);
+                        if (m.name.empty())
+                        {
+                            m.name = trackName;
+                        }
                     }
                     p += length;
                     continue;
@@ -161,6 +167,10 @@ namespace
                 }
                 else if (kind == 0x9 && c > 0)
                 {
+                    if (m.channelNames[channel].empty() && !trackName.empty())
+                    {
+                        m.channelNames[channel] = trackName;
+                    }
                     Note n;
                     n.start = tick;
                     n.channel = channel;
@@ -205,8 +215,11 @@ namespace
     {
         std::string name;
         std::vector<signed char> data;
-        bool loops = false;
+        bool loops = false;     // all of it, as those made here loop
         int volume = 52;
+        // A MOD's own sample keeps its loop and finetune as they were.
+        int loopStart = 0, loopLength = 0, finetune = 0;
+        bool fromMod = false;
     };
 
     constexpr double kTwoPi = 6.283185307179586;
@@ -263,61 +276,204 @@ namespace
         return i;
     }
 
-    // General MIDI's families, as a few kinds of sound.
-    Instrument forProgram(int program)
+    // The sounds there are to choose, by name; a program's family is one of the first eleven.
+    const char* const kSounds[] = { "piano", "bells", "organ", "guitar", "bass", "strings", "brass", "reed", "lead", "pad", "synth",
+                                    "kick", "snare", "clap", "closed hat", "open hat", "crash", "ride", "tom" };
+    const char* const kFamilies[] = { "Piano", "Chromatic", "Organ", "Guitar", "Bass", "Strings", "Ensemble", "Brass", "Reed", "Pipe",
+                                      "Synth lead", "Synth pad", "Synth effects", "Ethnic", "Percussive", "Sound effects" };
+
+    const char* soundForProgram(int program)
     {
-        const int family = program / 8;
-        switch (family)
-        {
-        case 0: return struck("piano", "triangle 261.6 1.6s vol 0.45 grit 0.02 fade 2.2");
-        case 1: return struck("bells", "sine 261.6 1.4s vol 0.45 fade 1.6");
-        case 2: return held("organ", 6, 0.8, 0);
-        case 3: return struck("guitar", "saw 261.6 1.2s vol 0.35 soft 0.5 fade 2");
-        case 4: return struck("bass", "saw 261.6 1.0s vol 0.45 soft 0.6 fade 1.4");
-        case 5: case 6: return held("strings", 10, 0.75, 0);
-        case 7: return held("brass", 8, 0.9, 0);
-        case 8: case 9: return held("reed and pipe", 3, 0.5, 0);
-        case 10: return held("lead", 0, 0, 0.5);
-        case 11: return held("pad", 4, 0.4, 0);
-        default: return held("synth", 0, 0, 0.25);
-        }
+        static const char* const byFamily[16] = { "piano", "bells", "organ", "guitar", "bass", "strings", "strings", "brass", "reed", "reed",
+                                                  "lead", "pad", "synth", "synth", "bells", "synth" };
+        return byFamily[(program / 8) & 15];
     }
 
-    // Drums by what is hit, as General MIDI's drum keys are: each its own sample, so that in the drums' channels the
-    // sample says which it is. 0 kick, 1 snare, 2 clap, 3 closed hat, 4 open hat, 5 crash, 6 ride, 7 tom and the rest.
-    constexpr int kDrums = 8;
-
-    int drumKind(int key)
+    // Drums by what is hit, as General MIDI's drum keys are.
+    const char* soundForDrum(int key)
     {
         switch (key)
         {
-        case 35: case 36: return 0;
-        case 37: case 38: case 40: return 1;
-        case 39: return 2;
-        case 42: case 44: return 3;
-        case 46: return 4;
-        case 49: case 52: case 55: case 57: return 5;
-        case 51: case 53: case 59: return 6;
-        default: return 7;
+        case 35: case 36: return "kick";
+        case 37: case 38: case 40: return "snare";
+        case 39: return "clap";
+        case 42: case 44: return "closed hat";
+        case 46: return "open hat";
+        case 49: case 52: case 55: case 57: return "crash";
+        case 51: case 53: case 59: return "ride";
+        default: return "tom";
         }
     }
 
-    Instrument drum(int kind)
+    // A WAV's samples, its channels mixed, at the MOD's rate.
+    bool readWav(const std::string& path, Instrument& out, std::string& why)
     {
-        static const char* const names[kDrums] = { "kick", "snare", "clap", "closed hat", "open hat", "crash", "ride", "tom" };
-        static const char* const lines[kDrums] = {
-            "sine 160>45 0.3s vol 0.9 fade 1.5",
-            "noise 0 0.22s vol 0.7 soft 0.3 grit 0.3 fade 1.8",
-            "noise 0 0.16s vol 0.6 soft 0.15 fade 2.2",
-            "noise 0 0.07s vol 0.4 fade 2.5",
-            "noise 0 0.35s vol 0.35 fade 1.2",
-            "noise 0 1.2s vol 0.45 soft 0.05 fade 1",
-            "noise 3200 0.6s vol 0.3 fade 1.4",
-            "sine 220>110 0.3s vol 0.8 fade 1.5",
+        std::ifstream in(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary | std::ios::ate);
+        if (!in)
+        {
+            why = "can't read " + path;
+            return false;
+        }
+        Bytes b(static_cast<size_t>(in.tellg()));
+        in.seekg(0);
+        in.read(reinterpret_cast<char*>(b.data()), static_cast<std::streamsize>(b.size()));
+        const auto le = [&](size_t at, int n) {
+            unsigned long v = 0;
+            for (int k = n - 1; k >= 0; k--) v = v << 8 | b[at + static_cast<size_t>(k)];
+            return v;
         };
-        Instrument i = struck(names[kind], lines[kind]);
-        i.name = std::string(names[kind]) + " (drums)";
-        return i;
+        if (b.size() < 44 || memcmp(b.data(), "RIFF", 4) != 0)
+        {
+            why = path + " isn't a WAV";
+            return false;
+        }
+        unsigned long channels = 0, rate = 0, bits = 0, format = 0;
+        size_t at = 12;
+        while (at + 8 <= b.size())
+        {
+            const unsigned long size = le(at + 4, 4);
+            if (!memcmp(b.data() + at, "fmt ", 4) && size >= 16)
+            {
+                format = le(at + 8, 2);
+                channels = le(at + 10, 2);
+                rate = le(at + 12, 4);
+                bits = le(at + 22, 2);
+            }
+            else if (!memcmp(b.data() + at, "data", 4) && channels && rate && (bits == 8 || bits == 16) && format == 1)
+            {
+                const size_t bytes = bits / 8, frames = std::min<size_t>(size, b.size() - at - 8) / (bytes * channels);
+                std::vector<float> mono(frames);
+                for (size_t f = 0; f < frames; f++)
+                {
+                    float sum = 0;
+                    for (unsigned long c = 0; c < channels; c++)
+                    {
+                        const size_t p = at + 8 + (f * channels + c) * bytes;
+                        sum += bits == 8 ? (b[p] - 128) / 128.0f : static_cast<float>(static_cast<short>(le(p, 2))) / 32768.0f;
+                    }
+                    mono[f] = sum / static_cast<float>(channels);
+                }
+                const size_t n = std::min<size_t>(131070, static_cast<size_t>(frames * kRate / rate)) & ~static_cast<size_t>(1);
+                for (size_t k = 0; k < n; k++)
+                {
+                    out.data.push_back(clip8(mono[std::min(frames - 1, static_cast<size_t>(static_cast<double>(k) * rate / kRate))]));
+                }
+                return true;
+            }
+            at += 8 + size + (size & 1);
+        }
+        why = path + " isn't a WAV of 8 or 16-bit PCM";
+        return false;
+    }
+
+    // Sample n (1 to 31) of a MOD: its bytes, volume, finetune and loop, as they are.
+    bool readModSample(const std::string& path, int n, Instrument& out, std::string& why)
+    {
+        std::ifstream in(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary | std::ios::ate);
+        if (!in)
+        {
+            why = "can't read " + path;
+            return false;
+        }
+        Bytes b(static_cast<size_t>(in.tellg()));
+        in.seekg(0);
+        in.read(reinterpret_cast<char*>(b.data()), static_cast<std::streamsize>(b.size()));
+        if (b.size() < 1084 || n < 1 || n > 31)
+        {
+            why = path + " isn't a MOD with a sample " + std::to_string(n);
+            return false;
+        }
+        // Its channels, from the mark, and so where the samples begin.
+        const char* tag = reinterpret_cast<const char*>(b.data() + 1080);
+        int channels = 0;
+        if (!memcmp(tag, "M.K.", 4) || !memcmp(tag, "M!K!", 4) || !memcmp(tag, "FLT4", 4) || !memcmp(tag, "4CHN", 4)) channels = 4;
+        else if (!memcmp(tag, "FLT8", 4) || !memcmp(tag, "CD81", 4) || !memcmp(tag, "OKTA", 4)) channels = 8;
+        else if (tag[0] >= '1' && tag[0] <= '9' && !memcmp(tag + 1, "CHN", 3)) channels = tag[0] - '0';
+        else if (tag[0] >= '1' && tag[0] <= '3' && tag[1] >= '0' && tag[1] <= '9' && (!memcmp(tag + 2, "CH", 2) || !memcmp(tag + 2, "CN", 2))) channels = (tag[0] - '0') * 10 + tag[1] - '0';
+        if (channels == 0)
+        {
+            why = path + " isn't a MOD that can be read";
+            return false;
+        }
+        int patterns = 0;
+        for (int o = 0; o < 128; o++) patterns = std::max(patterns, b[952 + static_cast<size_t>(o)] + 1);
+        size_t at = 1084 + static_cast<size_t>(patterns) * 64 * static_cast<size_t>(channels) * 4;
+        for (int k = 1; k <= 31; k++)
+        {
+            const size_t h = 20 + static_cast<size_t>(k - 1) * 30;
+            const size_t length = be(b, h + 22, 2) * 2;
+            if (k == n)
+            {
+                if (length == 0)
+                {
+                    why = path + " has no sample " + std::to_string(n);
+                    return false;
+                }
+                const size_t have = at < b.size() ? std::min(length, b.size() - at) : 0;
+                out.data.assign(reinterpret_cast<const signed char*>(b.data() + at), reinterpret_cast<const signed char*>(b.data() + at + have));
+                out.finetune = b[h + 24] & 15;
+                out.volume = std::min<int>(64, b[h + 25]);
+                out.loopStart = static_cast<int>(be(b, h + 26, 2)) * 2;
+                out.loopLength = static_cast<int>(be(b, h + 28, 2)) * 2;
+                out.fromMod = true;
+                std::string name(reinterpret_cast<const char*>(b.data() + h), 22);
+                name = name.substr(0, name.find('\0'));
+                for (char& c : name) c = static_cast<unsigned char>(c) < 32 ? ' ' : c;
+                out.name = name;
+                return true;
+            }
+            at += length;
+        }
+        return false;
+    }
+
+    // A sound chosen by name, or "wav:" and a WAV's path, "line:" and a line as cook sound reads them, or "mod:", a MOD's
+    // path, ":" and which of its samples.
+    bool soundNamed(const std::string& choice, Instrument& out, std::string& why)
+    {
+        if (choice.rfind("mod:", 0) == 0)
+        {
+            const size_t colon = choice.rfind(':');
+            const int n = colon > 4 ? atoi(choice.c_str() + colon + 1) : 0;
+            return readModSample(choice.substr(4, colon > 4 ? colon - 4 : std::string::npos), n, out, why);
+        }
+        if (choice.rfind("wav:", 0) == 0)
+        {
+            return readWav(choice.substr(4), out, why);
+        }
+        if (choice.rfind("line:", 0) == 0)
+        {
+            out = struck("", choice.substr(5));
+            why = out.data.empty() ? "\"" + choice.substr(5) + "\" isn't a sound's line: cook sound --help" : "";
+            return !out.data.empty();
+        }
+        static const char* const lines[] = {
+            "triangle 261.6 1.6s vol 0.45 grit 0.02 fade 2.2", "sine 261.6 1.4s vol 0.45 fade 1.6", nullptr, "saw 261.6 1.2s vol 0.35 soft 0.5 fade 2",
+            "saw 261.6 1.0s vol 0.45 soft 0.6 fade 1.4", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+            "sine 160>45 0.3s vol 0.9 fade 1.5", "noise 0 0.22s vol 0.7 soft 0.3 grit 0.3 fade 1.8", "noise 0 0.16s vol 0.6 soft 0.15 fade 2.2",
+            "noise 0 0.07s vol 0.4 fade 2.5", "noise 0 0.35s vol 0.35 fade 1.2", "noise 0 1.2s vol 0.45 soft 0.05 fade 1",
+            "noise 3200 0.6s vol 0.3 fade 1.4", "sine 220>110 0.3s vol 0.8 fade 1.5",
+        };
+        for (size_t k = 0; k < sizeof(kSounds) / sizeof(kSounds[0]); k++)
+        {
+            if (choice != kSounds[k]) continue;
+            switch (k)
+            {
+            case 2: out = held("", 6, 0.8, 0); break;
+            case 5: out = held("", 10, 0.75, 0); break;
+            case 6: out = held("", 8, 0.9, 0); break;
+            case 7: out = held("", 3, 0.5, 0); break;
+            case 8: out = held("", 0, 0, 0.5); break;
+            case 9: out = held("", 4, 0.4, 0); break;
+            case 10: out = held("", 0, 0, 0.25); break;
+            default: out = struck("", lines[k]); break;
+            }
+            return true;
+        }
+        why = "there is no sound called \"" + choice + "\": " + std::string(kSounds[0]);
+        for (size_t k = 1; k < sizeof(kSounds) / sizeof(kSounds[0]); k++) why += std::string(", ") + kSounds[k];
+        why += ", wav:FILE, line:LINE or mod:FILE:SAMPLE";
+        return false;
     }
 
     // --- The MOD ---
@@ -344,10 +500,29 @@ int musicImport(int argc, char** argv)
 {
     std::string from, to;
     int channels = 8, perBeat = 4;
+    bool info = false;
+    std::string channelSound[16];         // chosen for a MIDI channel, from 1
+    std::vector<std::pair<int, std::string>> drumSound;   // chosen for a drum key
     for (int i = 0; i < argc; i++)
     {
         const std::string a = argv[i];
-        if (a == "--channels" && i + 1 < argc)
+        if (a == "--info")
+        {
+            info = true;
+        }
+        else if ((a == "--sound" || a == "--drum") && i + 1 < argc)
+        {
+            const std::string v = argv[++i];
+            const size_t eq = v.find('=');
+            const int n = eq == std::string::npos ? 0 : atoi(v.substr(0, eq).c_str());
+            if (eq == std::string::npos || (a == "--sound" && (n < 1 || n > 16)) || (a == "--drum" && (n < 1 || n > 127)))
+            {
+                return wrongArgs(a == "--sound" ? "--sound wants a MIDI channel, 1 to 16, and a sound: 1=strings" : "--drum wants a drum key and a sound: 42=open hat");
+            }
+            if (a == "--sound") channelSound[n - 1] = v.substr(eq + 1);
+            else drumSound.push_back({ n, v.substr(eq + 1) });
+        }
+        else if (a == "--channels" && i + 1 < argc)
         {
             channels = atoi(argv[++i]);
             if (channels < 4 || channels > 32)
@@ -371,7 +546,7 @@ int musicImport(int argc, char** argv)
         else if (to.empty()) to = a;
         else return wrongArgs("\"" + a + "\" is one too many");
     }
-    if (from.empty() || to.empty())
+    if (from.empty() || (to.empty() && !info))
     {
         return wrongArgs("say the MIDI file, and the MOD to write");
     }
@@ -394,22 +569,106 @@ int musicImport(int argc, char** argv)
         fprintf(stderr, "%s: %s\n", from.c_str(), why.c_str());
         return 1;
     }
+    // What it has, for whoever is to choose its sounds: a line of JSON for each channel and program it plays, and one
+    // for each drum key.
+    if (info)
+    {
+        // Notes at once, of a channel (or all the drums), on its rows: the channels it would want.
+        const auto most = [&](int channel) {
+            std::vector<std::pair<long, int>> changes;
+            const double perRow = static_cast<double>(m.division) / perBeat;
+            for (const Note& n : m.notes)
+            {
+                if (n.channel != channel) continue;
+                const long start = std::lround(static_cast<double>(n.start) / perRow);
+                changes.push_back({ start, 1 });
+                changes.push_back({ std::max(start + 1, std::lround(static_cast<double>(n.end) / perRow)), -1 });
+            }
+            std::sort(changes.begin(), changes.end(), [](const auto& x, const auto& y) { return x.first < y.first || (x.first == y.first && x.second < y.second); });
+            int now = 0, top = 0;
+            for (const auto& c : changes) top = std::max(top, now += c.second);
+            return top;
+        };
+        const auto json = [](const std::string& t) {
+            std::string o;
+            for (char c : t)
+            {
+                if (c == '"' || c == '\\') o += '\\';
+                if (static_cast<unsigned char>(c) >= 32) o += c;
+            }
+            return o;
+        };
+        for (int ch = 0; ch < 16; ch++)
+        {
+            std::vector<int> programs;
+            for (const Note& n : m.notes)
+                if (n.channel == ch && ch != 9 && std::find(programs.begin(), programs.end(), n.program) == programs.end()) programs.push_back(n.program);
+            for (int program : programs)
+            {
+                int count = 0, low = 127, high = 0;
+                for (const Note& n : m.notes)
+                    if (n.channel == ch && n.program == program)
+                    {
+                        count++;
+                        low = std::min(low, n.key);
+                        high = std::max(high, n.key);
+                    }
+                printf("{\"channel\":%d,\"program\":%d,\"family\":\"%s\",\"track\":\"%s\",\"notes\":%d,\"low\":%d,\"high\":%d,\"most\":%d,\"sound\":\"%s\"}\n",
+                       ch + 1, program, kFamilies[(program / 8) & 15], json(m.channelNames[ch]).c_str(), count, low, high, most(ch), soundForProgram(program));
+            }
+        }
+        std::vector<int> keys;
+        for (const Note& n : m.notes)
+            if (n.channel == 9 && std::find(keys.begin(), keys.end(), n.key) == keys.end()) keys.push_back(n.key);
+        std::sort(keys.begin(), keys.end());
+        for (int key : keys)
+        {
+            int count = 0;
+            for (const Note& n : m.notes) count += n.channel == 9 && n.key == key;
+            printf("{\"drum\":%d,\"notes\":%d,\"track\":\"%s\",\"most\":%d,\"sound\":\"%s\"}\n", key, count, json(m.channelNames[9]).c_str(), most(9), soundForDrum(key));
+        }
+        return 0;
+    }
     // A row at the tick nearest it.
     const double ticksPerRow = static_cast<double>(m.division) / perBeat;
     const auto rowOf = [&](unsigned long tick) { return static_cast<long>(std::lround(static_cast<double>(tick) / ticksPerRow)); };
 
-    // Instruments: one for each program played, and one for each kind of drum.
+    // Instruments: one for each MIDI channel (and each program it changes to), and one for each drum key; each the
+    // sound chosen for it, or the one its program or key is. Named for its channel and what it is, so that which is
+    // which can be seen.
     std::vector<Instrument> instruments;
-    std::vector<int> programOf;   // program, or 1000 + drum kind
+    std::vector<int> keyOf;   // channel * 128 + program, or 100000 + drum key
+    bool failed = false;
     const auto instrumentFor = [&](const Note& n) {
-        const int key = n.channel == 9 ? 1000 + drumKind(n.key) : n.program;
-        for (size_t i = 0; i < programOf.size(); i++)
+        const int key = n.channel == 9 ? 100000 + n.key : n.channel * 128 + n.program;
+        for (size_t i = 0; i < keyOf.size(); i++)
         {
-            if (programOf[i] == key) return static_cast<int>(i) + 1;
+            if (keyOf[i] == key) return static_cast<int>(i) + 1;
         }
         if (instruments.size() >= 31) return 0;
-        instruments.push_back(key >= 1000 ? drum(key - 1000) : forProgram(key));
-        programOf.push_back(key);
+        std::string choice = n.channel == 9 ? soundForDrum(n.key) : soundForProgram(n.program);
+        if (n.channel != 9 && !channelSound[n.channel].empty()) choice = channelSound[n.channel];
+        for (const auto& d : drumSound)
+            if (n.channel == 9 && d.first == n.key) choice = d.second;
+        Instrument inst;
+        std::string problem;
+        if (!soundNamed(choice, inst, problem))
+        {
+            fprintf(stderr, "%s\n", problem.c_str());
+            failed = true;
+            soundNamed(n.channel == 9 ? soundForDrum(n.key) : soundForProgram(n.program), inst, problem);
+        }
+        char name[64];
+        const std::string what = inst.fromMod && !inst.name.empty() ? inst.name
+                                 : choice.rfind("wav:", 0) == 0 ? std::filesystem::path(std::u8string(choice.begin() + 4, choice.end())).stem().string()
+                                 : choice.rfind("line:", 0) == 0 ? "line" : choice;
+        if (n.channel == 9)
+            snprintf(name, sizeof(name), "10 %s %d", what.c_str(), n.key);
+        else
+            snprintf(name, sizeof(name), "%d %s", n.channel + 1, (m.channelNames[n.channel].empty() || inst.fromMod ? what : m.channelNames[n.channel]).c_str());
+        inst.name = name;
+        instruments.push_back(inst);
+        keyOf.push_back(key);
         return static_cast<int>(instruments.size());
     };
 
@@ -433,14 +692,14 @@ int musicImport(int argc, char** argv)
     // Only an instrument left without any, when there are more than channels, takes whichever is free.
     struct Group
     {
-        int key;            // the program, or -1 for the drums
+        int key;            // the MIDI channel, or -1 for the drums
         long first = 0;
         int most = 0;       // notes at once
         int from = 0, count = 0;
     };
     std::vector<Group> groups;
     const auto groupOf = [&](const Note& n) {
-        const int key = n.channel == 9 ? -1 : n.program;
+        const int key = n.channel == 9 ? -1 : n.channel;
         for (size_t g = 0; g < groups.size(); g++)
             if (groups[g].key == key) return static_cast<int>(g);
         groups.push_back({ key, rowOf(n.start) });
@@ -516,7 +775,8 @@ int musicImport(int argc, char** argv)
         if (volume < inst.volume) { c.effect = 0xC; c.param = volume; }
         busyUntil[static_cast<size_t>(chosen)] = end;
         // Let go where it ends, unless another note begins there: a held one is cut, as a key is let go.
-        if (inst.loops && end > start && end < patterns * 64 && at(end, chosen).period == 0 && at(end, chosen).effect == 0)
+        const bool holds = inst.loops || (inst.fromMod && inst.loopLength > 2);
+        if (holds && end > start && end < patterns * 64 && at(end, chosen).period == 0 && at(end, chosen).effect == 0)
         {
             at(end, chosen).effect = 0xC;
             at(end, chosen).param = 0;
@@ -548,6 +808,10 @@ int musicImport(int argc, char** argv)
         }
     }
 
+    if (failed)
+    {
+        return 1;   // a sound asked for that can't be had: nothing written
+    }
     // Written: the header, the samples' lengths, the orders, the patterns and the samples.
     std::string out;
     std::string title = m.name.empty() ? std::filesystem::path(std::u8string(from.begin(), from.end())).stem().string() : m.name;
@@ -556,20 +820,26 @@ int musicImport(int argc, char** argv)
     for (int s = 0; s < 31; s++)
     {
         std::string name(22, '\0');
-        int words = 0, volume = 0, loopStart = 0, loopWords = 1;
+        int words = 0, volume = 0, loopStart = 0, loopWords = 1, finetune = 0;
         if (s < static_cast<int>(instruments.size()))
         {
             const Instrument& inst = instruments[static_cast<size_t>(s)];
             name.replace(0, std::min<size_t>(22, inst.name.size()), inst.name.substr(0, 22));
             words = static_cast<int>(inst.data.size() / 2);
             volume = inst.volume;
-            if (inst.loops)
+            finetune = inst.finetune;
+            if (inst.fromMod)
+            {
+                loopStart = inst.loopStart / 2;
+                loopWords = std::max(1, inst.loopLength / 2);
+            }
+            else if (inst.loops)
             {
                 loopWords = words;
             }
         }
         out += name;
-        const unsigned char h[8] = { static_cast<unsigned char>(words >> 8), static_cast<unsigned char>(words), 0, static_cast<unsigned char>(volume),
+        const unsigned char h[8] = { static_cast<unsigned char>(words >> 8), static_cast<unsigned char>(words), static_cast<unsigned char>(finetune), static_cast<unsigned char>(volume),
                                      static_cast<unsigned char>(loopStart >> 8), static_cast<unsigned char>(loopStart), static_cast<unsigned char>(loopWords >> 8), static_cast<unsigned char>(loopWords) };
         out.append(reinterpret_cast<const char*>(h), 8);
     }

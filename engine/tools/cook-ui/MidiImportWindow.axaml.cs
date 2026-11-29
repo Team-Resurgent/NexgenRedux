@@ -1,0 +1,193 @@
+using System.Globalization;
+using System.Text.Json;
+using Avalonia.Controls;
+using Avalonia.Layout;
+
+namespace NexgenCook;
+
+// A MIDI file's channels and drums, each to be a sample: one the song has, a sound made by cook, or a line of one's own,
+// which the Sounds window can change. What is chosen becomes cook music import's --sound and --drum.
+public partial class MidiImportWindow : Window
+{
+    // A channel or a drum, and what it is to sound as.
+    private sealed class Part
+    {
+        public int Channel;        // 1 to 16, or 0 for a drum
+        public int Drum;           // its key, for a drum
+        public string Made = "";   // the sound made here that it would be
+        public string Track = "", Family = "";
+        public ComboBox Choice = null!;
+        public TextBox Line = null!;
+        public Button Edit = null!;
+    }
+
+    // Made sounds as lines, to begin a line of one's own from.
+    private static readonly Dictionary<string, string> MadeLines = new()
+    {
+        ["piano"] = "triangle 261.6 1.6s vol 0.45 grit 0.02 fade 2.2", ["bells"] = "sine 261.6 1.4s vol 0.45 fade 1.6",
+        ["guitar"] = "saw 261.6 1.2s vol 0.35 soft 0.5 fade 2", ["bass"] = "saw 261.6 1.0s vol 0.45 soft 0.6 fade 1.4",
+        ["organ"] = "sine 261.6 1s vol 0.4 fade 0", ["strings"] = "saw 261.6 1s vol 0.35 soft 0.4 fade 0", ["brass"] = "saw 261.6 1s vol 0.4 soft 0.2 fade 0",
+        ["reed"] = "triangle 261.6 1s vol 0.45 fade 0", ["lead"] = "square 261.6 1s vol 0.35 fade 0", ["pad"] = "triangle 261.6 1s vol 0.4 vibrato 0.01 5 fade 0",
+        ["synth"] = "square 261.6 1s vol 0.35 duty 0.25 fade 0",
+        ["kick"] = "sine 160>45 0.3s vol 0.9 fade 1.5", ["snare"] = "noise 0 0.22s vol 0.7 soft 0.3 grit 0.3 fade 1.8", ["clap"] = "noise 0 0.16s vol 0.6 soft 0.15 fade 2.2",
+        ["closed hat"] = "noise 0 0.07s vol 0.4 fade 2.5", ["open hat"] = "noise 0 0.35s vol 0.35 fade 1.2", ["crash"] = "noise 0 1.2s vol 0.45 soft 0.05 fade 1",
+        ["ride"] = "noise 3200 0.6s vol 0.3 fade 1.4", ["tom"] = "sine 220>110 0.3s vol 0.8 fade 1.5",
+    };
+
+    private const string OwnLine = "a line of my own";
+    private readonly List<Part> _parts = [];
+    private readonly ModSong _song;
+    private readonly string _songPath;
+    private readonly string _midi;
+    private readonly List<string> _choices = [];
+    private readonly Dictionary<int, int> _most = [];   // notes at once, by MIDI channel; -1 the drums
+
+    // What to ask cook for, once it is chosen; null if it wasn't.
+    public List<string>? Arguments { get; private set; }
+
+    public MidiImportWindow() : this("", ModSong.New(), "") { }
+
+    public MidiImportWindow(string midi, ModSong song, string songPath)
+    {
+        InitializeComponent();
+        _midi = midi;
+        _song = song;
+        _songPath = songPath;
+        Heading.Text = "MIDI into a MOD: " + Path.GetFileName(midi);
+        _choices.AddRange(MadeLines.Keys.Select(k => "made: " + k));
+        for (int i = 0; i < 31; i++)
+        {
+            if (song.Samples[i].Data.Length > 0)
+                _choices.Add($"song: {i + 1:X2} {song.Samples[i].Shown}");
+        }
+        _choices.Add(OwnLine);
+        AutoAll.Click += (_, _) => Auto();
+        MadeAll.Click += (_, _) => { foreach (Part p in _parts) p.Choice.SelectedItem = "made: " + p.Made; };
+        Cancel.Click += (_, _) => Close();
+        MakeIt.Click += (_, _) => Finish();
+        Opened += async (_, _) => await Read();
+    }
+
+    private async Task Read()
+    {
+        (int code, string output, string error) = await FontTool.Run(["music", "import", "--info", _midi]);
+        if (code != 0)
+        {
+            Status.Text = error.Trim();
+            MakeIt.IsEnabled = false;
+            return;
+        }
+        foreach (string line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            using JsonDocument d = JsonDocument.Parse(line);
+            JsonElement j = d.RootElement;
+            string Text(string k) => j.TryGetProperty(k, out JsonElement v) ? v.GetString() ?? "" : "";
+            int Number(string k) => j.TryGetProperty(k, out JsonElement v) ? v.GetInt32() : 0;
+            var part = new Part { Channel = Number("channel"), Drum = Number("drum"), Made = Text("sound"), Track = Text("track"), Family = Text("family") };
+            int key = part.Channel > 0 ? part.Channel : -1;
+            _most[key] = Math.Max(_most.GetValueOrDefault(key), Number("most"));
+            string about = part.Channel > 0
+                ? $"Channel {part.Channel}: {(part.Track.Length > 0 ? part.Track + ", " : "")}{part.Family}, {Number("notes")} notes, {Note(Number("low"))} to {Note(Number("high"))}"
+                : $"Drum {part.Drum}: {part.Made}, {Number("notes")} hits";
+            AddRow(part, about);
+        }
+        if (_parts.Count == 0)
+        {
+            Status.Text = "There are no notes in it.";
+            MakeIt.IsEnabled = false;
+            return;
+        }
+        // Channels: as many as each part plays at once, all of them, if a MOD can have them.
+        Channels.Value = Math.Clamp(_most.Values.Sum(), 4, 32);
+        Auto();
+    }
+
+    private static string Note(int key) => new[] { "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-" }[key % 12] + (key / 12 - 1);
+
+    private void AddRow(Part part, string about)
+    {
+        int row = Rows.RowDefinitions.Count;
+        Rows.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        var label = new TextBlock { Text = about, TextWrapping = Avalonia.Media.TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        part.Choice = new ComboBox { ItemsSource = _choices, HorizontalAlignment = HorizontalAlignment.Stretch, SelectedItem = "made: " + part.Made };
+        part.Line = new TextBox { FontFamily = new Avalonia.Media.FontFamily("Consolas,Menlo,monospace"), IsVisible = false, PlaceholderText = "a sound's line" };
+        part.Edit = new Button { Content = "Edit…", IsVisible = false };
+        ToolTip.SetTip(part.Edit, "In the Sounds window, heard as it changes");
+        part.Choice.SelectionChanged += (_, _) =>
+        {
+            bool own = part.Choice.SelectedItem as string == OwnLine;
+            part.Line.IsVisible = part.Edit.IsVisible = own;
+            if (own && string.IsNullOrWhiteSpace(part.Line.Text))
+                part.Line.Text = MadeLines.GetValueOrDefault(part.Made, "square 261.6 1s vol 0.4 fade 0");
+        };
+        part.Edit.Click += (_, _) => new SoundWindow(part.Line.Text ?? "", line => part.Line.Text = line).Show(this);
+        Grid.SetRow(label, row);
+        Grid.SetRow(part.Choice, row);
+        Grid.SetRow(part.Line, row);
+        Grid.SetRow(part.Edit, row);
+        Grid.SetColumn(part.Choice, 1);
+        Grid.SetColumn(part.Line, 2);
+        Grid.SetColumn(part.Edit, 3);
+        Rows.Children.Add(label);
+        Rows.Children.Add(part.Choice);
+        Rows.Children.Add(part.Line);
+        Rows.Children.Add(part.Edit);
+        _parts.Add(part);
+    }
+
+    // The song's samples by their names: what each drum and instrument would be called.
+    private static readonly (string Made, string[] Words)[] Names =
+    [
+        ("kick", ["kick", "bd", "bass drum", "bassdrum"]), ("snare", ["snare", "sd", "snr"]), ("clap", ["clap"]),
+        ("closed hat", ["closed hat", "hh", "hihat", "hi-hat", "hat", "chh"]), ("open hat", ["open hat", "ohh", "open"]),
+        ("crash", ["crash", "cymbal", "cym"]), ("ride", ["ride"]), ("tom", ["tom"]),
+        ("bass", ["bass"]), ("lead", ["lead", "melody", "solo"]), ("piano", ["piano", "keys", "ep"]), ("strings", ["string", "violin", "cello"]),
+        ("pad", ["pad", "choir", "chord"]), ("organ", ["organ"]), ("guitar", ["guitar", "gtr"]), ("brass", ["brass", "trumpet", "horn"]),
+        ("bells", ["bell", "chime", "glock"]), ("reed", ["flute", "sax", "reed", "clarinet"]), ("synth", ["synth", "arp"]),
+    ];
+
+    private void Auto()
+    {
+        int matched = 0;
+        foreach (Part p in _parts)
+        {
+            string[] words = Names.FirstOrDefault(n => n.Made == p.Made).Words ?? [p.Made];
+            // A word on its own in the name, so that "bd" isn't found in "abduct", nor "hat" in "chat".
+            int found = Enumerable.Range(0, 31).FirstOrDefault(i => _song.Samples[i].Data.Length > 0 && Says(_song.Samples[i].Shown, words), -1);
+            if (found >= 0)
+            {
+                p.Choice.SelectedItem = $"song: {found + 1:X2} {_song.Samples[found].Shown}";
+                matched++;
+            }
+        }
+        Status.Text = matched == 0 ? "None of the song's samples is named as one of these: each is made here."
+                    : $"{matched} of {_parts.Count} given the song's samples by their names; the rest made here.";
+    }
+
+    private static bool Says(string name, string[] words)
+    {
+        string n = " " + new string(name.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) || c == '-' ? c : ' ').ToArray()) + " ";
+        return words.Any(w => n.Contains(" " + w + " ", StringComparison.Ordinal) || (w.Length > 3 && n.Contains(w, StringComparison.Ordinal)));
+    }
+
+    private void Finish()
+    {
+        var a = new List<string> { "--channels", ((int)(Channels.Value ?? 8)).ToString(CultureInfo.InvariantCulture) };
+        foreach (Part p in _parts)
+        {
+            string choice = p.Choice.SelectedItem as string ?? "";
+            string sound = choice.StartsWith("made: ", StringComparison.Ordinal) ? choice[6..]
+                         : choice.StartsWith("song: ", StringComparison.Ordinal) ? $"mod:{_songPath}:{int.Parse(choice[6..8], NumberStyles.HexNumber, CultureInfo.InvariantCulture)}"
+                         : "line:" + (p.Line.Text ?? "").Trim();
+            if (sound == "line:")
+            {
+                Status.Text = "A line of one's own wants a line";
+                return;
+            }
+            a.Add(p.Channel > 0 ? "--sound" : "--drum");
+            a.Add($"{(p.Channel > 0 ? p.Channel : p.Drum)}={sound}");
+        }
+        Arguments = a;
+        Close();
+    }
+}

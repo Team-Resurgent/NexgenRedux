@@ -283,21 +283,41 @@ namespace
         }
     }
 
-    // Drums by the kind of thing hit: 0 kick, 1 snare, 2 hat and cymbals, 3 toms and the rest.
+    // Drums by what is hit, as General MIDI's drum keys are: each its own sample, so that in the drums' channels the
+    // sample says which it is. 0 kick, 1 snare, 2 clap, 3 closed hat, 4 open hat, 5 crash, 6 ride, 7 tom and the rest.
+    constexpr int kDrums = 8;
+
     int drumKind(int key)
     {
-        if (key == 35 || key == 36) return 0;
-        if (key == 37 || key == 38 || key == 39 || key == 40) return 1;
-        if (key == 42 || key == 44 || key == 46 || (key >= 49 && key <= 53) || key == 55 || key == 57 || key == 59) return 2;
-        return 3;
+        switch (key)
+        {
+        case 35: case 36: return 0;
+        case 37: case 38: case 40: return 1;
+        case 39: return 2;
+        case 42: case 44: return 3;
+        case 46: return 4;
+        case 49: case 52: case 55: case 57: return 5;
+        case 51: case 53: case 59: return 6;
+        default: return 7;
+        }
     }
 
     Instrument drum(int kind)
     {
-        static const char* const names[] = { "kick", "snare", "hat", "tom" };
-        static const char* const lines[] = { "sine 160>45 0.3s vol 0.9 fade 1.5", "noise 0 0.22s vol 0.7 soft 0.3 grit 0.3 fade 1.8",
-                                             "noise 0 0.08s vol 0.4 fade 2.5", "sine 220>110 0.3s vol 0.8 fade 1.5" };
-        return struck(names[kind], lines[kind]);
+        static const char* const names[kDrums] = { "kick", "snare", "clap", "closed hat", "open hat", "crash", "ride", "tom" };
+        static const char* const lines[kDrums] = {
+            "sine 160>45 0.3s vol 0.9 fade 1.5",
+            "noise 0 0.22s vol 0.7 soft 0.3 grit 0.3 fade 1.8",
+            "noise 0 0.16s vol 0.6 soft 0.15 fade 2.2",
+            "noise 0 0.07s vol 0.4 fade 2.5",
+            "noise 0 0.35s vol 0.35 fade 1.2",
+            "noise 0 1.2s vol 0.45 soft 0.05 fade 1",
+            "noise 3200 0.6s vol 0.3 fade 1.4",
+            "sine 220>110 0.3s vol 0.8 fade 1.5",
+        };
+        Instrument i = struck(names[kind], lines[kind]);
+        i.name = std::string(names[kind]) + " (drums)";
+        return i;
     }
 
     // --- The MOD ---
@@ -407,9 +427,67 @@ int musicImport(int argc, char** argv)
     std::vector<Cell> cells(static_cast<size_t>(patterns * 64 * channels));
     const auto at = [&](long row, int channel) -> Cell& { return cells[static_cast<size_t>(row * channels + channel)]; };
 
-    // Each note into a channel free at its start, keeping an instrument to the channel it had if it can.
+    // Each instrument its own channels, side by side, as many as it plays notes at once, in the order they first play;
+    // the drums, all of them, one instrument. If they don't all fit, those with the most at once give some up first,
+    // down to one each, and the lowest notes of their chords are left out, so that each part stays in its own channels.
+    // Only an instrument left without any, when there are more than channels, takes whichever is free.
+    struct Group
+    {
+        int key;            // the program, or -1 for the drums
+        long first = 0;
+        int most = 0;       // notes at once
+        int from = 0, count = 0;
+    };
+    std::vector<Group> groups;
+    const auto groupOf = [&](const Note& n) {
+        const int key = n.channel == 9 ? -1 : n.program;
+        for (size_t g = 0; g < groups.size(); g++)
+            if (groups[g].key == key) return static_cast<int>(g);
+        groups.push_back({ key, rowOf(n.start) });
+        return static_cast<int>(groups.size()) - 1;
+    };
+    {
+        // Notes at once, a row at a time: where each begins and ends.
+        std::vector<std::vector<std::pair<long, int>>> changes;
+        for (const Note& n : notes)
+        {
+            const int g = groupOf(n);
+            if (static_cast<size_t>(g) >= changes.size()) changes.resize(static_cast<size_t>(g) + 1);
+            const long start = rowOf(n.start);
+            changes[static_cast<size_t>(g)].push_back({ start, 1 });
+            changes[static_cast<size_t>(g)].push_back({ std::max(start + 1, rowOf(n.end)), -1 });
+        }
+        for (size_t g = 0; g < groups.size(); g++)
+        {
+            std::sort(changes[g].begin(), changes[g].end(), [](const auto& x, const auto& y) { return x.first < y.first || (x.first == y.first && x.second < y.second); });
+            int now = 0;
+            for (const auto& c : changes[g])
+            {
+                now += c.second;
+                groups[g].most = std::max(groups[g].most, now);
+            }
+        }
+        for (Group& g : groups) g.count = std::max(1, g.most);
+        int total = 0;
+        for (const Group& g : groups) total += g.count;
+        while (total > channels)
+        {
+            Group* widest = nullptr;
+            for (Group& g : groups)
+                if (g.count > 1 && (widest == nullptr || g.count > widest->count)) widest = &g;
+            if (widest == nullptr) break;   // one each, and still too many: those past the last channel share
+            widest->count--;
+            total--;
+        }
+        int next = 0;
+        for (Group& g : groups)
+        {
+            g.from = std::min(next, channels - 1);
+            g.count = std::max(0, std::min(g.count, channels - g.from));
+            next += g.count;
+        }
+    }
     std::vector<long> busyUntil(static_cast<size_t>(channels), -1);
-    std::vector<int> lastSample(static_cast<size_t>(channels), 0);
     int dropped = 0;
     for (const Note& n : notes)
     {
@@ -418,11 +496,13 @@ int musicImport(int argc, char** argv)
         if (start >= lastRow) continue;
         const int sample = instrumentFor(n);
         if (sample == 0) { dropped++; continue; }
+        const Group& group = groups[static_cast<size_t>(groupOf(n))];
+        const auto free = [&](int c) { return busyUntil[static_cast<size_t>(c)] <= start && at(start, c).period == 0; };
         int chosen = -1;
-        for (int c = 0; c < channels && chosen < 0; c++)
-            if (busyUntil[static_cast<size_t>(c)] <= start && lastSample[static_cast<size_t>(c)] == sample && at(start, c).period == 0) chosen = c;
-        for (int c = 0; c < channels && chosen < 0; c++)
-            if (busyUntil[static_cast<size_t>(c)] <= start && at(start, c).period == 0) chosen = c;
+        for (int c = group.from; c < group.from + group.count && chosen < 0; c++)
+            if (free(c)) chosen = c;
+        for (int c = 0; c < channels && chosen < 0 && group.count == 0; c++)
+            if (free(c)) chosen = c;
         if (chosen < 0) { dropped++; continue; }
         // MIDI's 60 is C-2, as each sample is made.
         int note = n.channel == 9 ? 24 : n.key - 36;
@@ -435,7 +515,6 @@ int musicImport(int argc, char** argv)
         const Instrument& inst = instruments[static_cast<size_t>(sample - 1)];
         if (volume < inst.volume) { c.effect = 0xC; c.param = volume; }
         busyUntil[static_cast<size_t>(chosen)] = end;
-        lastSample[static_cast<size_t>(chosen)] = sample;
         // Let go where it ends, unless another note begins there: a held one is cut, as a key is let go.
         if (inst.loops && end > start && end < patterns * 64 && at(end, chosen).period == 0 && at(end, chosen).effect == 0)
         {

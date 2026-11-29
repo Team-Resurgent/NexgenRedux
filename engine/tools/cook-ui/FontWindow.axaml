@@ -49,7 +49,8 @@
             <Button x:Name="Drop" Content="Leave out" Margin="0,0,14,6" ToolTip.Tip="Leave out those chosen (Delete)" />
             <Button x:Name="KeepShown" Content="Keep all shown" Margin="0,0,6,6" />
             <Button x:Name="DropShown" Content="Leave out all shown" Margin="0,0,14,6" />
-            <Button x:Name="OnlyText" Content="Only a text's characters…" Margin="0,0,14,6" ToolTip.Tip="Keep only the characters in a text file, as a game's words" />
+            <Button x:Name="OnlyText" Content="Only a text's characters…" Margin="0,0,6,6" ToolTip.Tip="Keep only the characters in a text file, as a game's words" />
+            <Button x:Name="KerningButton" Content="Kerning…" Margin="0,0,14,6" ToolTip.Tip="The pairs drawn nearer together or further apart: see them, change them, add more" />
             <TextBlock x:Name="Count" Classes="label" Margin="0,0,0,6" />
           </WrapPanel>
           <!-- Pixels: the glyphs chosen, or all kept if none are, drawn into pixels of one size, and effects on them. -->

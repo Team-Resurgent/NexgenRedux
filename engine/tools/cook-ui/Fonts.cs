@@ -45,11 +45,13 @@ public sealed class SourceFont
 {
     public string Path { get; init; } = "";
     public int Face { get; init; }      // of a collection
+    public string Characters { get; init; } = "";   // of an image font: its picture's characters, in order
     public int Faces { get; set; } = 1;
     public string Name { get; set; } = "";
     public double Ascent { get; set; } = 0.8;
     public double Descent { get; set; } = -0.2;
     public Dictionary<int, GlyphData> Glyphs { get; } = [];
+    public Dictionary<(int, int), double> Kerning { get; } = [];   // the pairs it kerns, in line units
     public double Pixel { get; set; }   // how big its bitmaps' pixels are, if it has any
     public IBrush Tint { get; set; } = Brushes.White;
     public string Shown => $"{FileName}{(Faces > 1 ? $" ({Face + 1} of {Faces})" : "")}  ·  {Glyphs.Count} glyphs";
@@ -166,21 +168,34 @@ public sealed class GlyphView : Control
 // Asks the cook tool about fonts, and has it make them.
 public static class FontTool
 {
-    public static async Task<(SourceFont? Font, string Error)> List(string path, int face = 0)
+    // Pictures that are fonts: their characters, in order, are asked for.
+    public static bool IsImage(string path) => System.IO.Path.GetExtension(path).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".tga";
+
+    public static async Task<(SourceFont? Font, string Error)> List(string path, int face = 0, string characters = "")
     {
-        (int code, string output, string error) = await Run(["font", "--face", face.ToString(), "--list", path]);
+        List<string> args = ["font", "--face", face.ToString()];
+        if (characters.Length > 0)
+        {
+            args.AddRange(["--glyphs", characters]);
+        }
+        args.AddRange(["--list", path]);
+        (int code, string output, string error) = await Run(args);
         if (code != 0)
         {
             return (null, error.Length > 0 ? error : $"cook font ended with {code}");
         }
-        SourceFont font = new() { Path = path, Face = face, Name = System.IO.Path.GetFileNameWithoutExtension(path) };
+        SourceFont font = new() { Path = path, Face = face, Characters = characters, Name = System.IO.Path.GetFileNameWithoutExtension(path) };
         foreach (string line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             try
             {
                 using JsonDocument d = JsonDocument.Parse(line);
                 JsonElement j = d.RootElement;
-                if (j.TryGetProperty("code", out JsonElement c))
+                if (j.TryGetProperty("kern", out JsonElement k) && k.GetArrayLength() == 3)
+                {
+                    font.Kerning[(k[0].GetInt32(), k[1].GetInt32())] = k[2].GetDouble();
+                }
+                else if (j.TryGetProperty("code", out JsonElement c))
                 {
                     int glyph = c.GetInt32();
                     List<PixelGlyph> bitmaps = [];

@@ -65,3 +65,7 @@ cook_info(${OUT}/drawn.sfn "U+0041-0043")
 # A bitmap fitted to its pixels, as hinting does: the same grid as one not fitted.
 cook_font(-B 16 --fit -r "Basic Latin" ${FONT} ${OUT}/fitted.sfn)
 cook_info(${OUT}/fitted.sfn "by 16,")
+# Kerning by hand: a pair added, kept in the font.
+file(WRITE ${OUT}/kerning.txt "65 86 -0.1\n")
+cook_font(-r "Basic Latin" --kerning ${OUT}/kerning.txt ${FONT} ${OUT}/kerned.sfn)
+cook_info(${OUT}/kerned.sfn ", 1 with kerning")

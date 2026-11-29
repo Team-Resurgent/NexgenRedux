@@ -23,6 +23,8 @@ public partial class FontWindow : Window
     // Outlines drawn here, which replace whatever the fonts give.
     private readonly Dictionary<int, (string Path, double Advance, PixelGlyph? Pixels)> _edits = [];
     private (SourceFont Font, int From)? _clipboard;
+    // Kerning changed here, over what the fonts have: 0 takes a pair out.
+    private readonly Dictionary<(int, int), double> _kerning = [];
     private List<Block> _blocks = [];
 
     public FontWindow()
@@ -48,6 +50,7 @@ public partial class FontWindow : Window
         Cells.DoubleTapped += async (_, _) => await EditChosen();
         MenuEdit.Click += async (_, _) => await EditChosen();
         MakePixels.Click += (_, _) => Pixelate(null);
+        KerningButton.Click += async (_, _) => await ShowKerning();
         FxGradient.Click += (_, _) => Pixelate(Gradient);
         FxColour.Click += (_, _) => Pixelate(g => g.Colour(First, null));
         FxOutline.Click += (_, _) => Pixelate(g => g.Outline(Second, null));
@@ -82,7 +85,7 @@ public partial class FontWindow : Window
         {
             Title = "Fonts to take glyphs from",
             AllowMultiple = true,
-            FileTypeFilter = [new FilePickerFileType("Fonts") { Patterns = ["*.ttf", "*.otf", "*.ttc", "*.otc", "*.woff", "*.woff2", "*.sfn", "*.bdf", "*.psf", "*.psfu", "*.gz", "*.hex", "*.fnt", "*.fon"] }, FilePickerFileTypes.All],
+            FileTypeFilter = [new FilePickerFileType("Fonts") { Patterns = ["*.ttf", "*.otf", "*.ttc", "*.otc", "*.woff", "*.woff2", "*.sfn", "*.bdf", "*.psf", "*.psfu", "*.gz", "*.hex", "*.fnt", "*.fon", "*.png", "*.bmp", "*.gif", "*.tga"] }, FilePickerFileTypes.All],
         });
         foreach (IStorageFile file in files)
         {
@@ -93,10 +96,19 @@ public partial class FontWindow : Window
         }
     }
 
-    public async Task Add(string path, int face = 0)
+    public async Task Add(string path, int face = 0, string? characters = null)
     {
+        // A picture of letters: which they are, in order, left to right and down.
+        if (characters is null && FontTool.IsImage(path))
+        {
+            characters = await AskCharacters(Path.GetFileName(path));
+            if (characters is null)
+            {
+                return;
+            }
+        }
         Say($"Reading {Path.GetFileName(path)}…");
-        (SourceFont? font, string error) = await FontTool.List(path, face);
+        (SourceFont? font, string error) = await FontTool.List(path, face, characters ?? "");
         if (font is null)
         {
             Say($"{Path.GetFileName(path)}: {error}", true);
@@ -117,9 +129,42 @@ public partial class FontWindow : Window
         {
             for (int next = 1; next < font.Faces; next++)
             {
-                await Add(path, next);
+                await Add(path, next, characters);
             }
         }
+    }
+
+    // An image font's characters, as the picture has them.
+    public Func<string, Task<string?>>? CharactersAsked;   // for a test, instead of the dialog
+
+    private async Task<string?> AskCharacters(string name)
+    {
+        if (CharactersAsked is not null)
+        {
+            return await CharactersAsked(name);
+        }
+        TextBox box = new() { Text = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", AcceptsReturn = false };
+        Button ok = new() { Content = "Read it", Classes = { "accent" } };
+        Button cancel = new() { Content = "Cancel" };
+        Window ask = new()
+        {
+            Title = "An image font", Width = 620, Height = 230, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Background,
+            Content = new StackPanel
+            {
+                Margin = new Avalonia.Thickness(20), Spacing = 12,
+                Children =
+                {
+                    new TextBlock { Text = $"{name} is a picture of letters. Which characters are in it, in order, left to right and down? (They are cut where its gap colour is.)", TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                    box,
+                    new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, Children = { cancel, ok } },
+                },
+            },
+        };
+        string? answer = null;
+        ok.Click += (_, _) => { answer = box.Text; ask.Close(); };
+        cancel.Click += (_, _) => ask.Close();
+        await ask.ShowDialog(this);
+        return string.IsNullOrEmpty(answer) ? null : answer;
     }
 
     private void Remove()
@@ -228,6 +273,49 @@ public partial class FontWindow : Window
         cell.Source = font;
         cell.Glyph = font?.Glyphs.GetValueOrDefault(cell.Code);
         cell.Kept = _taken.ContainsKey(cell.Code);
+    }
+
+    // --- Kerning ---
+
+    // The pairs the fonts kern among the characters kept, each from the font that gives its left character, if it gives
+    // the right one too: as cook font keeps them.
+    private Dictionary<(int, int), double> KerningKept()
+    {
+        Dictionary<(int, int), double> pairs = [];
+        foreach (SourceFont font in _sources)
+        {
+            foreach (((int left, int right), double amount) in font.Kerning)
+            {
+                if (_taken.GetValueOrDefault(left) == font && _taken.GetValueOrDefault(right) == font)
+                {
+                    pairs.TryAdd((left, right), amount);
+                }
+            }
+        }
+        return pairs;
+    }
+
+    public KerningWindow KerningEditor()
+    {
+        SourceFont? first = _sources.FirstOrDefault();
+        return new KerningWindow(KerningKept(), _kerning, code => GlyphAt(code).Glyph, first?.Ascent ?? 0.8, first?.Descent ?? -0.2);
+    }
+
+    private async Task ShowKerning()
+    {
+        if (_sources.Count == 0)
+        {
+            Say("Add a font first.", true);
+            return;
+        }
+        await KerningEditor().ShowDialog(this);
+        Counted();
+    }
+
+    // The pairs changed here, for cook font --kerning: a line each of left, right and amount.
+    public void WriteKerning(string file)
+    {
+        File.WriteAllLines(file, _kerning.Select(k => $"{k.Key.Item1} {k.Key.Item2} {k.Value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)}"));
     }
 
     // --- Pixels, and effects on many glyphs ---
@@ -506,7 +594,7 @@ public partial class FontWindow : Window
     // --- Making it ---
 
     // What cook font is asked: each font with the code points taken from it, the copies, and what is left out after.
-    public List<string> Arguments(string to, string? edits = null)
+    public List<string> Arguments(string to, string? edits = null, string? kerning = null)
     {
         List<string> args = ["font", "-q"];
         HashSet<int> given = [];
@@ -532,6 +620,10 @@ public partial class FontWindow : Window
             {
                 args.AddRange(["--face", font.Face.ToString()]);
             }
+            if (font.Characters.Length > 0)
+            {
+                args.AddRange(["--glyphs", font.Characters]);
+            }
             args.AddRange(["--codes", FontTool.Ranges(codes), font.Path]);
         }
         foreach ((int code, (SourceFont _, int from)) in _copies)
@@ -554,6 +646,10 @@ public partial class FontWindow : Window
         if (edits is not null && _edits.Count > 0)
         {
             args.AddRange(["--edits", edits]);
+        }
+        if (kerning is not null && _kerning.Count > 0)
+        {
+            args.AddRange(["--kerning", kerning]);
         }
         if ((FontName.Text ?? "").Trim() is { Length: > 0 } name)
         {
@@ -583,10 +679,12 @@ public partial class FontWindow : Window
         }
         SaveFont.IsEnabled = false;
         Say("Making it…");
-        string edits = Path.GetTempFileName();
+        string edits = Path.GetTempFileName(), kerning = Path.GetTempFileName();
         WriteEdits(edits);
-        (int code, _, string error) = await FontTool.Run(Arguments(path, edits));
+        WriteKerning(kerning);
+        (int code, _, string error) = await FontTool.Run(Arguments(path, edits, kerning));
         File.Delete(edits);
+        File.Delete(kerning);
         SaveFont.IsEnabled = true;
         if (code != 0)
         {

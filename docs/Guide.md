@@ -107,12 +107,13 @@ cyan, gray) or `#rrggbb`. It wraps as `paragraph` does, and `richHeight` says ho
 ### Making SSFN fonts
 
 `cook font` makes an SSFN font from TrueType and OpenType fonts (`.ttf`, `.otf`, and a collection's with `--face`), WOFF and
-WOFF 2, other SSFN fonts, and bitmap fonts: BDF, PSF console fonts (gzipped too), Unifont `.hex`, BMFont `.fnt`, Windows `.fon` and
+WOFF 2 (collections too), other SSFN fonts, and bitmap fonts: BDF, PSF console fonts (gzipped too), Unifont `.hex`, BMFont `.fnt`, Windows `.fon` and
 `.fnt`, and image fonts (a picture, with `--glyphs` giving its characters in order). Only the characters a game needs keep it
 small: `-r` takes code points or a Unicode block by name (or the start of one, as `latin-1`), `--codes` a list of them, and
 `--sample` only the characters in a text file, such as all of a game's words. Several fonts merge into one, each giving what is
 asked of it (the first to give a character keeps it, unless `--replace`): letters from one font, arrows from another, icons from a
 third. `--copy U+0041=U+E000` puts a glyph at another code point, `--skip` leaves one out, `--edits` takes glyphs drawn by hand,
+`--kerning` pairs kerned by hand (a line each of two code points and how much nearer, as `--list` gives them),
 and `--bitmap 16` makes a bitmap 16 pixels high instead of outlines, sharp at that size; with `--fit` each glyph is fitted
 to the pixels first, as hinting does: stems as wide as each other, corners square.
 
@@ -129,7 +130,8 @@ colour tints, so white leaves them as they are.
 
 Nexgen Cook's "Make a font…" does the same in a window, as the scalable-font2 editor does: each glyph in a grid, kept or left out
 one by one or a block at a time, taken from one font or another, copied and pasted to other code points, or only a text's
-characters. Double-clicking a glyph opens its outline to change: drag its points and controls, make a segment a line, a curve or a
+characters. A picture of letters can be added too, saying which characters it has. *Kerning…* lists the pairs the fonts kern,
+to change, take out or add to, with a line of text drawn as they are. Double-clicking a glyph opens its outline to change: drag its points and controls, make a segment a line, a curve or a
 cubic curve, split one, draw new shapes, reverse one to make a hole, move its advance. Or its pixels, as a paint program has
 them: a bitmap glyph opens as pixels, and any glyph can be drawn into them, so many pixels high, sharp or with soft edges, and fitted to the pixels first as hinting does (its straight edges, tops and bottoms on their edges: stems even, corners square, round letters alike on both sides). Draw, rub out, fill, take a colour; choose pixels with
 a box or a wand that takes colours as alike as a closeness asks (0% only the same colour), touching or all through the glyph; then

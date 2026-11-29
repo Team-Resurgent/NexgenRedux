@@ -61,6 +61,8 @@ namespace
         "  -c, --copy FROM=TO    a glyph again at another code point, as U+0041=U+E000; can be given again\n"
         "      --edits FILE      glyphs drawn by hand, one a line: code point, advance and outline as --list gives them,\n"
         "                        or code point, advance, \"bitmap\" and pixels as --list's \"bitmaps\" gives them\n"
+        "      --kerning FILE    pairs kerned by hand, one a line: left and right code points and an amount, in line\n"
+        "                        units, as --list's \"kern\" gives them (less than 0 is nearer; 0 takes a pair out)\n"
         "  -R, --replace         a later font's glyph replaces an earlier one's (otherwise the first is kept)\n"
         "  -B, --bitmap PIXELS   a bitmap of that height, not outlines: sharp at that size, blocky at others. Bitmap fonts\n"
         "                        alone keep their own pixels unless this is given; with outlines, they are scaled\n"
@@ -653,6 +655,12 @@ namespace
     // How many fonts a file has: more than one only for a collection.
     int facesOf(const Bytes& file)
     {
+        Bytes unpacked;
+        std::string why;
+        if (file.size() >= 8 && memcmp(file.data(), "wOF2", 4) == 0 && memcmp(file.data() + 4, "ttcf", 4) == 0 && unpackWoff2(file, unpacked, why))
+        {
+            return std::max(1, stbtt_GetNumberOfFonts(unpacked.data()));
+        }
         const int faces = file.size() >= 12 && memcmp(file.data(), "ttcf", 4) == 0 ? stbtt_GetNumberOfFonts(file.data()) : bitmapFaces(file);
         return faces > 0 ? faces : 1;
     }
@@ -1474,6 +1482,44 @@ namespace
         return true;
     }
 
+    // Kerning given by hand, a pair a line: the left character's code point, the right one's, and how much nearer (less
+    // than 0) or further apart they are, in line units, as --list gives them. 0 takes a pair out.
+    bool readKerning(const fs::path& path, Font& font, std::string& why)
+    {
+        Bytes text;
+        if (!readAll(path, text))
+        {
+            why = "can't be read";
+            return false;
+        }
+        text.push_back(0);
+        const char* p = reinterpret_cast<const char*>(text.data());
+        u32 number = 0;
+        while (*p)
+        {
+            number++;
+            const char* end = strchr(p, '\n');
+            const std::string line(p, end ? static_cast<size_t>(end - p) : strlen(p));
+            p = end ? end + 1 : p + strlen(p);
+            const size_t first = line.find_first_not_of(" \t\r");
+            if (first == std::string::npos || line[first] == '#') continue;
+            char* at = nullptr;
+            const u32 left = static_cast<u32>(strtoul(line.c_str(), &at, 0));
+            char* after = nullptr;
+            const u32 right = static_cast<u32>(strtoul(at, &after, 0));
+            char* last = nullptr;
+            const float amount = strtof(after, &last);
+            if (after == at || last == after || left >= 0x110000 || right >= 0x110000)
+            {
+                why = "line " + std::to_string(number) + " isn't two code points and an amount";
+                return false;
+            }
+            if (amount == 0) font.kerning.erase({ left, right });
+            else font.kerning[{ left, right }] = amount;
+        }
+        return true;
+    }
+
     std::string jsonText(const std::string& text)
     {
         std::string out = "\"";
@@ -1487,7 +1533,7 @@ namespace
 
     // A font's glyphs, a line of JSON each, for a program that shows them: their outlines as SVG paths, in line units
     // with y up from the baseline. The first line says what the font is.
-    int list(const fs::path& path, int face)
+    int list(const fs::path& path, const Choice& asked)
     {
         Bytes data;
         if (!readAll(path, data) || data.size() < 12)
@@ -1497,17 +1543,18 @@ namespace
         }
         Font font;
         Choice all;
-        all.face = face;
+        all.face = asked.face;
+        all.glyphs = asked.glyphs;   // an image font's characters
         std::string why;
         u32 added = 0, bitmaps = 0;
-        if (!readFont(data, path, all, false, font, added, bitmaps, why))
+        if (!readFont(data, path, all, true, font, added, bitmaps, why))
         {
             fprintf(stderr, "%s: %s\n", path.string().c_str(), why.c_str());
             return 1;
         }
         printf("{\"name\":%s,\"family\":%s,\"subfamily\":%s,\"ascent\":%.4f,\"descent\":%.4f,\"glyphs\":%zu,\"face\":%d,\"faces\":%d,\"bitmaps\":%u}\n",
                jsonText(font.names[0]).c_str(), jsonText(font.names[1]).c_str(), jsonText(font.names[2]).c_str(), font.ascent, font.descent,
-               font.glyphs.size(), face, facesOf(data), bitmaps);
+               font.glyphs.size(), asked.face, facesOf(data), bitmaps);
         std::string line;
         char number[64];
         for (const auto& [code, g] : font.glyphs)
@@ -1550,6 +1597,14 @@ namespace
             }
             if (!pixels.empty()) pixels += "]";
             printf("{\"code\":%u,\"advance\":%.4f,\"path\":\"%s\"%s}\n", code, g.advance, line.c_str(), pixels.c_str());
+        }
+        // Then its kerning: each pair, and how much nearer (less than 0) or further apart, in line units.
+        for (const auto& [pair, value] : font.kerning)
+        {
+            if (font.glyphs.count(pair.first) && font.glyphs.count(pair.second))
+            {
+                printf("{\"kern\":[%u,%u,%.4f]}\n", pair.first, pair.second, value);
+            }
         }
         return 0;
     }
@@ -1618,7 +1673,7 @@ int cookFont(int argc, char** argv)
     Choice choice;
     std::vector<std::pair<fs::path, Choice>> inputs;
     std::vector<std::pair<u32, u32>> copies;
-    std::vector<fs::path> edits;
+    std::vector<fs::path> edits, kernings;
     std::vector<std::string> paths;
     const auto path = [](const std::string& text) { return fs::path(std::u8string(text.begin(), text.end())); };
     const auto wrong = [](const std::string& why) { fprintf(stderr, "%s\ncook font --help says what can be asked.\n", why.c_str()); return 2; };
@@ -1629,7 +1684,7 @@ int cookFont(int argc, char** argv)
         const auto value = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
         if (is("-h", "--help")) { fputs(kFontHelp, stdout); return 0; }
         if (a == "--blocks") { for (const Block& b : kBlocks) printf("U+%04X-%04X  %s\n", b.from, b.to, b.name); return 0; }
-        if (a == "--list") { return i + 1 < argc ? list(path(argv[i + 1]), choice.face) : wrong("--list needs a font"); }
+        if (a == "--list") { return i + 1 < argc ? list(path(argv[i + 1]), choice) : wrong("--list needs a font"); }
         if (a == "--info") { return i + 1 < argc ? info(path(argv[i + 1])) : wrong("--info needs a font"); }
         if (is("-r", "--range"))
         {
@@ -1693,6 +1748,7 @@ int cookFont(int argc, char** argv)
         else if (a == "--face") { choice.face = atoi(value().c_str()); if (choice.face < 0) return wrong("--face is 0 or more"); }
         else if (a == "--scale") { choice.scale = static_cast<float>(atof(value().c_str())); if (choice.scale <= 0) return wrong("--scale is more than 0"); }
         else if (is("-S", "--skip")) { u32 c; if (!parseCode(value(), c)) return wrong("--skip needs a code point"); g_skip.insert(c); }
+        else if (a == "--kerning") { const std::string v = value(); if (v.empty()) return wrong("--kerning needs a file"); kernings.push_back(path(v)); }
         else if (a == "--edits") { const std::string v = value(); if (v.empty()) return wrong("--edits needs a file"); edits.push_back(path(v)); }
         else if (is("-c", "--copy"))
         {
@@ -1794,6 +1850,15 @@ int cookFont(int argc, char** argv)
     {
         std::string why;
         if (!readEdits(file, font, why))
+        {
+            fprintf(stderr, "%s: %s\n", file.string().c_str(), why.c_str());
+            failed = true;
+        }
+    }
+    for (const fs::path& file : kernings)
+    {
+        std::string why;
+        if (!readKerning(file, font, why))
         {
             fprintf(stderr, "%s: %s\n", file.string().c_str(), why.c_str());
             failed = true;

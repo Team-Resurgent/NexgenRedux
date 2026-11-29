@@ -1,4 +1,4 @@
-// WOFF 2 fonts, made into the TrueType or OpenType font they were (www.w3.org/TR/WOFF2). Their tables are packed
+// WOFF 2 fonts, made into the TrueType or OpenType font they were, or the collection (www.w3.org/TR/WOFF2). Their tables are packed
 // together with Brotli, and glyf, loca and hmtx are usually changed besides: glyf's outlines split into streams of
 // numbers, loca left out to be worked out again, and hmtx without the left side bearings that the outlines give.
 #include "tools/cook/font.h"
@@ -261,6 +261,70 @@ namespace cookfont
         }
     }
 
+    namespace
+    {
+        u32 checksum(const Bytes& bytes)
+        {
+            u32 sum = 0;
+            for (size_t i = 0; i < bytes.size(); i += 4)
+            {
+                u32 word = 0;
+                for (size_t k = 0; k < 4; k++) word = (word << 8) | (i + k < bytes.size() ? bytes[i + k] : 0);
+                sum += word;
+            }
+            return sum;
+        }
+
+        // A collection (.ttc): each font's table directory, then the tables, each once however many fonts have it.
+        // fonts: each font's flavor and the indices of its tables in tables.
+        Bytes collection(const std::vector<std::pair<u32, std::vector<u32>>>& fonts, const std::vector<std::pair<u32, Bytes>>& tables)
+        {
+            Bytes out;
+            putBe32(out, tag("ttcf"));
+            putBe32(out, 0x00010000);
+            putBe32(out, static_cast<u32>(fonts.size()));
+            u32 at = 12 + static_cast<u32>(fonts.size()) * 4;
+            for (const auto& f : fonts)
+            {
+                putBe32(out, at);
+                at += 12 + static_cast<u32>(f.second.size()) * 16;
+            }
+            // Where each table will be.
+            std::vector<u32> place(tables.size());
+            for (size_t i = 0; i < tables.size(); i++)
+            {
+                place[i] = at;
+                at += (static_cast<u32>(tables[i].second.size()) + 3) & ~3u;
+            }
+            for (const auto& [flavor, indices] : fonts)
+            {
+                const u32 count = static_cast<u32>(indices.size());
+                u32 power = 1, log = 0;
+                while (power * 2 <= count) { power *= 2; log++; }
+                putBe32(out, flavor);
+                putBe16(out, count);
+                putBe16(out, power * 16);
+                putBe16(out, log);
+                putBe16(out, count * 16 - power * 16);
+                std::vector<u32> sorted = indices;
+                std::sort(sorted.begin(), sorted.end(), [&](u32 a, u32 b) { return tables[a].first < tables[b].first; });
+                for (const u32 i : sorted)
+                {
+                    putBe32(out, tables[i].first);
+                    putBe32(out, checksum(tables[i].second));
+                    putBe32(out, place[i]);
+                    putBe32(out, static_cast<u32>(tables[i].second.size()));
+                }
+            }
+            for (const auto& t : tables)
+            {
+                out.insert(out.end(), t.second.begin(), t.second.end());
+                while (out.size() % 4) out.push_back(0);
+            }
+            return out;
+        }
+    }
+
     Bytes sfnt(u32 flavor, const std::vector<std::pair<u32, Bytes>>& tables)
     {
         const u32 count = static_cast<u32>(tables.size());
@@ -278,15 +342,8 @@ namespace cookfont
         u32 at = 12 + count * 16;
         for (const auto& [name, bytes] : sorted)
         {
-            u32 sum = 0;
-            for (size_t i = 0; i < bytes.size(); i += 4)
-            {
-                u32 word = 0;
-                for (size_t k = 0; k < 4; k++) word = (word << 8) | (i + k < bytes.size() ? bytes[i + k] : 0);
-                sum += word;
-            }
             putBe32(out, name);
-            putBe32(out, sum);
+            putBe32(out, checksum(bytes));
             putBe32(out, at);
             putBe32(out, static_cast<u32>(bytes.size()));
             at += (static_cast<u32>(bytes.size()) + 3) & ~3u;
@@ -312,11 +369,6 @@ namespace cookfont
         const u32 packedSize = r.u32be();
         r.p += 24;                                   // versions, metadata and private data
         if (!r.ok || count == 0) return false;
-        if (flavor == tag("ttcf"))
-        {
-            why = "a WOFF 2 collection, which can't be read: unpack it first";
-            return false;
-        }
         struct Entry { u32 name; u32 length; u32 stored; bool changed; };
         std::vector<Entry> entries;
         for (u32 i = 0; i < count; i++)
@@ -332,6 +384,26 @@ namespace cookfont
             e.stored = e.changed ? r.base128() : e.length;
             entries.push_back(e);
         }
+        // A collection: which of the tables each of its fonts has.
+        std::vector<std::pair<u32, std::vector<u32>>> fonts;
+        if (flavor == tag("ttcf"))
+        {
+            r.u32be();                               // its version
+            const u32 numFonts = r.u255();
+            for (u32 f = 0; f < numFonts && r.ok; f++)
+            {
+                const u32 numTables = r.u255();
+                std::pair<u32, std::vector<u32>> font{ r.u32be(), {} };
+                for (u32 t = 0; t < numTables && r.ok; t++)
+                {
+                    const u32 index = r.u255();
+                    if (index >= count) r.ok = false;
+                    font.second.push_back(index);
+                }
+                fonts.push_back(std::move(font));
+            }
+            if (fonts.empty()) r.ok = false;
+        }
         if (!r.ok || static_cast<size_t>(r.end - r.p) < packedSize) return false;
 
         // All of them, one after another, packed together.
@@ -343,6 +415,71 @@ namespace cookfont
         {
             why = "a WOFF 2 font whose tables can't be unpacked";
             return false;
+        }
+
+        if (!fonts.empty())
+        {
+            // Each table's bytes as stored; glyf (with its loca) and hmtx made again for the font they are in.
+            std::vector<Bytes> stored;
+            size_t from = 0;
+            for (const Entry& e : entries)
+            {
+                stored.emplace_back(all.begin() + static_cast<long>(from), all.begin() + static_cast<long>(from + e.stored));
+                from += e.stored;
+            }
+            std::vector<std::pair<u32, Bytes>> tables(entries.size());
+            std::vector<bool> done(entries.size(), false);
+            for (const auto& [fontFlavor, indices] : fonts)
+            {
+                (void)fontFlavor;
+                int glyf = -1, loca = -1, hmtx = -1, hhea = -1, head = -1;
+                for (const u32 i : indices)
+                {
+                    const u32 n = entries[i].name;
+                    if (n == tag("glyf")) glyf = static_cast<int>(i);
+                    else if (n == tag("loca")) loca = static_cast<int>(i);
+                    else if (n == tag("hmtx")) hmtx = static_cast<int>(i);
+                    else if (n == tag("hhea")) hhea = static_cast<int>(i);
+                    else if (n == tag("head")) head = static_cast<int>(i);
+                }
+                Rebuilt again;
+                const bool changed = glyf >= 0 && entries[static_cast<size_t>(glyf)].changed;
+                if (changed && !rebuildGlyf(stored[static_cast<size_t>(glyf)], again))
+                {
+                    why = "a WOFF 2 collection whose outlines can't be made again";
+                    return false;
+                }
+                for (const u32 i : indices)
+                {
+                    if (done[i]) continue;
+                    const Entry& e = entries[i];
+                    Bytes t = stored[i];
+                    if (changed && static_cast<int>(i) == glyf) t = again.glyf;
+                    else if (changed && static_cast<int>(i) == loca) t = again.loca;
+                    else if (static_cast<int>(i) == hmtx && e.changed)
+                    {
+                        u32 longMetrics = 0;
+                        if (hhea >= 0 && stored[static_cast<size_t>(hhea)].size() >= 36)
+                            longMetrics = (static_cast<u32>(stored[static_cast<size_t>(hhea)][34]) << 8) | stored[static_cast<size_t>(hhea)][35];
+                        Bytes rebuiltHmtx;
+                        if (!changed || !rebuildHmtx(stored[i], longMetrics, again.xMin, rebuiltHmtx))
+                        {
+                            why = "a WOFF 2 collection whose metrics can't be made again";
+                            return false;
+                        }
+                        t = rebuiltHmtx;
+                    }
+                    else if (static_cast<int>(i) == head && changed && t.size() >= 52)
+                    {
+                        t[50] = 0;   // loca is long now
+                        t[51] = 1;
+                    }
+                    tables[i] = { e.name, std::move(t) };
+                    done[i] = true;
+                }
+            }
+            out = collection(fonts, tables);
+            return true;
         }
 
         std::vector<std::pair<u32, Bytes>> tables;

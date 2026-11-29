@@ -46,7 +46,8 @@ public partial class MusicWindow : Window
         SaveSong.Click += async (_, _) => await Save(false);
         SaveSongAs.Click += async (_, _) => await Save(true);
         ImportMidi.Click += async (_, _) => await Import();
-        SongTitle.TextChanged += (_, _) => { if (!_setting) _song.Title = SongTitle.Text ?? ""; };
+        // An edit, not the window showing it (which comes later, as text boxes tell): only then are the bytes changed.
+        SongTitle.TextChanged += (_, _) => { if (!_setting && SongTitle.Text != _song.ShownTitle) _song.Title = SongTitle.Text ?? ""; };
         Orders.SelectionChanged += (_, _) =>
         {
             if (_setting || Orders.SelectedIndex < 0) return;
@@ -71,7 +72,7 @@ public partial class MusicWindow : Window
             _sample = SampleList.SelectedIndex + 1;
             ShowSample();
         };
-        SampleName.TextChanged += (_, _) => { if (!_setting) { Current.Title = SampleName.Text ?? ""; ShowSampleNames(); } };
+        SampleName.TextChanged += (_, _) => { if (!_setting && SampleName.Text != Current.Shown) { Current.Title = SampleName.Text ?? ""; ShowSampleNames(); } };
         SampleVolume.ValueChanged += (_, _) => { if (!_setting) { Current.Volume = (int)SampleVolume.Value; SampleVolumeText.Text = Current.Volume.ToString(); } };
         LoopStart.ValueChanged += (_, _) => { if (!_setting) { Current.LoopStart = (int)(LoopStart.Value ?? 0) & ~1; } };
         LoopLength.ValueChanged += (_, _) => { if (!_setting) { Current.LoopLength = Math.Max(2, (int)(LoopLength.Value ?? 0) & ~1); } };
@@ -121,7 +122,7 @@ public partial class MusicWindow : Window
         _order = Math.Clamp(_order, 0, Math.Max(0, _song.SongLength - 1));
         Grid.Song = _song;
         _setting = true;
-        SongTitle.Text = _song.Title;
+        SongTitle.Text = _song.ShownTitle;
         _setting = false;
         ShowOrders();
         ShowOrder();
@@ -151,7 +152,7 @@ public partial class MusicWindow : Window
     {
         _setting = true;
         int keep = _sample - 1;
-        SampleList.ItemsSource = _song.Samples.Select((m, i) => $"{i + 1:X2} {(m.Title.Length > 0 ? m.Title : m.Data.Length > 0 ? "(sample)" : "")}").ToList();
+        SampleList.ItemsSource = _song.Samples.Select((m, i) => $"{i + 1:X2} {(m.Shown.Length > 0 ? m.Shown : m.Data.Length > 0 ? "(sample)" : "")}").ToList();
         SampleList.SelectedIndex = keep;
         _setting = false;
     }
@@ -160,7 +161,7 @@ public partial class MusicWindow : Window
     {
         _setting = true;
         ModSample m = Current;
-        SampleName.Text = m.Title;
+        SampleName.Text = m.Shown;
         SampleVolume.Value = m.Volume;
         SampleVolumeText.Text = m.Volume.ToString();
         LoopStart.Value = m.LoopStart;

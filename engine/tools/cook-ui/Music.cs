@@ -35,6 +35,10 @@ public sealed class ModSample
     }
 
     public bool Loops => LoopLength > 2;
+
+    // The name as it can be shown: bytes that aren't letters (returns, line breaks, zeros a tracker left) as spaces.
+    // Only an edit changes the bytes themselves.
+    public string Shown => ModSong.Printable(Name);
 }
 
 public sealed class ModSong
@@ -60,6 +64,18 @@ public sealed class ModSong
             byte[] b = Encoding.Latin1.GetBytes(value);
             Array.Copy(b, TitleBytes, Math.Min(20, b.Length));
         }
+    }
+
+    public string ShownTitle => Printable(TitleBytes);
+
+    public static string Printable(byte[] bytes)
+    {
+        int end = bytes.Length;
+        while (end > 0 && (bytes[end - 1] == 0 || bytes[end - 1] == ' ')) end--;
+        var text = new StringBuilder(end);
+        for (int i = 0; i < end; i++)
+            text.Append(bytes[i] < 32 || bytes[i] is >= 127 and < 160 ? ' ' : (char)bytes[i]);
+        return text.ToString().TrimEnd();
     }
 
     public static ModCell[,] EmptyPattern(int channels)

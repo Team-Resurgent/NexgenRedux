@@ -1,7 +1,8 @@
 """Makes the extension's .vsix, which VS Code installs: python tools/vscode/package.py [out.vsix]
 
 A .vsix is a zip with the extension in a folder called extension and a manifest beside it, so nothing has to be
-downloaded to make one. Install it with: code --install-extension nexgen-redux-1.0.0.vsix
+downloaded to make one. Its version is the engine's, from VERSION, at the top of the repository. Install it with:
+code --install-extension nexgen-redux-1.0.2.vsix
 """
 import json
 import os
@@ -15,6 +16,8 @@ FILES = ['package.json', 'extension.js', 'angelscript.tmLanguage.json', 'languag
 
 def main():
     pkg = json.load(open(os.path.join(HERE, 'package.json'), encoding='utf-8'))
+    # The engine's version, said once in VERSION, at the top of the repository.
+    pkg['version'] = open(os.path.join(HERE, '..', '..', '..', 'VERSION'), encoding='utf-8').read().strip()
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '%s-%s.vsix' % (pkg['name'], pkg['version']))
     manifest = '''<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
@@ -58,7 +61,10 @@ def main():
         z.writestr('[Content_Types].xml', types)
         z.writestr('extension.vsixmanifest', manifest)
         for f in FILES:
-            z.write(os.path.join(HERE, f), 'extension/' + f)
+            if f == 'package.json':
+                z.writestr('extension/package.json', json.dumps(pkg, indent=2))
+            else:
+                z.write(os.path.join(HERE, f), 'extension/' + f)
     print('made', out)
 
 

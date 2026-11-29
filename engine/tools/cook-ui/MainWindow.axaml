@@ -11,6 +11,7 @@
       <StackPanel Orientation="Horizontal" Spacing="14">
         <TextBlock Text="Nexgen Cook" FontSize="24" FontWeight="SemiBold" />
         <TextBlock Classes="label" Text="Images, sounds and 3D models, made ready for the engine" Margin="0,6,0,0" />
+        <TextBlock x:Name="VersionText" Classes="label" Margin="0,6,0,0" Opacity="0.7" />
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
         <Button x:Name="NewGame" Content="New game…" ToolTip.Tip="A game to start from: the engine's own files, and a title screen and screens from a template" />

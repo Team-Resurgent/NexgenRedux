@@ -2,7 +2,7 @@
   "name": "nexgen-redux",
   "displayName": "Nexgen Redux",
   "description": "Debug Nexgen Redux scripts: breakpoints, stepping, the call stack and what each script holds, on a PC or on a console over the network. With AngelScript colouring.",
-  "version": "1.2.0",
+  "version": "1.0.2",
   "publisher": "TeamResurgent",
   "icon": "icon.png",
   "repository": {

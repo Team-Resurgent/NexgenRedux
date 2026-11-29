@@ -12,6 +12,8 @@ import shutil
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# The engine's version, said once in VERSION, at the top of the repository.
+VERSION = open(os.path.join(HERE, '..', '..', 'VERSION'), encoding='utf-8').read().strip()
 DOCS = os.path.join(HERE, '..', '..', 'docs')
 SHOWCASE = os.path.join(HERE, '..', '..', 'NexgenRedux-Media', 'media', 'showcase')
 GITHUB = 'https://github.com/Team-Resurgent/NexgenRedux'
@@ -26,6 +28,7 @@ a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 header { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px 22px; align-items: center; padding: 10px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
 header .name { font-weight: 700; font-size: 20px; color: var(--text); margin-right: 10px; }
+header .version { color: var(--dim); font-size: 13px; margin-right: 14px; }
 header a.here { color: var(--text); border-bottom: 2px solid var(--accent); }
 header input { margin-left: auto; min-width: 200px; flex: 0 1 300px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--back); color: var(--text); font: inherit; font-size: 15px; }
 .page { display: grid; grid-template-columns: 230px minmax(0, 1fr); max-width: 1240px; margin: 0 auto; }
@@ -317,11 +320,11 @@ def page(folder, name, title, body, nav=None, search=False):
 <style>%s</style>
 </head>
 <body>
-<header><a class="name" href="index.html">Nexgen Redux</a> %s <a href="%s">GitHub</a> %s</header>
+<header><a class="name" href="index.html">Nexgen Redux</a> <span class="version">%s</span> %s <a href="%s">GitHub</a> %s</header>
 <div class="page%s">%s<main>%s%s</main></div>
 %s</body>
 </html>
-''' % (html.escape(title), CSS, top, GITHUB, '<input id="search" type="search" placeholder="Search (F4)" aria-label="Search">' if search else '', '' if nav else ' wide', side, body,
+''' % (html.escape(title), CSS, VERSION, top, GITHUB, '<input id="search" type="search" placeholder="Search (F4)" aria-label="Search">' if search else '', '' if nav else ' wide', side, body,
        '<p class="none" id="none" hidden>Nothing found.</p>' if search else '', '<script>%s</script>\n' % SEARCH if search else '')
     open(os.path.join(folder, name), 'w', encoding='utf-8', newline='\n').write(text)
 

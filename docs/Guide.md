@@ -61,6 +61,14 @@ To see what touches what, `Space::showShapes` and `Scene::showShapes` draw every
 bodies (darker asleep), blue walkers and characters, orange ragdolls, yellow areas that only feel. `Space::showNavigation` draws the
 squares that `Space::navigate` found can be walked on. In Guards, Tumble, Topple and Physics, C or the left trigger shows them.
 
+### Versions
+
+Nexgen's version, as 1.0.2, is said once, in `VERSION` at the top of the repository: the engine, cook, Nexgen Cook, the VS Code extension and these
+pages all read it there. `nexgen --version` and `cook --version` print it, the log's first line has it, and a script has it as
+`App::version` (and `App::commit`, the commit a release was built from). The last number goes up for fixes, the middle one for
+what is added, and the first for changes that old scripts must follow. Changing it and pushing to main makes a release: CI tags
+the commit `v1.0.2` and publishes the packages under that name, with the commits since the version before as its notes.
+
 ## Screens
 
 A screen is a class that implements `Screen`. The engine calls the methods it has:

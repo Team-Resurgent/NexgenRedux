@@ -1,6 +1,15 @@
 cmake_minimum_required(VERSION 3.21)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS supported")
-project(Nexgen VERSION 0.1 LANGUAGES C CXX)
+# The version is said once, in VERSION at the top of the repository; everything that shows it reads it from there.
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/../VERSION NX_VERSION LIMIT_COUNT 1)
+project(Nexgen VERSION ${NX_VERSION} LANGUAGES C CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../VERSION)
+# The commit, where it is known without asking git: CI says it.
+set(NX_COMMIT "")
+if(DEFINED ENV{GITHUB_SHA})
+  string(SUBSTRING "$ENV{GITHUB_SHA}" 0 7 NX_COMMIT)
+endif()
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/base/version.h @ONLY)
 
 # One project for every target. The toolchain decides the platform:
 #   desktop            the host compiler
@@ -60,7 +69,7 @@ else()
   set(_thread base/thread_none.cpp)
 endif()
 add_library(nx_base STATIC ${_thread} base/jobs.cpp base/json.cpp base/json_tree.cpp base/json_value.cpp base/log.cpp base/math.cpp base/memory.cpp base/noise.cpp base/path.cpp base/shapes2d.cpp base/curve.cpp)
-target_include_directories(nx_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(nx_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/generated)
 nx_options(nx_base)
 if(XBOX360)
   # What AngelScript's threads are given on the 360 (base/as360), with the console's own headers.
@@ -246,6 +255,7 @@ if(NX_PLATFORM)
       # Its icon.
       if(NX_PLATFORM STREQUAL "win32")
         target_sources(showcase PRIVATE app/nexgen.rc)
+        target_include_directories(showcase PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)   # for the .rc
       elseif(APPLE)
         target_sources(showcase PRIVATE app/nexgen.icns)
         set_source_files_properties(app/nexgen.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -334,10 +344,10 @@ if(NOT XBOXOG AND NOT XBOX360 AND NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
   add_executable(cook tools/cook/cook.cpp tools/cook/font.cpp tools/cook/font_bitmaps.cpp tools/cook/woff2.cpp tools/cook/new.cpp tools/cook/third_party.c
                       ${CMAKE_CURRENT_BINARY_DIR}/cook_templates.cpp)
   if(WIN32)
+    target_include_directories(cook PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)   # for the .rc
     target_sources(cook PRIVATE tools/cook/cook.manifest tools/cook/cook.rc)  # names of files in every language, and an icon
   endif()
   target_link_libraries(cook PRIVATE nx_assets nx_vorbisenc nx_brotli)
-  target_compile_definitions(cook PRIVATE NX_VERSION="${PROJECT_VERSION}")
   nx_options(cook)
   nx_no_warnings(tools/cook/third_party.c)
 

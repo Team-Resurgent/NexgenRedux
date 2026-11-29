@@ -1,2 +1,26 @@
-// The same icon as the cook window.
+// The same icon as the cook window, and the version, for its properties.
+#include "base/version.h"
+
 1 ICON "../cook-ui/cook.ico"
+
+1 VERSIONINFO
+FILEVERSION NX_VERSION_MAJOR, NX_VERSION_MINOR, NX_VERSION_PATCH, 0
+PRODUCTVERSION NX_VERSION_MAJOR, NX_VERSION_MINOR, NX_VERSION_PATCH, 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Team Resurgent"
+            VALUE "FileDescription", "Nexgen cook"
+            VALUE "FileVersion", NX_VERSION
+            VALUE "ProductName", "Nexgen Redux"
+            VALUE "ProductVersion", NX_VERSION
+            VALUE "OriginalFilename", "cook.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

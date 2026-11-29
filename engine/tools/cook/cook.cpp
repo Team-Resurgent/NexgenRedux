@@ -10,6 +10,7 @@
 #include "audio/decoder.h"
 #include "base/log.h"
 #include "base/memory.h"
+#include "base/version.h"
 
 #include "third_party/stb/stb_dxt.h"
 #include "tools/cook/third_party.h"
@@ -704,7 +705,7 @@ int main(int argc, char** argv)
         }
         if (a == "--version")
         {
-            printf("Nexgen cook %s, format %u\n", NX_VERSION, static_cast<unsigned>(kVersion));
+            printf("Nexgen cook %s%s%s, format %u\n", NX_VERSION, NX_COMMIT[0] ? " " : "", NX_COMMIT, static_cast<unsigned>(kVersion));
             return 0;
         }
         if (is("-a", "--sounds-as"))

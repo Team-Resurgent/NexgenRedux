@@ -2,16 +2,18 @@ name: Engine
 
 # Builds the engine, with all the script demos from NexgenRedux-Media, for every platform that runs so
 # far, and tests it. Each package is an artifact of the run. A push to main also puts them in the
-# rolling "latest" release, and a v* tag makes a release of its own.
+# rolling "latest" release, and a v* tag makes a release of its own. The version is said once, in
+# VERSION, at the top: a push to main that brings a version with no release yet tags it (v1.0.2) and makes
+# its release, with the commits since the version before as its notes.
 
 on:
   push:
     branches: [ "main" ]
     tags: [ "v*" ]
-    paths: [ "engine/**", "NexgenRedux-Media", ".github/workflows/engine.yml" ]
+    paths: [ "engine/**", "NexgenRedux-Media", "VERSION", ".github/workflows/engine.yml" ]
   pull_request:
     branches: [ "main" ]
-    paths: [ "engine/**", "NexgenRedux-Media", ".github/workflows/engine.yml" ]
+    paths: [ "engine/**", "NexgenRedux-Media", "VERSION", ".github/workflows/engine.yml" ]
   workflow_dispatch:
 
 permissions:
@@ -161,6 +163,9 @@ jobs:
                    mkdir -p "$app/Contents/MacOS"
                    cp build-ui/nexgen-cook "$COOK" "$app/Contents/MacOS/"
                    cp engine/tools/cook-ui/Info.plist "$app/Contents/"
+                   version="$(head -n1 VERSION | tr -d '\r')"
+                   plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+                   plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
                    codesign --force --deep --sign - "$app" ;;
         esac
         cp engine/tools/cook-ui/README.md "dist/$package/README.md"
@@ -336,6 +341,10 @@ jobs:
       contents: write
 
     steps:
+    - uses: actions/checkout@v5
+      with:
+        fetch-depth: 0    # every commit and tag, for the notes of a version
+
     - uses: actions/download-artifact@v5
       with:
         path: dist
@@ -361,7 +370,21 @@ jobs:
         | `cook-*` | The cook tool by itself, for x64 and arm64: `cook` is the command, `nexgen-cook` the window. On macOS, right-click the app and choose Open the first time |
 
         EOF
-        echo "Built from ${GITHUB_SHA}." >> notes.md
+        version="$(head -n1 VERSION | tr -d '\r')"
+        echo "Nexgen ${version}, built from ${GITHUB_SHA}." >> notes.md
+        if [[ "$GITHUB_REF" == refs/heads/main ]] && ! git rev-parse -q --verify "refs/tags/v${version}" > /dev/null; then
+          # A version with no release yet: its own, tagged, with what changed since the one before.
+          cp notes.md version.md
+          before="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
+          echo "" >> version.md
+          if [ -n "$before" ]; then
+            echo "## Since ${before}" >> version.md
+            git log --no-merges --format='- %s' "${before}..${GITHUB_SHA}" | cut -c1-300 >> version.md
+          else
+            echo "The first version." >> version.md
+          fi
+          gh release create "v${version}" dist/* --target "$GITHUB_SHA" --title "Nexgen ${version}" --notes-file version.md
+        fi
         if [[ "$GITHUB_REF" == refs/tags/* ]]; then
           gh release create "$GITHUB_REF_NAME" dist/* --title "Nexgen $GITHUB_REF_NAME" --notes-file notes.md
         else
@@ -373,10 +396,10 @@ jobs:
               [ -f "dist/$name" ] || gh release delete-asset latest "$name" --yes
             done
             gh release upload latest dist/* --clobber
-            gh release edit latest --title "Nexgen Redux latest" --notes-file notes.md --latest
+            gh release edit latest --title "Nexgen Redux latest (${version})" --notes-file notes.md --latest
           else
             # A tag left behind would point at an old build.
             gh api -X DELETE "repos/$GH_REPO/git/refs/tags/latest" > /dev/null 2>&1 || true
-            gh release create latest dist/* --target "$GITHUB_SHA" --title "Nexgen Redux latest" --notes-file notes.md --latest
+            gh release create latest dist/* --target "$GITHUB_SHA" --title "Nexgen Redux latest (${version})" --notes-file notes.md --latest
           fi
         fi

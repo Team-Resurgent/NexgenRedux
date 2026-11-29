@@ -47,6 +47,7 @@ public partial class MainWindow : Window
         Open.Click += (_, _) => ShowFolder();
         MakeFont.Click += (_, _) => new FontWindow().Show(this);
         NewGame.Click += (_, _) => new NewGameWindow().Show(this);
+        VersionText.Text = Version();
         Watch.IsCheckedChanged += (_, _) => Rewatch();
         // Saving often writes a file more than once.
         _settle.Tick += (_, _) =>
@@ -305,4 +306,8 @@ public partial class MainWindow : Window
             // It is only asked again.
         }
     }
+
+    // Its version, which is the engine's: 1.0.2.
+    public static string Version() =>
+        System.Reflection.Assembly.GetExecutingAssembly().GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "";
 }

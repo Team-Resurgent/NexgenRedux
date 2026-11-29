@@ -1783,6 +1783,8 @@ The machine and how it is doing.
 | `float App::get_fps() property` | Frames a second, averaged. |
 | `Pixels@ App::screenshot()` | The last frame shown, as pixels to look at, draw or save: from update(), not draw(). Null where the GPU can't read it back (the Xbox 360). |
 | `uint App::get_draws() property` | Draw calls in the last frame. |
+| `string App::get_version() property` | The engine's version, as 1.0.2. |
+| `string App::get_commit() property` | The commit it was built from, short, where that is known (in a release); otherwise empty. |
 | `string App::get_platform() property` | What it is running on. |
 | `string App::get_gpu() property` | What is drawing. |
 | `uint App::get_memoryKilobytes() property` | Memory the engine has allocated, not counting video memory. |

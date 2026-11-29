@@ -1,0 +1,9 @@
+#pragma once
+
+// Made by CMake from VERSION at the top of the repository, the one place the version is said. Do not edit.
+#define NX_VERSION "@NX_VERSION@"
+#define NX_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define NX_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define NX_VERSION_PATCH @PROJECT_VERSION_PATCH@
+// The commit it was built from, where that is known (as in CI); otherwise empty.
+#define NX_COMMIT "@NX_COMMIT@"

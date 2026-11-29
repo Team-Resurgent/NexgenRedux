@@ -1,5 +1,6 @@
 #include "bindings/bindings.h"
 #include "audio/decoder.h"
+#include "base/version.h"
 #include "script/debugger.h"
 #include "bindings/script_refs.h"
 #include "screens/screens.h"
@@ -1114,6 +1115,8 @@ namespace nx
         bool appDebugging() { return services().debugger && services().debugger->connected(); }
         u32 appReloads() { return services().reloads; }
         u32 appDraws() { return services().draws; }
+        std::string appVersion() { return NX_VERSION; }
+        std::string appCommit() { return NX_COMMIT; }
         std::string appPlatform() { return services().platform->name(); }
         std::string appGpu() { return services().device->name(); }
         u32 appMemoryKilobytes() { return static_cast<u32>(memStatsTotal().bytes / 1024); }
@@ -1661,6 +1664,8 @@ namespace nx
             b.function("float get_fps() property", NX_FN(appFps), "Frames a second, averaged.");
             b.function("Pixels@ screenshot()", NX_FN(takeScreenshot), "The last frame shown, as pixels to look at, draw or save: from update(), not draw(). Null where the GPU can't read it back (the Xbox 360).");
             b.function("uint get_draws() property", NX_FN(appDraws), "Draw calls in the last frame.");
+            b.function("string get_version() property", NX_FN(appVersion), "The engine's version, as 1.0.2.");
+            b.function("string get_commit() property", NX_FN(appCommit), "The commit it was built from, short, where that is known (in a release); otherwise empty.");
             b.function("string get_platform() property", NX_FN(appPlatform), "What it is running on.");
             b.function("string get_gpu() property", NX_FN(appGpu), "What is drawing.");
             b.function("uint get_memoryKilobytes() property", NX_FN(appMemoryKilobytes), "Memory the engine has allocated, not counting video memory.");

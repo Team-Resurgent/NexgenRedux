@@ -56,17 +56,20 @@
     <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
       <TextBlock Classes="label" Text="Line" />
       <TextBox x:Name="Line" Grid.Column="1" FontFamily="Consolas,Menlo,monospace" />
-      <Button x:Name="CopyScript" Grid.Column="2" Content="Copy as script" ToolTip.Tip="Sfx::sound(&quot;…&quot;), to paste into a game's script" />
+      <Button x:Name="CopyScript" Grid.Column="2" Content="Copy as script" MinWidth="150" HorizontalContentAlignment="Center" ToolTip.Tip="Sfx::sound(&quot;…&quot;), to paste into a game's script" />
     </Grid>
 
-    <Grid Grid.Row="4" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="10">
+    <Grid Grid.Row="4" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="10">
       <Button x:Name="PlayIt" Content="Play" Classes="accent" Width="90" HorizontalContentAlignment="Center" IsDefault="True" />
       <CheckBox x:Name="PlayOnChange" Grid.Column="1" Content="Play as it changes" IsChecked="True" />
       <Button x:Name="Shake" Grid.Column="2" Content="A little different" ToolTip.Tip="This sound, each part changed a little" />
       <Button x:Name="Surprise" Grid.Column="3" Content="Any sound" ToolTip.Tip="A sound of chance, to start from" />
       <TextBlock x:Name="Status" Grid.Column="4" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#A8B2CB" />
-      <Button x:Name="SaveWav" Grid.Column="5" Content="Save as WAV…" />
-      <Button x:Name="UseIt" Grid.Column="6" Content="Use in the song" Classes="accent" IsVisible="False" ToolTip.Tip="This sound as the sample it was opened for" />
+      <!-- One panel: a button not shown takes no room, so the right edges stay in line with Copy as script's. -->
+      <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="10">
+        <Button x:Name="SaveWav" Content="Save as WAV…" MinWidth="150" HorizontalContentAlignment="Center" />
+        <Button x:Name="UseIt" Content="Use in the song" Classes="accent" IsVisible="False" ToolTip.Tip="This sound as the sample it was opened for" />
+      </StackPanel>
     </Grid>
   </Grid>
 </Window>

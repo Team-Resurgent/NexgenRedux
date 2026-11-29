@@ -106,6 +106,115 @@ namespace nx
         return m_made;
     }
 
+    namespace
+    {
+    // Edges smoothed after they are drawn, as FXAA does: where the brightness changes sharply, which way the edge runs is
+    // found, it is followed both ways to its ends, and each pixel takes in as much of its neighbour across the edge as it
+    // is near where the edge crosses. Written once, in the words every GPU's effects have.
+    const char kFxaa[] = R"(
+float lumaOf(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
+float lumaAt(float2 uv) { return lumaOf(picture(uv).rgb); }
+
+float4 effect(float2 uv, float4 color)
+{
+    float2 px = 1.0 / size;
+    float4 middle = picture(uv);
+    float lM = lumaOf(middle.rgb);
+    float lN = lumaAt(uv + float2(0.0, -px.y));
+    float lS = lumaAt(uv + float2(0.0, px.y));
+    float lW = lumaAt(uv + float2(-px.x, 0.0));
+    float lE = lumaAt(uv + float2(px.x, 0.0));
+    float lo = min(lM, min(min(lN, lS), min(lW, lE)));
+    float hi = max(lM, max(max(lN, lS), max(lW, lE)));
+    float range = hi - lo;
+    if (range < max(0.0312, hi * 0.125))
+    {
+        return middle;
+    }
+    float lNW = lumaAt(uv + float2(-px.x, -px.y));
+    float lNE = lumaAt(uv + float2(px.x, -px.y));
+    float lSW = lumaAt(uv + float2(-px.x, px.y));
+    float lSE = lumaAt(uv + float2(px.x, px.y));
+    float across = abs(-2.0 * lW + lNW + lSW) + 2.0 * abs(-2.0 * lM + lN + lS) + abs(-2.0 * lE + lNE + lSE);
+    float down = abs(-2.0 * lN + lNW + lNE) + 2.0 * abs(-2.0 * lM + lW + lE) + abs(-2.0 * lS + lSW + lSE);
+    float runsAcross = across >= down ? 1.0 : 0.0;   // 1: the edge runs across, and is crossed going up or down
+    float l1 = lerp(lW, lN, runsAcross);
+    float l2 = lerp(lE, lS, runsAcross);
+    float g1 = abs(l1 - lM);
+    float g2 = abs(l2 - lM);
+    float crossing = lerp(px.x, px.y, runsAcross);
+    float local = 0.5 * (l2 + lM);
+    float gradient = g2;
+    if (g1 >= g2)
+    {
+        crossing = -crossing;
+        local = 0.5 * (l1 + lM);
+        gradient = g1;
+    }
+    float2 along = lerp(float2(0.0, px.y), float2(px.x, 0.0), runsAcross);
+    float2 edge = uv + lerp(float2(crossing * 0.5, 0.0), float2(0.0, crossing * 0.5), runsAcross);
+    float2 uv1 = edge - along;
+    float2 uv2 = edge + along;
+    float e1 = lumaAt(uv1) - local;
+    float e2 = lumaAt(uv2) - local;
+    float enough = gradient * 0.25;
+    float done1 = abs(e1) >= enough ? 1.0 : 0.0;
+    float done2 = abs(e2) >= enough ? 1.0 : 0.0;
+    for (int i = 0; i < 10; i++)
+    {
+        if (done1 > 0.5 && done2 > 0.5)
+        {
+            break;
+        }
+        float stride = i < 3 ? 1.0 : (i < 6 ? 2.0 : 4.0);
+        if (done1 < 0.5)
+        {
+            uv1 -= along * stride;
+            e1 = lumaAt(uv1) - local;
+            done1 = abs(e1) >= enough ? 1.0 : 0.0;
+        }
+        if (done2 < 0.5)
+        {
+            uv2 += along * stride;
+            e2 = lumaAt(uv2) - local;
+            done2 = abs(e2) >= enough ? 1.0 : 0.0;
+        }
+    }
+    float d1 = lerp(uv.y - uv1.y, uv.x - uv1.x, runsAcross);
+    float d2 = lerp(uv2.y - uv.y, uv2.x - uv.x, runsAcross);
+    float nearer = min(d1, d2);
+    float span = d1 + d2;
+    float offset = -nearer / max(span, 0.00001) + 0.5;
+    float endLuma = d1 < d2 ? e1 : e2;
+    float right = ((lM - local) < 0.0) != (endLuma < 0.0) ? 1.0 : 0.0;
+    offset *= right;
+    // What a pixel too small for the edge to cross takes in from all around it.
+    float average = (2.0 * (lN + lS + lW + lE) + lNW + lNE + lSW + lSE) / 12.0;
+    float sub = saturate(abs(average - lM) / range);
+    sub = (-2.0 * sub + 3.0) * sub * sub;
+    offset = max(offset, sub * sub * 0.75);
+    // Blended with the pixel across the edge by hand, not by the GPU's filtering, which some pictures haven't.
+    float2 toward = lerp(float2(crossing, 0.0), float2(0.0, crossing), runsAcross);
+    return float4(lerp(middle.rgb, picture(uv + toward).rgb, saturate(offset)), middle.a);
+}
+)";
+    }
+
+    gpu::Effect SolidMeshes::fxaa()
+    {
+        if (!m_fxaaTried && m_device)
+        {
+            m_fxaaTried = true;
+            char error[256] = "";
+            m_fxaa = m_device->createEffect(gpu::EffectKind::Picture, kFxaa, error, sizeof(error));
+            if (!m_fxaa && error[0])
+            {
+                NX_WARN("smoothing edges: %s", error);
+            }
+        }
+        return m_fxaa;
+    }
+
     void SolidMeshes::shutdown()
     {
         if (m_device == nullptr)
@@ -113,6 +222,9 @@ namespace nx
             return;
         }
         m_made = false;
+        m_device->destroyEffect(m_fxaa);
+        m_fxaa = {};
+        m_fxaaTried = false;
         for (auto& solid : m_meshes)
         {
             for (gpu::Mesh& mesh : solid)
@@ -1710,6 +1822,10 @@ namespace nx
         }
 
         m_lastView = view;
+        // Many samples to a pixel, if they are chosen and nothing of this view's look reads its depth.
+        const Antialias antialias = m_solids->antialias();
+        const bool readsDepth = m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0;
+        const bool smooth = antialias == Antialias::Msaa && !readsDepth && device.beginSmooth(4);
         device.beginView(view);
         if (m_hasSky && !device.drawSky())
         {
@@ -1894,6 +2010,15 @@ namespace nx
         if (m_showShapes || m_showNavigation)
         {
             drawOverlays();
+        }
+        if (smooth)
+        {
+            device.endSmooth(view.area);
+        }
+        else if (antialias != Antialias::Off && m_solids->fxaa())
+        {
+            const float values[16] = {};
+            device.applyEffect(m_solids->fxaa(), values, 0, view.area);
         }
     }
 

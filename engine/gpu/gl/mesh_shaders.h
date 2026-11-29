@@ -271,6 +271,17 @@ void main()
 )";
 
     // Bloom: only what is bright, smaller and smaller, and then larger again and added up.
+    // A picture as it is, one sample a pixel: for copying where a blit can't, as into a target of many samples.
+    inline const char kCopyFragment[] = R"(
+uniform sampler2D image;
+layout(location = 0) out vec4 result;
+in vec2 at;
+void main()
+{
+    result = texture(image, at * 0.5 + 0.5);
+}
+)";
+
     inline const char kBlurFragment[] = R"(
 uniform sampler2D image;
 layout(location = 0) out vec4 result;

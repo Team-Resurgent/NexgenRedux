@@ -1,6 +1,7 @@
 #include "bindings/script_refs.h"
 #include "gpu/gpu.h"
 #include "platform/machines.h"
+#include "scene/space.h"
 
 // What each kind of machine can do that others can't, beside the original Xbox's in bind_xbox.cpp. Each is a
 // namespace of its own, there everywhere so that scripts run anywhere: elsewhere `available` is false.
@@ -106,6 +107,14 @@ namespace nx
             }
         }
         bool windowFocused() { return platform().focused(); }
+        int windowAntialias() { return services().solids ? static_cast<int>(services().solids->antialias()) : 0; }
+        void windowSetAntialias(int value)
+        {
+            if (services().solids && value >= 0 && value <= static_cast<int>(Antialias::Msaa))
+            {
+                services().solids->setAntialias(static_cast<Antialias>(value));
+            }
+        }
 
         // The time of day; -1, or nothing, where it can't be told.
         int timePart(int which)
@@ -249,6 +258,11 @@ namespace nx
             b.enumValue(shapes[i], static_cast<int>(i), meanings[i]);
         }
 
+        b.enumType("Antialias", "How the edges of things in space are smoothed.");
+        b.enumValue("AntialiasOff", 0, "Not at all: the sharpest, and the quickest.");
+        b.enumValue("AntialiasFxaa", 1, "By a pass over each view once it is drawn: cheap, on every GPU with effects, and with every look. A little softer.");
+        b.enumValue("AntialiasMsaa", 2, "With four samples to a pixel, on Windows, Linux and macOS: the cleanest. Where a view's look reads its depth (occlusion, reflections, focus, exposure), or the GPU can't, that view is smoothed as by AntialiasFxaa instead. A screen effect after it that asks depthAt sees the sky.");
+
         b.section("Window", "The window, on a computer: full-screen or not, its size, title and pointer, and messages. On a console there is only the screen: `available` is false, and changing it does nothing.");
         b.names("Window");
         b.function("bool get_available() property", NX_FN(windowAvailable), "Whether there is a window to change: on Windows, Linux and macOS.");
@@ -261,6 +275,8 @@ namespace nx
         b.function("bool resize(uint width, uint height)", NX_FN(windowResize), "Makes its inside so many pixels, while it isn't full-screen. False where it can't be.");
         b.function("bool get_vsync() property", NX_FN(windowVsync), "Whether each frame waits for the screen's refresh: true to begin with.");
         b.function("void set_vsync(bool) property", NX_FN(windowSetVsync), "Waits for the refresh, smooth and without tearing, or doesn't, for as many frames as it can make. Consoles always wait.");
+        b.function("Antialias get_antialias() property", NX_FN(windowAntialias), "How the edges of things in space are smoothed: the player's choice, kept with the settings. Off at first.");
+        b.function("void set_antialias(Antialias) property", NX_FN(windowSetAntialias), "How the edges of things in space are smoothed, for every view: the player's choice, kept with the settings. Text and the interface stay sharp.");
         b.function("Pointer get_pointer() property", NX_FN(windowPointer), "How the pointer looks.");
         b.function("void set_pointer(Pointer) property", NX_FN(windowSetPointer), "Changes how it looks over the window, until changed again: a hand over a button, a bar over a field.");
         b.function("bool get_focused() property", NX_FN(windowFocused), "Whether it is the window being used: false while the player is in another, which is a time to pause.");

@@ -1413,11 +1413,17 @@ Window::fullscreen = true;                 // over the whole screen, without a b
 Window::title = "Level 3";
 Window::resize(1600, 900);                 // its inside, in pixels, while it isn't full-screen
 Window::vsync = false;                     // as many frames as it can make; consoles always wait for the refresh
+Window::antialias = AntialiasMsaa;         // smooth edges in space: AntialiasFxaa, AntialiasMsaa, or AntialiasOff
 Window::pointer = PointerHand;             // over a button; PointerText over a field, PointerCrosshair to aim
 Window::pointerPicture(Assets::pixels("asset:sword.png"), 2, 2);   // a picture as the pointer, pointing from 2, 2
 if (!Window::focused) pause();             // the player is in another window
 if (Window::ask("Quit", "Leave without saving?")) Screens::home();   // the system's own box, waited for
 ```
+
+`Window::antialias` smooths the edges of things in space, for every view, and is kept with the settings: `AntialiasFxaa` by a
+pass over each view once it is drawn, cheap and on every GPU with effects; `AntialiasMsaa` with four samples to a pixel on
+Windows, Linux and macOS, the cleanest. A view whose look reads its depth (occlusion, reflections, focus, exposure) is smoothed
+as by FXAA instead, and so is every view where the GPU can't. Text and the interface stay sharp either way.
 
 A picture as the pointer is the system's own on Windows and macOS; elsewhere the engine hides the system's and draws the
 picture where it is, and on a console it is drawn instead of the arrow. Up to 256 pixels a side; null, or choosing a pointer,

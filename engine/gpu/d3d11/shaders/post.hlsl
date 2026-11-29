@@ -36,6 +36,12 @@ float4 blurPs(float2 at : TEXCOORD0) : SV_Target
     return float4(sum / 12.0 * values[0].z, 1.0);
 }
 
+// A picture as it is: one sample a pixel, for copying where CopyResource can't, as into a target of many samples.
+float4 copyPs(float2 at : TEXCOORD0) : SV_Target
+{
+    return image.SampleLevel(imageSampler, float2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5), 0);
+}
+
 // Grading: each colour looked up in a table of what it becomes, and mixed with what it was.
 Texture3D gradeTable : register(t1);
 

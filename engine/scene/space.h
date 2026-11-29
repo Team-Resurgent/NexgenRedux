@@ -16,6 +16,10 @@ namespace nx
     // Meshes that every screen can use, made once.
     enum class Solid : u8 { None, Box, Sphere, Cylinder, Cone, Torus, Capsule, Plane, Count };
 
+    // How a space's edges are smoothed: not at all, by a pass over the finished view, or with many samples to a pixel
+    // (which is the first where the view's look reads depth, or the GPU can't).
+    enum class Antialias : u8 { Off, Fxaa, Msaa };
+
     class SolidMeshes : NonCopyable
     {
     public:
@@ -35,8 +39,16 @@ namespace nx
         // Whose sky the dome is coloured as.
         const void* domeOwner() const { return m_domeOwner; }
         void setDomeOwner(const void* owner) { m_domeOwner = owner; }
+        // For every space: the player's choice, kept with the settings.
+        Antialias antialias() const { return m_antialias; }
+        void setAntialias(Antialias a) { m_antialias = a; }
+        // The pass that smooths edges, made when first needed; none where the GPU has no effects.
+        gpu::Effect fxaa();
 
     private:
+        Antialias m_antialias = Antialias::Off;
+        gpu::Effect m_fxaa;
+        bool m_fxaaTried = false;
         gpu::Device* m_device = nullptr;
         bool m_made = false;
         const void* m_domeOwner = nullptr;

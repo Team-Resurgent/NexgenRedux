@@ -352,6 +352,11 @@ namespace nx::gpu
         }
         // Whether it can see how far away what was drawn in space is: for spaceLook, and depthAt in picture effects.
         virtual bool seesDepth() const { return false; }
+        // Smooth edges with many samples to a pixel: what is drawn after beginSmooth goes into a target of that many, over
+        // what the screen had, and endSmooth puts it back on the screen within the area. Only on the screen, and only
+        // until something reads it back: an effect, bloom, a look. False where it can't.
+        virtual bool beginSmooth(u32 samples) { (void)samples; return false; }
+        virtual void endSmooth(const Scissor& area) { (void)area; }
         // Finishes the view just drawn, over its area.
         virtual bool spaceLook(const SpaceLook& look, const Scissor& area)
         {

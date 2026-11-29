@@ -119,6 +119,7 @@ namespace nx::gpu
         F(void, ReadBuffer, (GLenum)) \
         F(void, ReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*)) \
         F(void, RenderbufferStorage, (GLenum, GLenum, GLsizei, GLsizei)) \
+        F(void, RenderbufferStorageMultisample, (GLenum, GLsizei, GLenum, GLsizei, GLsizei)) \
         F(void, SamplerParameteri, (GLuint, GLenum, GLint)) \
         F(void, Scissor, (GLint, GLint, GLsizei, GLsizei)) \
         F(void, ShaderSource, (GLuint, GLsizei, const char* const*, const GLint*)) \
@@ -248,6 +249,7 @@ void main()
                 m_meshes.forEach([&](MeshSlot& m) { releaseMesh(m); });
                 m_effects.forEach([&](EffectSlot& e) { gl.DeleteProgram(e.program); });
                 gl.DeleteProgram(m_blurProgram);
+                gl.DeleteProgram(m_copyProgram);
                 for (GLuint& program : m_spacePrograms)
                 {
                     gl.DeleteProgram(program);
@@ -1191,9 +1193,87 @@ void main()
                 return true;
             }
 
+            bool beginSmooth(u32 samples) override
+            {
+                if (m_screenTarget || !m_inFrame || m_smoothing || !copyTargets())
+                {
+                    return false;
+                }
+                if (m_smoothTarget == 0)
+                {
+                    if (m_smoothTried)
+                    {
+                        return false;
+                    }
+                    m_smoothTried = true;
+                    if (m_copyProgram == 0)
+                    {
+                        char error[256];
+                        const char* vertex[2] = { shaders::kMeshCommon, shaders::kScreenVertex };
+                        const char* fragment[2] = { "#version 330 core\n", shaders::kCopyFragment };
+                        m_copyProgram = effectProgram(vertex, 2, fragment, 2, error, sizeof(error));
+                        if (m_copyProgram == 0)
+                        {
+                            NX_ERROR("opengl: copy: %s", error);
+                            return false;
+                        }
+                    }
+                    const GLsizei w = static_cast<GLsizei>(m_width), h = static_cast<GLsizei>(m_height), n = static_cast<GLsizei>(samples);
+                    gl.GenRenderbuffers(1, &m_smoothColor);
+                    gl.BindRenderbuffer(GL_RENDERBUFFER, m_smoothColor);
+                    gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, n, GL_RGBA8, w, h);
+                    gl.GenRenderbuffers(1, &m_smoothDepth);
+                    gl.BindRenderbuffer(GL_RENDERBUFFER, m_smoothDepth);
+                    gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, n, GL_DEPTH24_STENCIL8, w, h);
+                    gl.GenFramebuffers(1, &m_smoothTarget);
+                    gl.BindFramebuffer(GL_FRAMEBUFFER, m_smoothTarget);
+                    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, m_smoothColor);
+                    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, m_smoothDepth);
+                    const bool fine = gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+                    gl.BindFramebuffer(GL_FRAMEBUFFER, m_target);
+                    if (!fine)
+                    {
+                        releaseSmooth();
+                        m_smoothTried = true;   // not again at this size
+                        return false;
+                    }
+                }
+                // What the screen has so far, under what is drawn now: drawn, as a blit can't go into many samples.
+                copyPicture();
+                pass(m_copyProgram, m_copy, m_smoothTarget, {}, m_width, m_height, false);
+                gl.BindFramebuffer(GL_FRAMEBUFFER, m_smoothTarget);
+                gl.Disable(GL_SCISSOR_TEST);
+                gl.DepthMask(1);
+                gl.Clear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+                m_smoothWas = m_target;
+                m_target = m_smoothTarget;
+                m_smoothing = true;
+                return true;
+            }
+
+            void endSmooth(const Scissor&) override
+            {
+                if (!m_smoothing)
+                {
+                    return;
+                }
+                m_smoothing = false;
+                m_target = m_smoothWas;
+                // The samples come to one a pixel: what is outside the view was copied in, and comes back the same.
+                gl.Disable(GL_SCISSOR_TEST);
+                gl.BindFramebuffer(GL_READ_FRAMEBUFFER, m_smoothTarget);
+                gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_target);
+                const GLint w = static_cast<GLint>(m_width), h = static_cast<GLint>(m_height);
+                gl.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                gl.BindFramebuffer(GL_FRAMEBUFFER, m_target);
+                use(Mode::None);
+                m_mode = Mode::None;
+            }
+
             void endFrame() override
             {
                 NX_ASSERT(m_inFrame);
+                endSmooth({});
                 endTarget();
                 m_inFrame = false;
                 gl.Disable(GL_SCISSOR_TEST);
@@ -1745,8 +1825,18 @@ void main()
                 return true;
             }
 
+            void releaseSmooth()
+            {
+                gl.DeleteFramebuffers(1, &m_smoothTarget);
+                gl.DeleteRenderbuffers(1, &m_smoothColor);
+                gl.DeleteRenderbuffers(1, &m_smoothDepth);
+                m_smoothTarget = m_smoothColor = m_smoothDepth = 0;
+                m_smoothTried = false;
+            }
+
             void releaseTargets()
             {
+                releaseSmooth();
                 gl.DeleteFramebuffers(1, &m_target);
                 gl.DeleteTextures(1, &m_color);
                 gl.DeleteRenderbuffers(1, &m_depth);
@@ -1831,6 +1921,9 @@ void main()
             HandlePool<TextureSlot, TextureTag> m_textures;
             HandlePool<EffectSlot, EffectTag> m_effects;
             GLuint m_copy = 0, m_copyTarget = 0, m_blurProgram = 0, m_gradeProgram = 0;
+            // Many samples to a pixel, for smooth edges.
+            GLuint m_copyProgram = 0, m_smoothTarget = 0, m_smoothColor = 0, m_smoothDepth = 0, m_smoothWas = 0;
+            bool m_smoothing = false, m_smoothTried = false;
             GLuint m_spacePrograms[6] = {};
             GLuint m_depthCopy = 0, m_depthCopyTarget = 0;
             Blur m_work = {}, m_meter = {};

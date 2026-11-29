@@ -165,6 +165,7 @@ namespace nx::gpu
                 release(m_clipRaster);
                 release(m_noDepth);
                 release(m_blurPs);
+                release(m_copyPs);
                 release(m_gradePs);
                 release(m_occlusionPs);
                 release(m_occludePs);
@@ -1097,8 +1098,75 @@ namespace nx::gpu
                 out[11] = 0;
             }
 
+            bool beginSmooth(u32 samples) override
+            {
+                if (m_screen.colorView || !m_inFrame || m_smoothing || !copyTargets())
+                {
+                    return false;
+                }
+                if (m_smoothColor == nullptr)
+                {
+                    UINT levels = 0;
+                    if (FAILED(m_device->CheckMultisampleQualityLevels(DXGI_FORMAT_R8G8B8A8_UNORM, samples, &levels)) || levels == 0)
+                    {
+                        return false;
+                    }
+                    D3D11_TEXTURE2D_DESC desc = {};
+                    desc.Width = m_width;
+                    desc.Height = m_height;
+                    desc.MipLevels = desc.ArraySize = 1;
+                    desc.SampleDesc.Count = samples;
+                    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+                    D3D11_TEXTURE2D_DESC depth = desc;
+                    depth.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+                    depth.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+                    if (!ok(m_device->CreateTexture2D(&desc, nullptr, &m_smoothColor), "smooth colour") || !ok(m_device->CreateRenderTargetView(m_smoothColor, nullptr, &m_smoothView), "smooth colour") ||
+                        !ok(m_device->CreateTexture2D(&depth, nullptr, &m_smoothDepth), "smooth depth") || !ok(m_device->CreateDepthStencilView(m_smoothDepth, nullptr, &m_smoothDepthView), "smooth depth"))
+                    {
+                        releaseSmooth();
+                        return false;
+                    }
+                }
+                // What the screen has so far, under what is drawn now.
+                m_context->CopyResource(m_copy, m_color);
+                pass(m_copyPs, m_copyView, m_smoothView, {}, m_width, m_height, false);
+                m_context->ClearDepthStencilView(m_smoothDepthView, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+                m_smoothWas = m_colorView;
+                m_smoothDepthWas = m_depthView;
+                m_colorView = m_smoothView;
+                m_depthView = m_smoothDepthView;
+                m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
+                m_smoothing = true;
+                return true;
+            }
+
+            void endSmooth(const Scissor& area) override
+            {
+                if (!m_smoothing)
+                {
+                    return;
+                }
+                m_smoothing = false;
+                m_colorView = m_smoothWas;
+                m_depthView = m_smoothDepthWas;
+                // Straight onto the screen: what is outside the area was copied in from it, and comes back the same.
+                (void)area;
+                m_context->ResolveSubresource(m_color, 0, m_smoothColor, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+                m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
+            }
+
+            void releaseSmooth()
+            {
+                release(m_smoothDepthView);
+                release(m_smoothDepth);
+                release(m_smoothView);
+                release(m_smoothColor);
+            }
+
             void endFrame() override
             {
+                endSmooth({});
                 endTarget();
                 NX_ASSERT(m_inFrame);
                 m_inFrame = false;
@@ -1363,6 +1431,7 @@ namespace nx::gpu
                 uniforms(sizeof(FieldUniforms), &m_fieldUniforms);
                 uniforms(sizeof(EffectUniforms), &m_effectUniforms);
                 fine = fine && ok(m_device->CreatePixelShader(blurPs, sizeof(blurPs), nullptr, &m_blurPs), "blur shader") &&
+                       ok(m_device->CreatePixelShader(copyPs, sizeof(copyPs), nullptr, &m_copyPs), "copy shader") &&
                        ok(m_device->CreatePixelShader(gradePs, sizeof(gradePs), nullptr, &m_gradePs), "grade shader") &&
                        ok(m_device->CreatePixelShader(occlusionPs, sizeof(occlusionPs), nullptr, &m_occlusionPs), "occlusion shader") &&
                        ok(m_device->CreatePixelShader(occludePs, sizeof(occludePs), nullptr, &m_occludePs), "occlusion shader") &&
@@ -1539,6 +1608,7 @@ namespace nx::gpu
 
             void releaseTargets()
             {
+                releaseSmooth();
                 release(m_copyView);
                 release(m_copy);
                 for (Blur& b : m_blurs)
@@ -1637,6 +1707,7 @@ namespace nx::gpu
             HandlePool<EffectSlot, EffectTag> m_effects;
             ID3D11Buffer* m_effectUniforms = nullptr;
             ID3D11PixelShader* m_blurPs = nullptr;
+            ID3D11PixelShader* m_copyPs = nullptr;
             ID3D11PixelShader* m_gradePs = nullptr;
             ID3D11PixelShader* m_occlusionPs = nullptr;
             ID3D11PixelShader* m_occludePs = nullptr;
@@ -1653,6 +1724,14 @@ namespace nx::gpu
             ID3D11DepthStencilState* m_noDepth = nullptr;
             ID3D11RasterizerState* m_clipRaster = nullptr;
             ID3D11Texture2D* m_copy = nullptr;
+            // Many samples to a pixel, for smooth edges, and what they come to.
+            ID3D11Texture2D* m_smoothColor = nullptr;
+            ID3D11RenderTargetView* m_smoothView = nullptr;
+            ID3D11Texture2D* m_smoothDepth = nullptr;
+            ID3D11DepthStencilView* m_smoothDepthView = nullptr;
+            ID3D11RenderTargetView* m_smoothWas = nullptr;
+            ID3D11DepthStencilView* m_smoothDepthWas = nullptr;
+            bool m_smoothing = false;
             ID3D11ShaderResourceView* m_copyView = nullptr;
             Blur m_blurs[kBlurs] = {};
             float m_viewTime = 0;

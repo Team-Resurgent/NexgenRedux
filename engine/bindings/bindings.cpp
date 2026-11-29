@@ -1750,6 +1750,11 @@ namespace nx
         s.audio->setMasterVolume(static_cast<float>(atof(s.save->get("volume", "1"))));
         s.input->setStickPointer(strcmp(s.save->get("stickPointer", "0"), "1") == 0);
         s.input->setRumbleOn(strcmp(s.save->get("rumble", "1"), "1") == 0);
+        if (s.solids)
+        {
+            const int antialias = atoi(s.save->get("antialias", "0"));
+            s.solids->setAntialias(antialias >= 0 && antialias <= 2 ? static_cast<Antialias>(antialias) : Antialias::Off);
+        }
         if (s.net)
         {
             s.net->setMeetingPlace(s.save->get("meeting", ""));
@@ -1773,6 +1778,10 @@ namespace nx
         s.save->set("bindings", s.input->saveBindings().c_str());
         s.save->set("stickPointer", s.input->stickPointer() ? "1" : "0");
         s.save->set("rumble", s.input->rumbleOn() ? "1" : "0");
+        if (s.solids)
+        {
+            s.save->set("antialias", s.solids->antialias() == Antialias::Msaa ? "2" : s.solids->antialias() == Antialias::Fxaa ? "1" : "0");
+        }
         if (s.net)
         {
             s.save->set("meeting", s.net->meetingPlace().c_str());

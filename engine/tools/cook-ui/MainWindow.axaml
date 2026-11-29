@@ -1,5 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:n="using:NexgenCook"
-        x:Class="NexgenCook.MainWindow" Title="Nexgen Cook" Icon="avares://nexgen-cook/cook.ico" Width="1060" Height="700" MinWidth="760" MinHeight="480"
+        x:Class="NexgenCook.MainWindow" Title="Nexgen Cook" Icon="avares://nexgen-cook/cook.ico" Width="1060" Height="700" MinWidth="820" MinHeight="480"
         Background="#10141F" DragDrop.AllowDrop="True">
   <Window.Styles>
     <Style Selector="TextBlock.label"><Setter Property="Foreground" Value="#8A94AE" /><Setter Property="FontSize" Value="13" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
@@ -7,13 +7,13 @@
     <Style Selector="ListBoxItem"><Setter Property="Padding" Value="12,5" /></Style>
   </Window.Styles>
   <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="20" RowSpacing="14">
-    <Grid ColumnDefinitions="*,Auto">
-      <StackPanel Orientation="Horizontal" Spacing="14">
-        <TextBlock Text="Nexgen Cook" FontSize="24" FontWeight="SemiBold" />
-        <TextBlock Classes="label" Text="Images, sounds and 3D models, made ready for the engine" Margin="0,6,0,0" />
-        <TextBlock x:Name="VersionText" Classes="label" Margin="0,6,0,0" Opacity="0.7" />
-      </StackPanel>
-      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
+    <!-- The tagline has what room is left, and is cut short when there is too little: never under the buttons. -->
+    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="14">
+      <TextBlock Text="Nexgen Cook" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+      <TextBlock Grid.Column="1" Classes="label" Text="Images, sounds and 3D models, made ready for the engine" Margin="0,6,0,0"
+                 TextTrimming="CharacterEllipsis" ToolTip.Tip="Images, sounds and 3D models, made ready for the engine" />
+      <TextBlock x:Name="VersionText" Grid.Column="2" Classes="label" Margin="0,6,0,0" Opacity="0.7" />
+      <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="10" Margin="10,0,0,0">
         <Button x:Name="NewGame" Content="New game…" ToolTip.Tip="A game to start from: the engine's own files, and a title screen and screens from a template" />
         <Button x:Name="MakePictures" Content="Pictures…" ToolTip.Tip="Frames into a sheet, pictures into an atlas, fewer colours, or drawing pixel by pixel" />
         <Button x:Name="MakeMusic" Content="Music…" ToolTip.Tip="Tracker music, as MOD: patterns of notes, samples, and MIDI made into it; heard as the engine plays it" />

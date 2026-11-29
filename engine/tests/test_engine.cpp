@@ -79,7 +79,7 @@ NX_TEST(badAssetsBecomePlaceholders)
 NX_TEST(damagedFilesDontCrash)
 {
     TestPlatform platform;
-    for (const char* path : { kShip, "global/freesans.sfn" })
+    for (const char* path : { kShip, "engine/freesans.sfn" })
     {
         FileData file;
         NX_EXPECT(platform.readFile(path, file, MemTag::General));
@@ -117,7 +117,7 @@ NX_TEST(damagedFilesDontCrash)
 NX_TEST(fontsRender)
 {
     Rig w;
-    Asset* font = w.assets.font("global/freesans.sfn", 32);
+    Asset* font = w.assets.font("engine/freesans.sfn", 32);
     NX_EXPECT(!font->failed && font->font != nullptr);
     if (font->font)
     {
@@ -140,7 +140,7 @@ NX_TEST(kerningMovesLettersCloser)
 {
     // FreeSans kerns only some Greek: Ό then Ή (U+038C, U+0389) are nearer than their advances say.
     Rig w;
-    Asset* font = w.assets.font("global/freesans.sfn", 48);
+    Asset* font = w.assets.font("engine/freesans.sfn", 48);
     if (font->font)
     {
         const FontData& f = *font->font;
@@ -200,7 +200,7 @@ NX_TEST(pixelMapsKeepTheirAlpha)
 NX_TEST(charactersBeyondLatin1AreMadeWhenFirstUsed)
 {
     Rig w;
-    Asset* font = w.assets.font("global/freesans.sfn", 24);
+    Asset* font = w.assets.font("engine/freesans.sfn", 24);
     NX_EXPECT(font->font && font->font->more && font->font->extras == nullptr);
     if (font->font)
     {
@@ -239,7 +239,7 @@ NX_TEST(charactersBeyondLatin1AreMadeWhenFirstUsed)
 NX_TEST(richTextWrapsAsItsWordsDo)
 {
     Rig w;
-    Asset* font = w.assets.font("global/freesans.sfn", 24);
+    Asset* font = w.assets.font("engine/freesans.sfn", 24);
     if (font->font)
     {
         const char* plain = "Some words, some of them bold and some of them coloured, wrapped to a narrow width.";
@@ -313,7 +313,7 @@ NX_TEST(thinLettersAreNeverLost)
         w.assets.setFontScale(scale);
         for (const u32 size : { 16u, 18u, 22u, 24u })
         {
-            Asset* font = w.assets.font("global/freesans.sfn", size);
+            Asset* font = w.assets.font("engine/freesans.sfn", size);
             NX_EXPECT(font->font != nullptr);
             for (const char c : { 'i', 'l', 'I', '.', '|' })
             {

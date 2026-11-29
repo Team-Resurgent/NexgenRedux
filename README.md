@@ -160,8 +160,8 @@ listens for it on port 4711.
 ```cpp
 class Hello : Screen
 {
-    Font@ font = Assets::font("global:freesans.sfn", 48);
-    Sound@ pop = Assets::sound("global:sound/pop.wav");
+    Font@ font = Assets::font("engine:freesans.sfn", 48);
+    Sound@ pop = Assets::sound("shared:sound/pop.wav");
     Tween size(0, 1, 0.6f, EaseOvershoot);
 
     void update(float dt)

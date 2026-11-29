@@ -836,7 +836,7 @@ NX_TEST(sceneFilesAreChecked)
         }
     }
     // Damaged in any way: read or refused, and everything given back.
-    const char good[] = "{\"groups\":[\"a\"],\"particles\":{\"p\":{\"life\":[1,2]}},\"prefabs\":{\"q\":{\"rect\":[1,2],\"group\":\"a\",\"emitter\":\"p\",\"children\":[{\"text\":\"x\",\"font\":\"global:freesans.sfn\"}]}},\"map\":{\"rows\":[\"##\"],\"legend\":{\"#\":1}},\"entities\":[{\"prefab\":\"q\"}]}";
+    const char good[] = "{\"groups\":[\"a\"],\"particles\":{\"p\":{\"life\":[1,2]}},\"prefabs\":{\"q\":{\"rect\":[1,2],\"group\":\"a\",\"emitter\":\"p\",\"children\":[{\"text\":\"x\",\"font\":\"engine:freesans.sfn\"}]}},\"map\":{\"rows\":[\"##\"],\"legend\":{\"#\":1}},\"entities\":[{\"prefab\":\"q\"}]}";
     u32 random = 5;
     for (u32 i = 0; i < 300; i++)
     {

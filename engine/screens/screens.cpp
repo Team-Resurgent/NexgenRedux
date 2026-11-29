@@ -42,7 +42,7 @@ namespace nx
         }
 
         services.canvas->design(1280, 720);
-        m_font = services.assets->font("global/freesans.sfn", 24);
+        m_font = services.assets->font("engine/freesans.sfn", 24);
         loadMenu();
 
         const ScreenInfo* first = findInfo(home);
@@ -73,6 +73,11 @@ namespace nx
 
     void Screens::addInfo(const char* folderName)
     {
+        // What the game's screens share, as shared:..., is not a screen.
+        if (strcmp(folderName, "shared") == 0)
+        {
+            return;
+        }
         if (m_count == kMaxScreens || strlen(folderName) >= sizeof(ScreenInfo::id))
         {
             NX_WARN("screen left out: %s", folderName);
@@ -248,7 +253,7 @@ namespace nx
             snprintf(entry.error, sizeof(entry.error), "cannot read %s", path);
             return false;
         }
-        // `#include "global:scene.as"`: other files, which the screen shares. The line itself is made blank.
+        // `#include "engine:scene.as"`: other files, which the screen shares. The line itself is made blank.
         std::string included;
         m_included.clear();
         if (!include(source, shown(entry), included, 0))
@@ -370,10 +375,10 @@ namespace nx
     void Screens::reloadChanged()
     {
         char menuPath[192];
-        const u64 menuTime = resolveAsset(*m_services, "global:menu.as", menuPath, sizeof(menuPath)) ? m_services->platform->fileTime(menuPath) : 0;
+        const u64 menuTime = resolveAsset(*m_services, "engine:menu.as", menuPath, sizeof(menuPath)) ? m_services->platform->fileTime(menuPath) : 0;
         if (menuTime && menuTime != m_menuTime)
         {
-            NX_INFO("reloading global/menu.as");
+            NX_INFO("reloading engine/menu.as");
             loadMenu();
         }
         if (m_depth == 0 || m_stack[m_depth - 1].loading)
@@ -606,19 +611,19 @@ namespace nx
         FileData source;
         std::string error;
         m_included.clear();
-        if (!resolveAsset(*m_services, "global:menu.as", path, sizeof(path)) || !m_services->platform->readFile(path, source, MemTag::Script))
+        if (!resolveAsset(*m_services, "engine:menu.as", path, sizeof(path)) || !m_services->platform->readFile(path, source, MemTag::Script))
         {
-            NX_WARN("no global/menu.as: the menus are plain text");
+            NX_WARN("no engine/menu.as: the menus are plain text");
             return;
         }
         m_menuTime = m_services->platform->fileTime(path);
-        if (!include(source, "global/menu.as", error, 0))
+        if (!include(source, "engine/menu.as", error, 0))
         {
             NX_ERROR("%s. The menus are plain text", error.c_str());
             return;
         }
-        host.setSource("global/menu.as", path);
-        if (!host.compile("menu", "global/menu.as", reinterpret_cast<const char*>(source.data), source.size))
+        host.setSource("engine/menu.as", path);
+        if (!host.compile("menu", "engine/menu.as", reinterpret_cast<const char*>(source.data), source.size))
         {
             NX_ERROR("%s. The menus are plain text", host.lastError());
             return;
@@ -659,7 +664,7 @@ namespace nx
         }
     }
 
-    // Without global/menu.as: words only, on a dark ground.
+    // Without engine/menu.as: words only, on a dark ground.
     void Screens::drawPlain(const Entry& entry, u32 kind, const char** items, u32 count)
     {
         Canvas& c = *m_services->canvas;

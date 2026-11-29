@@ -67,7 +67,7 @@ def compress(wav, out, *args):
 
 def effects():
     def save(name, x, peak=0.8):
-        save_wav(os.path.join(MEDIA, 'global', 'sound', name + '.wav'), x, peak)
+        save_wav(os.path.join(MEDIA, 'showcase', 'shared', 'sound', name + '.wav'), x, peak)
 
     save('move', tone(660, 0.05, 'tri') * fall(0.05, 60), 0.35)
     save('accept', np.concatenate([tone(660, 0.05, 'tri') * fall(0.05, 30), tone(990, 0.12, 'tri') * fall(0.12, 25)]), 0.5)
@@ -331,7 +331,7 @@ if __name__ == '__main__':
     tune(os.path.join(music, 'tune.ogg'))
     ambient(os.path.join(music, 'ambient.ogg'))
     pictures()
-    shared = os.path.join(MEDIA, 'global', 'music')
+    shared = os.path.join(MEDIA, 'showcase', 'shared', 'music')
     os.makedirs(shared, exist_ok=True)
     chip(os.path.join(shared, 'chip.ogg'))
     climb(os.path.join(shared, 'climb.ogg'))

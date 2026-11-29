@@ -55,7 +55,8 @@ namespace nx
     // Code that every script module is given.
     const char* behaviourPrelude();
 
-    // "asset:ship.png" is in the running screen's asset folder and "global:x" in the shared one.
+    // "asset:ship.png" is in the running screen's asset folder, "shared:x" in its game's shared folder (beside its
+    // screens), and "engine:x" among the engine's own files.
     bool resolveAsset(const Services& services, const char* name, char* out, size_t size);
     // A script array<string> of these, for passing to a script; let go of it with releaseArray.
     void* makeStringArray(asIScriptEngine* engine, const char** items, u32 count);

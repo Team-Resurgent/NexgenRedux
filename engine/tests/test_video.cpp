@@ -116,9 +116,9 @@ NX_TEST(playlistsPlayOneAfterAnother)
             void check(bool good) { if (!good) { array<int> nope; nope[1] = 0; } }
             void onEnter()
             {
-                list.add(Assets::sound("global:sound/coin.wav"));
-                list.add(Assets::sound("global:sound/bell.wav"));
-                list.add(Assets::sound("global:sound/coin.wav"));
+                list.add(Assets::sound("shared:sound/coin.wav"));
+                list.add(Assets::sound("shared:sound/bell.wav"));
+                list.add(Assets::sound("shared:sound/coin.wav"));
                 list.loop = false;
                 list.crossfade = 0;
                 check(list.count == 3 && !list.playing);

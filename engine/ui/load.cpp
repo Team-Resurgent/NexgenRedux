@@ -78,7 +78,7 @@ namespace nx
         m_error[0] = 0;
         if (!Theme::path(m_folder, name, path, sizeof(path)) || strncmp(path, "http", 4) == 0)
         {
-            snprintf(m_error, sizeof(m_error), "file names start with asset: or global: (%s)", name);
+            snprintf(m_error, sizeof(m_error), "file names start with asset:, shared: or engine: (%s)", name);
             return false;
         }
         watch(path);
@@ -90,12 +90,34 @@ namespace nx
         return true;
     }
 
+    // The game's own theme, under every screen's: shared/theme.json in its folder, if it has one.
+    void Ui::readGameTheme()
+    {
+        char shared[96], path[192];
+        snprintf(shared, sizeof(shared), "%.*s/shared", static_cast<int>(strcspn(m_folder, "/")), m_folder);
+        snprintf(path, sizeof(path), "%s/theme.json", shared);
+        // Looked for first: a game may well have none.
+        bool there = false;
+        m_platform.list(shared, false, [](const char* name, void* user) { *static_cast<bool*>(user) = *static_cast<bool*>(user) || strcmp(name, "theme.json") == 0; }, &there);
+        FileData file;
+        if (there && m_platform.readFile(path, file, MemTag::UI))
+        {
+            watch(path);
+            m_theme.setBase(std::string(reinterpret_cast<const char*>(file.data), file.size), path);
+        }
+        else
+        {
+            m_theme.setBase("", "");
+        }
+    }
+
     bool Ui::loadTheme(const char* name)
     {
         FileData file;
         char path[192];
         bool ok = true;
         m_themeReady = true;
+        readGameTheme();
         if (*name == 0)
         {
             ok = m_theme.load(m_assets, nullptr, 0, "", m_folder);

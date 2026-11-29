@@ -104,7 +104,7 @@ namespace nx
         const ScreenInfo* findInfo(const char* id) const;
         u32 menuItems(const char** items) const;
         void updateMenu();
-        // global/menu.as draws the menu, the loading screen and the error screen; a game may give its own.
+        // engine/menu.as draws the menu, the loading screen and the error screen; a game may give its own.
         void loadMenu();
         void drawMenu(const Entry& entry, u32 kind);
         void drawPlain(const Entry& entry, u32 kind, const char** items, u32 count);
@@ -121,7 +121,7 @@ namespace nx
         Change m_change = Change::None;
         char m_changeId[48] = {};
 
-        Asset* m_font = nullptr;  // for when global/menu.as is missing or broken
+        Asset* m_font = nullptr;  // for when engine/menu.as is missing or broken
         asIScriptFunction* m_drawPause = nullptr;
         asIScriptFunction* m_drawLoading = nullptr;
         asIScriptFunction* m_drawError = nullptr;

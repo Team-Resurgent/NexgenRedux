@@ -1,0 +1,35 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="NexgenCook.NewGameWindow" Title="Nexgen Cook: a new game" Icon="avares://nexgen-cook/cook.ico" Width="720" Height="520" MinWidth="560" MinHeight="440"
+        Background="#10141F" WindowStartupLocation="CenterOwner">
+  <Window.Styles>
+    <Style Selector="TextBlock.label"><Setter Property="Foreground" Value="#8A94AE" /><Setter Property="FontSize" Value="13" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
+    <Style Selector="Border.card"><Setter Property="Background" Value="#182032" /><Setter Property="CornerRadius" Value="10" /><Setter Property="Padding" Value="18" /></Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="20" RowSpacing="14">
+    <StackPanel Spacing="4">
+      <TextBlock Text="A new game" FontSize="24" FontWeight="SemiBold" />
+      <TextBlock Classes="label" TextWrapping="Wrap"
+                 Text="A media folder to start from: the engine's own files, the game's title screen and screens from a template, and a shared folder for what they share." />
+    </StackPanel>
+    <Border Grid.Row="1" Classes="card">
+      <Grid ColumnDefinitions="80,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="10">
+        <TextBlock Classes="label" Text="Template" />
+        <ComboBox x:Name="Kind" Grid.Column="1" Grid.ColumnSpan="2" HorizontalAlignment="Stretch" />
+        <TextBlock Grid.Row="1" Classes="label" Text="Title" />
+        <TextBox x:Name="GameTitle" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" PlaceholderText="What the game is called" />
+        <TextBlock Grid.Row="2" Classes="label" Text="In" />
+        <TextBox x:Name="Where" Grid.Row="2" Grid.Column="1" PlaceholderText="The folder to make it in" />
+        <Button x:Name="WhereFolder" Grid.Row="2" Grid.Column="2" Content="Folder…" />
+        <TextBlock Grid.Row="3" Classes="label" Text="Engine" />
+        <TextBox x:Name="Engine" Grid.Row="3" Grid.Column="1" PlaceholderText="An engine download, to copy its program and run the game at once (if you like)" />
+        <Button x:Name="EngineFolder" Grid.Row="3" Grid.Column="2" Content="Folder…" />
+      </Grid>
+    </Border>
+    <TextBlock x:Name="About" Grid.Row="2" Classes="label" TextWrapping="Wrap" VerticalAlignment="Top" />
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+      <TextBlock x:Name="Status" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#A8B2CB" />
+      <Button x:Name="OpenIt" Grid.Column="1" Content="Open its folder" IsVisible="False" />
+      <Button x:Name="Make" Grid.Column="2" Content="Make it" Classes="accent" Width="110" HorizontalContentAlignment="Center" />
+    </Grid>
+  </Grid>
+</Window>

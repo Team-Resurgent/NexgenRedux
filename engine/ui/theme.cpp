@@ -10,10 +10,10 @@ namespace nx
 
     namespace
     {
-        // What everything looks like until a theme says otherwise.
+        // What everything looks like until a theme says otherwise: the game's own (shared/theme.json), then a
+        // screen's. Sounds are a game's to choose: there are none until a theme names them.
         const char kOwn[] = R"({
-  "font": "global:freesans.sfn",
-  "sounds": { "move": "global:sound/move.wav", "accept": "global:sound/accept.wav", "back": "global:sound/whoosh.wav", "change": "global:sound/move.wav" },
+  "font": "engine:freesans.sfn",
   "colors": {
     "accent": "#4590f5", "strong": "#ffffff", "text": "#e4eaf6", "dim": "#8f9db8",
     "panel": "#1a2032", "control": "#27304a", "raised": "#33405f", "track": "#39445f", "shade": "#000000b0", "warning": "#f0605a"
@@ -66,9 +66,13 @@ namespace nx
     bool Theme::path(const char* folder, const char* name, char* out, size_t size)
     {
         int length = -1;
-        if (strncmp(name, "global:", 7) == 0)
+        if (strncmp(name, "engine:", 7) == 0)
         {
-            length = snprintf(out, size, "global/%s", name + 7);
+            length = snprintf(out, size, "engine/%s", name + 7);
+        }
+        else if (strncmp(name, "shared:", 7) == 0 && strstr(name, "..") == nullptr)
+        {
+            length = snprintf(out, size, "%.*s/shared/%s", static_cast<int>(strcspn(folder, "/")), folder, name + 7);
         }
         else if (strncmp(name, "asset:", 6) == 0)
         {
@@ -152,8 +156,11 @@ namespace nx
             snprintf(m_folder, sizeof(m_folder), "%s", folder);
             const char* extra = ok ? json : nullptr;
             // A theme may change only a colour, so they are all known before anything uses one.
-            const bool read = parse(kOwn, sizeof(kOwn) - 1, "theme", true) && (extra == nullptr || parse(extra, size, file, true)) &&
-                parse(kOwn, sizeof(kOwn) - 1, "theme", false) && (extra == nullptr || parse(extra, size, file, false));
+            const char* base = m_base.empty() ? nullptr : m_base.c_str();
+            const bool read = parse(kOwn, sizeof(kOwn) - 1, "theme", true) && (base == nullptr || parse(base, m_base.size(), m_baseFile.c_str(), true)) &&
+                (extra == nullptr || parse(extra, size, file, true)) &&
+                parse(kOwn, sizeof(kOwn) - 1, "theme", false) && (base == nullptr || parse(base, m_base.size(), m_baseFile.c_str(), false)) &&
+                (extra == nullptr || parse(extra, size, file, false));
             if (read)
             {
                 break;

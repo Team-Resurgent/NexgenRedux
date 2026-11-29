@@ -2,7 +2,7 @@
 with a column of one colour between them), and chunky.fnt with chunky.png, a BMFont of the same letters drawn twice
 the size, with a shadow and a gradient.
 
-    python make_pixel_fonts.py NexgenRedux-Media/media/global/font
+    python make_pixel_fonts.py NexgenRedux-Media/media/showcase/shared/font
 """
 import struct
 import sys

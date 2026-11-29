@@ -47,6 +47,15 @@ public partial class FontWindow : Window
         Cells.KeyDown += (_, e) => Key(e);
         Cells.DoubleTapped += async (_, _) => await EditChosen();
         MenuEdit.Click += async (_, _) => await EditChosen();
+        MakePixels.Click += (_, _) => Pixelate(null);
+        FxGradient.Click += (_, _) => Pixelate(Gradient);
+        FxColour.Click += (_, _) => Pixelate(g => g.Colour(First, null));
+        FxOutline.Click += (_, _) => Pixelate(g => g.Outline(Second, null));
+        FxShadow.Click += (_, _) => Pixelate(g => g.Shadow(Second, 1, 1, null));
+        FxThicker.Click += (_, _) => Pixelate(g => g.Thicker(null));
+        ColourBox.TextChanged += (_, _) => ShowColours();
+        ColourBox2.TextChanged += (_, _) => ShowColours();
+        ShowColours();
         AddHandler(DragDrop.DragOverEvent, (_, e) => e.DragEffects = e.DataTransfer.Contains(DataFormat.File) ? DragDropEffects.Copy : DragDropEffects.None);
         AddHandler(DragDrop.DropEvent, async (_, e) =>
         {
@@ -220,6 +229,84 @@ public partial class FontWindow : Window
         cell.Glyph = font?.Glyphs.GetValueOrDefault(cell.Code);
         cell.Kept = _taken.ContainsKey(cell.Code);
     }
+
+    // --- Pixels, and effects on many glyphs ---
+
+    private uint First => PixelGlyph.TryColour(ColourBox.Text, out uint c) ? c : 0xFFFFE45Cu;
+    private uint Second => PixelGlyph.TryColour(ColourBox2.Text, out uint c) ? c : 0xFFF2652Au;
+    private (double Top, double Bottom) _band;   // where a gradient over the line runs, among the glyphs it is on
+
+    private void ShowColours()
+    {
+        Swatch.Background = new SolidColorBrush(Color.FromUInt32(First));
+        Swatch2.Background = new SolidColorBrush(Color.FromUInt32(Second));
+    }
+
+    // The glyph the new font has at a code point, and the font it is from, or nothing.
+    private (GlyphData? Glyph, SourceFont? Font) GlyphAt(int code)
+    {
+        if (_edits.TryGetValue(code, out (string Path, double Advance, PixelGlyph? Pixels) drawn))
+        {
+            return (new GlyphData { Code = code, Advance = drawn.Advance, PathText = drawn.Path, Pixels = drawn.Pixels }, _taken.GetValueOrDefault(code));
+        }
+        if (_copies.TryGetValue(code, out (SourceFont Font, int From) copy))
+        {
+            return (copy.Font.Glyphs.GetValueOrDefault(copy.From), copy.Font);
+        }
+        return _taken.TryGetValue(code, out SourceFont? font) ? (font.Glyphs.GetValueOrDefault(code), font) : (null, null);
+    }
+
+    // The glyphs chosen, or every glyph kept if none are.
+    private List<int> Targets()
+    {
+        List<int> chosen = Chosen().Select(c => c.Code).ToList();
+        return chosen.Count > 0 ? chosen : _taken.Keys.Concat(_copies.Keys).Concat(_edits.Keys).Distinct().Order().ToList();
+    }
+
+    // Each of the glyphs chosen (or kept) as pixels of the size asked, all of one size: a glyph already of pixels that
+    // size is kept as it is, one of another size drawn again from its outline. Then an effect on them, if one is asked.
+    private void Pixelate(Action<PixelGlyph>? effect)
+    {
+        List<int> codes = Targets();
+        SourceFont? first = _sources.FirstOrDefault();
+        if (codes.Count == 0 || first is null)
+        {
+            Status.Text = "Keep some glyphs first.";
+            return;
+        }
+        // One size of pixel for the whole font, from its first font's line.
+        double ascent = first.Ascent, descent = first.Descent;
+        int rows = (int)(RowsBox.Value ?? 16);
+        double pixel = (ascent - descent) / rows;
+        Dictionary<int, (PixelGlyph Pixels, double Advance)> made = [];
+        foreach (int code in codes)
+        {
+            (GlyphData? glyph, SourceFont? font) = GlyphAt(code);
+            if (glyph is null)
+            {
+                continue;
+            }
+            PixelGlyph pixels = glyph.Pixels is { } had && Math.Abs(had.Pixel - pixel) < pixel * 0.01 ? had.Copy()
+                : PixelGlyph.FromOutline(OutlineText.Parse(glyph.PathText), pixel, ascent, descent, glyph.Advance, 0xFFFFFFFFu, SoftBox.IsChecked == true, FitBox.IsChecked == true);
+            made[code] = (pixels, glyph.Advance);
+        }
+        // A gradient goes from the top of the highest glyph to the bottom of the lowest above the baseline: every
+        // letter has the same bands.
+        _band = (made.Values.Select(m => m.Pixels.Top).DefaultIfEmpty(ascent).Max(), 0);
+        foreach ((int code, (PixelGlyph pixels, double advance)) in made)
+        {
+            effect?.Invoke(pixels);
+            _edits[code] = (pixels.ToPath(), advance, pixels);
+        }
+        foreach (Cell cell in _cells.Where(c => made.ContainsKey(c.Code)))
+        {
+            Refresh(cell);
+        }
+        Counted();
+        Status.Text = $"{made.Count} glyphs as pixels {rows} high{(effect is null ? "" : ", with the effect")}";
+    }
+
+    private void Gradient(PixelGlyph g) => g.GradientBetween(First, Second, _band.Top, _band.Bottom, null);
 
     // --- Changing it ---
 

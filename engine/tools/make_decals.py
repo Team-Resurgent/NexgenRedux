@@ -1,4 +1,4 @@
-"""Draws the pictures that decals lay over things: a scorch mark, a hole and a splash of paint, into global/picture.
+"""Draws the pictures that decals lay over things: a scorch mark, a hole and a splash of paint, into the showcase's shared/picture.
 
     python tools/make_decals.py
 
@@ -11,7 +11,7 @@ import zlib
 
 import numpy as np
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'NexgenRedux-Media', 'media', 'global', 'picture')
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'NexgenRedux-Media', 'media', 'showcase', 'shared', 'picture')
 SIZE = 128
 
 

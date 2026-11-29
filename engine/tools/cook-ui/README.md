@@ -17,6 +17,11 @@ always made into one of those. Only what has changed is done again.
 
 Drop a folder or a file on it, choose the platform and press Cook. With "Again as files change" it goes on cooking as you work.
 
+"New game…" makes a game to start from, as `cook new` does: a template (blank; 2d, a title screen and a game drawn on the
+canvas; 3d, a title screen and a game in space), a title, and a folder. It writes a `media` folder with the engine's own files
+(`media/engine`), a `game.json` naming the game, and the game's screens and a `shared` folder for what they share. Given an
+engine download, it copies its program too, and the game runs at once.
+
 "Make a font…" opens a window for making an SSFN font, as the scalable-font2 editor does: add TrueType, OpenType, WOFF, SSFN or
 bitmap fonts (BDF, PSF, .hex, BMFont, .fon),
 see their glyphs in a grid by Unicode block, keep or leave out each (Enter and Delete, or a whole block at once), keep only the
@@ -26,7 +31,9 @@ a line, a curve or a cubic curve, split one, draw new shapes, reverse one to mak
 bitmap glyphs open as pixels, and any glyph can be drawn into them, so many pixels high, sharp or with soft edges, fitted to the pixels first as hinting does, and drawn again as those change. Pen, eraser, fill and picker; a box and a wand to choose
 pixels (the wand by closeness of colour, as a percentage, touching or not); gradients, one colour, outlines, shadows, thicker
 strokes and flips on what is chosen; and a picture pasted (Ctrl+V) or opened becomes the glyph, as high as a line, its soft edges kept. Glyphs changed
-have a green edge, and coloured pixels show in their colours in the grid. It asks `cook font` to make it.
+have a green edge, and coloured pixels show in their colours in the grid. Under the grid's buttons, the glyphs chosen, or every
+one kept, are made pixels of one size (so many to a line, fitted, with soft edges or not), or given an effect: a gradient down
+the line, one colour, an outline, a shadow, thicker strokes. It asks `cook font` to make it.
 
 ## The command
 
@@ -35,6 +42,7 @@ cook --platform xboxog media media-xbox      a folder
 cook house.fbx                               one model, as house.glb
 cook --sounds-as ogg loop.wav                one sound, as loop.ogg
 cook font -r "Basic Latin" My.ttf my.sfn     an SSFN font of some characters of a TrueType font; cook font --help
+cook new 2d star-quest --title "Star Quest"  a game to start from, from a template; cook new --help
 cook --help                                  everything else
 ```
 

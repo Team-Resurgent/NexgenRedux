@@ -46,6 +46,7 @@ public partial class MainWindow : Window
         };
         Open.Click += (_, _) => ShowFolder();
         MakeFont.Click += (_, _) => new FontWindow().Show(this);
+        NewGame.Click += (_, _) => new NewGameWindow().Show(this);
         Watch.IsCheckedChanged += (_, _) => Rewatch();
         // Saving often writes a file more than once.
         _settle.Tick += (_, _) =>

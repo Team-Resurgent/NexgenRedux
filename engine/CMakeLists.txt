@@ -325,7 +325,14 @@ if(NOT XBOXOG AND NOT XBOX360 AND NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
   else()
     target_compile_options(nx_brotli PRIVATE -w)
   endif()
-  add_executable(cook tools/cook/cook.cpp tools/cook/font.cpp tools/cook/font_bitmaps.cpp tools/cook/woff2.cpp tools/cook/third_party.c)
+  # cook new's templates, and the engine's own files, built into it.
+  file(GLOB_RECURSE NX_TEMPLATES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/cook/templates/* ${NX_MEDIA}/engine/*.as)
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/cook_templates.cpp
+    COMMAND ${CMAKE_COMMAND} -DFROM=${CMAKE_CURRENT_SOURCE_DIR}/tools/cook/templates -DGLOBAL=${NX_MEDIA}/engine
+            -DTO=${CMAKE_CURRENT_BINARY_DIR}/cook_templates.cpp -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedTemplates.cmake
+    DEPENDS ${NX_TEMPLATES} ${NX_MEDIA}/engine/freesans.sfn ${NX_MEDIA}/engine/certificates.pem ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedTemplates.cmake)
+  add_executable(cook tools/cook/cook.cpp tools/cook/font.cpp tools/cook/font_bitmaps.cpp tools/cook/woff2.cpp tools/cook/new.cpp tools/cook/third_party.c
+                      ${CMAKE_CURRENT_BINARY_DIR}/cook_templates.cpp)
   if(WIN32)
     target_sources(cook PRIVATE tools/cook/cook.manifest tools/cook/cook.rc)  # names of files in every language, and an icon
   endif()
@@ -340,7 +347,7 @@ if(NOT XBOXOG AND NOT XBOX360 AND NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
   target_compile_definitions(nx_tests PRIVATE NX_MEDIA="${NX_MEDIA}")
   nx_options(nx_tests)
   add_test(NAME unit COMMAND nx_tests)
-  add_test(NAME cook_font COMMAND ${CMAKE_COMMAND} -DCOOK=$<TARGET_FILE:cook> -DFONT=${NX_MEDIA}/global/freesans.sfn -DOUT=${CMAKE_BINARY_DIR}/cook_font -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckCookFont.cmake)
+  add_test(NAME cook_font COMMAND ${CMAKE_COMMAND} -DCOOK=$<TARGET_FILE:cook> -DFONT=${NX_MEDIA}/engine/freesans.sfn -DOUT=${CMAKE_BINARY_DIR}/cook_font -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckCookFont.cmake)
   add_test(NAME self_contained COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckSelfContained.cmake)
   if(NX_PLATFORM)
     # Every screen, many times over: nothing may fail, leak or be read twice.

@@ -23,7 +23,7 @@ namespace nx
     // Told:     {"event":"hello",...}  {"event":"stopped","reason":"breakpoint"|"step"|"pause"|"exception","text":...}
     //           {"event":"continued"}  {"event":"output","level":"info","text":...}  and {"id":n,...} for each question.
     //
-    // Files are named as the engine reads them, from its media folder: "showcase/blocks/main.as", "global/scene.as".
+    // Files are named as the engine reads them, from its media folder: "showcase/blocks/main.as", "engine/scene.as".
     class ScriptDebugger final : public ScriptWatcher, NonCopyable
     {
     public:

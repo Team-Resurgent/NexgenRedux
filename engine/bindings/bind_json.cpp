@@ -226,7 +226,7 @@ namespace nx
             FileData file;
             if (!readOwn(s, name.c_str(), file))
             {
-                scriptError(name + " can't be read: it must be asset: or global:, and there");
+                scriptError(name + " can't be read: it must be asset:, shared: or engine:, and there");
                 return "";
             }
             return std::string(reinterpret_cast<const char*>(file.data), file.size);
@@ -272,7 +272,7 @@ namespace nx
             char path[192];
             if (folder.find("..") != std::string::npos || !resolveAsset(s, folder.c_str(), path, sizeof(path)))
             {
-                scriptError("folders start with asset:, global: or own: (" + folder + ")");
+                scriptError("folders start with asset:, shared:, engine: or own: (" + folder + ")");
                 return texts(names);
             }
             for (size_t end = strlen(path); end && path[end - 1] == '/';)
@@ -368,7 +368,7 @@ namespace nx
 
         b.names("Assets");
         b.function("string read(const string &in name)", NX_FN(readText), "What is in a text file, at once. If the screen has written one of that name, that is what it is.");
-        b.function("array<string>@ list(const string &in folder)", NX_FN(listFiles), "The names of the files in a folder: `own:`, or `asset:` or `global:` and a name.");
+        b.function("array<string>@ list(const string &in folder)", NX_FN(listFiles), "The names of the files in a folder: `own:`, or `asset:`, `shared:` or `engine:` and a name.");
         b.function("array<string>@ dropped()", NX_FN(dropped), "The names of files that were dropped on the window since it last asked. They are in `own:`, which is kept from one time to the next.");
         b.function("void forget(const string &in name)", NX_FN(forgetText), "Goes back to the file that came with the screen, and loses what was written over it. While developing it is the only one, and nothing is done.");
         b.function("bool write(const string &in name, const string &in text)", NX_FN(writeText), "Writes one of the screen's own files: `asset:` something `.json`. While developing it is the file itself; otherwise it is kept with the saves, and read from there from then on. False if it couldn't be.");

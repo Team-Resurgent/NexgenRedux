@@ -289,7 +289,7 @@ NX_TEST(limitsAndSweptBalls)
 NX_TEST(soundsBendAsTheyPass)
 {
     Place p;
-    Asset* engine = p.rig.assets.sound("global/sound/engine.wav");
+    Asset* engine = p.rig.assets.sound("showcase/shared/sound/engine.wav");
     p.rig.assets.finish();
     NX_EXPECT(engine->ready && engine->sound);
     p.space.setCamera({ 0, 0, 0 }, { 0, 0, -1 }, 60);
@@ -468,10 +468,10 @@ NX_TEST(shellsAreTheShapeOfTheirModels)
     obj += "f 1 2 6 5\nf 4 3 7 8\nf 1 2 3 4\nf 1 5 8 4\nf 2 6 7 3\n";
     // A step up, across the back.
     obj += "v -4 0.3 -1\nv 4 0.3 -1\nv -4 0.3 -4\nv 4 0.3 -4\nv -4 0 -1\nv 4 0 -1\nf 9 10 12 11\nf 13 14 10 9\n";
-    p.rig.platform.extraPath = "global/room.obj";
+    p.rig.platform.extraPath = "engine/room.obj";
     p.rig.platform.extraText = obj;
     JsonTree tree;
-    const char text[] = "{ \"model\": \"global:room.obj\", \"exact\": true, \"wall\": true, \"place\": [10, 5, 0], \"angles\": 90, \"size\": [1, 1, 1.5] }";
+    const char text[] = "{ \"model\": \"engine:room.obj\", \"exact\": true, \"wall\": true, \"place\": [10, 5, 0], \"angles\": 90, \"size\": [1, 1, 1.5] }";
     NX_EXPECT(tree.parse(text, sizeof(text) - 1));
     const u32 room = p.space.make(tree.root(), "", {});
     p.rig.assets.finish();
@@ -585,10 +585,10 @@ NX_TEST(thingsMakeSounds)
 {
     Place p;
     JsonTree tree;
-    const char text[] = "{ \"sound\": \"global:sound/bell.wav\", \"reach\": 20, \"place\": [1, 0, 0] }";
+    const char text[] = "{ \"sound\": \"shared:sound/bell.wav\", \"reach\": 20, \"place\": [1, 0, 0] }";
     NX_EXPECT(tree.parse(text, sizeof(text) - 1));
     p.space.setCamera({ 0, 1, 0 }, { 0, 1, -5 }, 60);
-    const u32 id = p.space.make(tree.root(), "", {});
+    const u32 id = p.space.make(tree.root(), "showcase/test", {});   // shared: is the showcase's
     NX_EXPECT(id != 0);
     p.rig.assets.finish();
     p.step(2);
@@ -604,10 +604,10 @@ NX_TEST(thingsMakeSounds)
     }
     NX_EXPECT(p.rig.audio.voicesInUse() == 0);
     // Too far to hear; and gone before it arrived.
-    const char far[] = "{ \"sound\": \"global:sound/bell.wav\", \"reach\": 5, \"place\": [100, 0, 0] }";
+    const char far[] = "{ \"sound\": \"shared:sound/bell.wav\", \"reach\": 5, \"place\": [100, 0, 0] }";
     JsonTree other;
-    NX_EXPECT(other.parse(far, sizeof(far) - 1) && p.space.make(other.root(), "", {}) != 0);
-    p.world.destroyEntity(p.space.make(tree.root(), "", {}));
+    NX_EXPECT(other.parse(far, sizeof(far) - 1) && p.space.make(other.root(), "showcase/test", {}) != 0);
+    p.world.destroyEntity(p.space.make(tree.root(), "showcase/test", {}));
     p.rig.assets.finish();
     p.step(2);
     NX_EXPECT(p.rig.audio.voicesInUse() == 0);
@@ -867,16 +867,16 @@ NX_TEST(grassImpostorsAndSprites)
             void onEnter()
             {
                 Space::land(3, 64, 2, 4, 0.3f);
-                Space::grass(Assets::model("global:model/grass.glb"), 2, 20);
+                Space::grass(Assets::model("shared:model/grass.glb"), 2, 20);
                 Space::impostors = 30;
                 for (int i = 0; i < 6; i++)
                 {
                     Entity@ tree = Space::spawn(Vec3(-20 + i * 8, Space::height(-20 + i * 8, -50), -50));
-                    tree.model(Assets::model("global:model/pine.glb"));
+                    tree.model(Assets::model("shared:model/pine.glb"));
                     tree.impostor = true;
                 }
                 @ghost = Space::spawn(Vec3(0, 1, -5));
-                ghost.sprite(Assets::texture("global:picture/sprite-wisp.png"), 4, 2);
+                ghost.sprite(Assets::texture("shared:picture/sprite-wisp.png"), 4, 2);
                 ghost.spriteFrame = 3;
                 Space::camera(Vec3(0, Space::height(0, 0) + 2, 0), Vec3(0, Space::height(0, -50), -50));
             }
@@ -914,7 +914,7 @@ NX_TEST(thingsAreHeldByBones)
             void onEnter()
             {
                 @robot = Space::spawn(Vec3(3, 0, -2));
-                robot.model(Assets::model("global:model/robot.glb"));
+                robot.model(Assets::model("shared:model/robot.glb"));
                 @held = Space::spawn(Vec3());
                 check(held.attach(robot, "hand.r"));
                 held.sphere(0.1f, 2);
@@ -993,7 +993,7 @@ NX_TEST(thingsAreHeldByBones)
 NX_TEST(animationsBlendLayerTravelAndLook)
 {
     Place p;
-    Asset* asset = p.rig.assets.model("global/model/robot.glb");
+    Asset* asset = p.rig.assets.model("showcase/shared/model/robot.glb");
     p.rig.assets.finish();
     NX_EXPECT(asset->ready && asset->model);
     auto robot = [&](const Vec3& at) {
@@ -1124,7 +1124,7 @@ NX_TEST(animationsBlendLayerTravelAndLook)
 NX_TEST(ragdollsFallAndGetUp)
 {
     Place p;
-    Asset* asset = p.rig.assets.model("global/model/robot.glb");
+    Asset* asset = p.rig.assets.model("showcase/shared/model/robot.glb");
     p.rig.assets.finish();
     NX_EXPECT(asset->ready && asset->model);
     p.thing({ 0, -0.5f, 0 }, Shape3::Box, { 30, 0.5f, 30 }, 0);
@@ -1253,7 +1253,7 @@ NX_TEST(animationStatesTravel)
     NX_EXPECT(r.ok);
     r.platform.extraPath = "showcase/shapes/main.as";
     // The script's include, put together so that the check for what the engine includes doesn't take it for one of its own.
-    r.platform.extraText = std::string("#") + R"(include "global:states.as"
+    r.platform.extraText = std::string("#") + R"(include "engine:states.as"
         class A : Screen
         {
             Entity@ robot;
@@ -1265,7 +1265,7 @@ NX_TEST(animationStatesTravel)
             void onEnter()
             {
                 @robot = Space::spawn(Vec3());
-                robot.model(Assets::model("global:model/robot.glb"));
+                robot.model(Assets::model("shared:model/robot.glb"));
                 @moves = AnimationStates(robot);
                 @moves.entered = AnimationEntered(this.came);
                 moves.add("idle");
@@ -1466,7 +1466,7 @@ NX_TEST(scriptsUseSpace)
                 c.design(1280, 720);
                 Space::draw(c, 0, 0, 640, 720);
                 Space::draw(c, 640, 0, 640, 720);
-                c.text(Assets::font("global:freesans.sfn", 20), "x", 10, 10);
+                c.text(Assets::font("engine:freesans.sfn", 20), "x", 10, 10);
             }
         }
     )";
@@ -1549,7 +1549,7 @@ NX_TEST(thingsComeFromFiles)
     p.rig.platform.extraPath = "region.json";
     p.rig.platform.extraText = R"({ "entities": [
         { "shape": "box", "color": "#ff0000", "place": [1, 2, 3], "cube": [1, 1, 1], "mass": 2, "name": "crate", "sway": 0.2 },
-        { "model": "global:model/rock.glb", "place": [4, 0, 0], "onLand": true, "angles": 90, "size": 2, "sphere": 0.8, "wall": true, "group": 2 },
+        { "model": "shared:model/rock.glb", "place": [4, 0, 0], "onLand": true, "angles": 90, "size": 2, "sphere": 0.8, "wall": true, "group": 2 },
         { "light": [1, 1, 0.5], "range": 6, "glow": 2 } ] })";
     NX_EXPECT(p.space.load("region.json", "showcase/shapes", { 10, 0, 0 }, true) == 3);
     const u32 crate = p.world.findNamed("crate");
@@ -1678,7 +1678,7 @@ NX_TEST(everyModelCanBeUsed)
     for (const char* name : { "robot", "house", "well", "lantern", "pine", "oak", "bush", "rock", "crystal", "mushroom", "grass" })
     {
         char path[96];
-        snprintf(path, sizeof(path), "global/model/%s.glb", name);
+        snprintf(path, sizeof(path), "showcase/shared/model/%s.glb", name);
         Asset* asset = p.rig.assets.model(path);
         p.rig.assets.finish();
         NX_EXPECT(asset->ready && !asset->failed && asset->model && asset->model->radius > 0.1f);
@@ -1765,7 +1765,7 @@ NX_TEST(soundsComeFromPlaces)
     p.space.hear({ 30, 0, 0 }, 1, 20, gain, pan);
     NX_EXPECT(gain == 0);
     // It goes with its entity, and ends with it.
-    Asset* asset = p.rig.assets.sound("global/sound/bell.wav");
+    Asset* asset = p.rig.assets.sound("showcase/shared/sound/bell.wav");
     p.rig.assets.finish();
     PlayOptions o;
     o.loop = true;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include "assets/assets.h"
 #include "base/grow_array.h"
 #include "base/json_tree.h"
@@ -52,6 +53,8 @@ namespace nx
         // The engine's own, with whatever a file changes: nullptr for nothing. Folder is where "asset:" is.
         // False, with the line and what was wrong, leaving the engine's own.
         bool load(Assets& assets, const char* json, size_t size, const char* file, const char* folder);
+        // The game's own theme, under a screen's: its shared/theme.json. Empty for none.
+        void setBase(const std::string& json, const std::string& file) { m_base = json; m_baseFile = file; }
         void clear();
 
         // The plain one if there is none of that name.
@@ -61,7 +64,7 @@ namespace nx
 
         enum Sound { Move, Accept, Back, Change, SoundCount };
 
-        // "asset:x", "global:x" or the web.
+        // "asset:x", "engine:x" or the web.
         static bool path(const char* folder, const char* name, char* out, size_t size);
 
     private:
@@ -84,6 +87,7 @@ namespace nx
         Named m_colors[32];
         u32 m_colorCount = 0;
         char m_font[96] = {};
+        std::string m_base, m_baseFile;   // the game's own theme, and where it was read from
         char m_soundNames[SoundCount][96] = {};
         Asset* m_sounds[SoundCount] = {};
         char m_folder[96] = {};

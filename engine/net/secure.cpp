@@ -132,9 +132,9 @@ namespace nx
             mbedtls_ctr_drbg_init(&g_random);
             mbedtls_ssl_config_init(&g_config);
             FileData file;
-            if (g_platform == nullptr || !g_platform->readFile("global/certificates.pem", file, MemTag::General))
+            if (g_platform == nullptr || !g_platform->readFile("engine/certificates.pem", file, MemTag::General))
             {
-                NX_ERROR("global/certificates.pem cannot be read, so nothing secure can be reached");
+                NX_ERROR("engine/certificates.pem cannot be read, so nothing secure can be reached");
                 return false;
             }
             // It is read as text, with an end.

@@ -11,7 +11,7 @@ import struct
 
 import numpy as np
 
-MEDIA = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'NexgenRedux-Media', 'media', 'global', 'model')
+MEDIA = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'NexgenRedux-Media', 'media', 'showcase', 'shared', 'model')
 
 
 # --- Geometry: lists of places, normals, colours, uvs and triangles ---

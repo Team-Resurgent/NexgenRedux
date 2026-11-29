@@ -1,0 +1,43 @@
+# The files of cook new: its templates, and the engine's own files that every game has (media/engine: its scripts, the
+# font its menus are drawn in, the certificates it reaches secure sites with), as a C++ file of arrays cook is built with.
+# cmake -DFROM=<templates folder> -DGLOBAL=<media/engine> -DTO=<file.cpp> -P EmbedTemplates.cmake
+cmake_minimum_required(VERSION 3.21)
+
+file(GLOB_RECURSE templates RELATIVE ${FROM} ${FROM}/*)
+list(SORT templates)
+set(sources "")
+set(names "")
+foreach(f ${templates})
+  list(APPEND sources ${FROM}/${f})
+  list(APPEND names ${f})
+endforeach()
+file(GLOB scripts RELATIVE ${GLOBAL} ${GLOBAL}/*.as)
+list(SORT scripts)
+# What the engine itself reads besides its scripts. Content (pictures, sounds, music, models) is never the engine's: a
+# game has its own, in its own folder.
+set(engine_files freesans.sfn certificates.pem)
+foreach(f ${scripts} ${engine_files})
+  list(APPEND sources ${GLOBAL}/${f})
+  list(APPEND names engine/${f})
+endforeach()
+
+set(out "// Made by EmbedTemplates.cmake from engine/tools/cook/templates and media/engine. Do not edit.\n#include <stddef.h>\n\nnamespace cooknew\n{\n")
+set(table "")
+list(LENGTH sources count)
+math(EXPR last "${count} - 1")
+foreach(i RANGE ${last})
+  list(GET sources ${i} source)
+  list(GET names ${i} name)
+  file(READ ${source} hex HEX)
+  string(LENGTH "${hex}" length)
+  math(EXPR bytes "${length} / 2")
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," hex "${hex}")
+  string(REGEX REPLACE "((0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,))" "\\1\n" hex "${hex}")
+  string(APPEND out "    static const unsigned char file${i}[] = {\n${hex}0 };\n")
+  string(APPEND table "        { \"${name}\", file${i}, ${bytes} },\n")
+endforeach()
+string(APPEND out "\n    struct TemplateFile\n    {\n        const char* path;   // template/its/path, or engine/name\n        const unsigned char* data;\n        size_t size;\n    };\n\n")
+string(APPEND out "    extern const TemplateFile kTemplateFiles[] = {\n${table}    };\n    extern const size_t kTemplateFileCount = ${count};\n}\n")
+file(WRITE ${TO}.new "${out}")
+execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TO}.new ${TO})
+file(REMOVE ${TO}.new)

@@ -429,7 +429,7 @@ namespace nx
             char path[192];
             if (!resolveAsset(s, name.c_str(), path, sizeof(path)))
             {
-                scriptError("asset names start with asset: or global: (" + name + ")");
+                scriptError("asset names start with asset:, shared: or engine: (" + name + ")");
             }
             else if (!world().load(path, s.folder))
             {

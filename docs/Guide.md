@@ -21,7 +21,7 @@ Make a new one called `hello` with two files.
 ```cpp
 class Hello : Screen
 {
-    Font@ font = Assets::font("global:freesans.sfn", 48);
+    Font@ font = Assets::font("engine:freesans.sfn", 48);
     float x = 640;
 
     void update(float dt)
@@ -80,7 +80,7 @@ or holding Back always opens the engine's menu: a script can't block it.
 ### The engine's menus
 
 What the engine's menu does is the engine's: its items, moving between them and choosing one. How it looks is a script,
-`global/menu.as`, which draws three things. A game restyles them by changing that file:
+`engine/menu.as`, which draws three things. A game restyles them by changing that file:
 
 | Function | Draws |
 |---|---|
@@ -116,10 +116,10 @@ third. `--copy U+0041=U+E000` puts a glyph at another code point, `--skip` leave
 and `--bitmap 16` makes a bitmap 16 pixels high instead of outlines, sharp at that size.
 
 ```
-cook font -r "Basic Latin" -r latin-1 MyFont.ttf global/myfont.sfn
-cook font --sample words.txt Title.otf --codes 0xF004,0xF005 icons.woff2 global/title.sfn
-cook font Terminus16.psf.gz global/console.sfn
-cook font --info global/myfont.sfn
+cook font -r "Basic Latin" -r latin-1 MyFont.ttf showcase/shared/myfont.sfn
+cook font --sample words.txt Title.otf --codes 0xF004,0xF005 icons.woff2 showcase/shared/title.sfn
+cook font Terminus16.psf.gz showcase/shared/console.sfn
+cook font --info showcase/shared/myfont.sfn
 ```
 
 Bitmap fonts on their own keep their pixels; merged with outlines, they are scaled to them. Bitmaps of one colour stay bitmaps,
@@ -136,6 +136,11 @@ give what is chosen, or all of it, a gradient, one colour, an outline, a shadow,
 opened (a PNG, say) becomes the glyph's pixels, as high as a line, in at most 32 colours: icons and emoji of a game's own. Its
 soft edges stay soft, partly see-through in four steps. `cook font --edits` takes such pixels too, as `--list` gives them, and
 can make a font of them alone, with no other font given.
+
+The font window does it to many glyphs at once, those chosen or every one kept: *Make pixels* draws them all into pixels of one
+size, so many to a line, fitted and with soft edges if asked, which makes any font a pixel font; and *Effects* gives them a
+gradient down the line (the same bands on every letter), one colour, an outline, a shadow or thicker strokes: a title font from
+a plain one, in a moment.
 
 An SSFN font's colours, and how see-through each is, are in a colour map of 254 that all its glyphs share (cook makes them fewer,
 alike ones as one, if there would be more). A glyph in colours is at most 256 pixels square.
@@ -155,15 +160,15 @@ Hiero and Littera write them: the size is a line's height, and 0 is as it was dr
 letters side by side with a column of one colour between each, given in the order they come:
 
 ```cpp
-Font@ pixel = Assets::imageFont("global:font/pixel.png", " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?:-+=\'()/%", 21);
-Font@ chunky = Assets::font("global:font/chunky.fnt", 36);
+Font@ pixel = Assets::imageFont("shared:font/pixel.png", " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?:-+=\'()/%", 21);
+Font@ chunky = Assets::font("shared:font/chunky.fnt", 36);
 
 c.filter = FilterNearest;                          // pixels stay square
 c.paragraph(pixel, "SPREAD TO FILL ITS WIDTH.", 50, 500, 560, White, AlignJustify);
 c.filter = FilterLinear;
 ```
 
-Their own colours are kept and tinted by the text's, so white shows them as they are. Both are in `global:font`, made by
+Their own colours are kept and tinted by the text's, so white shows them as they are. Both are in `engine:font`, made by
 `engine/tools/make_pixel_fonts.py`. The cook tool leaves pictures in a folder called `font` or `fonts` as they are, so that they
 stay sharp and image fonts can be read pixel by pixel.
 
@@ -173,7 +178,7 @@ A `Batch` keeps many sprites of one picture from frame to frame and draws them a
 of tiles. Each has a place, a size, a turn about its middle, a part of the picture and a colour, and is changed by its number:
 
 ```cpp
-Batch@ stars = Batch(Assets::texture("global:picture/sprite-wisp.png"));
+Batch@ stars = Batch(Assets::texture("shared:picture/sprite-wisp.png"));
 for (uint i = 0; i < 1500; i++)
     stars.addFrame(4, 2, i % 8, random(0, 1280), random(0, 720), 16, 16, Color(1, 1, 1, 0.3f));
 
@@ -417,7 +422,7 @@ The same entities can be in space: x right, y up, z towards you, in metres. `Spa
 groups, `onHit` and `lifetime` work as they do on the plane.
 
 ```cpp
-Model@ robot = Assets::model("global:model/robot.glb");
+Model@ robot = Assets::model("shared:model/robot.glb");
 Entity@ hero;
 
 void onEnter()
@@ -484,7 +489,7 @@ The Moves demo has one of each, and the robot's "stride" is a walk that goes for
 `robot.reach("hand.r", place)` bends a limb's two bones, over whatever it plays, so that its end touches a place: a hand on a lever,
 a foot on a step. Up to four at once; amount 0 lets one go. In the Moves demo, Fire makes the robots reach for the drone.
 
-For more than a few animations, `#include "global:states.as"` brings in `AnimationStates`: states, each an animation, and links
+For more than a few animations, `#include "engine:states.as"` brings in `AnimationStates`: states, each an animation, and links
 between them, with how long each change takes and whether it waits for the first to finish. `travel` goes the shortest way along
 the links, playing each state between, and a state that doesn't loop can say what comes after it:
 
@@ -582,7 +587,7 @@ A region may come from a file, or be made up from its numbers so that it is the 
 
 ```json
 { "entities": [
-  { "model": "global:model/oak.glb", "place": [4, 0, 2], "onLand": true, "angles": 90, "size": 1.2, "capsule": [0.3, 4], "wall": true },
+  { "model": "shared:model/oak.glb", "place": [4, 0, 2], "onLand": true, "angles": 90, "size": 1.2, "capsule": [0.3, 4], "wall": true },
   { "shape": "box", "color": "#b08048", "place": [3, 0.5, 1], "cube": [1, 1, 1], "mass": 5 },
   { "glow": 2, "light": [1, 0.7, 0.3], "range": 8, "place": [0, 3, 0] }
 ] }
@@ -609,11 +614,11 @@ digits, dots and dashes.
 
 ### Using a scene in a game
 
-A screen can include files of script that are shared: `#include "global:scene.as"` brings in `Level`, which makes a scene just as
+A screen can include files of script that are shared: `#include "engine:scene.as"` brings in `Level`, which makes a scene just as
 the editor does, land, sky, roads and all:
 
 ```cpp
-#include "global:scene.as"
+#include "engine:scene.as"
 
 Level level;
 void onEnter() { level.load("asset:village.json"); level.set("health", 100); }
@@ -648,7 +653,7 @@ string kept = Space::landEdits;                      // all of it, as text for a
 Space::restoreLand(kept);                            // on land of as many squares
 ```
 
-`Space::hole(x, z, 3)` opens the land, so that there can be something under it: the cave pieces in `global:model` (`cave-mouth`,
+`Space::hole(x, z, 3)` opens the land, so that there can be something under it: the cave pieces in `engine:model` (`cave-mouth`,
 `cave-tunnel`, `cave-bend`, `cave-slope`, `cave-room` and `cave-end`) meet on a grid of 4 metres. A model of your own whose name begins with one of those joins them in the editor, so an entrance can look
 like anything. Road pieces (`road-straight`, `road-bend`, `road-t`, `road-cross` and `road-end`) meet on a grid of 8 metres. The sun doesn't reach what has a material whose name begins with `indoors`. `Space::edges = true` puts walls that
 can't be seen at the sides of the land.
@@ -657,7 +662,7 @@ can't be seen at the sides of the land.
 
 ### Those who move by themselves
 
-`#include "global:ai.as"` brings in `Agent` and `Crowd`. An agent is a walker with a role: a **guard** stands where it was
+`#include "engine:ai.as"` brings in `Agent` and `Crowd`. An agent is a walker with a role: a **guard** stands where it was
 put and chases what it sees, a **patrol** walks a route of places, a **wanderer** walks about near home, and there are
 **chase**, **flee**, **follow** and **still**. It sees with a range and a field of view, and only what no wall is in front of;
 it hears noises the game makes; it searches where it last saw you, and goes back to what it was doing. Its `state`
@@ -715,13 +720,13 @@ hills to dig and build in, in the first person; at 60 frames a second on the ori
 ### Wind
 
 Plants lean with the wind: give a thing a `sway`, how far its top moves for each metre of height (about 0.02 for a tree, 0.15 for
-`global:model/grass.glb`), or `"sway"` in a scene file. `Space::wind = Vec3(1, 0, 0.4f)` says which way it blows and how hard, and
+`shared:model/grass.glb`), or `"sway"` in a scene file. `Space::wind = Vec3(1, 0, 0.4f)` says which way it blows and how hard, and
 gusts roll across a wood as a wave. The base stays where it is, it is only how things are drawn, and it costs the same on every
 platform. The editor gives trees, bushes and grass their sway when they are added.
 
 ### Grass, impostors and sprites
 
-`Space::grass(Assets::model("global:model/grass.glb"), 3, 30)` grows tufts over the land near the camera, so many to a
+`Space::grass(Assets::model("shared:model/grass.glb"), 3, 30)` grows tufts over the land near the camera, so many to a
 square metre and out to a distance: only where the land is green, flat enough and dry, coloured as the land is there, and
 bending in the wind. It is made a few squares at a time as you move, and again where the land is changed. A scene file says
 `"grass": 2.5`, and the editor has it on the Land tab. On the original Xbox, where vertices can't be moved, it stands still.
@@ -734,7 +739,7 @@ A sprite is a picture that stands upright and turns to face the camera, as the c
 
 ```cpp
 Entity@ wisp = Space::spawn(place);
-wisp.sprite(Assets::texture("global:picture/sprite-wisp.png"), 4, 2);  // four sides across, two frames down
+wisp.sprite(Assets::texture("shared:picture/sprite-wisp.png"), 4, 2);  // four sides across, two frames down
 wisp.size = Vec3(1.3f, 1.3f, 1.3f);
 wisp.spriteFrame = uint(App::time * 5) % 2;
 ```
@@ -842,7 +847,7 @@ A style has `back`, `text`, `line`, `track`, `lineWidth`, `radius`, `scale` and 
 ## Shaders, bloom and grading
 
 ```cpp
-Effect@ tube = Assets::effect("global:effect/tube.fx");
+Effect@ tube = Assets::effect("shared:effect/tube.fx");
 Effect@ flag = Assets::effect("asset:flag.fx");
 
 cloth.effect(flag);                // on a thing in space
@@ -898,7 +903,7 @@ float4 paint(float4 color, float2 uv, float3 place, float3 normal, inout float g
 | `upward`, `farthest` | Which way is up as the camera sees it (right, up, away), and how far it sees |
 
 The last three rows are on GPUs where `Space::depthEffects`: Windows, Linux, macOS, the Xbox One and the Xbox 360. They are enough for god rays,
-fog by distance, outlines where things meet and the like: `global:effect/rays.fx` is god rays, written that way.
+fog by distance, outlines where things meet and the like: `shared:effect/rays.fx` is god rays, written that way.
 
 It is written as HLSL is, and every number with a point in it. `float2` to `float4`, `lerp`, `frac`, `saturate` and `fmod` have their
 OpenGL names put in for you; keep to what both have. Don't name anything `out`, `in`, `sample`, `texture`, `step`, `distance` or any
@@ -933,7 +938,7 @@ if (Space::raycast(from, to, hit, normal))
 A decal lays a picture over whatever is at a place, as a sticker would be: a mark, a hole, a splash or a footprint. It wraps over the
 models and meshes there that don't bend, the land and the ground, and stays where it is put, as an entity of its own that can be
 coloured, faded or destroyed. `Space::decals` is how many there can be, 64 to begin with; past it, the oldest goes. They work on every
-GPU. `global:picture/decal-splash.png` (white, for colouring), `decal-scorch.png` and `decal-hole.png` are there to use.
+GPU. `shared:picture/decal-splash.png` (white, for colouring), `decal-scorch.png` and `decal-hole.png` are there to use.
 
 ### Grading
 
@@ -968,8 +973,24 @@ original Xbox.
 
 ```cpp
 Texture@ ship = Assets::texture("asset:ship.png");   // this screen's asset folder
-Sound@ hit = Assets::sound("global:sound/hit.wav");  // shared by all screens
+Sound@ hit = Assets::sound("shared:sound/hit.wav");  // the game's shared folder, for all its screens
+Font@ font = Assets::font("engine:freesans.sfn", 24); // the engine's own
 ```
+
+A game's media is three things. Its folder (`media/showcase` for the showcase) has a folder for each screen, each with its
+`asset` folder, and a `shared` folder for what its screens share: pictures, sounds, music, models, and `theme.json`, the look of
+every screen's widgets and the sounds they make, under a screen's own theme. `media/engine` is the engine's own, and holds nothing
+of any game's: its menus (`menu.as`), scripts to include (`scene.as`, `states.as`, `ai.as`), the font its menus fall back on, and
+the certificates it reaches secure sites with. And `media/game.json`, if there is one, says which folder is the game, the screen
+it opens on, and the window's title:
+
+```json
+{ "title": "Star Quest", "folder": "star-quest", "home": "main" }
+```
+
+Its saves are kept by its folder's name. Without one, the game is the showcase. `cook new` makes a game to start from (see the
+cook tool's README): `cook new 2d star-quest --title "Star Quest"` writes a media folder with the engine's files, a `game.json`, and a title screen
+and a game to change.
 
 A name can be an address too: `Assets::texture("https://...")` fetches a picture from the web.
 
@@ -1289,7 +1310,7 @@ if (request.done && !request.failed)
     show(request.status, request.text);
 ```
 
-Certificates are checked, against those in `media/global/certificates.pem`: a server that can't be trusted is refused, and `error`
+Certificates are checked, against those in `media/engine/certificates.pem`: a server that can't be trusted is refused, and `error`
 says why. An answer may be up to 4 MB. `Net::post` sends something.
 
 A `WebSocket` stays open, for messages both ways with a web server: a chat, a lobby, scores as they change.

@@ -482,6 +482,20 @@ public sealed class PixelGlyph
         }
     }
 
+    // From one colour at a height of the line to another at a lower one, above and below kept at the ends: the same
+    // bands on every glyph of a font.
+    public void GradientBetween(uint from, uint to, double top, double bottom, bool[]? chosen)
+    {
+        for (int i = 0; i < Data.Length; i++)
+        {
+            if (!Ink(Data[i]) || !In(chosen, i)) continue;
+            double y = Top - (i / Width + 0.5) * Pixel;
+            double t = top > bottom ? Math.Clamp((top - y) / (top - bottom), 0, 1) : 0;
+            uint c = Mix(from, to, t);
+            Data[i] = (Data[i] & 0xFF000000u) | (c & 0xFFFFFF);
+        }
+    }
+
     public void Colour(uint colour, bool[]? chosen)
     {
         for (int i = 0; i < Data.Length; i++)

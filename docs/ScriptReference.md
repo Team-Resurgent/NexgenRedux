@@ -144,7 +144,7 @@ A film: MPEG-1 with MP2 sound, in a .mpg. Its picture is drawn like any other im
 
 ## Assets
 
-Loading. Names start with `asset:` for the screen's own files, `global:` for shared ones or `own:` for those that the player brought.
+Loading. Names start with `asset:` for the screen's own files, `shared:` for those its game's screens share (in the game's `shared` folder), `engine:` for the engine's own, or `own:` for those that the player brought.
 
 | | |
 |---|---|
@@ -390,7 +390,7 @@ Sound as numbers, -1 to 1, that a script writes and reads one at a time: a laser
 | `void set(uint frame, float value)` | Every channel of one frame. |
 | `void set(uint frame, float left, float right)` | The left and right of one frame; their middle if there is only one channel. |
 | `Voice play(float volume = 1, float pan = 0, float pitch = 1, bool loop = false) const` | Plays them as an effect, as they are now. |
-| `Samples@ Assets::samples(const string &in name)` | A sound's samples, read now, to look at or change: `asset:`, `global:` or `own:`. Null if there is none. |
+| `Samples@ Assets::samples(const string &in name)` | A sound's samples, read now, to look at or change: `asset:`, `shared:`, `engine:` or `own:`. Null if there is none. |
 
 ## AudioStream
 
@@ -532,7 +532,7 @@ Numbers, text and flags, in lists and by name: for files, and for what comes fro
 | `void remove(const string &in key)` | Takes a part out. |
 | `void remove(uint index)` | The same, by number. |
 | `string Assets::read(const string &in name)` | What is in a text file, at once. If the screen has written one of that name, that is what it is. |
-| `array<string>@ Assets::list(const string &in folder)` | The names of the files in a folder: `own:`, or `asset:` or `global:` and a name. |
+| `array<string>@ Assets::list(const string &in folder)` | The names of the files in a folder: `own:`, or `asset:`, `shared:` or `engine:` and a name. |
 | `array<string>@ Assets::dropped()` | The names of files that were dropped on the window since it last asked. They are in `own:`, which is kept from one time to the next. |
 | `void Assets::forget(const string &in name)` | Goes back to the file that came with the screen, and loses what was written over it. While developing it is the only one, and nothing is done. |
 | `bool Assets::write(const string &in name, const string &in text)` | Writes one of the screen's own files: `asset:` something `.json`. While developing it is the file itself; otherwise it is kept with the saves, and read from there from then on. False if it couldn't be. |
@@ -561,7 +561,7 @@ A picture held as its pixels, from the top left, up to 2048 a side.
 | `string png() const` | As a PNG file, in a string: to send, or to keep in a save. |
 | `bool save(const string &in name)` | Keeps them as a PNG with the saves: `saved:` and a short, plain name that ends in .png. Assets::pixels reads it back. On a computer it is a file in the saves' folder. False if it couldn't be. |
 | `Pixels@ Assets::pixelsFrom(const string &in file)` | A picture's pixels from the bytes of a PNG, JPEG, TGA, BMP or GIF: from a Zip, the web or a save. Null if they aren't one, of up to 2048 pixels a side. |
-| `Pixels@ Assets::pixels(const string &in name)` | A picture's pixels, read now: `asset:`, `global:` or `own:`, or `saved:` for one that Pixels.save kept. Null if there is none. |
+| `Pixels@ Assets::pixels(const string &in name)` | A picture's pixels, read now: `asset:`, `shared:`, `engine:` or `own:`, or `saved:` for one that Pixels.save kept. Null if there is none. |
 
 ## Data
 

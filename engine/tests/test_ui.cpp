@@ -216,10 +216,10 @@ NX_TEST(uiFilesAreChecked)
     Ui& ui = *w.services.ui;
     const auto load = [&](const char* text)
     {
-        w.platform.extraPath = "global/page.json";
+        w.platform.extraPath = "engine/page.json";
         w.platform.extraText = text;
         ui.root().removeAll();
-        return ui.load("global:page.json", ui.root(), w.screens.object());
+        return ui.load("engine:page.json", ui.root(), w.screens.object());
     };
     NX_EXPECT(load("{ \"column\": [ { \"label\": \"@hello\", \"id\": \"l\" }, { \"tabs\": [ { \"title\": \"A\", \"page\": [ { \"button\": \"b\", \"id\": \"b\" } ] }, { \"title\": \"B\", \"page\": [] } ] } ], \"grow\": 1 }"));
     NX_EXPECT(named(w, "b") && named(w, "l"));
@@ -230,14 +230,14 @@ NX_TEST(uiFilesAreChecked)
     NX_EXPECT(!load("{ \"button\": "));
     NX_EXPECT(!ui.load("secret.json", ui.root(), nullptr));
     w.platform.extraText = "{ \"hello\": \"Bonjour\" }";
-    NX_EXPECT(ui.words("global:page.json") && strcmp(ui.word("hello"), "Bonjour") == 0 && strcmp(ui.word("other"), "other") == 0);
+    NX_EXPECT(ui.words("engine:page.json") && strcmp(ui.word("hello"), "Bonjour") == 0 && strcmp(ui.word("other"), "other") == 0);
     for (const char* bad : { "{ \"colors\": { \"accent\": \"#12\" } }", "{ \"styles\": { \"button\": { \"bakc\": \"#ffffff\" } } }", "{ \"styles\": { \"x\": { \"base\": \"nothing\" } } }", "{ \"stiles\": {} }", "{ \"styles\": { \"x\": { \"back\": \"$nothing\" } } }", "{" })
     {
         w.platform.extraText = bad;
-        NX_EXPECT(!ui.loadTheme("global:page.json") && ui.error()[0]);
+        NX_EXPECT(!ui.loadTheme("engine:page.json") && ui.error()[0]);
     }
     w.platform.extraText = "{ \"colors\": { \"accent\": \"#ff0000\" } }";
-    NX_EXPECT(ui.loadTheme("global:page.json"));
+    NX_EXPECT(ui.loadTheme("engine:page.json"));
     w.step(2);
     NX_EXPECT(!w.screens.failed());
 }

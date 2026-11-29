@@ -121,9 +121,13 @@ namespace nx
     {
         const char* name = json.text();
         char path[192];
-        if (strncmp(name, "global:", 7) == 0)
+        if (strncmp(name, "engine:", 7) == 0)
         {
-            snprintf(path, sizeof(path), "global/%s", name + 7);
+            snprintf(path, sizeof(path), "engine/%s", name + 7);
+        }
+        else if (strncmp(name, "shared:", 7) == 0 && strstr(name, "..") == nullptr)
+        {
+            snprintf(path, sizeof(path), "%.*s/shared/%s", static_cast<int>(strcspn(m_folder, "/")), m_folder, name + 7);
         }
         else if (strncmp(name, "asset:", 6) == 0)
         {
@@ -135,7 +139,7 @@ namespace nx
         }
         else
         {
-            fail(file, json.line(), "%s: asset names start with asset:, global: or own:", name);
+            fail(file, json.line(), "%s: asset names start with asset:, shared:, engine: or own:", name);
             return nullptr;
         }
         return type == AssetType::Font ? m_assets.font(path, size) : type == AssetType::Model ? m_assets.model(path) : type == AssetType::Sound ? m_assets.sound(path) : m_assets.texture(path);

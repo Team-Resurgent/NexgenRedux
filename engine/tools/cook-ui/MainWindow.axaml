@@ -12,7 +12,10 @@
         <TextBlock Text="Nexgen Cook" FontSize="24" FontWeight="SemiBold" />
         <TextBlock Classes="label" Text="Images, sounds and 3D models, made ready for the engine" Margin="0,6,0,0" />
       </StackPanel>
-      <Button x:Name="MakeFont" Grid.Column="1" Content="Make a font…" ToolTip.Tip="An SSFN font from TrueType, OpenType and SSFN fonts, of the characters chosen" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
+        <Button x:Name="NewGame" Content="New game…" ToolTip.Tip="A game to start from: the engine's own files, and a title screen and screens from a template" />
+        <Button x:Name="MakeFont" Content="Make a font…" ToolTip.Tip="An SSFN font from TrueType, OpenType, WOFF, SSFN and bitmap fonts, of the characters chosen" />
+      </StackPanel>
     </Grid>
 
     <Border Grid.Row="1" Classes="card">

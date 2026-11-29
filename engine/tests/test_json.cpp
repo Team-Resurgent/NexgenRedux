@@ -153,7 +153,7 @@ NX_TEST(screensWriteTheirOwnFiles)
     open(f, "class A : Screen { void onEnter() { Assets::write(\"asset:first.json\", \"[]\"); Assets::write(\"asset:other.json\", \"[]\"); Assets::forget(\"asset:first.json\"); Assets::forget(\"asset:never.json\"); } }");
     NX_EXPECT(!f.screens.failed() && f.platform.kept.count("shapes.first") == 0 && f.platform.kept.count("shapes.other") == 1);
     Rig no;
-    open(no, "class A : Screen { void onEnter() { Assets::forget(\"global:a.json\"); } }");
+    open(no, "class A : Screen { void onEnter() { Assets::forget(\"engine:a.json\"); } }");
     NX_EXPECT(no.screens.failed());
 
     // While developing, it is the file itself.
@@ -163,7 +163,7 @@ NX_TEST(screensWriteTheirOwnFiles)
     NX_EXPECT(strcmp(d.save.get("ok", ""), "y") == 0 && d.platform.written == "showcase/shapes/asset/first.json" && d.platform.kept.empty());
 
     // Nothing but that.
-    for (const char* name : { "global:a.json", "asset:main.as", "asset:../../a.json", "asset:a b.json", "asset:.json", "asset:aVeryLongNameThatNoXboxCouldEverKeep.json", "C:/a.json", "" })
+    for (const char* name : { "engine:a.json", "asset:main.as", "asset:../../a.json", "asset:a b.json", "asset:.json", "asset:aVeryLongNameThatNoXboxCouldEverKeep.json", "C:/a.json", "" })
     {
         Rig bad;
         open(bad, (std::string("class A : Screen { void onEnter() { Assets::write(\"") + name + "\", \"x\"); } }").c_str());
@@ -202,12 +202,12 @@ NX_TEST(playersBringFiles)
 NX_TEST(screensIncludeOtherFiles)
 {
     Rig r;
-    r.platform.files["global/lib.as"] = "#include \"global:more.as\"\nint twice(int v) { return more(v) * 2; }\n";
-    r.platform.files["global/more.as"] = "int more(int v) { return v + 1; }\n";
-    open(r, "#include \"global:lib.as\"\n  #include \"global:more.as\"\nclass A : Screen { void onEnter() { Save::set(\"t\", \"\" + twice(4)); } }");
+    r.platform.files["engine/lib.as"] = "#include \"engine:more.as\"\nint twice(int v) { return more(v) * 2; }\n";
+    r.platform.files["engine/more.as"] = "int more(int v) { return v + 1; }\n";
+    open(r, "#include \"engine:lib.as\"\n  #include \"engine:more.as\"\nclass A : Screen { void onEnter() { Save::set(\"t\", \"\" + twice(4)); } }");
     NX_EXPECT(!r.screens.failed() && strcmp(r.save.get("t", ""), "10") == 0);
     Rig bad;
-    open(bad, "#include \"global:none.as\"\nclass A : Screen {}");
+    open(bad, "#include \"engine:none.as\"\nclass A : Screen {}");
     NX_EXPECT(bad.screens.failed() && strstr(bad.screens.error(), "none.as"));
 }
 
@@ -237,7 +237,7 @@ NX_TEST(scriptsHavePixelsDataAndRandom)
                 Pixels@ back = Assets::pixels("saved:shot.png");
                 check(back !is null && back.width == 4 && near(back.get(1, 1).b, 1) && near(back.get(3, 0).g, 1));
                 check(Assets::pixels("saved:none.png") is null);
-                Pixels@ bricks = Assets::pixels("global:picture/bricks.png");
+                Pixels@ bricks = Assets::pixels("shared:picture/bricks.png");
                 check(bricks !is null && bricks.width > 0 && bricks.copy().width == bricks.width);
 
                 // Bytes.
@@ -381,7 +381,7 @@ NX_TEST(scriptsHaveCurvesBatchesFontsAndZips)
                 check(Zip(opened.bytes).count == 2);
 
                 // A batch of sprites; fonts drawn beforehand.
-                @stars = Batch(Assets::texture("global:picture/bricks.png"));
+                @stars = Batch(Assets::texture("shared:picture/bricks.png"));
                 for (uint i = 0; i < 1000; i++)
                     stars.addFrame(4, 4, i, i % 40 * 20, i / 40 * 20, 16, 16, Color(1, 1, 1, 0.5f), i);
                 uint last = stars.addPart(0, 0, 8, 8, 0, 0, 4, 4);
@@ -390,8 +390,8 @@ NX_TEST(scriptsHaveCurvesBatchesFontsAndZips)
                 check(stars.count == 1001 && near(stars.place(last), Vec2(5, 6)));
                 stars.removeLast();
                 check(stars.count == 1000 && stars.texture !is null);
-                @pixel = Assets::imageFont("global:font/pixel.png", " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?:-+=\'()/%", 14);
-                @chunky = Assets::font("global:font/chunky.fnt", 36);
+                @pixel = Assets::imageFont("shared:font/pixel.png", " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?:-+=\'()/%", 14);
+                @chunky = Assets::font("shared:font/chunky.fnt", 36);
                 check(!pixel.failed && !chunky.failed);
                 check(near(pixel.measure("I").y, 18) && near(pixel.measure("AB").x, 14 * (5 + 1 + 5 + 1) / 7.0f) && near(chunky.measure("A").y, 36));
                 Save::set("done", "y");
@@ -409,7 +409,7 @@ NX_TEST(scriptsHaveCurvesBatchesFontsAndZips)
 
     // What can't be.
     for (const char* code : { "Data::gunzip(\"not that\");", "Data::inflate(\"\");", "Zip z; z.read(\"none\");", "Curve c; for (int i = 0; i < 33; i++) c.add(Vec2());",
-             "Batch b; b.move(3, 0, 0);", "Assets::imageFont(\"global:font/pixel.png\", \"\");" })
+             "Batch b; b.move(3, 0, 0);", "Assets::imageFont(\"shared:font/pixel.png\", \"\");" })
     {
         Rig bad;
         open(bad, (std::string("class A : Screen { void onEnter() { ") + code + " } }").c_str());
@@ -438,9 +438,9 @@ NX_TEST(scriptsMakeSound)
                 check(abs(stereo.get(3, 0) + 0.5f) < 0.001f && abs(stereo.get(3, 1) - 0.25f) < 0.001f);
 
                 // A sound's own samples.
-                Samples@ coin = Assets::samples("global:sound/coin.wav");
+                Samples@ coin = Assets::samples("shared:sound/coin.wav");
                 check(coin !is null && coin.frames > 1000 && coin.rate > 0);
-                check(Assets::samples("global:sound/none.wav") is null);
+                check(Assets::samples("shared:sound/none.wav") is null);
 
                 // A stream takes as much as there is room for.
                 AudioStream stream(48000, 2, 0.1f);

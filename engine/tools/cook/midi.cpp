@@ -309,27 +309,28 @@ namespace
         int harmonics;
         double bright, pulse;
         Moving moving;
+        const char* like = nullptr;   // held: the line nearest it, to hear it by, and begin one's own from
     };
     const Made kMade[] = {
         { "piano", "triangle 261.6 1.6s vol 0.45 grit 0.02 fade 2.2", 0, 0, 0, {} },
         { "bells", "sine 261.6 1.4s vol 0.45 fade 1.6", 0, 0, 0, {} },
-        { "organ", nullptr, 6, 0.8, 0, { .tremolo = 0.18, .tremoloTimes = 6 } },
+        { "organ", nullptr, 6, 0.8, 0, { .tremolo = 0.18, .tremoloTimes = 6 }, "sine 261.6 1s vol 0.4 tremolo 0.18 6 fade 0" },
         { "guitar", "saw 261.6 1.2s vol 0.35 soft 0.5 fade 2", 0, 0, 0, {} },
         { "bass", "saw 261.6 1.0s vol 0.45 soft 0.6 fade 1.4", 0, 0, 0, {} },
-        { "strings", nullptr, 10, 0.75, 0, { .voices = 3, .vibrato = 0.02, .vibratoTimes = 5 } },
-        { "brass", nullptr, 8, 0.9, 0, { .vibrato = 0.025, .vibratoTimes = 5 } },
-        { "reed", nullptr, 3, 0.5, 0, { .vibrato = 0.03, .vibratoTimes = 5 } },
-        { "lead", nullptr, 0, 0, 0.5, { .vibrato = 0.02, .vibratoTimes = 6, .pwm = 0.2, .pwmTimes = 2 } },
-        { "pad", nullptr, 4, 0.4, 0, { .voices = 3, .tremolo = 0.15, .tremoloTimes = 1 } },
-        { "synth", nullptr, 0, 0, 0.25, { .pwm = 0.15, .pwmTimes = 3 } },
+        { "strings", nullptr, 10, 0.75, 0, { .voices = 3, .vibrato = 0.02, .vibratoTimes = 5 }, "saw 261.6 1s vol 0.35 soft 0.4 vibrato 0.004 5 fade 0" },
+        { "brass", nullptr, 8, 0.9, 0, { .vibrato = 0.025, .vibratoTimes = 5 }, "saw 261.6 1s vol 0.4 soft 0.2 vibrato 0.005 5 fade 0" },
+        { "reed", nullptr, 3, 0.5, 0, { .vibrato = 0.03, .vibratoTimes = 5 }, "triangle 261.6 1s vol 0.45 vibrato 0.006 5 fade 0" },
+        { "lead", nullptr, 0, 0, 0.5, { .vibrato = 0.02, .vibratoTimes = 6, .pwm = 0.2, .pwmTimes = 2 }, "square 261.6 1s vol 0.35 pwm 0.2 2 vibrato 0.004 6 fade 0" },
+        { "pad", nullptr, 4, 0.4, 0, { .voices = 3, .tremolo = 0.15, .tremoloTimes = 1 }, "triangle 261.6 1s vol 0.4 vibrato 0.01 5 tremolo 0.15 1 fade 0" },
+        { "synth", nullptr, 0, 0, 0.25, { .pwm = 0.15, .pwmTimes = 3 }, "square 261.6 1s vol 0.35 duty 0.25 pwm 0.15 3 fade 0" },
         { "epiano", "sine 261.6 1.6s vol 0.45 fm 1 0.35 fade 2.2", 0, 0, 0, {} },
         { "marimba", "sine 261.6 0.6s vol 0.5 fm 4 0.25 fade 3.5", 0, 0, 0, {} },
         { "vibes", "sine 261.6 2s vol 0.4 fm 4 0.12 tremolo 0.35 5 fade 1.4", 0, 0, 0, {} },
         { "harp", "triangle 261.6 1.4s vol 0.45 soft 0.3 fade 2.5", 0, 0, 0, {} },
         { "pluck", "saw 261.6 0.7s vol 0.4 filter low 3000>300 0.3 fade 2", 0, 0, 0, {} },
         { "steel", "sine 261.6 1s vol 0.45 fm 1.5 0.5 fade 2.2", 0, 0, 0, {} },
-        { "flute", nullptr, 2, 0.15, 0, { .vibrato = 0.04, .vibratoTimes = 5 } },
-        { "chip", nullptr, 0, 0, 0.125, {} },
+        { "flute", nullptr, 2, 0.15, 0, { .vibrato = 0.04, .vibratoTimes = 5 }, "sine 261.6 1s vol 0.45 vibrato 0.006 5 fade 0" },
+        { "chip", nullptr, 0, 0, 0.125, {}, "square 261.6 1s vol 0.3 duty 0.125 fade 0" },
         { "sid bass", "saw 261.6 0.8s vol 0.35 filter low 2500>200 0.8 fade 1", 0, 0, 0, {} },
         { "sid lead", "square 261.6 2s vol 0.3 pwm 0.35 2 vibrato 0.008 6 fade 0.3", 0, 0, 0, {} },
         { "kick", "sine 160>45 0.3s vol 0.9 fade 1.5", 0, 0, 0, {} },
@@ -346,6 +347,26 @@ namespace
     };
     const char* const kFamilies[] = { "Piano", "Chromatic", "Organ", "Guitar", "Bass", "Strings", "Ensemble", "Brass", "Reed", "Pipe",
                                       "Synth lead", "Synth pad", "Synth effects", "Ethnic", "Percussive", "Sound effects" };
+
+    // General MIDI's 128 instruments, by name.
+    const char* const kGeneralMidi[128] = {
+        "Acoustic Grand Piano", "Bright Acoustic Piano", "Electric Grand Piano", "Honky-tonk Piano", "Electric Piano 1", "Electric Piano 2", "Harpsichord", "Clavinet",
+        "Celesta", "Glockenspiel", "Music Box", "Vibraphone", "Marimba", "Xylophone", "Tubular Bells", "Dulcimer",
+        "Drawbar Organ", "Percussive Organ", "Rock Organ", "Church Organ", "Reed Organ", "Accordion", "Harmonica", "Tango Accordion",
+        "Nylon Guitar", "Steel Guitar", "Jazz Guitar", "Clean Guitar", "Muted Guitar", "Overdriven Guitar", "Distortion Guitar", "Guitar Harmonics",
+        "Acoustic Bass", "Fingered Bass", "Picked Bass", "Fretless Bass", "Slap Bass 1", "Slap Bass 2", "Synth Bass 1", "Synth Bass 2",
+        "Violin", "Viola", "Cello", "Contrabass", "Tremolo Strings", "Pizzicato Strings", "Orchestral Harp", "Timpani",
+        "String Ensemble 1", "String Ensemble 2", "Synth Strings 1", "Synth Strings 2", "Choir Aahs", "Voice Oohs", "Synth Voice", "Orchestra Hit",
+        "Trumpet", "Trombone", "Tuba", "Muted Trumpet", "French Horn", "Brass Section", "Synth Brass 1", "Synth Brass 2",
+        "Soprano Sax", "Alto Sax", "Tenor Sax", "Baritone Sax", "Oboe", "English Horn", "Bassoon", "Clarinet",
+        "Piccolo", "Flute", "Recorder", "Pan Flute", "Blown Bottle", "Shakuhachi", "Whistle", "Ocarina",
+        "Square Lead", "Sawtooth Lead", "Calliope Lead", "Chiff Lead", "Charang Lead", "Voice Lead", "Fifths Lead", "Bass and Lead",
+        "New Age Pad", "Warm Pad", "Polysynth Pad", "Choir Pad", "Bowed Pad", "Metallic Pad", "Halo Pad", "Sweep Pad",
+        "Rain", "Soundtrack", "Crystal", "Atmosphere", "Brightness", "Goblins", "Echoes", "Sci-fi",
+        "Sitar", "Banjo", "Shamisen", "Koto", "Kalimba", "Bagpipe", "Fiddle", "Shanai",
+        "Tinkle Bell", "Agogo", "Steel Drums", "Woodblock", "Taiko Drum", "Melodic Tom", "Synth Drum", "Reverse Cymbal",
+        "Guitar Fret Noise", "Breath Noise", "Seashore", "Bird Tweet", "Telephone Ring", "Helicopter", "Applause", "Gunshot",
+    };
 
     // General MIDI's 128, each the made sound nearest it.
     const char* soundForProgram(int program)
@@ -562,6 +583,46 @@ namespace
         fprintf(stderr, "%s\ncook music --help says what can be asked.\n", why.c_str());
         return 2;
     }
+}
+
+// General MIDI's drum keys, 35 to 81, by name.
+static const char* const kGeneralMidiDrums[47] = {
+    "Acoustic Bass Drum", "Bass Drum", "Side Stick", "Acoustic Snare", "Hand Clap", "Electric Snare", "Low Floor Tom", "Closed Hi-Hat",
+    "High Floor Tom", "Pedal Hi-Hat", "Low Tom", "Open Hi-Hat", "Low-Mid Tom", "Hi-Mid Tom", "Crash Cymbal 1", "High Tom",
+    "Ride Cymbal 1", "Chinese Cymbal", "Ride Bell", "Tambourine", "Splash Cymbal", "Cowbell", "Crash Cymbal 2", "Vibraslap",
+    "Ride Cymbal 2", "Hi Bongo", "Low Bongo", "Mute Hi Conga", "Open Hi Conga", "Low Conga", "High Timbale", "Low Timbale",
+    "High Agogo", "Low Agogo", "Cabasa", "Maracas", "Short Whistle", "Long Whistle", "Short Guiro", "Long Guiro",
+    "Claves", "Hi Wood Block", "Low Wood Block", "Mute Cuica", "Open Cuica", "Mute Triangle", "Open Triangle",
+};
+
+// Every sound made here for an instrument or drum: its name, its line (or, held, the line nearest it), whether it is
+// held, and General MIDI's instruments it is for, a line of JSON each.
+int musicInstruments()
+{
+    for (const Made& m : kMade)
+    {
+        std::string programs;
+        for (int p = 0; p < 128; p++)
+        {
+            if (!strcmp(soundForProgram(p), m.name))
+            {
+                programs += std::string(programs.empty() ? "\"" : ",\"") + kGeneralMidi[p] + "\"";
+            }
+        }
+        for (int key = 35; key <= 81; key++)
+        {
+            if (!strcmp(soundForDrum(key), m.name))
+            {
+                programs += std::string(programs.empty() ? "\"" : ",\"") + kGeneralMidiDrums[key - 35] + "\"";
+            }
+        }
+        static const char* const drums[] = { "kick", "snare", "clap", "closed hat", "open hat", "crash", "ride", "tom", "cowbell", "shaker", "conga" };
+        bool drum = false;
+        for (const char* d : drums) drum = drum || !strcmp(d, m.name);
+        printf("{\"name\":\"%s\",\"line\":\"%s\",\"held\":%s,\"drum\":%s,\"programs\":[%s]}\n", m.name, m.line ? m.line : m.like,
+               m.line ? "false" : "true", drum ? "true" : "false", programs.c_str());
+    }
+    return 0;
 }
 
 int musicImport(int argc, char** argv)

@@ -15,6 +15,7 @@
 
 int musicImport(int argc, char** argv);
 int musicPlay();
+int musicInstruments();
 
 using nx::i16;
 using nx::u8;
@@ -43,6 +44,8 @@ namespace
         "      --transpose CH=N     a channel's notes up or down N semitones; dKEY=N a drum key's\n"
         "  cook music import --info <song.mid>   its channels and drum keys, a line of JSON each\n"
         "  cook music info <song>   its name and channels\n"
+        "  cook music instruments   the sounds made for instruments and drums, a line of JSON each: name, line, held,\n"
+        "                           and General MIDI's instruments it is for\n"
         "  cook music play          a song played on this computer's sound, as an editor tells it, a line at a time:\n"
         "                           open FILE, update FILE (taken in as it plays), play ORDER ROW, stop,\n"
         "                           loop off|song|pattern|once, mute CHANNEL 0|1, note CHANNEL INSTRUMENT NOTE (a note\n"
@@ -307,6 +310,10 @@ int cookMusic(int argc, char** argv)
     if (!strcmp(argv[0], "play") && argc == 1)
     {
         return musicPlay();
+    }
+    if (!strcmp(argv[0], "instruments") && argc == 1)
+    {
+        return musicInstruments();
     }
     if (!strcmp(argv[0], "import"))
     {

@@ -60,7 +60,7 @@ same for a sample made from a line here: each change in the Sounds window is the
 with it, with nothing to save. In the Sounds window the keys Z to M and Q to I play the sound as a piano, Z as it is; notes in turn are written by
 their names, C4 middle C (hertz too), and the pitch sliders say the note nearest. All of it is cook music underneath, and the engine's own player, so it sounds as it will in the game.
 
-"Make a sound…" opens the Sounds window (its sounds to start from found by name, as they are typed), for sounds made from a line that says how they go: `square 260>720 0.18s vol 0.3`.
+"Make a sound…" opens the Sounds window (its sounds to start from, the sounds every game has or the instruments MIDI is played by, found by name as it is typed, an instrument by General MIDI's names too; the one chosen, clicked again, heard again), for sounds made from a line that says how they go: `square 260>720 0.18s vol 0.3`.
 Start from one that every game has, or from "Any sound", and change it: the wave, its pitch (one, sliding, or notes in turn),
 length, loudness, grit, softness, how it comes in and dies away, a wobble and a square's width. "A little different" changes
 each part a little. It plays as it changes. "Copy as script" gives `Sfx::sound("…")` for a script that includes

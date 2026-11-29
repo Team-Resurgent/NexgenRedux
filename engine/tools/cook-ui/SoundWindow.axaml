@@ -16,8 +16,11 @@
     <Grid Grid.Row="1" ColumnDefinitions="190,*" ColumnSpacing="12">
       <Border Classes="card" Padding="6">
         <Grid RowDefinitions="Auto,Auto,*">
-          <TextBlock Classes="label" Text="Start from" Margin="8,4,0,6" />
-          <TextBox x:Name="PresetFilter" Grid.Row="1" Margin="4,0,4,6" PlaceholderText="Find by name" ToolTip.Tip="Only those whose names have this in them; Escape clears it" />
+          <ComboBox x:Name="StartKind" SelectedIndex="0" HorizontalAlignment="Stretch" Margin="4,2,4,6" ToolTip.Tip="What to start from: the sounds every game has, or the instruments songs made from MIDI are played by">
+            <ComboBoxItem Content="Sound effects" />
+            <ComboBoxItem Content="Instruments" />
+          </ComboBox>
+          <TextBox x:Name="PresetFilter" Grid.Row="1" Margin="4,0,4,6" PlaceholderText="Find by name" ToolTip.Tip="Only those whose names have this in them, or, for an instrument, a General MIDI instrument it is for (violin, electric piano, hi-hat); Escape clears it" />
           <ListBox x:Name="Presets" Grid.Row="2" Background="Transparent" />
         </Grid>
       </Border>

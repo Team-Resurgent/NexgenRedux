@@ -1,3 +1,4 @@
+using Avalonia.VisualTree;
 using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -29,7 +30,7 @@ public partial class SoundWindow : Window
     }
 
     private readonly List<Knob> _knobs;
-    private readonly List<(string Name, string Line)> _presets = [];
+    private readonly List<(string Name, string Line, string About)> _presets = [], _effects = [], _instruments = [];
     private SoundLine _sound = SoundLine.Parse("square 660>990 0.09s vol 0.25").Sound!;
     private string _name = "sound";
     private bool _setting;
@@ -61,6 +62,7 @@ public partial class SoundWindow : Window
             _opening = false;
         }
         Title = "Nexgen Cook: a sound for the song";
+        StartKind.SelectedIndex = 1;   // for a song: its instruments to start from
         UseIt.IsVisible = true;
         UseIt.Click += (_, _) =>
         {
@@ -200,7 +202,7 @@ public partial class SoundWindow : Window
         {
             if (_setting) return;   // the list narrowed, not a sound chosen
             // By its name, as the list may be only some of them.
-            int at =Presets.SelectedItem is string chosen ? _presets.FindIndex(p => p.Name == chosen) : -1;
+            int at = (Presets.SelectedItem as ListBoxItem)?.Tag is string chosen ? _presets.FindIndex(p => p.Name == chosen) : -1;
             if (at >= 0 && SoundLine.Parse(_presets[at].Line).Sound is { } s)
             {
                 _sound = s;
@@ -209,12 +211,26 @@ public partial class SoundWindow : Window
             }
         };
         PlayIt.Click += (_, _) => Play();
+        // The one chosen clicked again: heard again. (Another clicked is chosen, and heard as it is.)
+        Presets.AddHandler(PointerPressedEvent, (_, _) => _chosenBefore = Presets.SelectedItem, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        Presets.AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            var item = (e.Source as Avalonia.Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true);
+            if (item is not null && ReferenceEquals(item, _chosenBefore) && item.IsSelected) Play();
+            _chosenBefore = null;
+        }, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
         Shake.Click += (_, _) => { _sound = Shaken(_sound); Changed(true); };
         Surprise.Click += (_, _) => { _sound = Chance(); _name = "sound"; Presets.SelectedIndex = -1; Changed(true); };
         CopyScript.Click += async (_, _) => await Copy();
         SaveWav.Click += async (_, _) => await Save();
         Opened += async (_, _) => await LoadPresets();
         PresetFilter.TextChanged += (_, _) => ShowPresets();
+        StartKind.SelectionChanged += (_, _) =>
+        {
+            _presets.Clear();
+            _presets.AddRange(StartKind.SelectedIndex == 1 ? _instruments : _effects);
+            ShowPresets();
+        };
         PresetFilter.KeyDown += (_, e) =>
         {
             if (e.Key == Avalonia.Input.Key.Escape) PresetFilter.Text = "";
@@ -243,13 +259,36 @@ public partial class SoundWindow : Window
             int gap = row.IndexOf(' ');
             if (gap > 0)
             {
-                _presets.Add((row[..gap], row[gap..].Trim()));
+                _effects.Add((row[..gap], row[gap..].Trim(), ""));
             }
         }
+        // The instruments MIDI is played by, each with General MIDI's instruments it is for.
+        (code, output, _) = await FontTool.Run(["music", "instruments"]);
+        if (code == 0)
+        {
+            foreach (string row in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                using System.Text.Json.JsonDocument d = System.Text.Json.JsonDocument.Parse(row);
+                var r = d.RootElement;
+                string[] programs = [.. r.GetProperty("programs").EnumerateArray().Select(p => p.GetString() ?? "")];
+                bool held = r.GetProperty("held").GetBoolean(), drum = r.GetProperty("drum").GetBoolean();
+                string about = (drum ? "A drum" : held ? "Held: in a song, a loop that moves as it is held; this line is near it" : "Struck, dying away")
+                               + (programs.Length > 0 ? ". For " + string.Join(", ", programs) : "");
+                _instruments.Add((r.GetProperty("name").GetString() ?? "", r.GetProperty("line").GetString() ?? "", about));
+            }
+        }
+        _presets.AddRange(StartKind.SelectedIndex == 1 ? _instruments : _effects);
         ShowPresets();
         if (!_seeded)
         {
-            Presets.SelectedItem = _presets.Any(p => p.Name == "select") ? "select" : _presets.FirstOrDefault().Name;
+            _name = _presets.Any(p => p.Name == "select") ? "select" : _presets.FirstOrDefault().Name;
+            ShowPresets();
+            int at = _presets.FindIndex(p => p.Name == _name);
+            if (at >= 0 && SoundLine.Parse(_presets[at].Line).Sound is { } s)
+            {
+                _sound = s;
+                Changed(false);
+            }
         }
     }
 
@@ -258,9 +297,15 @@ public partial class SoundWindow : Window
     {
         string find = (PresetFilter.Text ?? "").Trim();
         _setting = true;
-        List<string> shown = _presets.Where(p => find.Length == 0 || p.Name.Contains(find, StringComparison.OrdinalIgnoreCase)).Select(p => p.Name).ToList();
+        var shown = _presets.Where(p => find.Length == 0 || p.Name.Contains(find, StringComparison.OrdinalIgnoreCase) || p.About.Contains(find, StringComparison.OrdinalIgnoreCase))
+            .Select(p =>
+            {
+                var item = new ListBoxItem { Content = p.Name, Tag = p.Name };
+                if (p.About.Length > 0) ToolTip.SetTip(item, p.About);
+                return item;
+            }).ToList();
         Presets.ItemsSource = shown;
-        Presets.SelectedItem = shown.Contains(_name) ? _name : null;   // the one the sound began from, when it is shown
+        Presets.SelectedItem = shown.FirstOrDefault(i => (string?)i.Tag == _name);   // the one the sound began from, when it is shown
         _setting = false;
     }
 
@@ -376,6 +421,8 @@ public partial class SoundWindow : Window
             Player.Play(path);
         }
     }
+
+    private object? _chosenBefore;   // what was chosen as the button went down
 
     private void Play()
     {

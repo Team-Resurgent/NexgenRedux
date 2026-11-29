@@ -46,6 +46,7 @@ public partial class MainWindow : Window
         };
         Open.Click += (_, _) => ShowFolder();
         MakeFont.Click += (_, _) => new FontWindow().Show(this);
+        MakeSound.Click += (_, _) => new SoundWindow().Show(this);
         NewGame.Click += (_, _) => new NewGameWindow().Show(this);
         VersionText.Text = Version();
         Watch.IsCheckedChanged += (_, _) => Rewatch();

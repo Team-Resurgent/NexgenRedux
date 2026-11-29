@@ -1004,7 +1004,7 @@ folder with a `game.json` is beside the app: then that is the game. `cook new` m
 cook tool's README): `cook new 2d star-quest --title "Star Quest"` writes a media folder with the engine's files, a `game.json`, and a title screen
 and a game to change. Its templates are blank, 2d (drawn on the canvas), 3d (in space), platformer and topdown (levels of rows of
 letters in a scene file), digger (a mine where rocks fall), and menus (a title menu, options and credits made of widgets); `cook new --list` says what each has. Every game it makes has `shared/sfx.as`, sounds made by script (chimes, jumps, thuds, a win
-and a loss) that its screens `#include` and play until the game has recordings of its own.
+and a loss) that its screens `#include` and play until the game has recordings of its own: see Sounds from a line.
 
 A name can be an address too: `Assets::texture("https://...")` fetches a picture from the web.
 
@@ -1083,6 +1083,28 @@ for (uint i = 0; i < zap.frames; i++)
 }
 zap.play();
 ```
+
+### Sounds from a line
+
+A game made by `cook new` has `shared/sfx.as`, which makes a sound from a line that says how it goes:
+
+```cpp
+#include "shared:sfx.as"
+
+Samples@ zap = Sfx::sound("saw 1400>180 0.22s vol 0.3 soft 0.3");   // null, and why in the log, if it can't be read
+zap.play();
+Sfx::coin().play();                                                   // one of those every game has, made once and kept
+```
+
+A line is words in any order: the wave (`square`, `sine`, `triangle`, `saw` or `noise`); a pitch in hertz, `440`, one sliding
+to another, `260>720`, or notes in turn, `988,1319`; how long, `0.18s`; `vol` how loud, `grit` noise mixed in, `soft` how dull,
+`attack` seconds to come in, `fade` how it dies away (0 not at all, 1 evenly, 2 quickly at first), `vibrato` how much and how
+fast it wobbles, `duty` a square's width, `seed` other noise. Noise at a pitch changes that often; `noise 0` is white.
+
+`cook sound "<line>" out.wav` makes the same sound as a WAV, sample for sample; `cook sound --list` gives the lines of the ones
+every game has (coin, jump, hurt, thud, crunch, step, win, lose, blip, select, open, pop, laser, explosion, powerup). Nexgen
+Cook's Sounds window makes them by ear: start from one of those or from chance, move the sliders and hear it as it changes,
+then copy it as script or save a WAV.
 
 An `AudioStream` plays sound as it is written, for a synthesiser, a tracker or an emulator: write as much as there is `room` for
 each frame. It holds so many seconds, as made; it is quiet while it has none, and plays out what it has after it is let go.

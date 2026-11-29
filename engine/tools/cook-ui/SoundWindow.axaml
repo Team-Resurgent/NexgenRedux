@@ -1,0 +1,61 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:n="using:NexgenCook"
+        x:Class="NexgenCook.SoundWindow" Title="Nexgen Cook: sounds" Icon="avares://nexgen-cook/cook.ico" Width="1040" Height="800" MinWidth="800" MinHeight="640"
+        Background="#10141F" WindowStartupLocation="CenterOwner">
+  <Window.Styles>
+    <Style Selector="TextBlock.label"><Setter Property="Foreground" Value="#8A94AE" /><Setter Property="FontSize" Value="13" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
+    <Style Selector="Border.card"><Setter Property="Background" Value="#182032" /><Setter Property="CornerRadius" Value="10" /><Setter Property="Padding" Value="14" /></Style>
+    <Style Selector="ListBoxItem"><Setter Property="Padding" Value="12,5" /></Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,*,Auto,Auto,Auto" Margin="20" RowSpacing="12">
+    <StackPanel Spacing="4">
+      <TextBlock Text="Sounds" FontSize="24" FontWeight="SemiBold" />
+      <TextBlock Classes="label" TextWrapping="Wrap"
+                 Text="A sound made from a line that says how it goes: saved as a WAV, or made by the game's script itself with Sfx::sound, from shared/sfx.as. Both make the same sound." />
+    </StackPanel>
+
+    <Grid Grid.Row="1" ColumnDefinitions="190,*" ColumnSpacing="12">
+      <Border Classes="card" Padding="6">
+        <Grid RowDefinitions="Auto,*">
+          <TextBlock Classes="label" Text="Start from" Margin="8,4,0,6" />
+          <ListBox x:Name="Presets" Grid.Row="1" Background="Transparent" />
+        </Grid>
+      </Border>
+      <Border Grid.Column="1" Classes="card">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
+          <WrapPanel Orientation="Horizontal">
+            <TextBlock Classes="label" Text="Wave" Margin="0,0,10,0" />
+            <ComboBox x:Name="WaveKind" Width="130" Margin="0,0,24,0" />
+            <TextBlock Classes="label" Text="Pitch" Margin="0,0,10,0" />
+            <ComboBox x:Name="PitchKind" Width="130" Margin="0,0,12,0">
+              <ComboBoxItem Content="One" />
+              <ComboBoxItem Content="Sliding" />
+              <ComboBoxItem Content="Notes in turn" />
+            </ComboBox>
+            <TextBox x:Name="NotesText" Width="230" IsVisible="False" PlaceholderText="Notes in hertz: 523,659,784" />
+          </WrapPanel>
+          <TextBlock x:Name="Hint" Grid.Row="1" Classes="label" FontSize="12" Opacity="0.8" IsVisible="False" />
+          <ScrollViewer Grid.Row="2">
+            <Grid x:Name="Knobs" ColumnDefinitions="110,*,90" ColumnSpacing="10" Margin="0,0,14,0" />
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <n:WaveView x:Name="Wave" Grid.Row="2" Height="96" />
+
+    <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+      <TextBlock Classes="label" Text="Line" />
+      <TextBox x:Name="Line" Grid.Column="1" FontFamily="Consolas,Menlo,monospace" />
+      <Button x:Name="CopyScript" Grid.Column="2" Content="Copy as script" ToolTip.Tip="Sfx::sound(&quot;…&quot;), to paste into a game's script" />
+    </Grid>
+
+    <Grid Grid.Row="4" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="10">
+      <Button x:Name="PlayIt" Content="Play" Classes="accent" Width="90" HorizontalContentAlignment="Center" IsDefault="True" />
+      <CheckBox x:Name="PlayOnChange" Grid.Column="1" Content="Play as it changes" IsChecked="True" />
+      <Button x:Name="Shake" Grid.Column="2" Content="A little different" ToolTip.Tip="This sound, each part changed a little" />
+      <Button x:Name="Surprise" Grid.Column="3" Content="Any sound" ToolTip.Tip="A sound of chance, to start from" />
+      <TextBlock x:Name="Status" Grid.Column="4" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#A8B2CB" />
+      <Button x:Name="SaveWav" Grid.Column="5" Content="Save as WAV…" />
+    </Grid>
+  </Grid>
+</Window>

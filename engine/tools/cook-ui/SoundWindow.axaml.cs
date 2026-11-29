@@ -1,0 +1,355 @@
+using Avalonia.Controls;
+using Avalonia.Input.Platform;
+using Avalonia.Platform.Storage;
+
+namespace NexgenCook;
+
+// Sounds made from a line that says how they go. cook sound makes each one, as the game's script would, so what is
+// heard here is what the game makes.
+public partial class SoundWindow : Window
+{
+    // One of the parts of a sound, as a slider.
+    private sealed class Knob
+    {
+        public required string Name;
+        public required Func<SoundLine, float> Get;
+        public required Action<SoundLine, float> Set;
+        public float Min, Max;
+        public bool Log;                    // hertz and seconds: more room for the small ones
+        public Func<SoundLine, bool> Shown = _ => true;
+        public Func<float, string> Say = v => v.ToString("0.00");
+        public Slider Slider = null!;
+        public TextBlock Value = null!, Label = null!;
+
+        // The slider runs 0 to 1000.
+        public double ToSlider(float v) => Log ? (v <= 0 ? 0 : 1000 * Math.Log(v / Min) / Math.Log(Max / Min)) : 1000 * (v - Min) / (Max - Min);
+        public float FromSlider(double s) => Log ? (s <= 0.5 ? 0 : (float)(Min * Math.Pow(Max / Min, s / 1000))) : (float)(Min + (Max - Min) * s / 1000);
+    }
+
+    private readonly List<Knob> _knobs;
+    private readonly List<(string Name, string Line)> _presets = [];
+    private SoundLine _sound = SoundLine.Parse("square 660>990 0.09s vol 0.25").Sound!;
+    private string _name = "sound";
+    private bool _setting;
+    private string _lineShown = "", _notesShown = "";   // TextChanged comes later than the change: what was set here isn't the user's
+    private CancellationTokenSource? _making;
+    private string? _wav;   // the last one made
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "nexgen-cook-sounds");
+    private int _made;
+    private readonly Random _chance = new();
+
+    public SoundWindow()
+    {
+        InitializeComponent();
+        Directory.CreateDirectory(_folder);
+        static string Hz(float v) => v <= 0 ? "white" : v < 1000 ? $"{v:0} Hz" : $"{v / 1000:0.00} kHz";
+        static string Sec(float v) => v < 1 ? $"{v * 1000:0} ms" : $"{v:0.00} s";
+        _knobs =
+        [
+            new Knob { Name = "Pitch", Min = 20, Max = 8000, Log = true, Say = Hz, Get = s => s.Notes[0], Set = (s, v) => s.Notes[0] = v, Shown = s => s.Notes.Count <= 2 || s.Slide },
+            new Knob { Name = "To", Min = 20, Max = 8000, Log = true, Say = Hz, Get = s => s.Slide ? s.Notes[1] : 0, Set = (s, v) => { if (s.Slide) s.Notes[1] = v; }, Shown = s => s.Slide },
+            new Knob { Name = "Length", Min = 0.01f, Max = 3, Log = true, Say = Sec, Get = s => s.Seconds, Set = (s, v) => s.Seconds = Math.Max(v, 0.01f) },
+            new Knob { Name = "Loudness", Min = 0, Max = 1, Get = s => s.Volume, Set = (s, v) => s.Volume = v },
+            new Knob { Name = "Grit", Min = 0, Max = 1, Get = s => s.Grit, Set = (s, v) => s.Grit = v },
+            new Knob { Name = "Softness", Min = 0, Max = 0.99f, Get = s => s.Soft, Set = (s, v) => s.Soft = v },
+            new Knob { Name = "Coming in", Min = 0.001f, Max = 1, Log = true, Say = Sec, Get = s => s.Attack, Set = (s, v) => s.Attack = Math.Max(v, 0.001f) },
+            new Knob { Name = "Dying away", Min = 0, Max = 6, Say = v => v < 0.05f ? "not at all" : v.ToString("0.0"), Get = s => s.Fade, Set = (s, v) => s.Fade = v },
+            new Knob { Name = "Wobble", Min = 0, Max = 0.5f, Get = s => s.Depth, Set = (s, v) => { s.Depth = v; if (v > 0 && s.Rate <= 0) s.Rate = 8; } },
+            new Knob { Name = "Wobble speed", Min = 0, Max = 40, Say = v => $"{v:0.0} Hz", Get = s => s.Rate, Set = (s, v) => s.Rate = v, Shown = s => s.Depth > 0 },
+            new Knob { Name = "Width", Min = 0.05f, Max = 0.95f, Get = s => s.Duty, Set = (s, v) => s.Duty = v, Shown = s => s.Wave == 0 },
+        ];
+        for (int i = 0; i < _knobs.Count; i++)
+        {
+            Knob k = _knobs[i];
+            Knobs.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            k.Label = new TextBlock { Text = k.Name, Classes = { "label" } };
+            k.Slider = new Slider { Minimum = 0, Maximum = 1000, Margin = new Avalonia.Thickness(0, -4) };
+            k.Value = new TextBlock { Classes = { "label" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right };
+            Grid.SetRow(k.Label, i);
+            Grid.SetRow(k.Slider, i);
+            Grid.SetRow(k.Value, i);
+            Grid.SetColumn(k.Slider, 1);
+            Grid.SetColumn(k.Value, 2);
+            Knobs.Children.Add(k.Label);
+            Knobs.Children.Add(k.Slider);
+            Knobs.Children.Add(k.Value);
+            k.Slider.ValueChanged += (_, e) =>
+            {
+                if (_setting)
+                {
+                    return;
+                }
+                k.Set(_sound, k.FromSlider(e.NewValue));
+                Changed(true);
+            };
+        }
+        WaveKind.ItemsSource = new[] { "Square", "Sine", "Triangle", "Saw", "Noise" };
+        WaveKind.SelectionChanged += (_, _) =>
+        {
+            if (!_setting && WaveKind.SelectedIndex >= 0)
+            {
+                _sound.Wave = WaveKind.SelectedIndex;
+                Changed(true);
+            }
+        };
+        PitchKind.SelectionChanged += (_, _) => { if (!_setting) PitchChosen(); };
+        NotesText.TextChanged += (_, _) =>
+        {
+            if (_setting || NotesText.Text == _notesShown || PitchKind.SelectedIndex != 2)
+            {
+                return;
+            }
+            List<float> notes = [];
+            foreach (string part in (NotesText.Text ?? "").Split(',', ' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (float.TryParse(part, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float hz) && hz >= 0)
+                {
+                    notes.Add(hz);
+                }
+            }
+            if (notes.Count > 0)
+            {
+                _sound.Notes = notes;
+                _sound.Slide = false;
+                Changed(true, notesToo: false);
+            }
+        };
+        Line.TextChanged += (_, _) =>
+        {
+            if (_setting || Line.Text == _lineShown)
+            {
+                return;
+            }
+            (SoundLine? s, string error) = SoundLine.Parse(Line.Text ?? "");
+            if (s is null)
+            {
+                Status.Text = error;
+                return;
+            }
+            _sound = s;
+            Changed(false, lineToo: false);
+        };
+        Presets.SelectionChanged += (_, _) =>
+        {
+            if (Presets.SelectedIndex >= 0 && Presets.SelectedIndex < _presets.Count && SoundLine.Parse(_presets[Presets.SelectedIndex].Line).Sound is { } s)
+            {
+                _sound = s;
+                _name = _presets[Presets.SelectedIndex].Name;
+                Changed(true);
+            }
+        };
+        PlayIt.Click += (_, _) => Play();
+        Shake.Click += (_, _) => { _sound = Shaken(_sound); Changed(true); };
+        Surprise.Click += (_, _) => { _sound = Chance(); _name = "sound"; Presets.SelectedIndex = -1; Changed(true); };
+        CopyScript.Click += async (_, _) => await Copy();
+        SaveWav.Click += async (_, _) => await Save();
+        Opened += async (_, _) => await LoadPresets();
+        Closed += (_, _) =>
+        {
+            try
+            {
+                Directory.Delete(_folder, true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // One is playing still: the next time.
+            }
+        };
+        Changed(false);
+    }
+
+    private async Task LoadPresets()
+    {
+        (int code, string output, string error) = await FontTool.Run(["sound", "--list"]);
+        if (code != 0)
+        {
+            Status.Text = error.Length > 0 ? error : "The cook tool isn't beside this program.";
+            return;
+        }
+        foreach (string row in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int gap = row.IndexOf(' ');
+            if (gap > 0)
+            {
+                _presets.Add((row[..gap], row[gap..].Trim()));
+            }
+        }
+        Presets.ItemsSource = _presets.Select(p => p.Name).ToList();
+        int select = _presets.FindIndex(p => p.Name == "select");
+        Presets.SelectedIndex = select >= 0 ? select : 0;
+    }
+
+    private void PitchChosen()
+    {
+        switch (PitchKind.SelectedIndex)
+        {
+            case 0:
+                _sound.Notes = [_sound.Notes[0]];
+                _sound.Slide = false;
+                break;
+            case 1:
+                _sound.Notes = [_sound.Notes[0], _sound.Notes.Count > 1 ? _sound.Notes[^1] : _sound.Notes[0] * 2];
+                _sound.Slide = true;
+                break;
+            default:
+                if (_sound.Slide || _sound.Notes.Count < 2)
+                {
+                    float a = _sound.Notes[0];
+                    _sound.Notes = [a, a * 1.26f, a * 1.5f];   // a major chord, in turn
+                }
+                _sound.Slide = false;
+                break;
+        }
+        Changed(true);
+    }
+
+    // The window shows the sound as it is now, and makes it.
+    private void Changed(bool play, bool lineToo = true, bool notesToo = true)
+    {
+        _setting = true;
+        WaveKind.SelectedIndex = _sound.Wave;
+        PitchKind.SelectedIndex = _sound.Slide ? 1 : _sound.Notes.Count > 1 ? 2 : 0;
+        NotesText.IsVisible = PitchKind.SelectedIndex == 2;
+        if (notesToo)
+        {
+            NotesText.Text = _notesShown = string.Join(",", _sound.Notes.Select(n => n.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)));
+        }
+        foreach (Knob k in _knobs)
+        {
+            bool shown = k.Shown(_sound) && !(k.Name == "Pitch" && PitchKind.SelectedIndex == 2);
+            k.Label.IsVisible = k.Slider.IsVisible = k.Value.IsVisible = shown;
+            float v = k.Get(_sound);
+            k.Slider.Value = Math.Clamp(k.ToSlider(v), 0, 1000);
+            k.Value.Text = k.Say(v);
+        }
+        _knobs[0].Label.Text = _sound.Slide ? "From" : "Pitch";
+        Hint.Text = _sound.Wave == 4 ? "Noise at a pitch changes that often; slide the pitch all the way down for white noise." : "";
+        Hint.IsVisible = Hint.Text.Length > 0;
+        if (lineToo)
+        {
+            Line.Text = _lineShown = _sound.ToString();
+        }
+        _setting = false;
+        _ = Make(play && PlayOnChange.IsChecked == true);
+    }
+
+    // cook sound makes it, a little after the last change, so that a slider dragged doesn't make every step of it.
+    private async Task Make(bool play)
+    {
+        _making?.Cancel();
+        CancellationTokenSource making = _making = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(80, making.Token);
+        }
+        catch (TaskCanceledException)
+        {
+            return;
+        }
+        string line = _sound.ToString();
+        string path = Path.Combine(_folder, $"{_made++ % 8}.wav");
+        (int code, _, string error) = await FontTool.Run(["sound", line, path]);
+        if (making.IsCancellationRequested)
+        {
+            return;
+        }
+        if (code != 0)
+        {
+            Status.Text = error.Length > 0 ? error.Split('\n')[0] : $"cook sound ended with {code}";
+            return;
+        }
+        _wav = path;
+        Wave.Samples = Wav.Read(path);
+        Status.Text = $"{_sound.Seconds:0.00} seconds";
+        if (play)
+        {
+            Player.Play(path);
+        }
+    }
+
+    private void Play()
+    {
+        if (_wav is not null)
+        {
+            Player.Play(_wav);
+        }
+    }
+
+    private float Near(float v, float by, float min, float max) => Math.Clamp(v * (1 + by * (float)(_chance.NextDouble() * 2 - 1)), min, max);
+
+    private SoundLine Shaken(SoundLine was)
+    {
+        SoundLine s = was.Copy();
+        s.Notes = s.Notes.Select(n => Near(n, 0.15f, 0, 8000)).ToList();
+        s.Seconds = Near(s.Seconds, 0.2f, 0.01f, 3);
+        s.Volume = Near(s.Volume, 0.1f, 0.05f, 1);
+        s.Grit = s.Grit > 0 ? Near(s.Grit, 0.3f, 0, 1) : 0;
+        s.Soft = s.Soft > 0 ? Near(s.Soft, 0.2f, 0, 0.99f) : 0;
+        s.Fade = Near(s.Fade, 0.25f, 0, 6);
+        s.Depth = s.Depth > 0 ? Near(s.Depth, 0.3f, 0, 0.5f) : 0;
+        s.Rate = s.Rate > 0 ? Near(s.Rate, 0.3f, 0, 40) : 0;
+        s.Seed = (uint)_chance.Next(1, 1 << 30);
+        return s;
+    }
+
+    private SoundLine Chance()
+    {
+        float R(float a, float b) => a + (b - a) * (float)_chance.NextDouble();
+        float Hz() => (float)(60 * Math.Pow(30, _chance.NextDouble()));
+        SoundLine s = new() { Wave = _chance.Next(5) };
+        switch (_chance.Next(3))
+        {
+            case 0: s.Notes = [Hz()]; break;
+            case 1: s.Notes = [Hz(), Hz()]; s.Slide = true; break;
+            default:
+                float a = Hz();
+                s.Notes = Enumerable.Range(0, _chance.Next(2, 5)).Select(_ => a * (float)Math.Pow(2, _chance.Next(0, 13) / 12.0)).ToList();
+                break;
+        }
+        if (s.Wave == 4 && _chance.Next(2) == 0)
+        {
+            s.Notes = [0];
+            s.Slide = false;
+        }
+        s.Seconds = R(0.05f, 0.6f);
+        s.Volume = R(0.25f, 0.45f);
+        s.Grit = _chance.Next(4) == 0 ? R(0, 0.6f) : 0;
+        s.Soft = _chance.Next(3) == 0 ? R(0, 0.9f) : 0;
+        s.Fade = R(0.3f, 3);
+        if (_chance.Next(4) == 0)
+        {
+            s.Depth = R(0.01f, 0.2f);
+            s.Rate = R(3, 25);
+        }
+        s.Duty = _chance.Next(2) == 0 ? 0.5f : R(0.1f, 0.5f);
+        s.Seed = (uint)_chance.Next(1, 1 << 30);
+        return s;
+    }
+
+    private async Task Copy()
+    {
+        if (Clipboard is not { } clipboard)
+        {
+            return;
+        }
+        await clipboard.SetTextAsync($"Sfx::sound(\"{_sound}\")");
+        Status.Text = "Copied: paste it into a script that has #include \"shared:sfx.as\"";
+    }
+
+    private async Task Save()
+    {
+        IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "The sound to save",
+            DefaultExtension = "wav",
+            SuggestedFileName = _name + ".wav",
+            FileTypeChoices = [new FilePickerFileType("WAV sound") { Patterns = ["*.wav"] }],
+        });
+        if (file?.TryGetLocalPath() is not { } path)
+        {
+            return;
+        }
+        (int code, _, string error) = await FontTool.Run(["sound", _sound.ToString(), path]);
+        Status.Text = code == 0 ? $"Saved {Path.GetFileName(path)}: Assets::sound(\"shared:sound/{Path.GetFileName(path)}\") if it is in the game's shared/sound" : error;
+    }
+}

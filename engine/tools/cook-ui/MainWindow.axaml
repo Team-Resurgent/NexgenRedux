@@ -15,6 +15,7 @@
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10">
         <Button x:Name="NewGame" Content="New game…" ToolTip.Tip="A game to start from: the engine's own files, and a title screen and screens from a template" />
+        <Button x:Name="MakeSound" Content="Make a sound…" ToolTip.Tip="A sound from a line that says how it goes, to hear, save as a WAV or have the game's script make" />
         <Button x:Name="MakeFont" Content="Make a font…" ToolTip.Tip="An SSFN font from TrueType, OpenType, WOFF, SSFN and bitmap fonts, of the characters chosen" />
       </StackPanel>
     </Grid>

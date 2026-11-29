@@ -30,6 +30,12 @@ Drop a folder or a file on it, choose the platform and press Cook. With "Again a
 | menus | A game's shell of the engine's widgets: a title menu, options kept between runs, credits, and a screen for the game |
 
 Every game has sounds made by script in `shared/sfx.as`, which its screens play until it has recordings of its own.
+
+"Make a sound…" opens the Sounds window, for sounds made from a line that says how they go: `square 260>720 0.18s vol 0.3`.
+Start from one that every game has, or from "Any sound", and change it: the wave, its pitch (one, sliding, or notes in turn),
+length, loudness, grit, softness, how it comes in and dies away, a wobble and a square's width. "A little different" changes
+each part a little. It plays as it changes. "Copy as script" gives `Sfx::sound("…")` for a script that includes
+`shared:sfx.as`; "Save as WAV…" writes it, as `cook sound` does. The game makes the same sound either way.
  It writes a `media` folder with the engine's own files
 (`media/engine`), a `game.json` naming the game, and the game's screens and a `shared` folder for what they share. Given an
 engine download, it copies its program too, and the game runs at once.

@@ -11,7 +11,7 @@ if(count LESS 24)
   message(FATAL_ERROR "cook sound --list gave ${count} sounds")
 endif()
 foreach(row IN LISTS rows)
-  string(REGEX MATCH "^[a-z]+" name "${row}")
+  string(REGEX MATCH "^[a-z0-9]+" name "${row}")
   # How long, in milliseconds: "0.18s" is 180, "2s" 2000.
   string(REGEX MATCH " ([0-9]+)(\\.([0-9]+))?s " seconds "${row}")
   string(SUBSTRING "${CMAKE_MATCH_3}000" 0 3 fraction)

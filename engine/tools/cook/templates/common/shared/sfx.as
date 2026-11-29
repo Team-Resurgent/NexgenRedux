@@ -286,9 +286,9 @@ namespace Sfx
     Samples@ laser() { return kept("laser", "saw 1400>180 0.22s vol 0.3 soft 0.3"); }
     Samples@ explosion() { return kept("explosion", "noise 0 0.7s vol 0.6 soft 0.85 fade 1.5"); }
     Samples@ powerup() { return kept("powerup", "square 300>1200 0.4s vol 0.3 duty 0.25 vibrato 0.05 16 fade 1"); }
-    Samples@ bell() { return kept("bell", "sine C6 1.2s vol 0.4 fm 3.5 0.6 fade 3"); }
+    Samples@ ding() { return kept("ding", "sine C6 1.2s vol 0.4 fm 3.5 0.6 fade 3"); }
     Samples@ alarm() { return kept("alarm", "square A5 1s vol 0.25 tremolo 1 8 fade 0"); }
-    Samples@ chip() { return kept("chip", "square C4 0.6s vol 0.3 pwm 0.35 3 fade 0.6"); }              // a C64's lead
+    Samples@ c64() { return kept("c64", "square C4 0.6s vol 0.3 pwm 0.35 3 fade 0.6"); }              // a C64's lead
     Samples@ engine() { return kept("engine", "saw 55 1s vol 0.5 tremolo 0.5 22 soft 0.5 fade 0"); }
     Samples@ zap() { return kept("zap", "square 1500>120 0.25s vol 0.3 fm 2 0.7"); }
     Samples@ squelch() { return kept("squelch", "saw C2 0.5s vol 0.35 filter low 3000>150 0.85 fade 0.5"); }   // a SID bass

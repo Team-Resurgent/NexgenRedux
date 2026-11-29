@@ -1166,8 +1166,8 @@ and 4 and 7 semitones above it in turn 50 times a second; and `filter low 2000>2
 nears 1: `saw C2 0.5s filter low 3000>150 0.85` is a SID bass.
 
 `cook sound "<line>" out.wav` makes the same sound as a WAV, sample for sample; `cook sound --list` gives the lines of the ones
-every game has (coin, jump, hurt, thud, crunch, step, win, lose, blip, select, open, pop, laser, explosion, powerup, bell,
-alarm, chip, engine, zap, squelch, chord, gong, wah). Nexgen
+every game has (coin, jump, hurt, thud, crunch, step, win, lose, blip, select, open, pop, laser, explosion, powerup, ding,
+alarm, c64, engine, zap, squelch, chord, gong, wah). Nexgen
 Cook's Sounds window makes them by ear: start from one of those or from chance, move the sliders and hear it as it changes,
 then copy it as script or save a WAV.
 

@@ -568,11 +568,13 @@ namespace nx
             void setPan(float pan) { services().audio->setPan(voice(), pan); }
             void setPitch(float pitch) { services().audio->setPitch(voice(), pitch); }
             void setPaused(bool paused) { services().audio->setPaused(voice(), paused); }
+            void keep() { services().audio->keep(voice()); }
         };
 
         static_assert(std::is_trivial_v<PlayingSound>);
 
         void makePlaying(void* memory) { new (memory) PlayingSound{ 0 }; }
+        PlayingSound audioKept() { return PlayingSound{ services().audio->kept().value }; }
 
         PlayingSound playSound(const SoundRef& sound, const PlayOptions& options)
         {
@@ -1535,6 +1537,7 @@ namespace nx
             b.method("void set_pan(float) property", NX_METHOD(PlayingSound, setPan), "From -1, left, to 1, right.");
             b.method("void set_pitch(float) property", NX_METHOD(PlayingSound, setPitch), "1 is normal; 2 is an octave up, and twice as fast.");
             b.method("void set_paused(bool) property", NX_METHOD(PlayingSound, setPaused), "Holds it where it is.");
+            b.method("void keep()", NX_METHOD(PlayingSound, keep), "Plays on as screens open and close, until it is stopped: a game's music, across its menus. The one kept before fades out. Audio::kept is it.");
 
             b.reopen("Sound");
             b.method("Voice play(float volume = 1, float pan = 0, float pitch = 1, bool loop = false)", NX_OBJ_LAST(soundPlay), "Plays it as an effect. Any number can play at once, up to the voices there are.");
@@ -1603,6 +1606,7 @@ namespace nx
             b.section("Audio", "Volumes, and what is being heard. A screen's sounds pause while it is covered and stop when it closes.");
             b.names("Audio");
             b.function("void setVolume(Bus bus, float volume)", NX_FN(setBus), "0 to 1.");
+            b.function("Voice get_kept() property", NX_FN(audioKept), "The voice kept playing across screens, by Voice.keep(): nothing if there is none, or it has ended. So that a title screen come back to doesn't start its music again.");
             b.function("float volume(Bus bus)", NX_FN(getBus), "0 to 1.");
             b.function("void set_masterVolume(float) property", NX_FN(setMaster), "Everything, 0 to 1.");
             b.function("float get_masterVolume() property", NX_FN(getMaster), "0 to 1.");

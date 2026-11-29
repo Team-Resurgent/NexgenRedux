@@ -428,6 +428,21 @@ namespace nx
         send(command);
     }
 
+    void Audio::keep(Voice voice)
+    {
+        Slot* slot = slotOf(voice);
+        if (slot == nullptr || voice.value == m_kept.value)
+        {
+            return;
+        }
+        if (slotOf(m_kept))
+        {
+            stop(m_kept, 1.0f);
+        }
+        slot->group = 0;   // no screen's
+        m_kept = voice;
+    }
+
     void Audio::stopGroup(u32 group, float fadeOut)
     {
         for (u32 i = 0; i < kVoices; i++)

@@ -65,6 +65,9 @@ namespace nx
             int period = 0, base = 0, target = 0;   // now, as the row set it, and where a slide to a note goes
             int volume = 0, pan = 128;
             float gainLeft = 0, gainRight = 0;   // as heard, moved toward the new each sample, so changes don't click
+            // A note cut off mid-wave would jump to nothing, and click: what it last gave dies away over a few
+            // milliseconds instead, under whatever comes next.
+            float lastLeft = 0, lastRight = 0, tailLeft = 0, tailRight = 0;
             // Effects, and what they remember.
             u8 effect = 0, param = 0;
             u8 portaUp = 0, portaDown = 0, portaNote = 0, volumeSlide = 0, fine = 0, offset = 0, retrig = 0, panSlide = 0, globalSlide = 0, extraFine = 0;
@@ -510,6 +513,16 @@ namespace nx
 
         void clampVolume(int& v) { v = v < 0 ? 0 : v > 64 ? 64 : v; }
 
+        // The note playing is cut: it dies away rather than stopping at once, and the next comes in from nothing over a
+        // millisecond or so, as the gain moves to it.
+        void cut(Channel& c)
+        {
+            c.tailLeft += c.lastLeft;
+            c.tailRight += c.lastRight;
+            c.lastLeft = c.lastRight = 0;
+            c.gainLeft = c.gainRight = 0;
+        }
+
         void clampPeriod(const TrackerSong& s, int& p)
         {
             const int low = s.linear ? 1 : 28, high = s.linear ? 7680 : 6848;
@@ -611,6 +624,7 @@ namespace nx
                 if (!slide && c.sample)
                 {
                     c.base = c.period = c.target;
+                    cut(c);
                     c.position = 0;
                     c.backwards = false;
                     c.playing = true;
@@ -672,6 +686,7 @@ namespace nx
                 if (p) c.offset = p;
                 if (cell.note && cell.note < 97)
                 {
+                    cut(c);
                     c.position = c.offset * 256.0;
                     if (c.sample && c.position >= c.sample->length)
                     {
@@ -759,6 +774,7 @@ namespace nx
             case 0xE:
                 if (x == 0x9 && y && tick % y == 0)
                 {
+                    cut(c);
                     c.position = 0;
                     c.backwards = false;
                     c.playing = c.sample != nullptr;
@@ -802,6 +818,7 @@ namespace nx
                     const int how = c.retrig >> 4;
                     c.volume = how == 6 ? c.volume * 2 / 3 : how == 7 ? c.volume / 2 : how == 14 ? c.volume * 3 / 2 : how == 15 ? c.volume * 2 : c.volume + kAdd[how];
                     clampVolume(c.volume);
+                    cut(c);
                     c.position = 0;
                     c.backwards = false;
                     c.playing = c.sample != nullptr;
@@ -979,6 +996,7 @@ namespace nx
                 if (at >= sample->length)
                 {
                     c.playing = false;
+                    cut(c);
                     return;
                 }
                 const float into = static_cast<float>(c.position - at);
@@ -990,8 +1008,10 @@ namespace nx
                 }
                 const float b = nextAt < sample->length ? sample->data[nextAt] : a;
                 const float v = (a + (b - a) * into) / 32768.0f;
-                mix[i * 2] += v * c.gainLeft;
-                mix[i * 2 + 1] += v * c.gainRight;
+                c.lastLeft = v * c.gainLeft;
+                c.lastRight = v * c.gainRight;
+                mix[i * 2] += c.lastLeft;
+                mix[i * 2 + 1] += c.lastRight;
                 c.position += c.backwards ? -step : step;
                 if (sample->loop == 2)
                 {
@@ -1018,6 +1038,7 @@ namespace nx
                     else
                     {
                         c.playing = false;
+                        cut(c);
                         return;
                     }
                 }
@@ -1131,7 +1152,20 @@ namespace nx
             memset(mix, 0, sizeof(float) * 2 * count);
             for (u32 i = 0; i < s.channels; i++)
             {
-                mixChannel(s, s.channel[i], mix, count);
+                Channel& c = s.channel[i];
+                // What was cut off before, dying away; then what plays now.
+                for (u32 k = 0; k < count && (c.tailLeft != 0 || c.tailRight != 0); k++)
+                {
+                    mix[k * 2] += c.tailLeft;
+                    mix[k * 2 + 1] += c.tailRight;
+                    c.tailLeft *= 0.993f;
+                    c.tailRight *= 0.993f;
+                    if (c.tailLeft * c.tailLeft + c.tailRight * c.tailRight < 1e-10f)
+                    {
+                        c.tailLeft = c.tailRight = 0;
+                    }
+                }
+                mixChannel(s, c, mix, count);
             }
             for (u32 i = 0; i < count * 2; i++)
             {

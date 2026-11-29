@@ -142,6 +142,10 @@ namespace nx
         void setGroup(u32 group) { m_group = group; }
         u32 group() const { return m_group; }
         void stopGroup(u32 group, float fadeOut);
+        // A voice that no screen owns: it plays on as screens open and close, until it is stopped. The one kept before
+        // fades out. A game's music, across its menus.
+        void keep(Voice voice);
+        Voice kept() const { return slotOf(m_kept) ? m_kept : Voice{}; }
         void pauseGroup(u32 group, bool paused);
 
         u32 voicesInUse() const;
@@ -221,6 +225,7 @@ namespace nx
         Finished m_finished = nullptr;
         void* m_finishedUser = nullptr;
         u32 m_group = 0;
+        Voice m_kept;
         u32 m_refused = 0;
         u64 m_clock = 0;
     };

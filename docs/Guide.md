@@ -1054,6 +1054,9 @@ music.stop(1.5f);                // fading out
 
 A `Voice` is safe to use after the sound has ended. A screen's sounds pause while it is covered and stop when it closes.
 
+A screen's music stops with it; `keep()` makes a voice play on as screens open and close, as a game's music does across its
+menus, until it is stopped: `if (!Audio::kept.playing) Assets::sound("shared:music/night.mod").playMusic(0.8f, 1).keep();`.
+
 Tracker music plays as any other sound: `Assets::sound("asset:tune.xm").playMusic()`. The engine plays MOD (ProTracker and
 the like, 4 to 32 channels) and XM (FastTracker 2) itself, its patterns as it goes, so a whole song is the size of its
 samples: small enough for the original Xbox. A song ends where it would go back to a part already played; looping, it plays

@@ -756,6 +756,9 @@ public partial class MusicWindow : Window
             await Again();
         }
         new SoundWindow(line, made => _ = Remake(made), made => _ = Remake(made)).Show(this);
-        Status.Text = "Changes in the Sounds window are heard in the song as they are made: play it, and move the sliders";
+        // Opening it changes nothing: the sample is made again only as something is changed there.
+        Status.Text = _lines.ContainsKey(sample)
+            ? "Changes in the Sounds window are heard in the song as they are made: play it, and move the sliders"
+            : "This sample wasn't made from a line here, so the Sounds window starts from another sound: the sample is it only once you change something there, or Use in the song";
     }
 }

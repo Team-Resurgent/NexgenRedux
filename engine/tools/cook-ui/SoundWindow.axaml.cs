@@ -44,6 +44,7 @@ public partial class SoundWindow : Window
 
     // Opened to change a sound another window has, as a line: Use in the song hands it back.
     private Action<string>? _live;   // told of each sound as it is made, for another window to hear it at once
+    private bool _opening;           // the sound shown as it opens: made, but not told, as nothing has been changed
 
     public SoundWindow(string line, Action<string> use, Action<string>? live = null) : this()
     {
@@ -56,7 +57,9 @@ public partial class SoundWindow : Window
         {
             _sound = s;
             _seeded = true;
+            _opening = true;
             Changed(false);
+            _opening = false;
         }
         Title = "Nexgen Cook: a sound for the song";
         UseIt.IsVisible = true;
@@ -263,7 +266,7 @@ public partial class SoundWindow : Window
             Line.Text = _lineShown = _sound.ToString();
         }
         _setting = false;
-        _ = Make(play && PlayOnChange.IsChecked == true);
+        _ = Make(play && PlayOnChange.IsChecked == true, tell: !_opening);
     }
 
     // cook sound makes it, a little after the last change, so that a slider dragged doesn't make every step of it.
@@ -287,7 +290,7 @@ public partial class SoundWindow : Window
             Player.Play(path);
     }
 
-    private async Task Make(bool play)
+    private async Task Make(bool play, bool tell = true)
     {
         _making?.Cancel();
         CancellationTokenSource making = _making = new CancellationTokenSource();
@@ -313,7 +316,7 @@ public partial class SoundWindow : Window
         }
         _wav = path;
         Wave.Samples = Wav.Read(path);
-        _live?.Invoke(line);
+        if (tell) _live?.Invoke(line);
         Status.Text = $"{_sound.Seconds:0.00} seconds";
         if (play)
         {

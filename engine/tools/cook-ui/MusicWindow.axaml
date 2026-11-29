@@ -7,19 +7,43 @@
     <Style Selector="ListBoxItem"><Setter Property="Padding" Value="8,3" /><Setter Property="FontFamily" Value="Consolas,Menlo,monospace" /></Style>
   </Window.Styles>
   <Grid RowDefinitions="Auto,*,Auto" Margin="16" RowSpacing="10">
+    <!-- The song along the top: what is done with it, then its settings, each name kept with its box as they wrap. -->
     <WrapPanel Orientation="Horizontal">
       <TextBlock Text="Music" FontSize="22" FontWeight="SemiBold" Margin="0,0,18,6" VerticalAlignment="Center" />
-      <Button x:Name="NewSong" Content="New" Margin="0,0,6,6" />
-      <Button x:Name="OpenSong" Content="Open…" Margin="0,0,6,6" ToolTip.Tip="A MOD" />
-      <Button x:Name="SaveSong" Content="Save" Margin="0,0,6,6" ToolTip.Tip="Ctrl+S" />
-      <Button x:Name="SaveSongAs" Content="Save as…" Margin="0,0,6,6" ToolTip.Tip="A MOD; or as it sounds, a WAV or Ogg, from its start, once through" />
-      <Button x:Name="ImportMidi" Content="Import MIDI…" Margin="0,0,18,6" ToolTip.Tip="A MIDI file made into a MOD: its notes on rows, an instrument for each, its drums as drums" />
-      <TextBlock Classes="label" Text="Title" Margin="0,0,6,6" />
-      <TextBox x:Name="SongTitle" Width="200" MaxLength="20" Margin="0,0,18,6" />
-      <TextBlock Classes="label" Text="Octave" Margin="0,0,6,6" />
-      <NumericUpDown x:Name="Octave" Minimum="0" Maximum="3" Value="2" Width="96" FormatString="0" Margin="0,0,12,6" ToolTip.Tip="Of the lower row of keys, Z to M; Q to U is the one above" />
-      <TextBlock Classes="label" Text="Step" Margin="0,0,6,6" />
-      <NumericUpDown x:Name="EditStep" Minimum="0" Maximum="16" Value="1" Width="96" FormatString="0" Margin="0,0,6,6" ToolTip.Tip="Rows the cursor moves down after a note is typed" />
+      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,24,6">
+        <Button x:Name="NewSong" Content="New" />
+        <Button x:Name="OpenSong" Content="Open…" ToolTip.Tip="A MOD" />
+        <Button x:Name="SaveSong" Content="Save" ToolTip.Tip="Ctrl+S" />
+        <Button x:Name="SaveSongAs" Content="Save as…" ToolTip.Tip="A MOD; or as it sounds, a WAV or Ogg, from its start, once through" />
+        <Button x:Name="ImportMidi" Content="Import MIDI…" ToolTip.Tip="A MIDI file made into a MOD: its notes on rows, an instrument for each, its drums as drums" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,24,6">
+        <TextBlock Classes="label" Text="Title" />
+        <TextBox x:Name="SongTitle" Width="200" MaxLength="20" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,18,6">
+        <TextBlock Classes="label" Text="Speed" />
+        <NumericUpDown x:Name="SongSpeed" Minimum="1" Maximum="31" Value="6" Width="116" FormatString="0"
+                       ToolTip.Tip="Ticks a row as the song begins, 6 as most have it: fewer, faster. The first F effect of its kind in the first pattern, or one put on its first row, as trackers do" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,18,6">
+        <TextBlock Classes="label" Text="Tempo" />
+        <NumericUpDown x:Name="SongTempo" Minimum="32" Maximum="255" Value="125" Width="124" FormatString="0"
+                       ToolTip.Tip="Beats a minute as the song begins, 125 as most have it. The first F effect of its kind in the first pattern, or one put on its first row" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,24,6">
+        <TextBlock Classes="label" Text="Rows" />
+        <NumericUpDown x:Name="PatternRows" Minimum="1" Maximum="64" Value="64" Width="116" FormatString="0"
+                       ToolTip.Tip="Of this pattern: a MOD's are 64, made fewer by a pattern break (D00) on the last row, as trackers do; the rows after it are dimmed" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,18,6">
+        <TextBlock Classes="label" Text="Octave" />
+        <NumericUpDown x:Name="Octave" Minimum="0" Maximum="3" Value="2" Width="108" FormatString="0" ToolTip.Tip="Of the lower row of keys, Z to M; Q to U is the one above" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
+        <TextBlock Classes="label" Text="Step" />
+        <NumericUpDown x:Name="EditStep" Minimum="0" Maximum="16" Value="1" Width="108" FormatString="0" ToolTip.Tip="Rows the cursor moves down after a note is typed" />
+      </StackPanel>
     </WrapPanel>
 
     <Grid Grid.Row="1" ColumnDefinitions="150,*,340" ColumnSpacing="10">

@@ -16,6 +16,7 @@ public sealed class PatternView : Control
     public int Part;              // 0 note, 1 and 2 the sample's digits, 3 the effect, 4 and 5 its value's digits
     public int PlayRow = -1;      // the row heard now, or -1
     public bool Editing;          // keys write notes; otherwise they only play them
+    public int Length = ModSong.Rows;   // rows the pattern plays, a break ending it sooner; those after, dimmed
     public (int Row, int Channel)? Anchor;   // where a box being chosen began
     public event Action<int, int>? Clicked;
     public event Action<int, bool>? HeaderClicked;   // a channel's name: muted or heard; alone, with Ctrl or the right button
@@ -117,6 +118,13 @@ public sealed class PatternView : Control
                 Text(context, e, x + 4 + 7 * CharWidth, y, e == "..." ? dim : effect);
                 context.DrawLine(new Pen(beat, 1), new Point(x + CellWidth - 3, y), new Point(x + CellWidth - 3, y + LineHeight));
             }
+        }
+        // The rows after the pattern breaks, not played: dimmed.
+        if (Length < ModSong.Rows)
+        {
+            double from = LineHeight * (Math.Max(Length, Top) - Top + 1);
+            if (from < Bounds.Height)
+                context.FillRectangle(new SolidColorBrush(Color.Parse("#0C111B"), 0.7), new Rect(0, from, Bounds.Width, Bounds.Height - from));
         }
         // Editing: an edge round it all, over the rows.
         if (Editing)

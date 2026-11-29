@@ -112,7 +112,10 @@ public partial class MusicWindow : Window
         StopIt.Click += (_, _) => Stop();
         LoopIt.IsCheckedChanged += (_, _) => { if (IsPlaying) _live.Loop(LoopHow()); ShowPlaying(); Grid.Focus(); };
         Grid.HeaderClicked += Mute;
-        Grid.CursorShown += SayCell;
+        Grid.CursorShown += () => { SayCell(); ShowTiming(); };   // an F or D typed is seen in the boxes
+        SongSpeed.ValueChanged += (_, _) => { if (!_setting && SongSpeed.Value is { } v) SetStart(false, (int)v); };
+        SongTempo.ValueChanged += (_, _) => { if (!_setting && SongTempo.Value is { } v) SetStart(true, (int)v); };
+        PatternRows.ValueChanged += (_, _) => { if (!_setting && PatternRows.Value is { } v) SetRows((int)v); };
         EffectsKey.Click += (_, _) => ShowEffects();
         SampleWaveEdit.Click += (_, _) => EditWave();
         // The channels across, when there are more than fit.
@@ -191,6 +194,100 @@ public partial class MusicWindow : Window
         OrderPattern.Value = _song.Orders[_order];
         _setting = false;
         Grid.PatternIndex = _song.Orders[_order];
+        ShowTiming();
+        Grid.InvalidateVisual();
+    }
+
+    // --- Speed, tempo and rows: as trackers have them, F effects on the first row and a break ending a pattern ---
+
+    // The F effects of a kind in the song's first pattern, row by row: speed (1 to 31) or tempo (32 and up). The first is
+    // where the song sets it, wherever in its first rows that is.
+    private static IEnumerable<(int Row, int Channel)> Fs(ModCell[,] p, bool tempo, int channels)
+    {
+        for (int r = 0; r < ModSong.Rows; r++)
+            for (int c = 0; c < channels; c++)
+                if (p[r, c].Effect == 0xF && p[r, c].Param > 0 && p[r, c].Param >= 32 == tempo)
+                    yield return (r, c);
+    }
+
+    // Rows a pattern plays: to its first break, or all 64.
+    private int RowsOf(ModCell[,] p)
+    {
+        for (int r = 0; r < ModSong.Rows; r++)
+            for (int c = 0; c < _song.Channels; c++)
+                if (p[r, c].Effect == 0xD || p[r, c].Effect == 0xB)
+                    return r + 1;
+        return ModSong.Rows;
+    }
+
+    private void ShowTiming()
+    {
+        ModCell[,] first = _song.Pattern(_song.Orders[0]), here = _song.Pattern(_song.Orders[_order]);
+        int speed = Fs(first, false, _song.Channels).Select(x => first[x.Row, x.Channel].Param).DefaultIfEmpty(6).First();
+        int tempo = Fs(first, true, _song.Channels).Select(x => first[x.Row, x.Channel].Param).DefaultIfEmpty(125).First();
+        _setting = true;
+        SongSpeed.Value = speed;
+        SongTempo.Value = tempo;
+        PatternRows.Value = RowsOf(here);
+        _setting = false;
+        Grid.Length = RowsOf(here);
+    }
+
+    // The song's starting speed or tempo: the first F effect of its kind in its first pattern changed, or, if it has
+    // none, one put on the first row where there is room; changes later in the song are its own.
+    private void SetStart(bool tempo, int value)
+    {
+        ModCell[,] first = _song.Pattern(_song.Orders[0]);
+        var have = Fs(first, tempo, _song.Channels).Take(1).ToList();
+        int plain = tempo ? 125 : 6;
+        if (have.Count == 0 && value == plain) return;
+        if (have.Count > 0 && first[have[0].Row, have[0].Channel].Param == value) return;
+        Remember();
+        if (have.Count > 0)
+        {
+            first[have[0].Row, have[0].Channel].Param = value;
+        }
+        else
+        {
+            int free = Enumerable.Range(0, _song.Channels).FirstOrDefault(c => first[0, c].Effect == 0 && first[0, c].Param == 0, -1);
+            if (free < 0)
+            {
+                Status.Text = "Every channel has an effect on the first row: there is no room for the " + (tempo ? "tempo" : "speed");
+                ShowTiming();
+                return;
+            }
+            first[0, free].Effect = 0xF;
+            first[0, free].Param = value;
+        }
+        Status.Text = (tempo ? $"Tempo {value}" : $"Speed {value}") + $", from row {(have.Count > 0 ? have[0].Row : 0):D2} of the first pattern";
+        ShowTiming();
+        Grid.InvalidateVisual();
+    }
+
+    // This pattern's rows: its breaks taken out, and one put on the last row, unless it is all 64.
+    private void SetRows(int rows)
+    {
+        ModCell[,] p = Pattern;
+        if (rows == RowsOf(p)) return;
+        Remember();
+        for (int r = 0; r < ModSong.Rows; r++)
+            for (int c = 0; c < _song.Channels; c++)
+                if (p[r, c].Effect == 0xD)
+                    p[r, c].Effect = p[r, c].Param = 0;
+        if (rows < ModSong.Rows)
+        {
+            int free = Enumerable.Range(0, _song.Channels).FirstOrDefault(c => p[rows - 1, c].Effect == 0 && p[rows - 1, c].Param == 0, -1);
+            if (free < 0)
+            {
+                Status.Text = $"Every channel has an effect on row {rows - 1:D2}: there is no room for the break";
+                ShowTiming();
+                return;
+            }
+            p[rows - 1, free].Effect = 0xD;
+            p[rows - 1, free].Param = 0;
+        }
+        Status.Text = $"Pattern {_song.Orders[_order]}: {rows} rows";
+        ShowTiming();
         Grid.InvalidateVisual();
     }
 

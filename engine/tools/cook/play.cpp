@@ -8,6 +8,7 @@
 //   loop off | song | pattern | once     once: the pattern, ending as it would go on to another
 //   mute CHANNEL 0|1 from 0
 //   note CHANNEL INSTRUMENT NOTE         a note played now, as typed (1 C-0, 49 C-4; 0 lets it go), playing or not
+//   time SPEED TEMPO                     its speed and tempo now, as it plays (0 leaves one as it is)
 //   quit             or the end of what is read
 //
 // It says "at ORDER ROW" as each row is heard, "ended" if the song ends by itself, "error WHY" if something can't be.
@@ -164,6 +165,18 @@ namespace
             if (live.song)
             {
                 nx::quietTracker(*live.song);
+            }
+        }
+        else if (what == "time")
+        {
+            unsigned speed = 0, tempo = 0;
+            if (sscanf(rest.c_str(), "%u %u", &speed, &tempo) == 2)
+            {
+                nx::Lock hold(live.lock);
+                if (live.song)
+                {
+                    nx::timeTracker(*live.song, speed, tempo);
+                }
             }
         }
         else if (what == "note")

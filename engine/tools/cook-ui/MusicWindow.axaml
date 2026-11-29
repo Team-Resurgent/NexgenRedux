@@ -7,49 +7,55 @@
     <Style Selector="ListBoxItem"><Setter Property="Padding" Value="8,3" /><Setter Property="FontFamily" Value="Consolas,Menlo,monospace" /></Style>
   </Window.Styles>
   <Grid RowDefinitions="Auto,*,Auto" Margin="16" RowSpacing="10">
-    <!-- The song along the top: what is done with it, then its settings, each name kept with its box as they wrap. -->
-    <WrapPanel Orientation="Horizontal">
-      <TextBlock Text="Music" FontSize="22" FontWeight="SemiBold" Margin="0,0,18,6" VerticalAlignment="Center" />
-      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,24,6">
-        <Button x:Name="NewSong" Content="New" />
-        <Button x:Name="OpenSong" Content="Open…" ToolTip.Tip="A MOD" />
-        <Button x:Name="SaveSong" Content="Save" ToolTip.Tip="Ctrl+S" />
-        <Button x:Name="SaveSongAs" Content="Save as…" ToolTip.Tip="A MOD; or as it sounds, a WAV or Ogg, from its start, once through" />
-        <Button x:Name="ImportMidi" Content="Import MIDI…" ToolTip.Tip="A MIDI file made into a MOD: its notes on rows, an instrument for each, its drums as drums" />
-      </StackPanel>
-      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,24,6">
-        <TextBlock Classes="label" Text="Title" />
-        <TextBox x:Name="SongTitle" Width="200" MaxLength="20" />
-      </StackPanel>
-      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,18,6">
-        <TextBlock Classes="label" Text="Channels" />
-        <NumericUpDown x:Name="SongChannels" Minimum="1" Maximum="32" Value="4" Width="116" FormatString="0"
-                       ToolTip.Tip="How many the song has, 4 as ProTracker's, up to 32: added at the right, empty, or taken from the right" />
-      </StackPanel>
-      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,18,6">
-        <TextBlock Classes="label" Text="Speed" />
-        <NumericUpDown x:Name="SongSpeed" Minimum="1" Maximum="31" Value="6" Width="116" FormatString="0"
-                       ToolTip.Tip="Ticks a row as the song begins, 6 as most have it: fewer, faster. The first F effect of its kind in the first pattern, or one put on its first row, as trackers do" />
-      </StackPanel>
-      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,18,6">
-        <TextBlock Classes="label" Text="Tempo" />
-        <NumericUpDown x:Name="SongTempo" Minimum="32" Maximum="255" Value="125" Width="124" FormatString="0"
-                       ToolTip.Tip="Beats a minute as the song begins, 125 as most have it. The first F effect of its kind in the first pattern, or one put on its first row" />
-      </StackPanel>
-      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,24,6">
-        <TextBlock Classes="label" Text="Rows" />
-        <NumericUpDown x:Name="PatternRows" Minimum="1" Maximum="64" Value="64" Width="116" FormatString="0"
-                       ToolTip.Tip="Of this pattern: a MOD's are 64, made fewer by a pattern break (D00) on the last row, as trackers do; the rows after it are dimmed" />
-      </StackPanel>
-      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,18,6">
-        <TextBlock Classes="label" Text="Octave" />
-        <NumericUpDown x:Name="Octave" Minimum="0" Maximum="3" Value="2" Width="108" FormatString="0" ToolTip.Tip="Of the lower row of keys, Z to M; Q to U is the one above" />
-      </StackPanel>
-      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
-        <TextBlock Classes="label" Text="Step" />
-        <NumericUpDown x:Name="EditStep" Minimum="0" Maximum="16" Value="1" Width="108" FormatString="0" ToolTip.Tip="Rows the cursor moves down after a note is typed" />
-      </StackPanel>
-    </WrapPanel>
+    <!-- Along the top, two rows: the song's file and title; then what it is (channels, speed, tempo, this pattern's rows)
+         and, apart, the keys' octave and step. -->
+    <StackPanel Spacing="8">
+      <WrapPanel Orientation="Horizontal">
+        <TextBlock Text="Music" FontSize="22" FontWeight="SemiBold" Margin="0,0,18,0" VerticalAlignment="Center" />
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,20,0">
+          <Button x:Name="NewSong" Content="New" />
+          <Button x:Name="OpenSong" Content="Open…" ToolTip.Tip="A MOD" />
+          <Button x:Name="SaveSong" Content="Save" ToolTip.Tip="Ctrl+S" />
+          <Button x:Name="SaveSongAs" Content="Save as…" ToolTip.Tip="A MOD; or as it sounds, a WAV or Ogg, from its start, once through" />
+          <Button x:Name="ImportMidi" Content="Import MIDI…" ToolTip.Tip="A MIDI file made into a MOD: its notes on rows, an instrument for each, its drums as drums" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,0">
+          <TextBlock Classes="label" Text="Title" />
+          <TextBox x:Name="SongTitle" Width="200" MaxLength="20" />
+        </StackPanel>
+      </WrapPanel>
+      <WrapPanel Orientation="Horizontal">
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,20,0">
+          <TextBlock Classes="label" Text="Channels" />
+          <NumericUpDown x:Name="SongChannels" Minimum="1" Maximum="32" Value="4" Width="116" FormatString="0"
+                         ToolTip.Tip="How many the song has, 4 as ProTracker's, up to 32: added at the right, empty, or taken from the right" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,20,0">
+          <TextBlock Classes="label" Text="Speed" />
+          <NumericUpDown x:Name="SongSpeed" Minimum="1" Maximum="31" Value="6" Width="116" FormatString="0"
+                         ToolTip.Tip="Ticks a row, 6 as most songs have it: fewer, faster, in big steps (5 is 20% faster). Slides, vibrato and arpeggios move a tick at a time, so this changes how they sound too. To make the song faster or slower, Tempo is the one" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,20,0">
+          <TextBlock Classes="label" Text="Tempo" />
+          <NumericUpDown x:Name="SongTempo" Minimum="32" Maximum="255" Value="125" Width="124" FormatString="0"
+                         ToolTip.Tip="How fast the ticks go: the whole song faster or slower, in fine steps, its own changes kept in proportion. At speed 6, four rows to a beat, it is the beats a minute" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,20,0">
+          <TextBlock Classes="label" Text="Rows" />
+          <NumericUpDown x:Name="PatternRows" Minimum="1" Maximum="64" Value="64" Width="116" FormatString="0"
+                         ToolTip.Tip="Of this pattern: a MOD's are 64, made fewer by a pattern break (D00) on the last row, as trackers do; the rows after it are dimmed" />
+        </StackPanel>
+        <Border Width="1" Height="26" Background="#2A3550" Margin="4,0,24,0" VerticalAlignment="Center" />
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,20,0">
+          <TextBlock Classes="label" Text="Octave" />
+          <NumericUpDown x:Name="Octave" Minimum="0" Maximum="3" Value="2" Width="108" FormatString="0" ToolTip.Tip="Of the lower row of keys, Z to M; Q to U is the one above" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,0">
+          <TextBlock Classes="label" Text="Step" />
+          <NumericUpDown x:Name="EditStep" Minimum="0" Maximum="16" Value="1" Width="108" FormatString="0" ToolTip.Tip="Rows the cursor moves down after a note is typed" />
+        </StackPanel>
+      </WrapPanel>
+    </StackPanel>
 
     <Grid Grid.Row="1" ColumnDefinitions="170,*,340" ColumnSpacing="10">
       <Border Classes="card">

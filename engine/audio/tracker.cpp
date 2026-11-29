@@ -1297,6 +1297,18 @@ namespace nx
         c.tremolo = 0;
     }
 
+    void timeTracker(TrackerSong& s, u32 speed, u32 tempo)
+    {
+        if (speed >= 1 && speed < 32)
+        {
+            s.speed = speed;
+        }
+        if (tempo >= 32 && tempo < 256)
+        {
+            s.tempo = tempo;
+        }
+    }
+
     void quietTracker(TrackerSong& s)
     {
         for (u32 i = 0; i < s.channels; i++)

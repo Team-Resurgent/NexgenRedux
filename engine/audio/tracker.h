@@ -42,6 +42,9 @@ namespace nx
     void mixTrackerNotes(TrackerSong& song, i16* stereo, u32 frames);
     // Every note let go, dying away.
     void quietTracker(TrackerSong& song);
+    // Its speed (ticks a row, 1 to 31) and tempo (beats a minute, 32 to 255) now, as it plays, for an editor whose song
+    // has had them changed; 0 leaves one as it is.
+    void timeTracker(TrackerSong& song, u32 speed, u32 tempo);
 
     // How many channels it has, and its name, for those who ask.
     u32 trackerChannels(const TrackerSong& song);

@@ -138,6 +138,12 @@ public sealed class LivePlayer : IDisposable
 
     public void Mute(int channel, bool muted) => Send($"mute {channel} {(muted ? 1 : 0)}");
 
+    // Its speed and tempo now, as it plays; 0 leaves one as it is.
+    public void Time(int speed, int tempo)
+    {
+        if (Playing) Send($"time {speed} {tempo}");
+    }
+
     // A note played now on a channel, playing or not: a sample (from 1) at a MOD's period; period 0 lets it go.
     public void Note(int channel, int sample, int period)
     {

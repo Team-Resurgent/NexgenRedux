@@ -271,21 +271,32 @@ public partial class MusicWindow : Window
         ModCell[,] first = _song.Pattern(_song.Orders[0]);
         var have = Fs(first, tempo, _song.Channels).Take(1).ToList();
         int plain = tempo ? 125 : 6;
-        if (have.Count == 0 && value == plain) return;
-        if (have.Count > 0 && first[have[0].Row, have[0].Channel].Param == value) return;
+        int was = have.Count > 0 ? first[have[0].Row, have[0].Channel].Param : plain;
+        if (was == value) return;
         Remember();
-        if (have.Count > 0)
+        if (tempo)
         {
-            // Every one of the song's that says the same: a MIDI made into a MOD says its tempo again at each
-            // pattern's top. Those that say another (a slowing at the end) are the song's own, and kept.
-            int was = first[have[0].Row, have[0].Channel].Param;
+            // The whole song faster or slower, as a tracker's tempo is: every tempo it has, by as much, so that its own
+            // changes (a slowing at the end) keep their places in it.
+            double by = (double)value / was;
+            foreach (ModCell[,] p in _song.Patterns)
+                for (int r = 0; r < ModSong.Rows; r++)
+                    for (int c = 0; c < _song.Channels; c++)
+                        if (p[r, c].Effect == 0xF && p[r, c].Param >= 32)
+                            p[r, c].Param = Math.Clamp((int)Math.Round(p[r, c].Param * by), 32, 255);
+            if (have.Count > 0) first[have[0].Row, have[0].Channel].Param = value;   // just as asked, not rounded
+        }
+        else if (have.Count > 0)
+        {
+            // Every one of the song's that says the same: a MIDI made into a MOD says its speed again at each
+            // pattern's top. Those that say another are the song's own, and kept.
             foreach (ModCell[,] p in _song.Patterns)
                 for (int r = 0; r < ModSong.Rows; r++)
                     for (int c = 0; c < _song.Channels; c++)
                         if (p[r, c].Effect == 0xF && p[r, c].Param == was)
                             p[r, c].Param = value;
         }
-        else
+        if (have.Count == 0 && value != plain)
         {
             int free = Enumerable.Range(0, _song.Channels).FirstOrDefault(c => first[0, c].Effect == 0 && first[0, c].Param == 0, -1);
             if (free < 0)
@@ -297,9 +308,30 @@ public partial class MusicWindow : Window
             first[0, free].Effect = 0xF;
             first[0, free].Param = value;
         }
-        Status.Text = (tempo ? $"Tempo {value}" : $"Speed {value}") + (have.Count > 0 ? ", wherever the song said what it was" : ", from its first row");
+        Status.Text = tempo ? $"Tempo {value}: the whole song {(value > was ? "faster" : "slower")}, by {Math.Abs(value * 100 / was - 100)}%"
+                            : $"Speed {value}" + (have.Count > 0 ? ", wherever the song said what it was" : ", from its first row");
+        // Heard now, not only when the song comes round to its first row: what is in force where it plays.
+        if (IsPlaying && TimingAt(_live.Order, _live.Row) is (int speedNow, int tempoNow)) _live.Time(speedNow, tempoNow);
         ShowTiming();
         Grid.InvalidateVisual();
+    }
+
+    // The speed and tempo in force at a place in the song: the last of each said before it, playing it from the start.
+    private (int Speed, int Tempo)? TimingAt(int order, int row)
+    {
+        int speed = 6, tempo = 125;
+        for (int o = 0; o <= order && o < _song.SongLength; o++)
+        {
+            ModCell[,] p = _song.Pattern(_song.Orders[o]);
+            for (int r = 0; r < (o < order ? ModSong.Rows : Math.Min(row + 1, ModSong.Rows)); r++)
+                for (int c = 0; c < _song.Channels; c++)
+                    if (p[r, c].Effect == 0xF && p[r, c].Param > 0)
+                    {
+                        if (p[r, c].Param < 32) speed = p[r, c].Param;
+                        else tempo = p[r, c].Param;
+                    }
+        }
+        return (speed, tempo);
     }
 
     // This pattern's rows: its breaks taken out, and one put on the last row, unless it is all 64.

@@ -1166,60 +1166,100 @@ namespace nx
         destroy(s);
     }
 
-    u32 playTracker(TrackerSong& s, i16* stereo, u32 frames)
+    namespace
     {
-        float mix[512 * 2], unheard[512 * 2];
-        u32 done = 0;
-        // Louder with fewer channels, as a tracker's own mixer is.
-        const float master = (s.mod ? 1.0f : 0.65f) * (s.channels <= 4 ? 0.42f : 0.84f / sqrtf(static_cast<float>(s.channels)));
-        while (done < frames)
+        // So many frames of what the channels play, the song going on with them (its ticks), or not.
+        u32 render(TrackerSong& s, i16* stereo, u32 frames, bool rows)
         {
-            if (s.left == 0)
+            float mix[512 * 2], unheard[512 * 2];
+            u32 done = 0;
+            // Louder with fewer channels, as a tracker's own mixer is.
+            const float master = (s.mod ? 1.0f : 0.65f) * (s.channels <= 4 ? 0.42f : 0.84f / sqrtf(static_cast<float>(s.channels)));
+            while (done < frames)
             {
-                // The end is known on the last tick, which is played still.
-                if (s.ended)
+                if (rows && s.left == 0)
                 {
-                    break;
-                }
-                doTick(s);
-                s.left = kMixRate * 5 / (s.tempo * 2);
-            }
-            u32 count = frames - done;
-            count = count < s.left ? count : s.left;
-            count = count < 512 ? count : 512;
-            memset(mix, 0, sizeof(float) * 2 * count);
-            if (s.muted)
-            {
-                memset(unheard, 0, sizeof(float) * 2 * count);
-            }
-            for (u32 i = 0; i < s.channels; i++)
-            {
-                Channel& c = s.channel[i];
-                float* into = s.muted >> i & 1 ? unheard : mix;
-                // What was cut off before, dying away; then what plays now.
-                for (u32 k = 0; k < count && (c.tailLeft != 0 || c.tailRight != 0); k++)
-                {
-                    into[k * 2] += c.tailLeft;
-                    into[k * 2 + 1] += c.tailRight;
-                    c.tailLeft *= 0.993f;
-                    c.tailRight *= 0.993f;
-                    if (c.tailLeft * c.tailLeft + c.tailRight * c.tailRight < 1e-10f)
+                    // The end is known on the last tick, which is played still.
+                    if (s.ended)
                     {
-                        c.tailLeft = c.tailRight = 0;
+                        break;
                     }
+                    doTick(s);
+                    s.left = kMixRate * 5 / (s.tempo * 2);
                 }
-                mixChannel(s, c, into, count);
+                u32 count = frames - done;
+                count = !rows || count < s.left ? count : s.left;
+                count = count < 512 ? count : 512;
+                memset(mix, 0, sizeof(float) * 2 * count);
+                if (s.muted)
+                {
+                    memset(unheard, 0, sizeof(float) * 2 * count);
+                }
+                for (u32 i = 0; i < s.channels; i++)
+                {
+                    Channel& c = s.channel[i];
+                    float* into = s.muted >> i & 1 ? unheard : mix;
+                    // What was cut off before, dying away; then what plays now.
+                    for (u32 k = 0; k < count && (c.tailLeft != 0 || c.tailRight != 0); k++)
+                    {
+                        into[k * 2] += c.tailLeft;
+                        into[k * 2 + 1] += c.tailRight;
+                        c.tailLeft *= 0.993f;
+                        c.tailRight *= 0.993f;
+                        if (c.tailLeft * c.tailLeft + c.tailRight * c.tailRight < 1e-10f)
+                        {
+                            c.tailLeft = c.tailRight = 0;
+                        }
+                    }
+                    mixChannel(s, c, into, count);
+                }
+                for (u32 i = 0; i < count * 2; i++)
+                {
+                    float v = mix[i] * master;
+                    v = v > 1 ? 1 : v < -1 ? -1 : v;
+                    stereo[done * 2 + i] = static_cast<i16>(v * 32767);
+                }
+                done += count;
+                s.left -= rows ? count : 0;
             }
-            for (u32 i = 0; i < count * 2; i++)
-            {
-                float v = mix[i] * master;
-                v = v > 1 ? 1 : v < -1 ? -1 : v;
-                stereo[done * 2 + i] = static_cast<i16>(v * 32767);
-            }
-            done += count;
-            s.left -= count;
+            return done;
         }
-        return done;
+    }
+
+    u32 playTracker(TrackerSong& s, i16* stereo, u32 frames) { return render(s, stereo, frames, true); }
+
+    void mixTrackerNotes(TrackerSong& s, i16* stereo, u32 frames) { render(s, stereo, frames, false); }
+
+    void playTrackerNote(TrackerSong& s, u32 channel, u32 instrument, u32 note)
+    {
+        if (channel >= s.channels)
+        {
+            return;
+        }
+        Channel& c = s.channel[channel];
+        if (note == 0 || note > 96)
+        {
+            if (c.playing)
+            {
+                c.playing = false;
+                cut(c);
+            }
+            return;
+        }
+        Cell cell = {};
+        cell.note = static_cast<u8>(note);
+        cell.instrument = static_cast<u8>(instrument <= s.instrumentCount ? instrument : 0);
+        startCell(s, c, cell);
+        c.effect = c.param = 0;
+        c.tremolo = 0;
+    }
+
+    void quietTracker(TrackerSong& s)
+    {
+        for (u32 i = 0; i < s.channels; i++)
+        {
+            playTrackerNote(s, i, 0, 0);
+        }
     }
 
     void rewindTracker(TrackerSong& s) { start(s); }

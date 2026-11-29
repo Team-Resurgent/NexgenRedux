@@ -230,8 +230,9 @@ public partial class SoundWindow : Window
             default:
                 if (_sound.Slide || _sound.Notes.Count < 2)
                 {
-                    float a = _sound.Notes[0];
-                    _sound.Notes = [a, a * 1.26f, a * 1.5f];   // a major chord, in turn
+                    // A major chord, in turn, from the note nearest the pitch: on notes, so they are named.
+                    float a = SoundLine.Snapped(_sound.Notes[0]);
+                    _sound.Notes = [a, SoundLine.Snapped(a * MathF.Pow(2, 4 / 12f)), SoundLine.Snapped(a * MathF.Pow(2, 7 / 12f))];
                 }
                 _sound.Slide = false;
                 break;

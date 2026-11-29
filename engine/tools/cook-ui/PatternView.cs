@@ -65,11 +65,12 @@ public sealed class PatternView : Control
         context.FillRectangle(new SolidColorBrush(Color.Parse("#0C111B")), new Rect(Bounds.Size));
         if (Song is null)
             return;
-        if (Editing)
-        {
-            context.DrawRectangle(new Pen(new SolidColorBrush(Color.Parse("#E07A2E")), 2), new Rect(1, 1, Bounds.Width - 2, Bounds.Height - 2));
-        }
         Follow();
+        if (_shown != (First, Across, Song.Channels))
+        {
+            _shown = (First, Across, Song.Channels);
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => ChannelsShown?.Invoke());
+        }
         ModCell[,] p = Song.Pattern(PatternIndex);
         IBrush plain = new SolidColorBrush(Color.Parse("#C9D1E6")), dim = new SolidColorBrush(Color.Parse("#4A5672")),
                beat = new SolidColorBrush(Color.Parse("#141C2C")), note = new SolidColorBrush(Color.Parse("#F2D38A")),
@@ -110,6 +111,11 @@ public sealed class PatternView : Control
                 context.DrawLine(new Pen(beat, 1), new Point(x + CellWidth - 3, y), new Point(x + CellWidth - 3, y + LineHeight));
             }
         }
+        // Editing: an edge round it all, over the rows.
+        if (Editing)
+        {
+            context.DrawRectangle(new Pen(new SolidColorBrush(Color.Parse("#E07A2E")), 2), new Rect(1, 1, Bounds.Width - 2, Bounds.Height - 2));
+        }
     }
 
     static void Text(DrawingContext context, string text, double x, double y, IBrush brush) =>
@@ -144,7 +150,31 @@ public sealed class PatternView : Control
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
+        // Across the channels: the wheel tilted, or turned with Shift.
+        double across = e.Delta.X != 0 ? -e.Delta.X : e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -e.Delta.Y : 0;
+        if (across != 0)
+        {
+            ScrollChannels(First + Math.Sign(across));
+            e.Handled = true;
+            return;
+        }
         Row = Math.Clamp(Row - (int)Math.Round(e.Delta.Y * 4), 0, ModSong.Rows - 1);
+        InvalidateVisual();
+    }
+
+    // How many channels fit across.
+    public int Across => Math.Max(1, (int)((Bounds.Width - RowNumbers) / CellWidth));
+
+    // Told when the channels shown, or how many fit, change: for a scroll bar.
+    public event Action? ChannelsShown;
+    private (int First, int Across, int Of) _shown;
+
+    // The channels from this one shown, the cursor brought among them.
+    public void ScrollChannels(int first)
+    {
+        if (Song is null) return;
+        First = Math.Clamp(first, 0, Math.Max(0, Song.Channels - Across));
+        Channel = Math.Clamp(Channel, First, Math.Min(Song.Channels - 1, First + Across - 1));
         InvalidateVisual();
     }
 }

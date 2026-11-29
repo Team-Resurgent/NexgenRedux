@@ -35,6 +35,14 @@ namespace nx
     // with as many channels. The edited one is given what was, to close.
     bool updateTracker(TrackerSong& playing, TrackerSong& edited);
 
+    // A note played now, for an editor, as a row would start it: an instrument (from 1) at a note (1 is C-0, 49 C-4) on
+    // a channel. Note 0 lets the channel's note go, dying away.
+    void playTrackerNote(TrackerSong& song, u32 channel, u32 instrument, u32 note);
+    // The notes its channels play, mixed on, the song not going on: for notes played by themselves. Every frame asked.
+    void mixTrackerNotes(TrackerSong& song, i16* stereo, u32 frames);
+    // Every note let go, dying away.
+    void quietTracker(TrackerSong& song);
+
     // How many channels it has, and its name, for those who ask.
     u32 trackerChannels(const TrackerSong& song);
     const char* trackerName(const TrackerSong& song);

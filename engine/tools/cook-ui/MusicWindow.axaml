@@ -39,7 +39,11 @@
         </Grid>
       </Border>
       <Border Grid.Column="1" Classes="card" Padding="4">
-        <n:PatternView x:Name="Grid" />
+        <Grid RowDefinitions="*,Auto">
+          <n:PatternView x:Name="Grid" />
+          <ScrollBar x:Name="ChannelBar" Grid.Row="1" Orientation="Horizontal" AllowAutoHide="False" IsVisible="False" Margin="0,4,0,0"
+                     ToolTip.Tip="The channels: Shift and the wheel, or the wheel tilted, too" />
+        </Grid>
       </Border>
       <Border Grid.Column="2" Classes="card">
         <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">

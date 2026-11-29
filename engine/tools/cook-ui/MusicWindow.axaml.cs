@@ -90,6 +90,20 @@ public partial class MusicWindow : Window
         StopIt.Click += (_, _) => Stop();
         LoopIt.IsCheckedChanged += (_, _) => { if (IsPlaying) _live.Loop(LoopHow()); ShowPlaying(); Grid.Focus(); };
         Grid.HeaderClicked += Mute;
+        // The channels across, when there are more than fit.
+        Grid.ChannelsShown += () =>
+        {
+            int of = _song.Channels, across = Grid.Across;
+            _setting = true;
+            ChannelBar.IsVisible = of > across;
+            ChannelBar.Maximum = Math.Max(0, of - across);
+            ChannelBar.ViewportSize = across;
+            ChannelBar.SmallChange = 1;
+            ChannelBar.LargeChange = across;
+            ChannelBar.Value = Grid.First;
+            _setting = false;
+        };
+        ChannelBar.ValueChanged += (_, _) => { if (!_setting && (int)Math.Round(ChannelBar.Value) != Grid.First) Grid.ScrollChannels((int)Math.Round(ChannelBar.Value)); };
         _live.At += Heard;
         _live.Ended += Stop;
         _live.Failed += why => Status.Text = why;
@@ -97,6 +111,8 @@ public partial class MusicWindow : Window
         Grid.Clicked += (_, _) => Grid.InvalidateVisual();
         _timer.Tick += (_, _) => Tick();
         AddHandler(KeyDownEvent, OnKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        // A note held while its key is.
+        AddHandler(KeyUpEvent, (_, e) => { if (_jamKey == e.Key) LetGo(); }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Closed += (_, _) =>
         {
             Stop();
@@ -334,8 +350,8 @@ public partial class MusicWindow : Window
         {
             if (Piano.TryGetValue(e.Key, out int played))
             {
-                if (!IsPlaying)
-                    _ = Preview(new ModCell { Period = ModSong.PeriodOf(Math.Clamp((int)(Octave.Value ?? 2) * 12 + played, 0, 59)), Sample = _sample });
+                if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && _jamKey != e.Key)
+                    _ = Preview(new ModCell { Period = ModSong.PeriodOf(Math.Clamp((int)(Octave.Value ?? 2) * 12 + played, 0, 59)), Sample = _sample }, e.Key);
                 e.Handled = true;
             }
             return;
@@ -366,13 +382,14 @@ public partial class MusicWindow : Window
             int note = Math.Clamp((int)(Octave.Value ?? 2) * 12 + key, 0, 59);
             cell.Period = ModSong.PeriodOf(note);
             cell.Sample = _sample;
+            // Heard as it is typed, on its channel, the song playing or not; recorded, where it is heard.
+            _ = Preview(cell.Copy(), e.Key);
             if (recording)
             {
-                Grid.InvalidateVisual();   // heard the next time round; a preview now would stop the song
+                Grid.InvalidateVisual();
             }
             else
             {
-                _ = Preview(cell.Copy());
                 Down();
             }
             e.Handled = true;
@@ -589,19 +606,33 @@ public partial class MusicWindow : Window
     }
 
     // A note as it is typed: that sample at that pitch, as the engine plays it.
-    private async Task Preview(ModCell cell)
+    // By the live player, at once, on the cursor's channel: held while its key is, as a tracker has it; with no key,
+    // let go after a little while.
+    private Key? _jamKey;
+    private int _jamChannel = -1;
+    private int _jams;   // each note played: a later one isn't let go by an earlier one's timer
+
+    private async Task Preview(ModCell cell, Key? key = null)
     {
-        if (cell.Sample < 1 || _song.Samples[cell.Sample - 1].Data.Length == 0)
+        if (cell.Sample < 1 || cell.Sample > _song.Samples.Length || _song.Samples[cell.Sample - 1].Data.Length == 0 || cell.Period == 0)
             return;
-        ModSong one = ModSong.Read(_song.Write());
-        one.SongLength = 1;
-        one.Orders = new byte[128];
-        one.Patterns = [ModSong.EmptyPattern(one.Channels)];
-        one.Patterns[0][0, 0] = cell;
-        string song = Temp(".mod"), wav = Temp(".wav");
-        await File.WriteAllBytesAsync(song, one.Write());
-        if ((await FontTool.Run(["music", "render", song, wav, "--seconds", "1.2"])).Code == 0 && !IsPlaying)
-            Player.Play(wav);
+        _live.Update(_song.Write());   // the samples as they are now
+        _jamChannel = Grid.Channel;
+        _jamKey = key;
+        _live.Note(_jamChannel, cell.Sample, cell.Period);
+        int jam = ++_jams;
+        if (key is null)
+        {
+            await Task.Delay(1200);
+            if (jam == _jams) LetGo();
+        }
+    }
+
+    private void LetGo()
+    {
+        if (_jamChannel >= 0) _live.Note(_jamChannel, 0, 0);
+        _jamChannel = -1;
+        _jamKey = null;
     }
 
     // --- Files ---

@@ -7,6 +7,7 @@
 //   stop
 //   loop off | song | pattern | once     once: the pattern, ending as it would go on to another
 //   mute CHANNEL 0|1 from 0
+//   note CHANNEL INSTRUMENT NOTE         a note played now, as typed (1 C-0, 49 C-4; 0 lets it go), playing or not
 //   quit             or the end of what is read
 //
 // It says "at ORDER ROW" as each row is heard, "ended" if the song ends by itself, "error WHY" if something can't be.
@@ -64,6 +65,11 @@ namespace
                     live.playing = false;
                     live.ended = true;
                 }
+            }
+            else if (live.song)
+            {
+                nx::mixTrackerNotes(*live.song, stereo, frames);   // notes played by themselves, if any are
+                got = frames;
             }
         }
         memset(stereo + got * 2, 0, (frames - got) * 4);
@@ -155,6 +161,22 @@ namespace
         {
             nx::Lock hold(live.lock);
             live.playing = false;
+            if (live.song)
+            {
+                nx::quietTracker(*live.song);
+            }
+        }
+        else if (what == "note")
+        {
+            unsigned channel = 0, instrument = 0, note = 0;
+            if (sscanf(rest.c_str(), "%u %u %u", &channel, &instrument, &note) == 3)
+            {
+                nx::Lock hold(live.lock);
+                if (live.song)
+                {
+                    nx::playTrackerNote(*live.song, channel, instrument, note);
+                }
+            }
         }
         else if (what == "loop")
         {

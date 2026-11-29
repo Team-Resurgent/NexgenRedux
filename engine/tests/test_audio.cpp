@@ -628,6 +628,50 @@ NX_TEST(trackerMusicPlaysItsNotesAndEnds)
     NX_EXPECT(load(broken) == nullptr);
 }
 
+NX_TEST(trackerPlaysNotesByThemselves)
+{
+    const std::string file = makeMod();
+    TrackerSong* song = openTracker(reinterpret_cast<const u8*>(file.data()), file.size());
+    NX_EXPECT(song != nullptr);
+    if (song == nullptr)
+    {
+        return;
+    }
+    std::string out(48000 * 2 * 2, '\0');
+    i16* stereo = reinterpret_cast<i16*>(&out[0]);
+    // C-5 on the second channel, as typed: heard at its pitch, and the song not going on.
+    playTrackerNote(*song, 1, 1, 61);
+    mixTrackerNotes(*song, stereo, 48000);
+    const double heard = pitch(stereo, 4800, 40000);
+    NX_EXPECT(heard > 512 && heard < 534);
+    u32 order = 9, row = 9;
+    trackerPosition(*song, order, row);
+    NX_EXPECT(order == 0 && row == 0);
+    // Let go: it dies away, to nothing.
+    playTrackerNote(*song, 1, 0, 0);
+    mixTrackerNotes(*song, stereo, 48000);
+    bool quiet = true;
+    for (u32 i = 24000 * 2; i < 48000 * 2; i++)
+    {
+        quiet = quiet && stereo[i] == 0;
+    }
+    NX_EXPECT(quiet);
+    // And every note at once.
+    playTrackerNote(*song, 0, 1, 49);
+    playTrackerNote(*song, 3, 1, 37);
+    quietTracker(*song);
+    mixTrackerNotes(*song, stereo, 48000);
+    quiet = true;
+    for (u32 i = 24000 * 2; i < 48000 * 2; i++)
+    {
+        quiet = quiet && stereo[i] == 0;
+    }
+    NX_EXPECT(quiet);
+    // A channel it hasn't, or no note: nothing.
+    playTrackerNote(*song, 31, 1, 49);
+    closeTracker(song);
+}
+
 NX_TEST(trackerLoopsMutesAndTakesChangesAsItPlays)
 {
     const std::string file = makeMod(), slower = makeMod(64);

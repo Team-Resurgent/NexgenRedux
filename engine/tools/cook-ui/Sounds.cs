@@ -33,6 +33,14 @@ public sealed class SoundLine
         return NoteNames[near % 12] + (near / 12 - 1);
     }
 
+    // The pitch of the note nearest, exactly, in hertz.
+    public static float Snapped(float hz)
+    {
+        if (hz <= 0) return hz;
+        int near = (int)Math.Round(69 + 12 * Math.Log2(hz / 440.0));
+        return (float)(440 * Math.Pow(2, (near - 69) / 12.0));
+    }
+
     // The nearest note, always, for showing beside hertz.
     public static string NearestNote(float hz)
     {

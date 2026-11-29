@@ -138,6 +138,13 @@ public sealed class LivePlayer : IDisposable
 
     public void Mute(int channel, bool muted) => Send($"mute {channel} {(muted ? 1 : 0)}");
 
+    // A note played now on a channel, playing or not: a sample (from 1) at a MOD's period; period 0 lets it go.
+    public void Note(int channel, int sample, int period)
+    {
+        int note = period > 0 ? 49 + (int)Math.Round(12 * Math.Log2(428.0 / period)) : 0;
+        Send($"note {channel} {sample} {Math.Clamp(note, 0, 96)}");
+    }
+
     public void Dispose()
     {
         if (_cook is { HasExited: false } cook)

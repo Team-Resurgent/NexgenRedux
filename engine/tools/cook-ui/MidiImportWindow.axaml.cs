@@ -67,7 +67,7 @@ public partial class MidiImportWindow : Window
         Cancel.Click += (_, _) => { Stop(); Close(); };
         HearIt.Click += async (_, _) => await Hear();
         StopIt.Click += (_, _) => { Stop(); Status.Text = ""; };
-        Closed += (_, _) => { Stop(); _live.Dispose(); };
+        Closed += (_, _) => { Stop(); _live.Dispose(); _temp.Dispose(); };
         _live.Ended += () => Status.Text = "";
         _live.Failed += why => Status.Text = why;
         MakeIt.Click += (_, _) => Finish();
@@ -230,19 +230,17 @@ public partial class MidiImportWindow : Window
 
     // --- Hearing it as it would be made ---
 
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "nexgen-cook-midi");
-    private int _made;
+    private readonly TempFiles _temp = new("midi");
     private readonly LivePlayer _live = new();
     private int _asked;   // each time it is asked to be made: only the latest is heard
 
-    private string Temp(string ending) => Path.Combine(_folder, $"{_made++ % 16}{ending}");
+    private string Temp(string ending) => _temp.Next(ending);
 
     // Made as chosen, and heard: from the start, or, as something is changed while it plays, taken in where it is.
     private async Task Hear(bool fromStart = true)
     {
         if (Chosen() is not { } chosen) return;
         int asked = ++_asked;
-        Directory.CreateDirectory(_folder);
         string mod = Temp(".mod");
         if (fromStart) Status.Text = "Making it…";
         (int code, _, string error) = await FontTool.Run(["music", "import", _midi, mod, .. chosen]);

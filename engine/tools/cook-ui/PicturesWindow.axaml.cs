@@ -16,7 +16,7 @@ public partial class PicturesWindow : Window
 {
     private readonly List<string> _frames = [];
     private string? _colourSource, _palette;
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "nexgen-cook-pictures");
+    private readonly TempFiles _temp = new("pictures");
     private int _made;
     private CancellationTokenSource? _making;
     private readonly List<(uint[] Data, int W, int H)> _undo = [], _redo = [];   // each step with its size: a turn changes it
@@ -27,7 +27,6 @@ public partial class PicturesWindow : Window
     public PicturesWindow()
     {
         InitializeComponent();
-        Directory.CreateDirectory(_folder);
         AddFrames.Click += async (_, _) => await AddPictures();
         AddFolder.Click += async (_, _) => await AddAFolder();
         RemoveFrame.Click += (_, _) =>
@@ -199,17 +198,7 @@ public partial class PicturesWindow : Window
             Tabs.SelectedIndex = 0;
             FramesChanged();
         });
-        Closed += (_, _) =>
-        {
-            try
-            {
-                Directory.Delete(_folder, true);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                // Still shown: the next time.
-            }
-        };
+        Closed += (_, _) => _temp.Dispose();
         StartPixels(new uint[32 * 32], 32, 32, "picture");
         SaveTimes.IsEnabled = false;
         Status.Text = "";
@@ -285,7 +274,7 @@ public partial class PicturesWindow : Window
                 return;
             }
             (uint[] atlas, int aw, int ah) = PixelGlyph.Read(bitmap);
-            string into = Path.Combine(_folder, "atlas-" + _made++);
+            string into = Path.Combine(_temp.Folder, "atlas-" + _made++);
             Directory.CreateDirectory(into);
             int count = 0;
             foreach (var p in d.RootElement.GetProperty("pictures").EnumerateObject())
@@ -323,7 +312,7 @@ public partial class PicturesWindow : Window
         Repack();
     }
 
-    private string Temp(string ending = ".png") => Path.Combine(_folder, $"{_made++ % 16}{ending}");
+    private string Temp(string ending = ".png") => _temp.Next(ending);
 
     // cook picture makes it, a little after the last change.
     private async Task<(int Code, string Output, string Error)?> Cook(List<string> arguments)

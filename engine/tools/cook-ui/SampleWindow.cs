@@ -196,8 +196,7 @@ public sealed class SampleWindow : Window
     private readonly SampleEditView _view = new() { Height = 300 };
     private readonly TextBlock _heading = new() { FontSize = 20, FontWeight = FontWeight.SemiBold };
     private readonly TextBlock _says = new() { Foreground = new SolidColorBrush(Color.Parse("#A8B2CB")), TextWrapping = TextWrapping.Wrap };
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"nexgen-cook-sample-{Environment.ProcessId}");
-    private int _made;
+    private readonly TempFiles _temp = new("sample");
     private int _shownIndex = -1;
 
     const int Rate = 8363;   // a sample's own speed: how it sounds at C-2
@@ -285,11 +284,7 @@ public sealed class SampleWindow : Window
                 Player.Stop();
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        Closed += (_, _) =>
-        {
-            try { Directory.Delete(_folder, true); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* playing still */ }
-        };
+        Closed += (_, _) => _temp.Dispose();
         Refresh();
         Opened += (_, _) => _view.Focus();
     }
@@ -449,8 +444,7 @@ public sealed class SampleWindow : Window
                     heard[heard.Count - fade + i] = (sbyte)(heard[heard.Count - fade + i] * (fade - i) / fade);
             }
         }
-        Directory.CreateDirectory(_folder);
-        string path = Path.Combine(_folder, $"{_made++ % 8}.wav");
+        string path = _temp.Next(".wav");
         int n = heard.Count;
         using (var w = new BinaryWriter(File.Create(path)))
         {

@@ -36,8 +36,7 @@ public partial class SoundWindow : Window
     private string _lineShown = "", _notesShown = "";   // TextChanged comes later than the change: what was set here isn't the user's
     private CancellationTokenSource? _making;
     private string? _wav;   // the last one made
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "nexgen-cook-sounds");
-    private int _made;
+    private readonly TempFiles _temp = new("sounds");
     private readonly Random _chance = new();
 
     private bool _seeded;   // opened on a line of another window's, which the presets don't replace
@@ -74,7 +73,6 @@ public partial class SoundWindow : Window
     {
         AddHandler(KeyDownEvent, OnKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         InitializeComponent();
-        Directory.CreateDirectory(_folder);
         static string Hz(float v) => v <= 0 ? "white" : (v < 1000 ? $"{v:0} Hz" : $"{v / 1000:0.00} kHz") + ", " + SoundLine.NearestNote(v);
         static string Sec(float v) => v < 1 ? $"{v * 1000:0} ms" : $"{v:0.00} s";
         _knobs =
@@ -213,17 +211,7 @@ public partial class SoundWindow : Window
         CopyScript.Click += async (_, _) => await Copy();
         SaveWav.Click += async (_, _) => await Save();
         Opened += async (_, _) => await LoadPresets();
-        Closed += (_, _) =>
-        {
-            try
-            {
-                Directory.Delete(_folder, true);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                // One is playing still: the next time.
-            }
-        };
+        Closed += (_, _) => _temp.Dispose();
         Changed(false);
     }
 
@@ -325,7 +313,7 @@ public partial class SoundWindow : Window
         SoundLine s = _sound.Copy();
         double ratio = Math.Pow(2, semitones / 12.0);
         s.Notes = s.Notes.Select(n => (float)(n * ratio)).ToList();
-        string path = Path.Combine(_folder, $"key{_made++ % 8}.wav");
+        string path = _temp.Next(".wav", "key");
         if ((await FontTool.Run(["sound", s.ToString(), path])).Code == 0)
             Player.Play(path);
     }
@@ -343,7 +331,7 @@ public partial class SoundWindow : Window
             return;
         }
         string line = _sound.ToString();
-        string path = Path.Combine(_folder, $"{_made++ % 8}.wav");
+        string path = _temp.Next(".wav");
         (int code, _, string error) = await FontTool.Run(["sound", line, path]);
         if (making.IsCancellationRequested)
         {

@@ -22,8 +22,7 @@ public partial class MusicWindow : Window
     private bool _setting;
     private readonly List<byte[]> _undo = [], _redo = [];
     private List<ModCell[,]>? _copied;  // [one pattern-sized box] copied
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "nexgen-cook-music");
-    private int _made;
+    private readonly TempFiles _temp = new("music");
     // While it plays: changes sent to it, a few times a second.
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(60) };
 
@@ -37,7 +36,6 @@ public partial class MusicWindow : Window
     public MusicWindow()
     {
         InitializeComponent();
-        Directory.CreateDirectory(_folder);
         Grid.Song = _song;
         NewSong.Click += async (_, _) =>
         {
@@ -146,14 +144,7 @@ public partial class MusicWindow : Window
             _sampleWindow?.Close();
             Stop();
             _live.Dispose();
-            try
-            {
-                Directory.Delete(_folder, true);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                // Still playing: the next time.
-            }
+            _temp.Dispose();
         };
         Shown();
         Opened += (_, _) => Grid.Focus();
@@ -599,7 +590,7 @@ public partial class MusicWindow : Window
 
     private enum Playing { Song, Pattern, Here }
 
-    private string Temp(string ending) => Path.Combine(_folder, $"{_made++ % 16}{ending}");
+    private string Temp(string ending) => _temp.Next(ending);
 
     private readonly LivePlayer _live = new();
     private Playing _playing;

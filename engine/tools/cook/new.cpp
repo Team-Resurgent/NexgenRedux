@@ -49,6 +49,9 @@ namespace
         { "blank", "one screen, with a ball to move: the least to start from" },
         { "2d", "a title screen, and a game drawn on the canvas: gather stars, keep away from the red; a best score kept" },
         { "3d", "a title screen, and a game in space: a capsule that walks a yard of crates and gathers gems; a best time kept" },
+        { "platformer", "a title screen, and a level of a scene file: run, jump, wall-jump, squash crawlers, gather gems, light the beacon" },
+        { "topdown", "a title screen, and a dungeon seen from above, of a scene file: coins, slimes, a key for locked doors, stairs down" },
+        { "menus", "a game's shell of the engine's widgets: a title menu, options kept between runs, credits, and a screen for the game" },
     };
 
     fs::path pathOf(const std::string& text) { return fs::path(std::u8string(text.begin(), text.end())); }
@@ -127,7 +130,7 @@ int cookNew(int argc, char** argv)
         }
         if (a == "--list")
         {
-            for (const Template& t : kTemplates) printf("%-6s %s\n", t.name, t.about);
+            for (const Template& t : kTemplates) printf("%-10s %s\n", t.name, t.about);
             return 0;
         }
         if (is("-t", "--title")) title = value();

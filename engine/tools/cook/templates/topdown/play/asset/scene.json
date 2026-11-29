@@ -1,0 +1,44 @@
+{
+  "groups": ["hero", "coin", "slime", "key", "stairs"],
+  "gravity": 0,
+
+  "particles": {
+    "glint": { "life": [0.3, 0.7], "speed": [40, 160], "size": [10, 2], "color": "#ffe45c", "layer": 7 },
+    "splat": { "life": [0.3, 0.6], "speed": [40, 180], "size": [14, 3], "color": "#7fdc6a", "blend": "alpha", "layer": 7 }
+  },
+
+  "prefabs": {
+    "hero":   { "name": "hero", "disc": 13, "color": "#5aa9f2", "layer": 5, "circle": 12, "group": "hero",
+                "hits": ["coin", "slime", "key", "stairs"], "solid": true, "behaviour": "Hero",
+                "children": [ { "rect": [6, 6], "position": [0, -6], "color": "#ffffff", "layer": 6 } ] },
+    "slime":  { "disc": 12, "color": "#7fdc6a", "layer": 4, "circle": 11, "group": "slime", "solid": true, "behaviour": "Slime" },
+    "coin":   { "name": "coin", "disc": 7, "color": "#ffd23c", "layer": 3, "circle": 10, "group": "coin" },
+    "key":    { "name": "key", "rect": [18, 8], "color": "#ffe45c", "layer": 3, "box": [20, 12], "group": "key",
+                "children": [ { "disc": 6, "position": [-10, 0], "color": "#ffe45c", "layer": 3 } ] },
+    "stairs": { "name": "stairs", "rect": [28, 28], "color": "#1a1d26", "layer": 2, "box": [20, 20], "group": "stairs",
+                "children": [ { "rect": [20, 4], "position": [0, -6], "color": "#555d70", "layer": 3 }, { "rect": [20, 4], "position": [0, 2], "color": "#555d70", "layer": 3 } ] }
+  },
+
+  "map": {
+    "tile": 32, "layer": 0, "solid": [1, 3],
+    "colors": { "1": "#4a4f63", "2": "#2a2e3c", "3": "#a0692e" },
+    "legend": { "#": 1, ".": 2, "D": 3, "o": "coin", "s": "slime", "k": "key", "H": "hero", "E": "stairs" },
+    "rows": [
+      "########################################",
+      "#........#..........#.................o#",
+      "#..H.....#...o..o...#....s.......o.....#",
+      "#........#..........#..........#####...#",
+      "#..o..........s.....#..o.......#...#...#",
+      "#........#..........#..........#.E.#...#",
+      "#####.####..o..o....#..........#...#...#",
+      "#........#..........#####.######.D.#...#",
+      "#..s.....#####.######..............#...#",
+      "#..............#........s..........#.o.#",
+      "#..o.....#.....#...o.......o.......#...#",
+      "#........#..k..#...................#...#",
+      "#..o..o..#.....#.......s...........D...#",
+      "#........#.....#...................#.s.#",
+      "########################################"
+    ]
+  }
+}

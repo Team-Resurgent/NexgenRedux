@@ -990,7 +990,8 @@ it opens on, and the window's title:
 
 Its saves are kept by its folder's name. Without one, the game is the showcase. `cook new` makes a game to start from (see the
 cook tool's README): `cook new 2d star-quest --title "Star Quest"` writes a media folder with the engine's files, a `game.json`, and a title screen
-and a game to change.
+and a game to change. Its templates are blank, 2d (drawn on the canvas), 3d (in space), platformer and topdown (levels of rows of
+letters in a scene file), and menus (a title menu, options and credits made of widgets); `cook new --list` says what each has.
 
 A name can be an address too: `Assets::texture("https://...")` fetches a picture from the web.
 

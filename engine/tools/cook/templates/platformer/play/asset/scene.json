@@ -1,0 +1,43 @@
+{
+  "groups": ["hero", "gem", "crawler", "thorn", "beacon"],
+  "gravity": 1800,
+
+  "particles": {
+    "dust":    { "life": [0.2, 0.45], "speed": [20, 90], "angle": -90, "spread": 180, "size": [10, 20], "color": "#ffffff70", "blend": "alpha", "layer": 5 },
+    "pop":     { "life": [0.3, 0.7], "speed": [40, 220], "size": [16, 3], "color": "#ffffff", "blend": "alpha", "gravity": 0.3, "layer": 7 },
+    "sparkle": { "life": [0.3, 0.8], "speed": [40, 200], "size": [12, 2], "color": "#7fe8ff", "layer": 7 }
+  },
+
+  "prefabs": {
+    "hero":    { "name": "hero", "rect": [26, 34], "color": "#ffb347", "layer": 5, "box": [24, 34], "group": "hero",
+                 "hits": ["gem", "crawler", "thorn", "beacon"], "solid": true, "gravity": 1, "behaviour": "Hero" },
+    "crawler": { "rect": [32, 22], "color": "#c04f7a", "layer": 4, "box": [30, 22], "group": "crawler", "solid": true, "gravity": 1, "behaviour": "Crawler",
+                 "children": [ { "rect": [6, 6], "position": [-7, -3], "layer": 5 }, { "rect": [6, 6], "position": [7, -3], "layer": 5 } ] },
+    "gem":     { "name": "gem", "rect": [16, 16], "rotation": 45, "color": "#5fd3f3", "layer": 3, "circle": 12, "group": "gem", "behaviour": "Bob" },
+    "thorn":   { "rect": [20, 20], "rotation": 45, "position": [0, 10], "color": "#b8c0cc", "layer": -12, "box": [16, 16], "group": "thorn" },
+    "beacon":  { "name": "beacon", "rect": [8, 110], "color": "#e8ecf5", "layer": 2, "box": [24, 110], "group": "beacon",
+                 "children": [ { "disc": 16, "position": [0, -62], "color": "#ffe45c", "layer": 3 } ] }
+  },
+
+  "map": {
+    "tile": 32, "layer": 0, "solid": [1, 2], "platforms": [3],
+    "colors": { "1": "#3d4a6b", "2": "#6cc28c", "3": "#9b7bd1" },
+    "legend": { "#": 1, "g": 2, "=": 3, "*": "gem", "c": "crawler", "^": "thorn", "H": "hero", "B": "beacon" },
+    "rows": [
+      "                                                                                          ",
+      "                                                                                          ",
+      "                                           * * *                                          ",
+      "                                          =======                       *                 ",
+      "                                                                       ===        * *     ",
+      "                        *                                                        =====    ",
+      "                       ===           * *                *                                 ",
+      "               * *                 =====               ===         gg                  B ",
+      "              =====                           c                    ##    * *              ",
+      "      *                  gggggg         gg  ggggg           *       ##   gggg    c   gggggg",
+      "  H  ===                 ######    c    ##  #####          ===      ##   ####  gggg  ######",
+      "ggggggggggggggggg  ggg ^^######  ggggg  ##^^#####^^^gggggggggggg ^^ ##^^ #### ^####^^######",
+      "#################  ### gg######  #####  ##gg#####ggg############ gg ##gg #### g####gg######",
+      "#################  ### ########  #####  ########################### ######## ##############"
+    ]
+  }
+}

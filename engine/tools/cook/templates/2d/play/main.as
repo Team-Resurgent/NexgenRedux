@@ -1,5 +1,5 @@
 // {{TITLE}}: the game. Gather the stars and keep away from the red; there are more of them with every ten stars.
-// Cancel (Backspace or B) gives up. Everything is drawn with the canvas, so there is nothing to load: put pictures in
+// Cancel gives up. Everything is drawn with the canvas, so there is nothing to load: put pictures in
 // an asset folder beside this file and draw them with Assets::texture("asset:player.png") when you have them.
 
 class Hazard

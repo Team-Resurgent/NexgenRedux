@@ -17,8 +17,17 @@ always made into one of those. Only what has changed is done again.
 
 Drop a folder or a file on it, choose the platform and press Cook. With "Again as files change" it goes on cooking as you work.
 
-"New game…" makes a game to start from, as `cook new` does: a template (blank; 2d, a title screen and a game drawn on the
-canvas; 3d, a title screen and a game in space), a title, and a folder. It writes a `media` folder with the engine's own files
+"New game…" makes a game to start from, as `cook new` does, from a template, with a title, in a folder. The templates:
+
+| Template | What it starts with |
+|---|---|
+| blank | One screen, with a ball to move |
+| 2d | A title screen, and a game drawn on the canvas: gather stars, keep away from the red; a best score kept |
+| 3d | A title screen, and a game in space: a capsule that walks a yard of crates and gathers gems; a best time kept |
+| platformer | A title screen, and a level of rows of letters in a scene file: run, jump, wall-jump, squash crawlers, light the beacon |
+| topdown | A title screen, and a dungeon seen from above, of a scene file: coins, slimes, a key for locked doors, stairs down |
+| menus | A game's shell of the engine's widgets: a title menu, options kept between runs, credits, and a screen for the game |
+ It writes a `media` folder with the engine's own files
 (`media/engine`), a `game.json` naming the game, and the game's screens and a `shared` folder for what they share. Given an
 engine download, it copies its program too, and the game runs at once.
 

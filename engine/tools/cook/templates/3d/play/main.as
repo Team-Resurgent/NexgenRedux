@@ -1,5 +1,5 @@
 // {{TITLE}}: the game. Run about a yard and gather every gem; the time it takes is kept if it is the best.
-// Cancel (Backspace or B) gives up. It is all built of simple shapes: put models of your own in an asset folder
+// Cancel gives up. It is all built of simple shapes: put models of your own in an asset folder
 // beside this file and give the player one with player.model(Assets::model("asset:hero.glb")).
 
 class Play : Screen

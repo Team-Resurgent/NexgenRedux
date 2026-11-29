@@ -116,6 +116,7 @@ public partial class MusicWindow : Window
         SongSpeed.ValueChanged += (_, _) => { if (!_setting && SongSpeed.Value is { } v) SetStart(false, (int)v); };
         SongTempo.ValueChanged += (_, _) => { if (!_setting && SongTempo.Value is { } v) SetStart(true, (int)v); };
         PatternRows.ValueChanged += (_, _) => { if (!_setting && PatternRows.Value is { } v) SetRows((int)v); };
+        SongChannels.ValueChanged += async (_, _) => { if (!_setting && SongChannels.Value is { } v) await SetChannels((int)v); };
         EffectsKey.Click += (_, _) => ShowEffects();
         SampleWaveEdit.Click += (_, _) => EditWave();
         // The channels across, when there are more than fit.
@@ -220,12 +221,42 @@ public partial class MusicWindow : Window
         return ModSong.Rows;
     }
 
+    // Channels added at the right, empty; or taken from the right, asked first if they have notes or effects in them.
+    private async Task SetChannels(int channels)
+    {
+        if (channels == _song.Channels) return;
+        if (channels < _song.Channels)
+        {
+            int used = 0;
+            foreach (ModCell[,] p in _song.Patterns)
+                for (int r = 0; r < ModSong.Rows; r++)
+                    for (int c = channels; c < _song.Channels; c++)
+                        if (p[r, c].Period != 0 || p[r, c].Sample != 0 || p[r, c].Effect != 0 || p[r, c].Param != 0)
+                            used++;
+            if (used > 0 && await Ask.Show(this, $"Channels {channels + 1} to {_song.Channels} have {used} notes and effects in them. Take them away?", "Take them away", "Keep them") != "Take them away")
+            {
+                _setting = true;
+                SongChannels.Value = _song.Channels;
+                _setting = false;
+                return;
+            }
+        }
+        Stop();
+        Unmute();
+        Remember();
+        int lost = _song.SetChannels(channels);
+        Grid.Channel = Math.Min(Grid.Channel, channels - 1);
+        Shown();
+        Status.Text = $"{channels} channels" + (lost > 0 ? $"; {lost} of the song's own effects (speed, tempo, jumps, breaks) in those taken away had no room to move to, and are gone" : "");
+    }
+
     private void ShowTiming()
     {
         ModCell[,] first = _song.Pattern(_song.Orders[0]), here = _song.Pattern(_song.Orders[_order]);
         int speed = Fs(first, false, _song.Channels).Select(x => first[x.Row, x.Channel].Param).DefaultIfEmpty(6).First();
         int tempo = Fs(first, true, _song.Channels).Select(x => first[x.Row, x.Channel].Param).DefaultIfEmpty(125).First();
         _setting = true;
+        SongChannels.Value = _song.Channels;
         SongSpeed.Value = speed;
         SongTempo.Value = tempo;
         PatternRows.Value = RowsOf(here);
@@ -245,7 +276,14 @@ public partial class MusicWindow : Window
         Remember();
         if (have.Count > 0)
         {
-            first[have[0].Row, have[0].Channel].Param = value;
+            // Every one of the song's that says the same: a MIDI made into a MOD says its tempo again at each
+            // pattern's top. Those that say another (a slowing at the end) are the song's own, and kept.
+            int was = first[have[0].Row, have[0].Channel].Param;
+            foreach (ModCell[,] p in _song.Patterns)
+                for (int r = 0; r < ModSong.Rows; r++)
+                    for (int c = 0; c < _song.Channels; c++)
+                        if (p[r, c].Effect == 0xF && p[r, c].Param == was)
+                            p[r, c].Param = value;
         }
         else
         {
@@ -259,7 +297,7 @@ public partial class MusicWindow : Window
             first[0, free].Effect = 0xF;
             first[0, free].Param = value;
         }
-        Status.Text = (tempo ? $"Tempo {value}" : $"Speed {value}") + $", from row {(have.Count > 0 ? have[0].Row : 0):D2} of the first pattern";
+        Status.Text = (tempo ? $"Tempo {value}" : $"Speed {value}") + (have.Count > 0 ? ", wherever the song said what it was" : ", from its first row");
         ShowTiming();
         Grid.InvalidateVisual();
     }

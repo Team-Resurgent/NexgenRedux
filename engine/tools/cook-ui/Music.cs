@@ -94,6 +94,43 @@ public sealed class ModSong
         return s;
     }
 
+    // Whether an effect is the song's, not its channel's: speed and tempo, a jump, a break, a pattern's loop or delay.
+    public static bool SongWide(ModCell c) => c.Effect is 0xB or 0xD or 0xF || (c.Effect == 0xE && (c.Param >> 4) is 0x6 or 0xE);
+
+    // So many channels: those taken away gone from every pattern, those added empty; the tag a MOD's players know. The
+    // song's own effects in those taken away (its speed, tempo, jumps and breaks) moved to a channel kept, on the same
+    // row, where one has room: how many had none is given back.
+    public int SetChannels(int channels)
+    {
+        channels = Math.Clamp(channels, 1, 32);
+        int lost = 0;
+        for (int i = 0; i < Patterns.Count; i++)
+        {
+            ModCell[,] was = Patterns[i], now = EmptyPattern(channels);
+            for (int r = 0; r < Rows; r++)
+            {
+                for (int c = 0; c < Math.Min(channels, Channels); c++)
+                    now[r, c] = was[r, c];
+                for (int c = channels; c < Channels; c++)
+                {
+                    if (!SongWide(was[r, c])) continue;
+                    int free = Enumerable.Range(0, channels).FirstOrDefault(k => now[r, k].Effect == 0 && now[r, k].Param == 0, -1);
+                    if (free < 0)
+                    {
+                        lost++;
+                        continue;
+                    }
+                    now[r, free].Effect = was[r, c].Effect;
+                    now[r, free].Param = was[r, c].Param;
+                }
+            }
+            Patterns[i] = now;
+        }
+        Channels = channels;
+        Tag = Encoding.ASCII.GetBytes(TagFor(channels));
+        return lost;
+    }
+
     static string TagFor(int channels) => channels == 4 ? "M.K." : channels < 10 ? $"{channels}CHN" : $"{channels}CH";
 
     static int ChannelsOf(byte[] tag)

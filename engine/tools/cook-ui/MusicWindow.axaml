@@ -22,6 +22,11 @@
         <TextBox x:Name="SongTitle" Width="200" MaxLength="20" />
       </StackPanel>
       <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,18,6">
+        <TextBlock Classes="label" Text="Channels" />
+        <NumericUpDown x:Name="SongChannels" Minimum="1" Maximum="32" Value="4" Width="116" FormatString="0"
+                       ToolTip.Tip="How many the song has, 4 as ProTracker's, up to 32: added at the right, empty, or taken from the right" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,18,6">
         <TextBlock Classes="label" Text="Speed" />
         <NumericUpDown x:Name="SongSpeed" Minimum="1" Maximum="31" Value="6" Width="116" FormatString="0"
                        ToolTip.Tip="Ticks a row as the song begins, 6 as most have it: fewer, faster. The first F effect of its kind in the first pattern, or one put on its first row, as trackers do" />
@@ -46,7 +51,7 @@
       </StackPanel>
     </WrapPanel>
 
-    <Grid Grid.Row="1" ColumnDefinitions="150,*,340" ColumnSpacing="10">
+    <Grid Grid.Row="1" ColumnDefinitions="170,*,340" ColumnSpacing="10">
       <Border Classes="card">
         <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="6">
           <TextBlock Classes="label" Text="Order" />
@@ -56,10 +61,10 @@
             <Button x:Name="OrderCopy" Content="⧉" ToolTip.Tip="Another after this, playing the same pattern" />
             <Button x:Name="OrderRemove" Content="−" ToolTip.Tip="Take this out" />
           </StackPanel>
-          <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="4">
+          <Grid Grid.Row="3" ColumnDefinitions="Auto,*" ColumnSpacing="6">
             <TextBlock Classes="label" Text="Plays" />
-            <NumericUpDown x:Name="OrderPattern" Minimum="0" Maximum="63" Width="96" FormatString="0" ToolTip.Tip="Which pattern this order plays" />
-          </StackPanel>
+            <NumericUpDown x:Name="OrderPattern" Grid.Column="1" Minimum="0" Maximum="63" FormatString="0" HorizontalAlignment="Stretch" ToolTip.Tip="Which pattern this order plays" />
+          </Grid>
         </Grid>
       </Border>
       <Border Grid.Column="1" Classes="card" Padding="4">
@@ -95,13 +100,16 @@
               <TextBlock Classes="label" Text="Finetune" />
               <NumericUpDown x:Name="FineTune" Grid.Column="1" Minimum="-8" Maximum="7" FormatString="0" ToolTip.Tip="Eighths of a semitone, up or down" />
             </Grid>
-            <WrapPanel>
-              <Button x:Name="SampleWav" Content="WAV…" Margin="0,0,4,4" ToolTip.Tip="A recording, made 8-bit, as a MOD has them" />
-              <Button x:Name="SampleClear" Content="Clear" Margin="0,0,4,4" />
-              <Button x:Name="SampleHear" Content="Hear" Margin="0,0,4,4" ToolTip.Tip="At the octave's C" />
-              <Button x:Name="SampleWaveEdit" Content="Edit wave…" Margin="0,0,4,4" ToolTip.Tip="The sample large: trim, cut, fade, normalise, reverse, and its loop dragged" />
-              <Button x:Name="SampleEdit" Content="Edit sound…" Margin="0,0,4,4" ToolTip.Tip="The line this sample was made from, in the Sounds window, heard as it changes; Use in the song makes it again" />
-            </WrapPanel>
+            <!-- Hearing and replacing it, then its two editors: even rows. -->
+            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+              <Button x:Name="SampleHear" Content="Hear" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="At the octave's C" />
+              <Button x:Name="SampleWav" Grid.Column="1" Content="WAV…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="A recording, made 8-bit, as a MOD has them" />
+              <Button x:Name="SampleClear" Grid.Column="2" Content="Clear" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="This sample emptied" />
+            </Grid>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+              <Button x:Name="SampleWaveEdit" Content="Edit wave…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="The sample large: trim, cut, fade, normalise, reverse, and its loop dragged" />
+              <Button x:Name="SampleEdit" Grid.Column="1" Content="Edit sound…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="The line this sample was made from, in the Sounds window, heard as it changes; Use in the song makes it again" />
+            </Grid>
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
               <TextBox x:Name="SoundLine" FontFamily="Consolas,Menlo,monospace" PlaceholderText="square 262 0.5s vol 0.5 fade 0" ToolTip.Tip="A sound as the Sounds window makes them, as this sample: its pitch is heard at C-2" />
               <Button x:Name="SampleFromLine" Grid.Column="1" Content="Make" />

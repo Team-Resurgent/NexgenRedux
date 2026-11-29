@@ -44,3 +44,16 @@ the picture shows the frame rate.
 written by `whatsnew.py`, which lays each chapter on a section of the music and checks that it ends on that section's
 edge: change the shots there and run it, then make it as above with `whatsnew.json`. Its footage is in
 `build/trailer2/footage`, recorded the same way; `og-` clips are from the original Xbox, captured with the Elgato.
+
+## The cook video: what's been cooking
+
+`cookvideo.json` shows the cook tool and Nexgen Cook, on playsound's retro synthwave. It is written by `cookvideo.py`, which
+checks each chapter ends on its section of the music, and made as above:
+
+```
+python engine/tools/trailer/make_trailer.py engine/tools/trailer/cookvideo.json
+```
+
+Its footage is in `build/cook-video/footage`. `ui-` clips are Nexgen Cook's windows, recorded headless a frame at a time
+while a script drives them (at 1280x720, made 1920x1080), `t-` clips the games `cook new` makes, recorded with `record.py`
+in each game's own folder, `e-` clips fonts in the engine, and `og-` the original Xbox, through the Elgato.

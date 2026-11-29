@@ -1,0 +1,653 @@
+{
+  "output": "build/nexgen-cook-video.mp4",
+  "shots folder": "cook-video-shots",
+  "footage": "build/cook-video/footage",
+  "size": [
+    1920,
+    1080
+  ],
+  "fps": 30,
+  "font": "C:/Windows/Fonts/bahnschrift.ttf",
+  "fontBold": "C:/Windows/Fonts/bahnschrift.ttf",
+  "music": {
+    "file": "C:/Users/eq2k/Downloads/playsound-retro-synthwave-full-version-176296.mp3",
+    "bpm": 115.4,
+    "parts": [
+      [
+        0,
+        153.4
+      ]
+    ],
+    "end": 153.4,
+    "fadeIn": 0.5,
+    "fadeOut": 5
+  },
+  "look": {
+    "letterbox": 0.11,
+    "grain": 6,
+    "vignette": true,
+    "fadeOut": 2
+  },
+  "shots": [
+    {
+      "to": 5.360831889081457,
+      "logo": "build/trailer/team-resurgent.png",
+      "logoSize": 0.62,
+      "logoY": 0.42,
+      "logoIn": 0.5,
+      "logoFade": 3,
+      "zoom": [
+        1.0,
+        1.0
+      ],
+      "title": "P  R  E  S  E  N  T  S",
+      "titleSize": 38,
+      "titleY": 0.83,
+      "textIn": 3,
+      "textOut": 8,
+      "titleColor": "0xE848DF",
+      "titleDrift": 0
+    },
+    {
+      "clip": "ui-font-grid.mp4",
+      "from": 0.6,
+      "beats": 12,
+      "in": "fade",
+      "speed": 0.6,
+      "grade": "dark",
+      "zoom": [
+        1.15,
+        1.3
+      ],
+      "focus": [
+        0.55,
+        0.55
+      ],
+      "inBeats": 2,
+      "mark": "WHAT'S BEEN COOKING",
+      "markSize": 104,
+      "markY": 0.47,
+      "markIn": 1,
+      "sub": "in cook",
+      "subSize": 44
+    },
+    {
+      "beats": 4,
+      "in": "flash",
+      "inBeats": 0.5,
+      "title": "FONTS",
+      "titleSize": 110,
+      "sub": "For the engine, from anything",
+      "textIn": 0.3
+    },
+    {
+      "clip": "ui-font-grid.mp4",
+      "from": 1.2,
+      "beats": 8,
+      "in": "glitch",
+      "caption": "FONTS FROM ANYTHING",
+      "captionSub": "TrueType, OpenType, WOFF, WOFF 2, BDF, PSF, BMFont, .fon and pictures",
+      "zoom": [
+        1.0,
+        1.12
+      ]
+    },
+    {
+      "clip": "ui-merge.mp4",
+      "from": 0.2,
+      "beats": 8,
+      "in": "slide",
+      "caption": "MERGED",
+      "captionSub": "Letters from one font, symbols from another",
+      "zoom": [
+        1.05,
+        1.2
+      ],
+      "focus": [
+        0.5,
+        0.45
+      ]
+    },
+    {
+      "clip": "ui-merge.mp4",
+      "from": 2.6,
+      "beats": 6,
+      "in": "glitch",
+      "zoom": [
+        1.3,
+        1.4
+      ],
+      "focus": [
+        0.55,
+        0.5
+      ]
+    },
+    {
+      "clip": "ui-outline.mp4",
+      "from": 0.6,
+      "beats": 10,
+      "in": "zoom",
+      "caption": "A GLYPH EDITOR",
+      "captionSub": "Points, curves, cubic curves and holes",
+      "zoom": [
+        1.45,
+        1.6
+      ],
+      "focus": [
+        0.5,
+        0.52
+      ]
+    },
+    {
+      "clip": "ui-pixels.mp4",
+      "from": 0.2,
+      "beats": 14,
+      "in": "glitch",
+      "caption": "AND PIXELS",
+      "captionSub": "Pen, fill, a wand by closeness, gradients, outlines, shadows",
+      "zoom": [
+        1.45,
+        1.55
+      ],
+      "focus": [
+        0.42,
+        0.55
+      ]
+    },
+    {
+      "clip": "ui-picture.mp4",
+      "from": 0.2,
+      "beats": 6,
+      "in": "flash",
+      "caption": "PICTURES INTO GLYPHS",
+      "captionSub": "Pasted or opened, their soft edges kept",
+      "speed": 0.7,
+      "zoom": [
+        1.4,
+        1.5
+      ],
+      "focus": [
+        0.5,
+        0.52
+      ]
+    },
+    {
+      "clip": "e-zsoft.mp4",
+      "from": 3,
+      "beats": 8,
+      "in": "dissolve",
+      "caption": "IN THE ENGINE",
+      "captionSub": "Glyphs in colour, with alpha, on every platform",
+      "zoom": [
+        1.1,
+        1.25
+      ],
+      "focus": [
+        0.35,
+        0.3
+      ]
+    },
+    {
+      "clip": "ui-font-fx.mp4",
+      "from": 0.2,
+      "beats": 12,
+      "in": "glitch",
+      "caption": "A WHOLE FONT AT ONCE",
+      "captionSub": "Pixels of one size, a gradient down the line, an outline, a shadow",
+      "zoom": [
+        1.2,
+        1.35
+      ],
+      "focus": [
+        0.6,
+        0.5
+      ]
+    },
+    {
+      "clip": "e-zfx.mp4",
+      "from": 3,
+      "beats": 8,
+      "in": "flash",
+      "caption": "TITLE FONTS",
+      "captionSub": "From a plain one, in a moment",
+      "zoom": [
+        1.25,
+        1.4
+      ],
+      "focus": [
+        0.5,
+        0.35
+      ]
+    },
+    {
+      "clip": "e-zfit.mp4",
+      "from": 3,
+      "beats": 8,
+      "in": "wipe",
+      "caption": "FITTED TO THE PIXELS",
+      "captionSub": "As hinting does: even stems, square corners",
+      "zoom": [
+        1.1,
+        1.2
+      ],
+      "focus": [
+        0.3,
+        0.5
+      ]
+    },
+    {
+      "clip": "ui-kerning.mp4",
+      "from": 0.3,
+      "beats": 10,
+      "in": "slide",
+      "caption": "KERNING",
+      "captionSub": "Every pair, to see, change and add to",
+      "zoom": [
+        1.35,
+        1.45
+      ],
+      "focus": [
+        0.2,
+        0.9
+      ]
+    },
+    {
+      "beats": 8,
+      "in": "glitch",
+      "inBeats": 0.5,
+      "title": "cook font --fit -B 16 Arial.ttf game.sfn",
+      "titleSize": 66,
+      "sub": "All of it from the command line too, for scripts and builds",
+      "textIn": 0.3
+    },
+    {
+      "clip": "ui-pixels.mp4",
+      "from": 4.5,
+      "beats": 2,
+      "in": "glitch",
+      "zoom": [
+        1.3,
+        1.35
+      ],
+      "focus": [
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "clip": "ui-font-fx.mp4",
+      "from": 3.8,
+      "beats": 2,
+      "in": "glitch",
+      "zoom": [
+        1.3,
+        1.35
+      ],
+      "focus": [
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "clip": "ui-outline.mp4",
+      "from": 2.2,
+      "beats": 2,
+      "in": "glitch",
+      "zoom": [
+        1.3,
+        1.35
+      ],
+      "focus": [
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "clip": "ui-kerning.mp4",
+      "from": 3.2,
+      "beats": 2,
+      "in": "glitch",
+      "zoom": [
+        1.3,
+        1.35
+      ],
+      "focus": [
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "clip": "e-zfx.mp4",
+      "from": 6,
+      "beats": 2,
+      "in": "glitch",
+      "zoom": [
+        1.3,
+        1.35
+      ],
+      "focus": [
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "clip": "ui-merge.mp4",
+      "from": 4,
+      "beats": 2,
+      "in": "glitch",
+      "zoom": [
+        1.3,
+        1.35
+      ],
+      "focus": [
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "clip": "e-zsoft.mp4",
+      "from": 6,
+      "beats": 2,
+      "in": "glitch",
+      "zoom": [
+        1.3,
+        1.35
+      ],
+      "focus": [
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "clip": "ui-picture.mp4",
+      "from": 1.2,
+      "beats": 2,
+      "in": "glitch",
+      "zoom": [
+        1.3,
+        1.35
+      ],
+      "focus": [
+        0.5,
+        0.5
+      ]
+    },
+    {
+      "clip": "e-zfx.mp4",
+      "from": 8,
+      "in": "glitch",
+      "zoom": [
+        1.4,
+        1.45
+      ],
+      "focus": [
+        0.5,
+        0.3
+      ],
+      "to": 78.15
+    },
+    {
+      "to": 82.3,
+      "in": "fade",
+      "inBeats": 1,
+      "title": "A GAME OF YOUR OWN",
+      "titleSize": 96,
+      "sub": "Started in a moment",
+      "textIn": 0.5
+    },
+    {
+      "clip": "ui-newgame.mp4",
+      "from": 0.3,
+      "beats": 12,
+      "in": "flash",
+      "caption": "COOK NEW",
+      "captionSub": "A game to start from: six templates",
+      "inBeats": 0.5,
+      "zoom": [
+        1.35,
+        1.45
+      ],
+      "focus": [
+        0.12,
+        0.12
+      ]
+    },
+    {
+      "clip": "t-2d-all.mp4",
+      "from": 2.6,
+      "beats": 6,
+      "in": "glitch",
+      "caption": "TWO D",
+      "captionSub": "Drawn on the canvas"
+    },
+    {
+      "clip": "t-3d-all.mp4",
+      "from": 2.6,
+      "beats": 6,
+      "in": "glitch",
+      "caption": "THREE D",
+      "captionSub": "In space, of simple shapes"
+    },
+    {
+      "clip": "t-menus-all.mp4",
+      "from": 11.5,
+      "beats": 6,
+      "in": "slide",
+      "caption": "MENUS",
+      "captionSub": "A title, options kept between runs, credits"
+    },
+    {
+      "clip": "t-menus-all.mp4",
+      "from": 22,
+      "in": "glitch",
+      "to": 99.46
+    },
+    {
+      "clip": "t-platformer-play.mp4",
+      "from": 3,
+      "beats": 8,
+      "in": "flash",
+      "caption": "PLATFORMER",
+      "captionSub": "A level of rows of letters",
+      "inBeats": 0.5
+    },
+    {
+      "clip": "t-topdown-play.mp4",
+      "from": 3,
+      "beats": 8,
+      "in": "glitch",
+      "caption": "TOP DOWN",
+      "captionSub": "Keys, doors, slimes and stairs",
+      "zoom": [
+        1.1,
+        1.2
+      ]
+    },
+    {
+      "clip": "t-3d-play.mp4",
+      "from": 4,
+      "beats": 4,
+      "in": "zoom",
+      "caption": "GEMS IN A YARD",
+      "captionSub": "Crates to push about"
+    },
+    {
+      "clip": "og-platformer.mp4",
+      "from": 9,
+      "beats": 8,
+      "in": "flash",
+      "caption": "ON THE ORIGINAL XBOX",
+      "captionSub": "Every template, on every platform",
+      "fit": 1
+    },
+    {
+      "clip": "t-2d-play.mp4",
+      "from": 6,
+      "beats": 1,
+      "in": "glitch"
+    },
+    {
+      "clip": "t-platformer-play.mp4",
+      "from": 7,
+      "beats": 1,
+      "in": "glitch"
+    },
+    {
+      "clip": "t-topdown-play.mp4",
+      "from": 8,
+      "beats": 1,
+      "in": "glitch"
+    },
+    {
+      "clip": "t-3d-play.mp4",
+      "from": 8,
+      "beats": 1,
+      "in": "glitch"
+    },
+    {
+      "clip": "t-menus-options.mp4",
+      "from": 6,
+      "beats": 1,
+      "in": "glitch"
+    },
+    {
+      "clip": "t-platformer-play.mp4",
+      "from": 9,
+      "in": "glitch",
+      "to": 117.14
+    },
+    {
+      "mosaic": [
+        {
+          "file": "ui-pixels.mp4",
+          "from": 0.1
+        },
+        {
+          "file": "t-platformer-play.mp4",
+          "from": 5
+        },
+        {
+          "file": "e-zfx.mp4",
+          "from": 3
+        },
+        {
+          "file": "t-topdown-play.mp4",
+          "from": 5
+        },
+        {
+          "file": "ui-newgame.mp4",
+          "from": 1.5
+        },
+        {
+          "file": "t-3d-play.mp4",
+          "from": 5
+        },
+        {
+          "file": "e-zsoft.mp4",
+          "from": 3
+        },
+        {
+          "file": "t-2d-play.mp4",
+          "from": 5
+        },
+        {
+          "file": "og-platformer.mp4",
+          "from": 8
+        },
+        {
+          "file": "e-zfit.mp4",
+          "from": 3
+        },
+        {
+          "file": "t-menus-all.mp4",
+          "from": 11
+        },
+        {
+          "file": "t-3d-play.mp4",
+          "from": 2.6
+        }
+      ],
+      "columns": 4,
+      "beats": 16,
+      "in": "flash",
+      "inBeats": 0.5,
+      "title": "ALL IN COOK",
+      "titleSize": 96,
+      "titleY": 0.5,
+      "sub": "The command, and Nexgen Cook, its window",
+      "textIn": 1
+    },
+    {
+      "clip": "e-zsoft.mp4",
+      "from": 3.5,
+      "beats": 8,
+      "in": "dissolve",
+      "caption": "EVERY CHARACTER A FONT HAS",
+      "captionSub": "Beyond Latin-1, with kerning, in the engine",
+      "zoom": [
+        1.3,
+        1.4
+      ],
+      "focus": [
+        0.2,
+        0.3
+      ]
+    },
+    {
+      "clip": "ui-font-grid.mp4",
+      "from": 2.5,
+      "beats": 8,
+      "in": "dissolve",
+      "caption": "FOR EVERY OS",
+      "captionSub": "Windows, macOS and Linux, x64 and arm64",
+      "zoom": [
+        1.1,
+        1.0
+      ]
+    },
+    {
+      "beats": 8,
+      "in": "flash",
+      "inBeats": 0.5,
+      "mark": "NEXGEN 1.0.2",
+      "markSize": 130,
+      "markY": 0.45,
+      "markIn": 0.5,
+      "sub": "Versioned, and released",
+      "subSize": 40,
+      "title": " ",
+      "titleY": 0.56,
+      "textIn": 1.5
+    },
+    {
+      "image": "build/trailer/splash.png",
+      "fit": 0.84,
+      "fitY": 0.35,
+      "zoom": [
+        1.08,
+        1.0
+      ],
+      "sweep": true,
+      "sweepAt": 1,
+      "sweepBeats": 6,
+      "in": "flash",
+      "inBeats": 0.5,
+      "mark": "STILL COOKING",
+      "markSize": 120,
+      "markY": 0.775,
+      "markIn": 1,
+      "to": 148.33
+    },
+    {
+      "to": 152.8,
+      "in": "fade",
+      "inBeats": 2,
+      "title": "github.com/Team-Resurgent/NexgenRedux",
+      "titleSize": 60,
+      "titleY": 0.46,
+      "sub": "Open source, made for the community",
+      "subSize": 34,
+      "textIn": 1
+    }
+  ]
+}

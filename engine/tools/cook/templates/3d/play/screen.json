@@ -3,5 +3,5 @@
   "description": "The game",
   "category": "",
   "order": 1,
-  "demo": "wait:1 right:1 down:0.8 left:1.5 up:1 right:2"
+  "demo": "wait:0.5 up:1.4 right:1.1 up+right:0.8 down:1.6 left:1.4 up+left:1 right:1.5"
 }

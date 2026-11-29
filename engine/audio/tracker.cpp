@@ -72,6 +72,8 @@ namespace nx
             u8 effect = 0, param = 0;
             u8 portaUp = 0, portaDown = 0, portaNote = 0, volumeSlide = 0, fine = 0, offset = 0, retrig = 0, panSlide = 0, globalSlide = 0, extraFine = 0;
             u8 vibratoSpeed = 0, vibratoDepth = 0, vibratoAt = 0, tremoloSpeed = 0, tremoloDepth = 0, tremoloAt = 0;
+            u8 vibratoWave = 0, tremoloWave = 0;   // E4x, E7x: 0 sine, 1 a ramp down, 2 square, 3 at random; 4 more, not begun again by a note
+            bool glissando = false;                // E3x: slides to a note in semitones
             int tremolo = 0;
             int loopRow = 0, loopCount = 0;
             int delay = -1;   // a note held back to this tick
@@ -473,6 +475,22 @@ namespace nx
 
         int wave(u8 at) { return (at & 32) ? -kSine[at & 31] : kSine[at & 31]; }
 
+        // A vibrato's or tremolo's wave, of the shape E4x or E7x chose, -255 to 255 over 64 steps.
+        int wave(u8 at, u8 shape)
+        {
+            switch (shape & 3)
+            {
+            case 1: return 255 - (at & 63) * 8;   // a ramp down
+            case 2: return (at & 32) ? -255 : 255;
+            case 3:
+            {
+                u32 h = (at & 63) * 2654435761u;   // at random, but the same each time round
+                return static_cast<int>(h >> 23) - 256;
+            }
+            default: return wave(at);
+            }
+        }
+
         // An envelope's value at a tick, 0 to 64.
         int envelopeAt(const Envelope& e, u32 tick)
         {
@@ -556,11 +574,19 @@ namespace nx
                 c.base = c.base - step < c.target ? c.target : c.base - step;
             }
             c.period = c.base;
+            // In semitones, with glissando: the note nearest where the slide has come to.
+            if (c.glissando && c.base != c.target)
+            {
+                const int finetune = c.sample ? c.sample->finetune : 0;
+                const int note = s.linear ? (7680 - c.base + finetune / 2 + 32) / 64 + 1
+                                          : 49 + static_cast<int>(lrint(12 * log(428.0 / c.base) / log(2.0) - finetune / 128.0));
+                c.period = periodOf(s, note, finetune);
+            }
         }
 
         void vibrato(const TrackerSong& s, Channel& c)
         {
-            const int delta = wave(c.vibratoAt) * c.vibratoDepth;
+            const int delta = wave(c.vibratoAt, c.vibratoWave) * c.vibratoDepth;
             c.period = c.base + (s.linear ? delta >> 5 : delta >> 7);
             c.vibratoAt = static_cast<u8>(c.vibratoAt + c.vibratoSpeed);
         }
@@ -633,8 +659,8 @@ namespace nx
                     c.keyOn = true;
                     c.volumeTick = c.panTick = 0;
                     c.fade = 65536;
-                    c.vibratoAt = 0;
-                    c.tremoloAt = 0;
+                    c.vibratoAt = (c.vibratoWave & 4) ? c.vibratoAt : 0;
+                    c.tremoloAt = (c.tremoloWave & 4) ? c.tremoloAt : 0;
                 }
             }
             // The volume column.
@@ -704,6 +730,23 @@ namespace nx
                 {
                 case 0x1: if (y) c.fine = y; c.base -= c.fine * (s.linear ? 4 : 1); clampPeriod(s, c.base); c.period = c.base; break;
                 case 0x2: if (y) c.fine = y; c.base += c.fine * (s.linear ? 4 : 1); clampPeriod(s, c.base); c.period = c.base; break;
+                case 0x3: c.glissando = y != 0; break;
+                case 0x4: c.vibratoWave = y & 7; break;
+                case 0x7: c.tremoloWave = y & 7; break;
+                case 0x8: c.pan = y * 17; break;
+                case 0x5:
+                    // The note on this row at another finetune, eighths of a semitone, -8 to 7.
+                    if (c.sample && cell.note && cell.note < 97)
+                    {
+                        const int finetune = (y > 7 ? y - 16 : y) * 16;
+                        c.target = periodOf(s, c.note + c.sample->relative, finetune);
+                        clampPeriod(s, c.target);
+                        if (cell.effect != 3 && cell.effect != 5)
+                        {
+                            c.base = c.period = c.target;
+                        }
+                    }
+                    break;
                 case 0x6:
                     if (y == 0)
                     {
@@ -769,7 +812,7 @@ namespace nx
             case 0x5: slideToNote(s, c); slideVolume(c, c.volumeSlide); break;
             case 0x6: vibrato(s, c); slideVolume(c, c.volumeSlide); break;
             case 0x7:
-                c.tremolo = wave(c.tremoloAt) * c.tremoloDepth >> 6;
+                c.tremolo = wave(c.tremoloAt, c.tremoloWave) * c.tremoloDepth >> 6;
                 c.tremoloAt = static_cast<u8>(c.tremoloAt + c.tremoloSpeed);
                 break;
             case 0xA: slideVolume(c, c.volumeSlide); break;

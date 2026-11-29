@@ -39,10 +39,14 @@
         </Grid>
       </Border>
       <Border Grid.Column="1" Classes="card" Padding="4">
-        <Grid RowDefinitions="*,Auto">
+        <Grid RowDefinitions="*,Auto,Auto">
           <n:PatternView x:Name="Grid" />
           <ScrollBar x:Name="ChannelBar" Grid.Row="1" Orientation="Horizontal" AllowAutoHide="False" IsVisible="False" Margin="0,4,0,0"
                      ToolTip.Tip="The channels: Shift and the wheel, or the wheel tilted, too" />
+          <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="6,6,2,2">
+            <TextBlock x:Name="CellSays" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#A8B2CB" FontSize="13" />
+            <Button x:Name="EffectsKey" Grid.Column="1" Content="Effects" ToolTip.Tip="What each effect does" />
+          </Grid>
         </Grid>
       </Border>
       <Border Grid.Column="2" Classes="card">
@@ -71,6 +75,7 @@
               <Button x:Name="SampleWav" Content="WAV…" Margin="0,0,4,4" ToolTip.Tip="A recording, made 8-bit, as a MOD has them" />
               <Button x:Name="SampleClear" Content="Clear" Margin="0,0,4,4" />
               <Button x:Name="SampleHear" Content="Hear" Margin="0,0,4,4" ToolTip.Tip="At the octave's C" />
+              <Button x:Name="SampleWaveEdit" Content="Edit wave…" Margin="0,0,4,4" ToolTip.Tip="The sample large: trim, cut, fade, normalise, reverse, and its loop dragged" />
               <Button x:Name="SampleEdit" Content="Edit sound…" Margin="0,0,4,4" ToolTip.Tip="The line this sample was made from, in the Sounds window, heard as it changes; Use in the song makes it again" />
             </WrapPanel>
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">

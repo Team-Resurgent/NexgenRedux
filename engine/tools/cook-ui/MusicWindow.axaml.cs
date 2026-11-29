@@ -114,6 +114,9 @@ public partial class MusicWindow : Window
         StopIt.Click += (_, _) => Stop();
         LoopIt.IsCheckedChanged += (_, _) => { if (IsPlaying) _live.Loop(LoopHow()); ShowPlaying(); Grid.Focus(); };
         Grid.HeaderClicked += Mute;
+        Grid.CursorShown += SayCell;
+        EffectsKey.Click += (_, _) => ShowEffects();
+        SampleWaveEdit.Click += (_, _) => EditWave();
         // The channels across, when there are more than fit.
         Grid.ChannelsShown += () =>
         {
@@ -139,6 +142,8 @@ public partial class MusicWindow : Window
         AddHandler(KeyUpEvent, (_, e) => { if (_jamKey == e.Key) LetGo(); }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Closed += (_, _) =>
         {
+            _effects?.Close();
+            _sampleWindow?.Close();
             Stop();
             _live.Dispose();
             try
@@ -219,6 +224,92 @@ public partial class MusicWindow : Window
         FineTune.Value = m.FineTune > 7 ? m.FineTune - 16 : m.FineTune;
         SampleWave.Samples = m.Data.Select(v => v / 128f).ToArray();
         _setting = false;
+        _sampleWindow?.Refresh();
+    }
+
+    // --- The sample, large, to shape; and the cell under the cursor, said ---
+
+    private SampleWindow? _sampleWindow;
+
+    private void EditWave()
+    {
+        if (_sampleWindow is not null)
+        {
+            _sampleWindow.Activate();
+            return;
+        }
+        _sampleWindow = new SampleWindow(() => _sample, () => Current, Remember, () => { ShowSample(); ShowSampleNames(); },
+            back => { if (back) Step(_undo, _redo); else Step(_redo, _undo); });
+        _sampleWindow.Closed += (_, _) => _sampleWindow = null;
+        _sampleWindow.Show(this);
+    }
+
+    private void SayCell()
+    {
+        if (Grid.Row < 0 || Grid.Channel >= _song.Channels) return;
+        ModCell c = Pattern[Grid.Row, Grid.Channel];
+        var said = new List<string>();
+        if (c.Period != 0) said.Add(ModSong.NoteName(c.Period));
+        if (c.Sample != 0)
+        {
+            string name = _song.Samples[c.Sample - 1].Shown.Trim();
+            said.Add($"sample {c.Sample:X2}" + (name.Length > 0 ? $" ({name})" : ""));
+        }
+        string effect = Effects.Say(c.Effect, c.Param);
+        if (effect.Length > 0) said.Add(effect);
+        string where = $"Row {Grid.Row:D2}, channel {Grid.Channel + 1}";
+        CellSays.Text = said.Count > 0 ? $"{where}: {string.Join(", ", said)}"
+            : Grid.Part >= 3 ? $"{where}: an effect is a digit or letter, 0 to F, and two more for its value; Effects says what each does"
+            : $"{where}: empty";
+    }
+
+    private Window? _effects;
+
+    // The key to the effects, in a window of its own, to keep open beside the pattern.
+    private void ShowEffects()
+    {
+        if (_effects is not null)
+        {
+            _effects.Activate();
+            return;
+        }
+        _effects = new Window
+        {
+            Title = "Nexgen Cook: effects", Icon = Icon, Width = 720, Height = 640, MinWidth = 480, MinHeight = 300,
+            Background = Avalonia.Media.Brush.Parse("#10141F"), WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new Border { Padding = new Avalonia.Thickness(18), Child = EffectsKeyContent() },
+        };
+        _effects.Closed += (_, _) => _effects = null;
+        _effects.Show(this);
+    }
+
+    private static Control EffectsKeyContent()
+    {
+        var table = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*"), ColumnSpacing = 14, RowSpacing = 6, Margin = new Avalonia.Thickness(4) };
+        for (int i = 0; i < Effects.All.Length; i++)
+        {
+            (string written, string name, string does) = Effects.All[i];
+            table.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            var cells = new Control[]
+            {
+                new TextBlock { Text = written, FontFamily = new Avalonia.Media.FontFamily("Consolas,Menlo,monospace"), Foreground = Avalonia.Media.Brush.Parse("#7FB0FF") },
+                new TextBlock { Text = name, FontWeight = Avalonia.Media.FontWeight.SemiBold },
+                new TextBlock { Text = does, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Foreground = Avalonia.Media.Brush.Parse("#A8B2CB") },
+            };
+            for (int k = 0; k < cells.Length; k++)
+            {
+                Avalonia.Controls.Grid.SetRow(cells[k], i);
+                Avalonia.Controls.Grid.SetColumn(cells[k], k);
+                table.Children.Add(cells[k]);
+            }
+        }
+        var heading = new TextBlock { Text = "An effect is a digit or letter, then its value: two hex digits, x and y each one of them. Below the pattern, the cell under the cursor is said in words.", TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontWeight = Avalonia.Media.FontWeight.SemiBold };
+        var key = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 12 };
+        var scroll = new ScrollViewer { Content = table };
+        Avalonia.Controls.Grid.SetRow(scroll, 1);
+        key.Children.Add(heading);
+        key.Children.Add(scroll);
+        return key;
     }
 
     // --- Undo: the whole song before each change ---

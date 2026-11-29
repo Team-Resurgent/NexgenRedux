@@ -72,6 +72,13 @@ public sealed class PatternView : Control
             Avalonia.Threading.Dispatcher.UIThread.Post(() => ChannelsShown?.Invoke());
         }
         ModCell[,] p = Song.Pattern(PatternIndex);
+        ModCell under = p[Math.Clamp(Row, 0, ModSong.Rows - 1), Math.Clamp(Channel, 0, Song.Channels - 1)];
+        var cursorNow = (PatternIndex, Row, Channel, Part, under.Period, under.Sample, under.Effect, under.Param);
+        if (cursorNow != _cursorWas)
+        {
+            _cursorWas = cursorNow;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => CursorShown?.Invoke());
+        }
         IBrush plain = new SolidColorBrush(Color.Parse("#C9D1E6")), dim = new SolidColorBrush(Color.Parse("#4A5672")),
                beat = new SolidColorBrush(Color.Parse("#141C2C")), note = new SolidColorBrush(Color.Parse("#F2D38A")),
                sample = new SolidColorBrush(Color.Parse("#8BD17C")), effect = new SolidColorBrush(Color.Parse("#7FB0FF")),
@@ -167,6 +174,8 @@ public sealed class PatternView : Control
 
     // Told when the channels shown, or how many fit, change: for a scroll bar.
     public event Action? ChannelsShown;
+    public event Action? CursorShown;   // the cursor moved, or what is under it changed
+    private (int, int, int, int, int, int, int, int) _cursorWas = (-1, 0, 0, 0, 0, 0, 0, 0);
     private (int First, int Across, int Of) _shown;
 
     // The channels from this one shown, the cursor brought among them.

@@ -565,7 +565,7 @@ namespace
 {
     // A MOD of one pattern, four channels: a square wave at C-4 (period 428), then at C-5 from row 32. Its wave is 32
     // samples, or as many as asked.
-    std::string makeMod(u32 wave = 32)
+    std::string makeMod(u32 wave = 32, int effect = 0, int param = 0)
     {
         std::string m(1084, '\0');
         memcpy(&m[0], "test", 4);
@@ -587,6 +587,8 @@ namespace
         };
         note(0, 428);
         note(32, 214);
+        pattern[2] = static_cast<char>(pattern[2] | effect);   // the first note's effect
+        pattern[3] = static_cast<char>(param);
         m += pattern;
         for (u32 i = 0; i < words * 2; i++)
         {
@@ -626,6 +628,44 @@ NX_TEST(trackerMusicPlaysItsNotesAndEnds)
     std::string broken = file;
     memcpy(&broken[1080], "NOPE", 4);
     NX_EXPECT(load(broken) == nullptr);
+}
+
+NX_TEST(trackerPansAndFinetunesByEffects)
+{
+    std::string out(48000 * 2 * 2, '\0');
+    i16* stereo = reinterpret_cast<i16*>(&out[0]);
+    // How loud each side is, over a second.
+    const auto sides = [&](const std::string& file, double& left, double& right) {
+        TrackerSong* song = openTracker(reinterpret_cast<const u8*>(file.data()), file.size());
+        left = right = 0;
+        if (song == nullptr)
+        {
+            return;
+        }
+        playTracker(*song, stereo, 48000);
+        for (u32 i = 0; i < 48000; i++)
+        {
+            left += fabs(stereo[i * 2]);
+            right += fabs(stereo[i * 2 + 1]);
+        }
+        closeTracker(song);
+    };
+    double left = 0, right = 0;
+    sides(makeMod(32, 0xE, 0x80), left, right);   // E80: all the way left
+    NX_EXPECT(left > 1000000 && right < left / 100);
+    sides(makeMod(32, 0xE, 0x8F), left, right);   // E8F: right
+    NX_EXPECT(right > 1000000 && left < right / 100);
+    // E57: seven eighths of a semitone up, C-4's 261 a second near 275.
+    const std::string fine = makeMod(32, 0xE, 0x57);
+    TrackerSong* song = openTracker(reinterpret_cast<const u8*>(fine.data()), fine.size());
+    NX_EXPECT(song != nullptr);
+    if (song)
+    {
+        playTracker(*song, stereo, 48000);
+        const double heard = pitch(stereo, 4800, 40000);
+        NX_EXPECT(heard > 270 && heard < 282);
+        closeTracker(song);
+    }
 }
 
 NX_TEST(trackerPlaysNotesByThemselves)

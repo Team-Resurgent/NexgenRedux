@@ -19,8 +19,7 @@ public partial class PicturesWindow : Window
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "nexgen-cook-pictures");
     private int _made;
     private CancellationTokenSource? _making;
-    private readonly List<uint[]> _undo = [], _redo = [];
-    private (int W, int H) _undoSize;
+    private readonly List<(uint[] Data, int W, int H)> _undo = [], _redo = [];   // each step with its size: a turn changes it
     private string _pixelsName = "picture";
 
     private static readonly FilePickerFileType PictureFiles = new("Pictures") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.tga", "*.bmp", "*.gif"] };
@@ -45,6 +44,7 @@ public partial class PicturesWindow : Window
         Columns.ValueChanged += (_, _) => Repack();
         Gap.ValueChanged += (_, _) => Repack();
         Trim.IsCheckedChanged += (_, _) => Repack();
+        FramesChanged();   // the list, empty, says so; and what columns and gap mean, from the start
 
         OpenForColours.Click += async (_, _) =>
         {
@@ -151,13 +151,15 @@ public partial class PicturesWindow : Window
         Paint.Picked += c => { PxColour.Text = $"#{c:X8}"; UseTool(PixelView.Tool.Pen); };
         Paint.Changing += () =>
         {
-            _undo.Add((uint[])Paint.Pixels.Data.Clone());
-            _undoSize = (Paint.Pixels.Width, Paint.Pixels.Height);
+            _undo.Add(AsItIs());
             _redo.Clear();
         };
         PxUndo.Click += (_, _) => Step(_undo, _redo);
         PxRedo.Click += (_, _) => Step(_redo, _undo);
         PxFlip.Click += (_, _) => { Remember(); Paint.Pixels.Flip(true); Paint.InvalidateVisual(); };
+        PxFlipV.Click += (_, _) => { Remember(); Paint.Pixels.Flip(false); Paint.InvalidateVisual(); };
+        PxTurnLeft.Click += (_, _) => Turn(false);
+        PxTurnRight.Click += (_, _) => Turn(true);
         PxOutline.Click += (_, _) => { Remember(); Paint.Pixels.Outline(Paint.Colour, Paint.Chosen); FitPixels(); };
 
         Tabs.SelectionChanged += (_, _) => SaveTimes.IsEnabled = Tabs.SelectedIndex != 0;
@@ -297,6 +299,8 @@ public partial class PicturesWindow : Window
     private void FramesChanged()
     {
         Frames.ItemsSource = _frames.Select(Path.GetFileName).ToList();
+        FramesEmpty.IsVisible = _frames.Count == 0;
+        RemoveFrame.IsEnabled = ClearFrames.IsEnabled = _frames.Count > 0;
         Repack();
     }
 
@@ -489,6 +493,14 @@ public partial class PicturesWindow : Window
     }
 
     // The view's frame of the picture: its top at the top, its width the advance.
+    private void Turn(bool right)
+    {
+        Remember();
+        Paint.Pixels = Paint.Pixels.Rotated(right);
+        FitPixels();
+        Status.Text = $"{Paint.Pixels.Width} by {Paint.Pixels.Height}";
+    }
+
     private (ToggleButton Button, PixelView.Tool Tool, Key Key)[] Tools =>
     [
         (PxPen, PixelView.Tool.Pen, Key.P), (PxEraser, PixelView.Tool.Eraser, Key.E), (PxFill, PixelView.Tool.Fill, Key.F),
@@ -533,29 +545,29 @@ public partial class PicturesWindow : Window
 
     private void Remember()
     {
-        _undo.Add((uint[])Paint.Pixels.Data.Clone());
-        _undoSize = (Paint.Pixels.Width, Paint.Pixels.Height);
+        _undo.Add(AsItIs());
         _redo.Clear();
     }
 
-    private void Step(List<uint[]> from, List<uint[]> to)
+    private (uint[] Data, int W, int H) AsItIs() => ((uint[])Paint.Pixels.Data.Clone(), Paint.Pixels.Width, Paint.Pixels.Height);
+
+    private void Step(List<(uint[] Data, int W, int H)> from, List<(uint[] Data, int W, int H)> to)
     {
         if (from.Count == 0)
         {
             return;
         }
-        to.Add((uint[])Paint.Pixels.Data.Clone());
-        uint[] back = from[^1];
+        to.Add(AsItIs());
+        (uint[] back, int w, int h) = from[^1];
         from.RemoveAt(from.Count - 1);
-        if (back.Length != Paint.Pixels.Data.Length)
+        PixelGlyph g = Paint.Pixels;
+        if (w != g.Width || h != g.Height)
         {
-            // An outline made it bigger: as it was before.
-            PixelGlyph g = Paint.Pixels;
-            Paint.Pixels = new PixelGlyph(_undoSize.W, _undoSize.H, g.Left, g.Top, g.Pixel) { Data = back };
+            Paint.Pixels = new PixelGlyph(w, h, g.Left, h * g.Pixel, g.Pixel) { Data = back };   // turned, or outlined bigger
         }
         else
         {
-            Paint.Pixels.Data = back;
+            g.Data = back;
         }
         FitPixels();
     }

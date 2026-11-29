@@ -39,7 +39,7 @@ named as it was, to add more to and make again. Colours: a picture brought down,
 colours, or to a palette: its colours as swatches, each clicked to change, added or taken out, started from the picture's
 best or from another picture, and saved as a PNG a pixel each colour, which `cook picture --palette` reads. Pixels: a
 picture of up to 256 a side drawn on pixel by pixel, with the tools at the side (pen P, eraser E, fill F, picker I, wand W,
-box B), the colours the picture has as swatches to draw with, flipped or outlined, Ctrl+Z and Y, and saved bigger by whole
+box B), the colours the picture has as swatches to draw with, flipped across or down, turned a quarter either way, outlined, Ctrl+Z and Y, and saved bigger by whole
 pixels. It is `cook picture` underneath.
 
 "Music…" opens a tracker for ProTracker MODs. The pattern in the middle: arrows move, Tab goes to the next channel; in a

@@ -17,23 +17,32 @@
       <TabItem Header="Sheet or atlas">
         <Grid ColumnDefinitions="300,*" ColumnSpacing="12" Margin="0,10,0,0">
           <Border Classes="card">
-            <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="10">
-              <WrapPanel>
-                <Button x:Name="AddFrames" Content="Add…" Margin="0,0,6,6" ToolTip.Tip="Pictures, or drop them here: a sheet takes them in the order of their names" />
-                <Button x:Name="AddFolder" Content="Folder…" Margin="0,0,6,6" />
-                <Button x:Name="OpenAtlas" Content="Open atlas…" Margin="0,0,6,6" ToolTip.Tip="An atlas made before, with its .json: its pictures back as they were, by name, to add to and make again" />
-                <Button x:Name="RemoveFrame" Content="Take out" Margin="0,0,6,6" />
-                <Button x:Name="ClearFrames" Content="Clear" Margin="0,0,6,6" />
-              </WrapPanel>
-              <ListBox x:Name="Frames" Grid.Row="1" Background="Transparent" SelectionMode="Multiple" />
-              <WrapPanel Grid.Row="2" Orientation="Horizontal">
+            <Grid RowDefinitions="Auto,*,Auto,Auto,Auto" RowSpacing="10">
+              <!-- What brings pictures in, above the list; what takes them out, below it. -->
+              <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
+                <Button x:Name="AddFrames" Content="Add…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Pictures, or drop them here: a sheet takes them in the order of their names" />
+                <Button x:Name="AddFolder" Grid.Column="1" Content="Folder…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Every picture in a folder" />
+                <Button x:Name="OpenAtlas" Grid.Row="1" Grid.ColumnSpan="2" Content="Open atlas…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="An atlas made before, with its .json: its pictures back as they were, by name, to add to and make again" />
+              </Grid>
+              <Border Grid.Row="1" Background="#121827" CornerRadius="6">
+                <Grid>
+                  <ListBox x:Name="Frames" Background="Transparent" SelectionMode="Multiple" />
+                  <TextBlock x:Name="FramesEmpty" Classes="label" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16"
+                             Text="No pictures yet: add some, a folder of them, or drop them here" IsHitTestVisible="False" />
+                </Grid>
+              </Border>
+              <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="6">
+                <Button x:Name="RemoveFrame" Content="Take out" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="The pictures chosen in the list" />
+                <Button x:Name="ClearFrames" Grid.Column="1" Content="Clear" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="All of them" />
+              </Grid>
+              <WrapPanel Grid.Row="3" Orientation="Horizontal">
                 <RadioButton x:Name="AsSheet" GroupName="pack" Content="Sheet" IsChecked="True" Margin="0,0,10,6"
                              ToolTip.Tip="Equal frames in rows, as Canvas.sprite and a scene's sheet draw them" />
                 <RadioButton x:Name="AsAtlas" GroupName="pack" Content="Atlas" Margin="0,0,10,6"
                              ToolTip.Tip="Pictures of any size packed close, with a .json saying where each is, as Atlas draws them by name" />
               </WrapPanel>
               <!-- A row each: its name, then its value. -->
-              <Grid Grid.Row="3" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+              <Grid Grid.Row="4" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">
                 <TextBlock x:Name="ColumnsLabel" Classes="label" Text="Columns" />
                 <NumericUpDown x:Name="Columns" Grid.Column="1" Minimum="0" Maximum="64" Value="0" FormatString="0"
                                ToolTip.Tip="Frames across a row; 0, as square as can be" />
@@ -117,7 +126,10 @@
             <NumericUpDown x:Name="NewHeight" Minimum="1" Maximum="256" Value="32" Width="128" FormatString="0" Margin="0,0,24,6" ToolTip.Tip="High, in pixels" />
             <Button x:Name="PxUndo" Content="Undo" Margin="0,0,6,6" ToolTip.Tip="Ctrl+Z" />
             <Button x:Name="PxRedo" Content="Redo" Margin="0,0,24,6" ToolTip.Tip="Ctrl+Y" />
-            <Button x:Name="PxFlip" Content="Flip" Margin="0,0,6,6" ToolTip.Tip="Left for right: a sprite facing the other way" />
+            <Button x:Name="PxFlip" Content="Flip H" Margin="0,0,6,6" ToolTip.Tip="Left for right: a sprite facing the other way" />
+            <Button x:Name="PxFlipV" Content="Flip V" Margin="0,0,6,6" ToolTip.Tip="Top for bottom" />
+            <Button x:Name="PxTurnLeft" Content="Rotate left" Margin="0,0,6,6" ToolTip.Tip="A quarter turn, anticlockwise" />
+            <Button x:Name="PxTurnRight" Content="Rotate right" Margin="0,0,18,6" ToolTip.Tip="A quarter turn, clockwise" />
             <Button x:Name="PxOutline" Content="Outline" Margin="0,0,6,6" ToolTip.Tip="An edge of the colour around what is drawn" />
           </WrapPanel>
           <Grid Grid.Row="1" ColumnDefinitions="200,*" ColumnSpacing="12">

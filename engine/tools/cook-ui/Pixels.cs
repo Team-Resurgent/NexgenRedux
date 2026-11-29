@@ -575,6 +575,17 @@ public sealed class PixelGlyph
         Data = data;
     }
 
+    // Turned a quarter, right (clockwise) or left: as wide as it was high.
+    public PixelGlyph Rotated(bool right)
+    {
+        int w = Height, h = Width;
+        uint[] data = new uint[Data.Length];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                data[y * w + x] = right ? this[y, Height - 1 - x] : this[Width - 1 - y, x];
+        return new PixelGlyph(w, h, Left, h * Pixel, Pixel) { Data = data };
+    }
+
     // The pixels of a picture, unpremultiplied 0xAARRGGBB.
     public static (uint[] Pixels, int Width, int Height) Read(Bitmap bitmap)
     {

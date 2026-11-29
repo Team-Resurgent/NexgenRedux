@@ -9,7 +9,8 @@ namespace NexgenCook;
 public sealed class LivePlayer : IDisposable
 {
     private Process? _cook;
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "nexgen-cook-live-" + Environment.ProcessId);
+    // Its own, for each player: another window's, closing, takes its folder with it, not this one's.
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"nexgen-cook-live-{Environment.ProcessId}-{Guid.NewGuid():N}");
     private int _made;
     private byte[]? _sent;   // the song as it was last sent
 
@@ -94,7 +95,16 @@ public sealed class LivePlayer : IDisposable
     private void SendSong(string how, byte[] song)
     {
         string path = Path.Combine(_folder, $"{_made++ % 8}.mod");
-        File.WriteAllBytes(path, song);
+        try
+        {
+            Directory.CreateDirectory(_folder);
+            File.WriteAllBytes(path, song);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Failed?.Invoke($"Can't write the song to play it: {e.Message}");
+            return;
+        }
         _sent = song;
         Send($"{how} {path}");
     }

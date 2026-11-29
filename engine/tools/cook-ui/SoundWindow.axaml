@@ -31,11 +31,11 @@
               <ComboBoxItem Content="Sliding" />
               <ComboBoxItem Content="Notes in turn" />
             </ComboBox>
-            <TextBox x:Name="NotesText" Width="230" IsVisible="False" PlaceholderText="Notes in hertz: 523,659,784" />
+            <TextBox x:Name="NotesText" Width="230" IsVisible="False" PlaceholderText="Notes: C5,E5,G5 (C4 is middle C), or hertz" ToolTip.Tip="Notes in turn, by name: C4 is middle C, A4 440; with # or b, F#3, Bb2. Or in hertz" />
           </WrapPanel>
           <TextBlock x:Name="Hint" Grid.Row="1" Classes="label" FontSize="12" Opacity="0.8" IsVisible="False" />
           <ScrollViewer Grid.Row="2">
-            <Grid x:Name="Knobs" ColumnDefinitions="110,*,90" ColumnSpacing="10" Margin="0,0,14,0" />
+            <Grid x:Name="Knobs" ColumnDefinitions="110,*,120" ColumnSpacing="10" Margin="0,0,14,0" />
           </ScrollViewer>
         </Grid>
       </Border>

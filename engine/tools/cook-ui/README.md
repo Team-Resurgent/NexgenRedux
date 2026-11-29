@@ -50,7 +50,8 @@ so on), a sound made for its kind, or a line of one's own, changed in the Sounds
 another note; Hear plays it as it would be made, and goes on from where it was as anything is changed, so a line's sound can be
 changed in the Sounds window while it plays; then it makes the MOD, with channels enough for every note. Edit sound… does the
 same for a sample made from a line here: each change in the Sounds window is the sample at once, and the song, playing, goes on
-with it, with nothing to save. In the Sounds window the keys Z to M and Q to I play the sound as a piano, Z as it is. All of it is cook music underneath, and the engine's own player, so it sounds as it will in the game.
+with it, with nothing to save. In the Sounds window the keys Z to M and Q to I play the sound as a piano, Z as it is; notes in turn are written by
+their names, C4 middle C (hertz too), and the pitch sliders say the note nearest. All of it is cook music underneath, and the engine's own player, so it sounds as it will in the game.
 
 "Make a sound…" opens the Sounds window, for sounds made from a line that says how they go: `square 260>720 0.18s vol 0.3`.
 Start from one that every game has, or from "Any sound", and change it: the wave, its pitch (one, sliding, or notes in turn),

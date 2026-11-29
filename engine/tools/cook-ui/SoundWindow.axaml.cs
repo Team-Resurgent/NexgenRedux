@@ -72,7 +72,7 @@ public partial class SoundWindow : Window
         AddHandler(KeyDownEvent, OnKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         InitializeComponent();
         Directory.CreateDirectory(_folder);
-        static string Hz(float v) => v <= 0 ? "white" : v < 1000 ? $"{v:0} Hz" : $"{v / 1000:0.00} kHz";
+        static string Hz(float v) => v <= 0 ? "white" : (v < 1000 ? $"{v:0} Hz" : $"{v / 1000:0.00} kHz") + ", " + SoundLine.NearestNote(v);
         static string Sec(float v) => v < 1 ? $"{v * 1000:0} ms" : $"{v:0.00} s";
         _knobs =
         [
@@ -132,7 +132,7 @@ public partial class SoundWindow : Window
             List<float> notes = [];
             foreach (string part in (NotesText.Text ?? "").Split(',', ' ', StringSplitOptions.RemoveEmptyEntries))
             {
-                if (float.TryParse(part, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float hz) && hz >= 0)
+                if (SoundLine.PitchOf(part, out float hz) && hz >= 0)
                 {
                     notes.Add(hz);
                 }
@@ -245,7 +245,7 @@ public partial class SoundWindow : Window
         NotesText.IsVisible = PitchKind.SelectedIndex == 2;
         if (notesToo)
         {
-            NotesText.Text = _notesShown = string.Join(",", _sound.Notes.Select(n => n.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)));
+            NotesText.Text = _notesShown = string.Join(",", _sound.Notes.Select(SoundLine.P));
         }
         foreach (Knob k in _knobs)
         {

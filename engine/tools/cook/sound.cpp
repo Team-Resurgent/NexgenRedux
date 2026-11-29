@@ -30,7 +30,8 @@ namespace
         "\n"
         "A line is words in any order:\n"
         "  square, sine, triangle, saw, noise    the wave (square if not said)\n"
-        "  440 | 260>720 | 988,1319              a pitch in hertz, one sliding to another, or notes in turn\n"
+        "  440 | 260>720 | 988,1319              a pitch in hertz, one sliding to another, or notes in turn;\n"
+        "  A4 | C4>C5 | G4,E4,C4                 or by the notes' names, C4 middle C, with # or b: F#3, Bb2\n"
         "  0.18s                                 how long\n"
         "  vol V        how loud (0.4)            grit G       noise mixed in, 0 to 1\n"
         "  soft S       duller, 0 to 1            attack A     seconds to come in (0.004)\n"
@@ -97,6 +98,31 @@ namespace
             from = to + 1;
         }
         return parts;
+    }
+
+    // A pitch: hertz, or a note's name, C4 middle C, A4 440, with # or b: C#3, Bb2.
+    bool pitchOf(const std::string& text, float& to)
+    {
+        if (text.size() >= 2 && text[0] >= 'A' && text[0] <= 'G')
+        {
+            static const int steps[7] = { 9, 11, 0, 2, 4, 5, 7 };   // A B C D E F G, from C
+            int semitone = steps[text[0] - 'A'];
+            size_t at = 1;
+            if (text[at] == '#') { semitone++; at++; }
+            else if (text[at] == 'b') { semitone--; at++; }
+            char* end = nullptr;
+            const long octave = strtol(text.c_str() + at, &end, 10);
+            if (end == text.c_str() + at || *end || octave < 0 || octave > 9)
+            {
+                return false;
+            }
+            const int midi = static_cast<int>(octave + 1) * 12 + semitone;
+            to = 440.0f * powf(2.0f, static_cast<float>(midi - 69) / 12.0f);
+            return true;
+        }
+        char* end = nullptr;
+        to = strtof(text.c_str(), &end);
+        return !text.empty() && end && *end == 0;
     }
 
     bool number(const std::string& text, float& to)
@@ -166,7 +192,7 @@ namespace
             for (const std::string& part : split(w, slide ? '>' : ','))
             {
                 float hz = 0;
-                if (!number(part, hz) || hz < 0)
+                if (!pitchOf(part, hz) || hz < 0)
                 {
                     return "\"" + w + "\" isn't a word a sound has";
                 }

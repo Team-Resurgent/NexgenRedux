@@ -6,6 +6,7 @@
 // A line is words in any order:
 //     square, sine, triangle, saw or noise   the wave (square if not said)
 //     440        a pitch, in hertz            260>720   sliding from one to another      988,1319   notes in turn
+//     A4, C4>C5, G4,E4,C4    the same by the notes' names: C4 middle C, with # or b, F#3, Bb2
 //     0.18s      how long, all of it          vol 0.3   how loud                          grit 0.5   noise mixed in
 //     soft 0.5   duller, 0 to 1               attack 0.01   seconds to come in            fade 2   how it dies away
 //     vibrato 0.05 12   a wobble: how much, how fast     duty 0.25   a square's width     seed 7   another noise
@@ -73,7 +74,7 @@ namespace Sfx
             for (uint p = 0; p < parts.length(); p++)
             {
                 float hz = 0;
-                if (!number(parts[p], hz) || hz < 0)
+                if (!pitchOf(parts[p], hz) || hz < 0)
                     return wrong(line, "\"" + w + "\" isn't a word a sound has");
                 notes.insertLast(hz);
             }
@@ -128,6 +129,29 @@ namespace Sfx
     {
         state = state * 1664525 + 1013904223;
         return float(state >> 8) / 8388608.0f - 1;
+    }
+
+    // A pitch: hertz, or a note's name, C4 middle C, A4 440, with # or b: C#3, Bb2.
+    bool pitchOf(const string &in text, float &out to)
+    {
+        int letter = text.length() >= 2 ? "ABCDEFG".findFirst(text.substr(0, 1)) : -1;
+        if (letter >= 0)
+        {
+            const array<int> steps = { 9, 11, 0, 2, 4, 5, 7 };
+            int semitone = steps[letter];
+            uint at = 1;
+            string mark = text.substr(1, 1);
+            if (mark == "#") { semitone++; at++; }
+            else if (mark == "b") { semitone--; at++; }
+            uint used = 0;
+            int64 octave = parseInt(text.substr(at), 10, used);
+            if (used == 0 || at + used != text.length() || octave < 0 || octave > 9)
+                return false;
+            int midi = int(octave + 1) * 12 + semitone;
+            to = 440.0f * pow(2.0f, float(midi - 69) / 12.0f);
+            return true;
+        }
+        return number(text, to);
     }
 
     bool number(const string &in text, float &out to)

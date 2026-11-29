@@ -21,6 +21,47 @@ public sealed class SoundLine
 
     private static string N(float v) => v.ToString("0.###", CultureInfo.InvariantCulture);
 
+    static readonly string[] NoteNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+    // A pitch's note, if it is one (within a hundredth of a semitone), as "G4"; else null.
+    public static string? NoteOf(float hz)
+    {
+        if (hz <= 0) return null;
+        double midi = 69 + 12 * Math.Log2(hz / 440.0);
+        int near = (int)Math.Round(midi);
+        if (Math.Abs(midi - near) > 0.01 || near < 12 || near > 131) return null;
+        return NoteNames[near % 12] + (near / 12 - 1);
+    }
+
+    // The nearest note, always, for showing beside hertz.
+    public static string NearestNote(float hz)
+    {
+        if (hz <= 0) return "";
+        int near = (int)Math.Round(69 + 12 * Math.Log2(hz / 440.0));
+        return near < 0 ? "" : NoteNames[near % 12] + (near / 12 - 1);
+    }
+
+    // Hertz, or a note's name: C4 middle C, A4 440, with # or b.
+    public static bool PitchOf(string text, out float hz)
+    {
+        hz = 0;
+        text = text.Trim();
+        if (text.Length >= 2 && text[0] is >= 'A' and <= 'G')
+        {
+            int[] steps = [9, 11, 0, 2, 4, 5, 7];
+            int semitone = steps[text[0] - 'A'], at = 1;
+            if (text[at] == '#') { semitone++; at++; }
+            else if (text[at] == 'b') { semitone--; at++; }
+            if (!int.TryParse(text[at..], NumberStyles.None, CultureInfo.InvariantCulture, out int octave) || octave > 9) return false;
+            hz = (float)(440 * Math.Pow(2, ((octave + 1) * 12 + semitone - 69) / 12.0));
+            return true;
+        }
+        return Number(text, out hz);
+    }
+
+    // A pitch as the line has it: its note's name if it is one.
+    public static string P(float hz) => NoteOf(hz) ?? N(hz);
+
     private static bool Number(string text, out float v) => float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out v);
 
     public SoundLine Copy() => new()
@@ -31,7 +72,7 @@ public sealed class SoundLine
 
     public override string ToString()
     {
-        List<string> w = [Waves[Wave], Slide ? $"{N(Notes[0])}>{N(Notes[1])}" : string.Join(",", Notes.Select(N)), N(Seconds) + "s", "vol " + N(Volume)];
+        List<string> w = [Waves[Wave], Slide ? $"{P(Notes[0])}>{P(Notes[1])}" : string.Join(",", Notes.Select(P)), N(Seconds) + "s", "vol " + N(Volume)];
         if (Grit > 0) w.Add("grit " + N(Grit));
         if (Soft > 0) w.Add("soft " + N(Soft));
         if (Math.Abs(Attack - 0.004f) > 0.0001f) w.Add("attack " + N(Attack));
@@ -99,7 +140,7 @@ public sealed class SoundLine
             List<float> notes = [];
             foreach (string part in w.Split(slide ? '>' : ','))
             {
-                if (!Number(part, out float hz) || hz < 0)
+                if (!PitchOf(part, out float hz) || hz < 0)
                 {
                     return (null, $"\"{w}\" isn't a word a sound has");
                 }

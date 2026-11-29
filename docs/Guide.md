@@ -1145,7 +1145,8 @@ Sfx::coin().play();                                                   // one of 
 ```
 
 A line is words in any order: the wave (`square`, `sine`, `triangle`, `saw` or `noise`); a pitch in hertz, `440`, one sliding
-to another, `260>720`, or notes in turn, `988,1319`; how long, `0.18s`; `vol` how loud, `grit` noise mixed in, `soft` how dull,
+to another, `260>720`, or notes in turn, `988,1319`, or the same by the notes' names, `A4`, `C4>C5`, `G4,E4,C4` (C4 is middle C;
+with `#` or `b`, `F#3`, `Bb2`); how long, `0.18s`; `vol` how loud, `grit` noise mixed in, `soft` how dull,
 `attack` seconds to come in, `fade` how it dies away (0 not at all, 1 evenly, 2 quickly at first), `vibrato` how much and how
 fast it wobbles, `duty` a square's width, `seed` other noise. Noise at a pitch changes that often; `noise 0` is white.
 

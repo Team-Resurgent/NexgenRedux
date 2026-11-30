@@ -80,6 +80,12 @@ A screen is a class that implements `Screen`. The engine calls the methods it ha
 | `draw(canvas)` | Once for each frame shown |
 | `onSuspend()`, `onResume()` | When another screen opens on top, and closes again |
 | `onExit()` | Once, before it closes |
+| `onResize(width, height)` | Before an update, when what is drawn has changed size |
+| `onFocus(focused)` | When the window is left for another, and gone back to: a time to pause |
+| `onKey(key, down)` | When a key goes down or up, by the name `Input::key` takes |
+| `onText(text)` | With what was typed, as UTF-8, for a field of the screen's own |
+| `bool onQuit()` | When the player closes the window: true keeps it open, to ask first, and `App::quit()` then closes it |
+| `onEvent(name, value)` | With each event `Screens::post(name, value)` posted, before the next update |
 
 Move in `update` and draw in `draw`. Screens form a stack: `Screens::push("id")` opens one on top, `Screens::pop()` goes back.
 Each has its own script module, so nothing is shared by accident, and closing one gives back everything it had. Escape, Start,
@@ -106,6 +112,23 @@ differs. `designHeight(720)` fills any shape instead, and you lay out by `width`
 
 `push()` saves position, rotation, scale, alpha, blend, filter and clip, and `pop()` goes back. Drawing that uses one image and
 one blend mode goes to the GPU together, so sort by image where you can.
+
+A `Transform` keeps a move, turn, scale and shear to use again, as LÖVE's does: `canvas.applyTransform(t)` draws within it,
+`canvas.transform` is the one in use, and `transformPoint` and `inverseTransformPoint` say where a point goes and where it came
+from, such as the mouse in what was turned.
+
+```cpp
+Transform ship(x, y, angle, 1, 1, 16, 16);               // at x, y, turned about its middle
+c.push();
+c.applyTransform(ship);
+c.image(shipImage, 0, 0);
+c.pop();
+Vec2 inside = ship.inverseTransformPoint(Input::mouse);  // the mouse, in the ship's own pixels
+```
+
+Blends are `BlendAlpha` (the usual), `BlendNone`, `BlendAdd` (light), `BlendMultiply` (shade), `BlendScreen` (lighten),
+`BlendSubtract` (darkness), `BlendLighten` and `BlendDarken` (the lighter or darker of each colour) and `BlendPremultiplied`, for
+pictures whose colours are already multiplied by their alpha. For Screen and Lighten a picture's clear parts are to be black.
 
 `rich` draws a paragraph with some of it marked: `[color=orange]`, `[b]`, `[u]` and `[s]`, each ended with `[/color]`, `[/b]`,
 `[/u]` or `[/s]`, and `[[` for a bracket itself. Colours are names (white, black, red, green, blue, yellow, orange, pink, purple,
@@ -355,7 +378,7 @@ and then `Scene::spawn("rock", position)` makes one. A name that means nothing i
 | `name`, `position`, `rotation`, `scale`, `layer`, `hidden` | Where it is. A position is from its parent |
 | `image`, `size`, `sheet`, `frame`, `flip` | Looks like an image; a sheet is `[columns, rows]` |
 | `rect`, `disc`, `text` with `font` and `fontSize` | Looks like a shape or some text |
-| `color`, `blend` | `"#rrggbb"`, `"#rrggbbaa"` or `[r, g, b, a]`; `alpha`, `add` or `none` |
+| `color`, `blend` | `"#rrggbb"`, `"#rrggbbaa"` or `[r, g, b, a]`; `alpha`, `add`, `none`, `multiply`, `screen`, `subtract`, `lighten`, `darken` or `premultiplied`, as Canvas has them |
 | `play`, `loop` | Frames: `[first, last, a second]` |
 | `velocity`, `spin`, `drag`, `gravity`, `bounce`, `solid` | How it moves |
 | `mass`, `friction` | Makes it a rigid body |
@@ -1549,6 +1572,16 @@ Only machines on the same network are answered. FTP hides nothing from them, so 
 ```cpp
 Save::set("best", formatInt(score));
 int best = int(parseInt(Save::get("best", "0")));
+```
+
+`Save` keeps short settings and scores. Longer text a game makes goes in `Files`, kept with the saves for all its screens, on
+consoles too: a log, a replay, a level the player made. Names are short and plain, as `log.txt`, and each holds up to a megabyte.
+
+```cpp
+Files::append("log.txt", "reached level " + level + "\n");
+array<string>@ lines = Files::lines("log.txt");
+for (uint i = 0; i < Files::list().length(); i++) { /* every file the game has */ }
+double when = Files::modified("log.txt");           // seconds since 1970
 ```
 
 ## Files and JSON

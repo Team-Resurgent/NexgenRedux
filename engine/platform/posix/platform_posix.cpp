@@ -166,6 +166,31 @@ namespace nx
         }
     }
 
+    void PlatformPosix::listSaves(const char* prefix, FolderCallback callback, void* user)
+    {
+        DIR* folder = opendir(m_saves);
+        if (folder == nullptr)
+        {
+            return;
+        }
+        while (const dirent* entry = readdir(folder))
+        {
+            std::string name;
+            if (isSave(entry->d_name, prefix, name))
+            {
+                callback(name.c_str(), user);
+            }
+        }
+        closedir(folder);
+    }
+
+    u64 PlatformPosix::saveTime(const char* name)
+    {
+        char full[kMaxPath];
+        struct stat info = {};
+        return savePath(name, "", full) && stat(full, &info) == 0 ? static_cast<u64>(info.st_mtime) : 0;
+    }
+
     bool PlatformPosix::setSaveFolder(const char* path)
     {
         const int length = snprintf(m_saves, sizeof(m_saves), "%s", path);

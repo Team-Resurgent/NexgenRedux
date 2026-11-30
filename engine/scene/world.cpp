@@ -1959,7 +1959,7 @@ namespace nx
         {
             const Visual& v = m_visuals[i];
             const u32 image = static_cast<u32>((reinterpret_cast<uintptr_t>(v.asset) >> 4) ^ (reinterpret_cast<uintptr_t>(v.asset) >> 12));
-            const u32 order = 1 + ((static_cast<u32>(v.look) << 14) | (image & 0xFFF) << 2 | static_cast<u32>(v.blend));
+            const u32 order = 1 + ((static_cast<u32>(v.look) << 14) | (image & 0x3FF) << 4 | static_cast<u32>(v.blend));   // blends in 4 bits
             add(m_entities[v.owner].layer, order < 0xFFFE ? order : 0xFFFE, v.owner, i, 0);
         }
         for (u32 i = 0; i < m_styles.count(); i++)

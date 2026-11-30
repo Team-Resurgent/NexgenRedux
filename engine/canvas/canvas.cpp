@@ -405,7 +405,9 @@ namespace nx
 
     u32 Canvas::pack(const Color& c) const
     {
-        return static_cast<u32>(toByte(c.r)) | (static_cast<u32>(toByte(c.g)) << 8) | (static_cast<u32>(toByte(c.b)) << 16) | (static_cast<u32>(toByte(c.a * m_state.alpha)) << 24);
+        const float a = c.a * m_state.alpha;
+        const float k = gpu::premultiplies(m_state.blend) ? a : 1.0f;
+        return static_cast<u32>(toByte(c.r * k)) | (static_cast<u32>(toByte(c.g * k)) << 8) | (static_cast<u32>(toByte(c.b * k)) << 16) | (static_cast<u32>(toByte(a)) << 24);
     }
 
     void Canvas::use(gpu::Texture texture, float uMax, float vMax)

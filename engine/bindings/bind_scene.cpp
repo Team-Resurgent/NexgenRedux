@@ -105,13 +105,16 @@ namespace nx
         void setFrame(u32 f, EntityRef* e) { if (Visual* v = visualOf(e)) v->frame = static_cast<u16>(f); }
         void setBlend(gpu::Blend b, EntityRef* e)
         {
-            if (static_cast<u32>(b) >= 3 || e->world == nullptr)
+            if (static_cast<u32>(b) >= static_cast<u32>(gpu::Blend::Count) || e->world == nullptr)
             {
                 return;
             }
             if (Appearance* a = appearanceOf(e))
             {
-                a->blend = b;
+                if (static_cast<u32>(b) < 3)   // a model's: none, alpha or add
+                {
+                    a->blend = b;
+                }
             }
             else if (Visual* v = e->world->visual(e->id))
             {
@@ -601,7 +604,7 @@ namespace nx
         b.method("float get_alpha() const property", NX_OBJ_LAST(getAlpha), "The colour's alpha.");
         b.method("void set_alpha(float) property", NX_OBJ_LAST(setAlpha), "Fades it.");
         b.method("Blend get_blend() const property", NX_OBJ_LAST(getBlend), "How it combines with what is behind.");
-        b.method("void set_blend(Blend) property", NX_OBJ_LAST(setBlend), "How it combines with what is behind.");
+        b.method("void set_blend(Blend) property", NX_OBJ_LAST(setBlend), "How it combines with what is behind: any for a picture, and for a model none, alpha or add.");
         b.method("bool get_flip() const property", NX_OBJ_LAST(getFlip), "Whether the image is turned left to right.");
         b.method("void set_flip(bool) property", NX_OBJ_LAST(setFlip), "Turns it.");
         b.method("void sheet(uint columns, uint rows)", NX_OBJ_LAST(entitySheet), "Says that the image is a sheet of equal frames.");

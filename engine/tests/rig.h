@@ -33,6 +33,25 @@ namespace nx::test
         bool openWindow(const WindowDesc&) override { return true; }
         void* nativeWindow() override { return nullptr; }
         bool pumpEvents() override { return true; }
+        bool focus = true, close = false;   // as the player leaves the window, or closes it
+        bool focused() const override { return focus; }
+        void listSaves(const char* prefix, FolderCallback callback, void* user) override
+        {
+            for (const auto& k : kept)
+            {
+                if (k.first.compare(0, strlen(prefix), prefix) == 0)
+                {
+                    callback(k.first.c_str(), user);
+                }
+            }
+        }
+        u64 saveTime(const char* name) override { return kept.count(name) ? 1700000000u : 0; }
+        bool takeClose() override
+        {
+            const bool was = close;
+            close = false;
+            return was;
+        }
         const InputState& input() const override { return state; }
         double seconds() override { return now; }
         void sleep(double) override {}
@@ -106,7 +125,7 @@ namespace nx::test
         bool loadSave(const char* name, FileData& out) override
         {
             const auto other = kept.find(name);
-            const std::string& from = strchr(name, '.') == nullptr ? saved : other != kept.end() ? other->second : nothing;
+            const std::string& from = strpbrk(name, ".~") == nullptr ? saved : other != kept.end() ? other->second : nothing;
             if (from.empty())
             {
                 return false;
@@ -119,7 +138,7 @@ namespace nx::test
 
         bool writeSave(const char* name, const void* data, size_t size) override
         {
-            (strchr(name, '.') == nullptr ? saved : kept[name]).assign(static_cast<const char*>(data), size);
+            (strpbrk(name, ".~") == nullptr ? saved : kept[name]).assign(static_cast<const char*>(data), size);
             return true;
         }
 

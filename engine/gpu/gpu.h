@@ -24,7 +24,41 @@ namespace nx::gpu
 
     enum class Topology : u8 { Triangles, Lines };
     // Multiply darkens what is there by the colour: for light maps and shading. Its alpha leaves what is there as it was.
-    enum class Blend : u8 { None, Alpha, Additive, Multiply, Count };
+    // Screen lightens it, as two pictures projected together; Subtract takes the colour away; Lighten and Darken keep
+    // the lighter or darker of each. Premultiplied is Alpha for pictures whose colours are already multiplied by their
+    // alpha. For Screen, Lighten and Premultiplied the canvas multiplies its colours by their alpha, so a picture's clear
+    // parts are to be black (as a premultiplied picture's are). New ones go at the end: the order is kept in scripts.
+    enum class Blend : u8 { None, Alpha, Additive, Multiply, Screen, Subtract, Lighten, Darken, Premultiplied, Count };
+
+    // How each is made, for every API alike: colour = source * src (op) target * dst, and the same for alpha.
+    enum class BlendFactor : u8 { Zero, One, SrcAlpha, InvSrcAlpha, DestColor, InvSrcColor };
+    enum class BlendOp : u8 { Add, ReverseSubtract, Min, Max };   // ReverseSubtract is target minus source
+    struct BlendSpec
+    {
+        BlendFactor src, dst;
+        BlendOp op;
+        BlendFactor srcAlpha, dstAlpha;
+        BlendOp opAlpha;
+    };
+    inline BlendSpec blendSpec(Blend b)
+    {
+        using F = BlendFactor;
+        using O = BlendOp;
+        switch (b)
+        {
+        case Blend::Additive: return { F::SrcAlpha, F::One, O::Add, F::One, F::InvSrcAlpha, O::Add };
+        case Blend::Multiply: return { F::DestColor, F::Zero, O::Add, F::Zero, F::One, O::Add };
+        case Blend::Screen: return { F::One, F::InvSrcColor, O::Add, F::One, F::InvSrcAlpha, O::Add };
+        case Blend::Subtract: return { F::SrcAlpha, F::One, O::ReverseSubtract, F::Zero, F::One, O::Add };
+        case Blend::Lighten: return { F::One, F::One, O::Max, F::One, F::InvSrcAlpha, O::Add };
+        case Blend::Darken: return { F::One, F::One, O::Min, F::One, F::InvSrcAlpha, O::Add };
+        case Blend::Premultiplied: return { F::One, F::InvSrcAlpha, O::Add, F::One, F::InvSrcAlpha, O::Add };
+        case Blend::None: return { F::One, F::Zero, O::Add, F::One, F::Zero, O::Add };
+        default: return { F::SrcAlpha, F::InvSrcAlpha, O::Add, F::One, F::InvSrcAlpha, O::Add };
+        }
+    }
+    // Whether the colours drawn with it are multiplied by their alpha first.
+    inline bool premultiplies(Blend b) { return b == Blend::Screen || b == Blend::Lighten || b == Blend::Premultiplied; }
     enum class Cull : u8 { None, Back };
     enum class Filter : u8 { Linear, Nearest };
     // A 2D draw and the stencil: Write marks where it covers with stencilRef and draws no colour; Inside and

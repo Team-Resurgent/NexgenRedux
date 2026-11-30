@@ -149,6 +149,43 @@ namespace nx
         }
     }
 
+    void PlatformWindows::listSaves(const char* prefix, FolderCallback callback, void* user)
+    {
+        wchar_t full[kMaxPath];
+        if (swprintf(full, kMaxPath, L"%ls\\%hs*", m_saves, prefix) < 0)
+        {
+            return;
+        }
+        WIN32_FIND_DATAW found;
+        const HANDLE search = FindFirstFileExW(full, FindExInfoBasic, &found, FindExSearchNameMatch, nullptr, 0);
+        if (search == INVALID_HANDLE_VALUE)
+        {
+            return;
+        }
+        do
+        {
+            char file[MAX_PATH * 3];
+            std::string name;
+            if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 && WideCharToMultiByte(CP_UTF8, 0, found.cFileName, -1, file, sizeof(file), nullptr, nullptr) &&
+                isSave(file, prefix, name))
+            {
+                callback(name.c_str(), user);
+            }
+        } while (FindNextFileW(search, &found));
+        FindClose(search);
+    }
+
+    u64 PlatformWindows::saveTime(const char* name)
+    {
+        wchar_t full[kMaxPath];
+        WIN32_FILE_ATTRIBUTE_DATA data;
+        if (!savePath(name, L"", full) || !GetFileAttributesExW(full, GetFileExInfoStandard, &data))
+        {
+            return 0;
+        }
+        return secondsOfFileTime((static_cast<u64>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime);
+    }
+
     bool PlatformWindows::setSaveFolder(const char* path)
     {
         wchar_t full[kMaxPath];

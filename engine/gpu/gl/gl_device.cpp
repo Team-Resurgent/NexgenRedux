@@ -27,7 +27,8 @@ namespace nx::gpu
 
         enum : GLenum
         {
-            GL_ONE = 1, GL_LINES = 0x0001, GL_TRIANGLES = 0x0004, GL_LEQUAL = 0x0203, GL_SRC_ALPHA = 0x0302, GL_ONE_MINUS_SRC_ALPHA = 0x0303, GL_ZERO = 0, GL_DST_COLOR = 0x0306,
+            GL_ONE = 1, GL_LINES = 0x0001, GL_TRIANGLES = 0x0004, GL_LEQUAL = 0x0203, GL_SRC_ALPHA = 0x0302, GL_ONE_MINUS_SRC_ALPHA = 0x0303, GL_ZERO = 0, GL_DST_COLOR = 0x0306, GL_ONE_MINUS_SRC_COLOR = 0x0301,
+            GL_FUNC_ADD = 0x8006, GL_MIN = 0x8007, GL_MAX = 0x8008, GL_FUNC_REVERSE_SUBTRACT = 0x800B,
             GL_ALWAYS = 0x0207, GL_BACK = 0x0405, GL_CCW = 0x0901, GL_CULL_FACE = 0x0B44, GL_FRONT_AND_BACK = 0x0408, GL_LINE = 0x1B01, GL_FILL = 0x1B02, GL_DEPTH_TEST = 0x0B71, GL_BLEND = 0x0BE2,
             GL_SCISSOR_TEST = 0x0C11, GL_UNPACK_ALIGNMENT = 0x0CF5, GL_PACK_ALIGNMENT = 0x0D05, GL_TEXTURE_2D = 0x0DE1, GL_UNSIGNED_BYTE = 0x1401,
             GL_FLOAT_ = 0x1406, GL_RGBA = 0x1908, GL_RGB = 0x1907, GL_R11F_G11F_B10F = 0x8C3A, GL_VERSION = 0x1F02, GL_NEAREST = 0x2600, GL_LINEAR = 0x2601, GL_TEXTURE_MAG_FILTER = 0x2800,
@@ -62,6 +63,7 @@ namespace nx::gpu
         F(void, BindTexture, (GLenum, GLuint)) \
         F(void, BindVertexArray, (GLuint)) \
         F(void, BlendFuncSeparate, (GLenum, GLenum, GLenum, GLenum)) \
+        F(void, BlendEquationSeparate, (GLenum, GLenum)) \
         F(void, BlitFramebuffer, (GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum)) \
         F(void, BufferData, (GLenum, GLsizeiptr, const void*, GLenum)) \
         F(void, BufferSubData, (GLenum, GLsizeiptr, GLsizeiptr, const void*)) \
@@ -565,16 +567,28 @@ void main()
                 m_boundTexture = {};
             }
 
+            static GLenum factor(BlendFactor f)
+            {
+                switch (f)
+                {
+                case BlendFactor::Zero: return GL_ZERO;
+                case BlendFactor::One: return GL_ONE;
+                case BlendFactor::SrcAlpha: return GL_SRC_ALPHA;
+                case BlendFactor::DestColor: return GL_DST_COLOR;
+                case BlendFactor::InvSrcColor: return GL_ONE_MINUS_SRC_COLOR;
+                default: return GL_ONE_MINUS_SRC_ALPHA;
+                }
+            }
+            static GLenum operation(BlendOp o)
+            {
+                return o == BlendOp::ReverseSubtract ? GL_FUNC_REVERSE_SUBTRACT : o == BlendOp::Min ? GL_MIN : o == BlendOp::Max ? GL_MAX : GL_FUNC_ADD;
+            }
+
             void blendFor(Blend blend)
             {
-                if (blend == Blend::Multiply)
-                {
-                    gl.BlendFuncSeparate(GL_DST_COLOR, GL_ZERO, GL_ZERO, GL_ONE);
-                }
-                else
-                {
-                    gl.BlendFuncSeparate(GL_SRC_ALPHA, blend == Blend::Additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-                }
+                const BlendSpec b = blendSpec(blend);
+                gl.BlendFuncSeparate(factor(b.src), factor(b.dst), factor(b.srcAlpha), factor(b.dstAlpha));
+                gl.BlendEquationSeparate(operation(b.op), operation(b.opAlpha));
             }
 
             TextureInfo textureInfo(Texture handle) override
@@ -1530,6 +1544,7 @@ void main()
                 gl.DepthMask(0);
                 set(GL_BLEND, adds || mixes);
                 gl.BlendFuncSeparate(GL_SRC_ALPHA, mixes ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                gl.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
                 gl.ActiveTexture(GL_TEXTURE0);
                 gl.BindTexture(GL_TEXTURE_2D, from);
                 gl.BindSampler(0, m_samplers[0]);

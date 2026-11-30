@@ -197,6 +197,13 @@ namespace nx
 
             const InputState& input() const override { return m_input; }
 
+            bool takeClose() override
+            {
+                const bool close = m_close;
+                m_close = false;
+                return close;
+            }
+
             u64 totalMemory() override { return memory().ullTotalPhys; }
             u64 freeMemory() override { return memory().ullAvailPhys; }
             const char* name() const override { return "Windows"; }
@@ -718,7 +725,7 @@ namespace nx
                     }
                     break;
                 case WM_CLOSE:
-                    m_quit = true;  // the window stays until the GPU has let go of it
+                    m_close = true;  // asked of the screen; the window stays until the GPU has let go of it
                     return 0;
                 case WM_SETTINGCHANGE:
                     // Apps were set to look dark or light: a frame that follows the system follows it.
@@ -869,6 +876,7 @@ namespace nx
             bool m_focused = false;
             bool m_wantLocked = false, m_locked = false;
             bool m_quit = false;
+            bool m_close = false;
             bool m_hidden = false;
         };
     }

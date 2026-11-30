@@ -352,7 +352,7 @@ if(NOT XBOXOG AND NOT XBOX360 AND NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
   nx_no_warnings(tools/cook/third_party.c)
 
   enable_testing()
-  add_executable(nx_tests tests/main.cpp tests/test_base.cpp tests/test_gpu_null.cpp tests/test_audio.cpp tests/test_services.cpp tests/test_script.cpp tests/test_engine.cpp tests/test_scene.cpp tests/test_space.cpp tests/test_ui.cpp tests/test_net.cpp tests/test_video.cpp tests/test_ftp.cpp tests/test_json.cpp tests/test_import.cpp)
+  add_executable(nx_tests tests/main.cpp tests/test_base.cpp tests/test_gpu_null.cpp tests/test_audio.cpp tests/test_services.cpp tests/test_script.cpp tests/test_engine.cpp tests/test_scene.cpp tests/test_space.cpp tests/test_ui.cpp tests/test_net.cpp tests/test_video.cpp tests/test_ftp.cpp tests/test_json.cpp tests/test_import.cpp tests/test_love.cpp)
   target_link_libraries(nx_tests PRIVATE nx_screens)
   target_compile_definitions(nx_tests PRIVATE NX_MEDIA="${NX_MEDIA}")
   nx_options(nx_tests)

@@ -179,6 +179,11 @@ How drawing combines with what is there.
 | `BlendAlpha` | Covers it, by alpha. |
 | `BlendAdd` | Adds light to it. |
 | `BlendMultiply` | Darkens it by the colour: white leaves it as it was. For shading, and maps of light. |
+| `BlendScreen` | Lightens it, as two pictures shone on a wall together: black leaves it as it was, and nothing goes past white. A picture's clear parts are to be black. |
+| `BlendSubtract` | Takes the colour away from it, by alpha: for shadows that tint, and darkness. |
+| `BlendLighten` | Keeps the lighter of the two, each of red, green and blue. A picture's clear parts are to be black. |
+| `BlendDarken` | Keeps the darker of the two, each of red, green and blue. Alpha isn't used: clear parts darken too. |
+| `BlendPremultiplied` | Covers it, by alpha, for pictures whose colours were already multiplied by their alpha, as some tools save them: their edges stay clean. Colours and fading are as usual. |
 
 ## Filter
 
@@ -241,6 +246,26 @@ Many sprites of one picture, kept from frame to frame and drawn at once with Can
 | `uint get_count() const property` | How many there are. |
 | `Texture@ get_texture() const property` | The picture they are of. |
 
+## Transform
+
+Moving, turning, scaling and shearing, kept to use again, as Canvas has them: for drawing with, or for finding where a point goes. Each change is within what is already there, as the Canvas's are.
+
+| | |
+|---|---|
+| `Transform()` | One that changes nothing. |
+| `Transform(float x, float y, float degrees = 0, float scaleX = 1, float scaleY = 1, float originX = 0, float originY = 0)` | Puts the origin at x, y, turned and scaled about it. |
+| `Transform& translate(float x, float y)` | Moves. |
+| `Transform& rotate(float degrees)` | Turns clockwise. |
+| `Transform& scale(float x, float y)` | Resizes. |
+| `Transform& shear(float x, float y)` | Slants: x moves by x times y, and y by y times x. |
+| `Transform& apply(const Transform &in other)` | Another within this one. |
+| `Transform& reset()` | Back to changing nothing. |
+| `Transform opMul(const Transform &in other) const` | This, then the other within it, as apply() but new. |
+| `Transform inverse() const` | The one that undoes it; itself if it squashes everything flat. |
+| `Vec2 transformPoint(Vec2 point) const` | Where a point goes. |
+| `Vec2 inverseTransformPoint(Vec2 point) const` | Where a point came from. |
+| `float opIndex(uint index) const` | Its six numbers: x goes to [0] x + [2] y + [4], y to [1] x + [3] y + [5]. |
+
 ## Canvas
 
 2D drawing, passed to a screen's draw(). Positions are in design units from the top left, y down.
@@ -256,6 +281,13 @@ Many sprites of one picture, kept from frame to frame and drawn at once with Can
 | `void translate(float x, float y)` | Moves what is drawn next. |
 | `void rotate(float degrees)` | Turns it clockwise. |
 | `void scale(float x, float y)` | Resizes it. |
+| `void shear(float x, float y)` | Slants it: x moves by x times y, and y by y times x. |
+| `void applyTransform(const Transform &in transform)` | Moves, turns and scales it as a Transform does, within what is there already. |
+| `Transform get_transform() const property` | Where what is drawn next goes, from design units. |
+| `void set_transform(const Transform &in) property` | Puts it somewhere instead. |
+| `void origin()` | Back to design units, unmoved, unturned and unscaled; push() and pop() still keep what was. |
+| `Vec2 transformPoint(Vec2 point) const` | Where a point would be drawn, in design units. |
+| `Vec2 inverseTransformPoint(Vec2 point) const` | Where a point in design units, such as the mouse, is in what is drawn next. |
 | `float get_alpha() const property` | How opaque what is drawn next will be. |
 | `void set_alpha(float) property` | Fades everything drawn next. |
 | `Blend get_blend() const property` | How what is drawn next combines with what is behind. |
@@ -325,11 +357,16 @@ Actions are `up`, `down`, `left`, `right`, `accept`, `cancel`, `fire`, `alternat
 | `void Input::set_wantsPointer(bool) property` | Says this screen has a use for a pointer, such as clicking in a 3D view: then, if the player chose it, the stick moves one. Where nothing else shows a pointer, it is drawn. Off again when the screen closes. |
 | `Vec2 Input::get_mouse() property` | Where the mouse is, in design units. |
 | `bool Input::mouseDown(uint button)` | Left is 0, right 1, middle 2. |
+| `uint Input::get_touches() property` | How many fingers are on a touch screen now, up to 10. The first is a mouse too, so menus work by touch. Windows only, so far. |
+| `Vec2 Input::touch(uint finger)` | Where one is, from 0, in design units: in the order they came down. -1, -1 if there aren't that many. |
+| `uint Input::touchId(uint finger)` | A finger's own number, which stays the same while it is down, as others come and go. |
+| `bool Input::touchStarted(uint finger)` | Whether it has just come down, in this step: a tap begins. |
 | `Vec2 Input::get_mouseMove() property` | How far the mouse has just moved, in design units, even while it is locked. |
 | `void Input::lockMouse(bool locked)` | Hides the pointer and keeps it in the window, for looking about. It is let go when the window is left, and when the screen closes. |
 | `float Input::get_wheel() property` | How far the mouse's wheel has just turned: up is more than 0. |
 | `bool Input::key(const string &in name)` | Whether a key is down, by its name: `A`, `1`, `Up`, `Space`, `Shift`, `Control`. Not while someone is typing. Actions are better for playing with, as they can be changed. |
 | `bool Input::padConnected(uint pad)` | Whether a gamepad (0 to 3) is plugged in. |
+| `bool Input::addPadMapping(const string &in line)` | Which of a gamepad's buttons and axes is which, as a line of SDL's gamecontrollerdb.txt, for pads plugged in after it: on Windows and Linux, for pads that aren't XInput's or the kernel's own gamepads. False if it isn't one, or is for another system. A gamecontrollerdb.txt in the game's shared folder is read as the engine starts. |
 | `Vec2 Input::padLeft(uint pad)` | Left stick, -1 to 1, y up. |
 | `Vec2 Input::padRight(uint pad)` | Right stick, -1 to 1, y up. |
 | `Vec2 Input::padTriggers(uint pad)` | Left and right triggers, 0 to 1. |
@@ -364,6 +401,7 @@ Something that is playing. Safe to use after it has ended.
 | `void set_pan(float) property` | From -1, left, to 1, right. |
 | `void set_pitch(float) property` | 1 is normal; 2 is an octave up, and twice as fast. |
 | `void set_paused(bool) property` | Holds it where it is. |
+| `void keep()` | Plays on as screens open and close, until it is stopped: a game's music, across its menus. The one kept before fades out. Audio::kept is it. |
 
 ### Sound
 
@@ -443,6 +481,7 @@ Volumes, and what is being heard. A screen's sounds pause while it is covered an
 | | |
 |---|---|
 | `void Audio::setVolume(Bus bus, float volume)` | 0 to 1. |
+| `Voice Audio::get_kept() property` | The voice kept playing across screens, by Voice.keep(): nothing if there is none, or it has ended. So that a title screen come back to doesn't start its music again. |
 | `float Audio::volume(Bus bus)` | 0 to 1. |
 | `void Audio::set_masterVolume(float) property` | Everything, 0 to 1. |
 | `float Audio::get_masterVolume() property` | 0 to 1. |
@@ -537,6 +576,22 @@ Numbers, text and flags, in lists and by name: for files, and for what comes fro
 | `void Assets::forget(const string &in name)` | Goes back to the file that came with the screen, and loses what was written over it. While developing it is the only one, and nothing is done. |
 | `bool Assets::write(const string &in name, const string &in text)` | Writes one of the screen's own files: `asset:` something `.json`. While developing it is the file itself; otherwise it is kept with the saves, and read from there from then on. False if it couldn't be. |
 
+## Files
+
+Text files of the game's own, kept with its saves for every screen of it: logs, replays, levels the player made. Names are short and plain, as `log.txt`, and a file holds up to a megabyte.
+
+| | |
+|---|---|
+| `string Files::read(const string &in name)` | What is in one; empty if there is none. |
+| `array<string>@ Files::lines(const string &in name)` | The same, line by line, without their endings. |
+| `bool Files::write(const string &in name, const string &in text)` | Makes one, or writes over it. False if it couldn't be. |
+| `bool Files::append(const string &in name, const string &in text)` | Adds to the end of one, made if there is none. A new line is \n. |
+| `bool Files::exists(const string &in name)` | Whether there is one. |
+| `uint Files::size(const string &in name)` | How many bytes it has; 0 if there is none. |
+| `double Files::modified(const string &in name)` | When it was last written, in seconds since 1970; 0 if there is none, or the machine can't tell. |
+| `array<string>@ Files::list()` | The names of them all, in order. |
+| `bool Files::remove(const string &in name)` | Deletes one. False if there was none. |
+
 ## Pixels
 
 Pictures as colours that a script reads and writes, one pixel at a time: made, loaded, drawn and saved.
@@ -560,6 +615,7 @@ A picture held as its pixels, from the top left, up to 2048 a side.
 | `Texture@ get_texture() property` | To draw them: the same texture each time, sent to the GPU again if a pixel has changed since it was last asked for. Change many, then draw. Null where the GPU can't. |
 | `string png() const` | As a PNG file, in a string: to send, or to keep in a save. |
 | `bool save(const string &in name)` | Keeps them as a PNG with the saves: `saved:` and a short, plain name that ends in .png. Assets::pixels reads it back. On a computer it is a file in the saves' folder. False if it couldn't be. |
+| `void Window::pointerPicture(Pixels@+ picture, int hotX = 0, int hotY = 0)` | A picture as the pointer, up to 256 pixels a side, the point it points with at hotX, hotY from its top left: the system's own pointer on Windows and macOS, drawn by the engine elsewhere and on a console. Null, or choosing a pointer, goes back to the shapes. |
 | `Pixels@ Assets::pixelsFrom(const string &in file)` | A picture's pixels from the bytes of a PNG, JPEG, TGA, BMP or GIF: from a Zip, the web or a save. Null if they aren't one, of up to 2048 pixels a side. |
 | `Pixels@ Assets::pixels(const string &in name)` | A picture's pixels, read now: `asset:`, `shared:`, `engine:` or `own:`, or `saved:` for one that Pixels.save kept. Null if there is none. |
 
@@ -820,7 +876,7 @@ A script on an entity. Write a class that comes from it and any of these methods
 | `float get_alpha() const property` | The colour's alpha. |
 | `void set_alpha(float) property` | Fades it. |
 | `Blend get_blend() const property` | How it combines with what is behind. |
-| `void set_blend(Blend) property` | How it combines with what is behind. |
+| `void set_blend(Blend) property` | How it combines with what is behind: any for a picture, and for a model none, alpha or add. |
 | `bool get_flip() const property` | Whether the image is turned left to right. |
 | `void set_flip(bool) property` | Turns it. |
 | `void sheet(uint columns, uint rows)` | Says that the image is a sheet of equal frames. |
@@ -1555,6 +1611,16 @@ How the mouse pointer looks over the window.
 | `PointerResizeUpDown` | Up and down. |
 | `PointerNotAllowed` | Can't be done here. |
 
+## Antialias
+
+How the edges of things in space are smoothed.
+
+| | |
+|---|---|
+| `AntialiasOff` | Not at all: the sharpest, and the quickest. |
+| `AntialiasFxaa` | By a pass over each view once it is drawn: cheap, on every GPU with effects, and with every look. A little softer. |
+| `AntialiasMsaa` | With four samples to a pixel, on Windows, Linux and macOS: the cleanest. Where a view's look reads its depth (occlusion, reflections, focus, exposure), or the GPU can't, that view is smoothed as by AntialiasFxaa instead. A screen effect after it that asks depthAt sees the sky. |
+
 ## Window
 
 The window, on a computer: full-screen or not, its size, title and pointer, and messages. On a console there is only the screen: `available` is false, and changing it does nothing.
@@ -1571,6 +1637,8 @@ The window, on a computer: full-screen or not, its size, title and pointer, and 
 | `bool Window::resize(uint width, uint height)` | Makes its inside so many pixels, while it isn't full-screen. False where it can't be. |
 | `bool Window::get_vsync() property` | Whether each frame waits for the screen's refresh: true to begin with. |
 | `void Window::set_vsync(bool) property` | Waits for the refresh, smooth and without tearing, or doesn't, for as many frames as it can make. Consoles always wait. |
+| `Antialias Window::get_antialias() property` | How the edges of things in space are smoothed: the player's choice, kept with the settings. Off at first. |
+| `void Window::set_antialias(Antialias) property` | How the edges of things in space are smoothed, for every view: the player's choice, kept with the settings. Text and the interface stay sharp. |
 | `Pointer Window::get_pointer() property` | How the pointer looks. |
 | `void Window::set_pointer(Pointer) property` | Changes how it looks over the window, until changed again: a hand over a button, a bar over a field. |
 | `bool Window::get_focused() property` | Whether it is the window being used: false while the player is in another, which is a time to pause. |
@@ -1755,6 +1823,12 @@ One place in the app. A screen's main.as has a class that implements this; it ma
 | `void onSuspend()` | Called when another screen opens on top. |
 | `void onResume()` | Called when that one closes again. |
 | `void onExit()` | Called once, before it closes. |
+| `void onResize(uint width, uint height)` | Called before an update when what is drawn has changed size, in pixels: the window was resized, or went full-screen. |
+| `void onFocus(bool focused)` | Called when the window is gone to or left for another: a time to pause. |
+| `void onKey(const string &in key, bool down)` | Called when a key goes down or up, by its name as Input::key() takes it. Not down while someone is typing in a field. |
+| `void onText(const string &in text)` | Called with what was typed since the last update, as UTF-8, after the keyboard's layout and Shift: for a field of the screen's own. Backspace and Enter are keys, not text. |
+| `bool onQuit()` | Called when the player closes the window: true keeps it open, as to ask first whether to save. App::quit() then closes it. |
+| `void onEvent(const string &in name, const string &in value)` | Called before the next update with each event Screens::post() posted, in order. |
 
 ## Screens
 
@@ -1771,6 +1845,7 @@ Moving between screens. Changes happen after the current update.
 | `string Screens::title(uint index)` | From its screen.json. |
 | `string Screens::description(uint index)` | From its screen.json. |
 | `string Screens::category(uint index)` | From its screen.json. |
+| `void Screens::post(const string &in name, const string &in value = "")` | An event of the script's own, for the screen on top's onEvent() before its next update. Up to 256 wait. |
 
 ## App
 
@@ -1781,6 +1856,7 @@ The machine and how it is doing.
 | `float App::get_time() property` | Seconds since the app started. |
 | `double App::get_now() property` | Seconds from some moment, to a millionth or so: for timing how long something takes. Unlike `time`, it goes on during a frame. |
 | `float App::get_fps() property` | Frames a second, averaged. |
+| `bool App::quit()` | Closes the app after this update, without asking onQuit(). On a console it goes back to the dashboard, as the menu's Quit does. False where it can't. |
 | `Pixels@ App::screenshot()` | The last frame shown, as pixels to look at, draw or save: from update(), not draw(). Null where the GPU can't read it back (the Xbox 360). |
 | `uint App::get_draws() property` | Draw calls in the last frame. |
 | `string App::get_version() property` | The engine's version, as 1.0.2. |

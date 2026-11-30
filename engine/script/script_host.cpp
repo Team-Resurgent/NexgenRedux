@@ -314,14 +314,35 @@ namespace nx
 
     bool ScriptHost::callWith(asIScriptFunction* function, const Argument* arguments, u32 count)
     {
-        bool ok = prepare(function);
+        return prepare(function) && setArguments(arguments, count) && run();
+    }
+
+    bool ScriptHost::callMethodWith(asIScriptObject* object, asIScriptFunction* method, const Argument* arguments, u32 count, bool* answer)
+    {
+        if (!prepareMethod(object, method) || !setArguments(arguments, count) || !run())
+        {
+            return false;
+        }
+        if (answer)
+        {
+            *answer = m_context->GetReturnByte() != 0;
+        }
+        return true;
+    }
+
+    bool ScriptHost::setArguments(const Argument* arguments, u32 count)
+    {
+        bool ok = true;
         for (u32 at = 0; at < count; at++)
         {
             const Argument& a = arguments[at];
-            const int set = a.kind == 0 ? m_context->SetArgObject(at, a.object) : a.kind == 1 ? m_context->SetArgDWord(at, static_cast<asDWORD>(a.number)) : m_context->SetArgFloat(at, a.fraction);
+            const int set = a.kind == 0 ? m_context->SetArgObject(at, a.object)
+                          : a.kind == 1 ? m_context->SetArgDWord(at, static_cast<asDWORD>(a.number))
+                          : a.kind == 3 ? m_context->SetArgByte(at, static_cast<asBYTE>(a.number))
+                                        : m_context->SetArgFloat(at, a.fraction);
             ok = ok && set >= 0;
         }
-        return ok && run();
+        return ok;
     }
 
     void ScriptHost::discard(const char* module)

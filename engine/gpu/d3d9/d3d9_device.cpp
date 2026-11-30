@@ -1232,18 +1232,36 @@ namespace nx::gpu
             }
             bool m_stencilOn = false;
 
+            static DWORD factor(BlendFactor f)
+            {
+                switch (f)
+                {
+                case BlendFactor::Zero: return D3DBLEND_ZERO;
+                case BlendFactor::One: return D3DBLEND_ONE;
+                case BlendFactor::SrcAlpha: return D3DBLEND_SRCALPHA;
+                case BlendFactor::DestColor: return D3DBLEND_DESTCOLOR;
+                case BlendFactor::InvSrcColor: return D3DBLEND_INVSRCCOLOR;
+                default: return D3DBLEND_INVSRCALPHA;
+                }
+            }
+            static DWORD operation(BlendOp o)
+            {
+                return o == BlendOp::ReverseSubtract ? D3DBLENDOP_REVSUBTRACT : o == BlendOp::Min ? D3DBLENDOP_MIN : o == BlendOp::Max ? D3DBLENDOP_MAX : D3DBLENDOP_ADD;
+            }
+
             void setBlend(Blend blend)
             {
                 m_device->SetRenderState(D3DRS_ALPHABLENDENABLE, blend != Blend::None ? TRUE : FALSE);
                 if (blend != Blend::None)
                 {
-                    m_device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-                    const bool multiply = blend == Blend::Multiply;
-                    m_device->SetRenderState(D3DRS_SRCBLEND, multiply ? D3DBLEND_DESTCOLOR : D3DBLEND_SRCALPHA);
-                    m_device->SetRenderState(D3DRS_DESTBLEND, blend == Blend::Additive ? D3DBLEND_ONE : multiply ? D3DBLEND_ZERO : D3DBLEND_INVSRCALPHA);
+                    const BlendSpec b = blendSpec(blend);
+                    m_device->SetRenderState(D3DRS_BLENDOP, operation(b.op));
+                    m_device->SetRenderState(D3DRS_SRCBLEND, factor(b.src));
+                    m_device->SetRenderState(D3DRS_DESTBLEND, factor(b.dst));
                     m_device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, TRUE);
-                    m_device->SetRenderState(D3DRS_SRCBLENDALPHA, multiply ? D3DBLEND_ZERO : D3DBLEND_ONE);
-                    m_device->SetRenderState(D3DRS_DESTBLENDALPHA, multiply ? D3DBLEND_ONE : D3DBLEND_INVSRCALPHA);
+                    m_device->SetRenderState(D3DRS_BLENDOPALPHA, operation(b.opAlpha));
+                    m_device->SetRenderState(D3DRS_SRCBLENDALPHA, factor(b.srcAlpha));
+                    m_device->SetRenderState(D3DRS_DESTBLENDALPHA, factor(b.dstAlpha));
                 }
             }
 

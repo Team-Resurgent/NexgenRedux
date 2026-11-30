@@ -294,6 +294,140 @@ namespace nx
             return texts(names);
         }
 
+        // --- The game's own files, kept with its saves ---
+
+        // "log.txt" in the game "maze" is kept as the save "maze~log.txt": short, as the original Xbox's names are.
+        bool fileName(const std::string& name, std::string& out)
+        {
+            Services& s = services();
+            bool plain = !name.empty() && name[0] != '.' && name.find("..") == std::string::npos;
+            for (const char c : name)
+            {
+                plain = plain && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.');
+            }
+            out = s.save->name() + "~" + name;
+            if (!plain || out.size() > 38)
+            {
+                scriptError("a file's name is short and plain, as log.txt: letters, numbers, - _ and . (" + name + ")");
+                return false;
+            }
+            return true;
+        }
+
+        bool loadFile(const std::string& name, std::string& text)
+        {
+            std::string kept;
+            FileData file;
+            if (!fileName(name, kept) || !services().platform->loadSave(kept.c_str(), file))
+            {
+                return false;
+            }
+            text.assign(reinterpret_cast<const char*>(file.data), file.size);
+            return true;
+        }
+
+        bool keepFile(const std::string& kept, const std::string& text)
+        {
+            Services& s = services();
+            if (text.size() > kMaxFile)
+            {
+                scriptError("that is too long to keep");
+                return false;
+            }
+            return s.save->readOnly() || s.platform->writeSave(kept.c_str(), text.data(), text.size());
+        }
+
+        std::string filesRead(const std::string& name)
+        {
+            std::string text;
+            loadFile(name, text);
+            return text;
+        }
+
+        bool filesWrite(const std::string& name, const std::string& text)
+        {
+            std::string kept;
+            return fileName(name, kept) && keepFile(kept, text);
+        }
+
+        bool filesAppend(const std::string& name, const std::string& text)
+        {
+            std::string kept, was;
+            if (!fileName(name, kept))
+            {
+                return false;
+            }
+            loadFile(name, was);
+            return keepFile(kept, was + text);
+        }
+
+        CScriptArray* filesLines(const std::string& name)
+        {
+            std::string text;
+            std::vector<std::string> lines;
+            loadFile(name, text);
+            for (size_t at = 0; at < text.size();)
+            {
+                size_t end = text.find('\n', at);
+                end = end == std::string::npos ? text.size() : end;
+                const size_t cut = end > at && text[end - 1] == '\r' ? end - 1 : end;
+                lines.push_back(text.substr(at, cut - at));
+                at = end + 1;
+            }
+            return texts(lines);
+        }
+
+        bool filesExists(const std::string& name)
+        {
+            std::string kept;
+            FileData file;
+            return fileName(name, kept) && (services().platform->saveTime(kept.c_str()) != 0 || services().platform->loadSave(kept.c_str(), file));
+        }
+
+        u32 filesSize(const std::string& name)
+        {
+            std::string text;
+            loadFile(name, text);
+            return static_cast<u32>(text.size());
+        }
+
+        double filesModified(const std::string& name)
+        {
+            std::string kept;
+            return fileName(name, kept) ? static_cast<double>(services().platform->saveTime(kept.c_str())) : 0;
+        }
+
+        CScriptArray* filesList()
+        {
+            Services& s = services();
+            struct Found
+            {
+                std::vector<std::string> names;
+                size_t skip;
+            } found{ {}, s.save->name().size() + 1 };
+            s.platform->listSaves((s.save->name() + "~").c_str(), [](const char* name, void* user) {
+                Found* f = static_cast<Found*>(user);
+                f->names.push_back(name + f->skip);
+            }, &found);
+            std::sort(found.names.begin(), found.names.end());
+            return texts(found.names);
+        }
+
+        bool filesRemove(const std::string& name)
+        {
+            Services& s = services();
+            std::string kept;
+            if (!filesExists(name) || !fileName(name, kept))
+            {
+                return false;
+            }
+            if (!s.save->readOnly())
+            {
+                s.platform->removeSave(kept.c_str());
+            }
+            return true;
+        }
+
         void forgetText(const std::string& name)
         {
             Services& s = services();
@@ -372,6 +506,19 @@ namespace nx
         b.function("array<string>@ dropped()", NX_FN(dropped), "The names of files that were dropped on the window since it last asked. They are in `own:`, which is kept from one time to the next.");
         b.function("void forget(const string &in name)", NX_FN(forgetText), "Goes back to the file that came with the screen, and loses what was written over it. While developing it is the only one, and nothing is done.");
         b.function("bool write(const string &in name, const string &in text)", NX_FN(writeText), "Writes one of the screen's own files: `asset:` something `.json`. While developing it is the file itself; otherwise it is kept with the saves, and read from there from then on. False if it couldn't be.");
+        b.names("");
+
+        b.section("Files", "Text files of the game's own, kept with its saves for every screen of it: logs, replays, levels the player made. Names are short and plain, as `log.txt`, and a file holds up to a megabyte.");
+        b.names("Files");
+        b.function("string read(const string &in name)", NX_FN(filesRead), "What is in one; empty if there is none.");
+        b.function("array<string>@ lines(const string &in name)", NX_FN(filesLines), "The same, line by line, without their endings.");
+        b.function("bool write(const string &in name, const string &in text)", NX_FN(filesWrite), "Makes one, or writes over it. False if it couldn't be.");
+        b.function("bool append(const string &in name, const string &in text)", NX_FN(filesAppend), "Adds to the end of one, made if there is none. A new line is \\n.");
+        b.function("bool exists(const string &in name)", NX_FN(filesExists), "Whether there is one.");
+        b.function("uint size(const string &in name)", NX_FN(filesSize), "How many bytes it has; 0 if there is none.");
+        b.function("double modified(const string &in name)", NX_FN(filesModified), "When it was last written, in seconds since 1970; 0 if there is none, or the machine can't tell.");
+        b.function("array<string>@ list()", NX_FN(filesList), "The names of them all, in order.");
+        b.function("bool remove(const string &in name)", NX_FN(filesRemove), "Deletes one. False if there was none.");
         b.names("");
     }
 }

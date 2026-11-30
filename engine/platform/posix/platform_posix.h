@@ -17,6 +17,8 @@ namespace nx
         bool loadSave(const char* name, FileData& out) override;
         bool writeSave(const char* name, const void* data, size_t size) override;
         void removeSave(const char* name) override;
+        void listSaves(const char* prefix, FolderCallback callback, void* user) override;
+        u64 saveTime(const char* name) override;
         bool setSaveFolder(const char* path) override;
         bool writeFile(const char* path, const void* data, size_t size) override;
         void list(const char* path, bool folders, FolderCallback callback, void* user) override;

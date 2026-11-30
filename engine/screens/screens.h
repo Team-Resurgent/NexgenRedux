@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bindings/bindings.h"
+#include "script/script_host.h"
 
 class asIScriptObject;
 class asIScriptFunction;
@@ -58,6 +59,12 @@ namespace nx
         // The script's object of the screen on top, or nullptr.
         asIScriptObject* object() const { return m_depth ? m_stack[m_depth - 1].object : nullptr; }
         bool quitRequested() const { return m_quit; }
+        // A script's own wish to quit; false where it can't.
+        bool quit();
+        // The player closed the window: true to quit, unless the screen on top keeps it open.
+        bool closeAsked();
+        // An event of a script's own, for the screen on top at the start of the next update.
+        void post(const char* name, const char* value);
         // Off where closing the app makes no sense.
         void setCanQuit(bool can) { m_canQuit = can; }
 
@@ -95,6 +102,9 @@ namespace nx
         bool load(Entry& entry);
         void unload(Entry& entry, bool callExit);
         void callOptional(Entry& entry, const char* declaration);
+        bool callWith(Entry& entry, const char* declaration, const ScriptHost::Argument* arguments, u32 count, bool* answer = nullptr);
+        // What has happened since the last update: the window's size and focus, keys, typing, posted events.
+        void deliver(Entry& entry);
         void fail(Entry& entry);
         void enter(const Entry& entry);
         void setMenu(bool open);
@@ -132,6 +142,10 @@ namespace nx
         u32 m_menuChoice = 0;
         bool m_canQuit = true;
         bool m_quit = false;
+        u32 m_width = 0, m_height = 0;
+        bool m_focused = true;
+        bool m_keys[static_cast<size_t>(Key::Count)] = {};   // as the screen was told
+        std::vector<std::pair<std::string, std::string>> m_events;
         std::vector<std::string> m_included;
     };
 }

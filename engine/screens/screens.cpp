@@ -467,6 +467,147 @@ namespace nx
         }
     }
 
+    bool Screens::callWith(Entry& entry, const char* declaration, const ScriptHost::Argument* arguments, u32 count, bool* answer)
+    {
+        if (entry.failed || entry.object == nullptr)
+        {
+            return false;
+        }
+        asIScriptFunction* method = entry.object->GetObjectType()->GetMethodByDecl(declaration);
+        if (method == nullptr)
+        {
+            return false;
+        }
+        enter(entry);
+        if (!m_services->host->callMethodWith(entry.object, method, arguments, count, answer))
+        {
+            fail(entry);
+            return false;
+        }
+        return true;
+    }
+
+    void Screens::deliver(Entry& entry)
+    {
+        using Arg = ScriptHost::Argument;
+        u32 width = 0, height = 0;
+        if (m_services->device)
+        {
+            m_services->device->size(width, height);
+        }
+        if ((width != m_width || height != m_height) && m_width != 0)
+        {
+            const Arg size[] = { Arg(static_cast<int>(width)), Arg(static_cast<int>(height)) };
+            callWith(entry, "void onResize(uint, uint)", size, 2);
+        }
+        m_width = width;
+        m_height = height;
+        const bool focused = m_services->platform ? m_services->platform->focused() : true;
+        if (focused != m_focused)
+        {
+            const Arg now[] = { Arg(focused) };
+            callWith(entry, "void onFocus(bool)", now, 1);
+            m_focused = focused;
+        }
+        // Keys, by name: down only while nobody is typing, up whenever a key told of as down is let go.
+        Input& input = *m_services->input;
+        const InputState& raw = input.raw();
+        for (u32 k = 0; k < static_cast<u32>(Key::Count) && !entry.failed; k++)
+        {
+            const bool down = raw.keys[k] && (m_keys[k] || !input.typing());
+            if (down != m_keys[k])
+            {
+                m_keys[k] = down;
+                std::string name = Input::keyName(static_cast<Key>(k));
+                const Arg key[] = { Arg(static_cast<void*>(&name)), Arg(down) };
+                callWith(entry, "void onKey(const string &in, bool)", key, 2);
+            }
+        }
+        // What was typed, as UTF-8, without Backspace, Enter and the like.
+        std::string text;
+        for (u32 i = 0; i < input.typedCount(); i++)
+        {
+            const u32 c = input.typed(i);
+            if (c < 32 || c == 127 || (c >= 0xD800 && c < 0xE000) || c > 0x10FFFF)
+            {
+                continue;
+            }
+            if (c < 0x80)
+            {
+                text += static_cast<char>(c);
+            }
+            else if (c < 0x800)
+            {
+                text += static_cast<char>(0xC0 | (c >> 6));
+                text += static_cast<char>(0x80 | (c & 63));
+            }
+            else if (c < 0x10000)
+            {
+                text += static_cast<char>(0xE0 | (c >> 12));
+                text += static_cast<char>(0x80 | ((c >> 6) & 63));
+                text += static_cast<char>(0x80 | (c & 63));
+            }
+            else
+            {
+                text += static_cast<char>(0xF0 | (c >> 18));
+                text += static_cast<char>(0x80 | ((c >> 12) & 63));
+                text += static_cast<char>(0x80 | ((c >> 6) & 63));
+                text += static_cast<char>(0x80 | (c & 63));
+            }
+        }
+        if (!text.empty() && !entry.failed)
+        {
+            const Arg typed[] = { Arg(static_cast<void*>(&text)) };
+            callWith(entry, "void onText(const string &in)", typed, 1);
+        }
+        // Posted events: those posted while these run wait for the next update.
+        std::vector<std::pair<std::string, std::string>> events;
+        events.swap(m_events);
+        for (auto& e : events)
+        {
+            if (entry.failed)
+            {
+                break;
+            }
+            const Arg both[] = { Arg(static_cast<void*>(&e.first)), Arg(static_cast<void*>(&e.second)) };
+            callWith(entry, "void onEvent(const string &in, const string &in)", both, 2);
+        }
+    }
+
+    void Screens::post(const char* name, const char* value)
+    {
+        if (m_events.size() < 256)
+        {
+            m_events.emplace_back(name, value);
+        }
+    }
+
+    bool Screens::quit()
+    {
+        if (!m_canQuit)
+        {
+            return false;
+        }
+        m_quit = true;
+        return true;
+    }
+
+    bool Screens::closeAsked()
+    {
+        if (m_depth == 0)
+        {
+            return true;
+        }
+        Entry& entry = m_stack[m_depth - 1];
+        if (entry.loading || m_menuOpen)
+        {
+            return true;
+        }
+        bool keep = false;
+        callWith(entry, "bool onQuit()", nullptr, 0, &keep);
+        return !keep || entry.failed;
+    }
+
     void Screens::fail(Entry& entry)
     {
         entry.failed = true;
@@ -504,9 +645,10 @@ namespace nx
         }
         else
         {
+            deliver(entry);
             enter(entry);
             // First, so that what it does with a press isn't done again by the screen.
-            if (entry.ui && !entry.ui->update(dt))
+            if (!entry.failed && entry.ui && !entry.ui->update(dt))
             {
                 fail(entry);
             }

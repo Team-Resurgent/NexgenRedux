@@ -419,6 +419,13 @@ namespace nx
             }
 
             const InputState& input() const override { return m_input; }
+
+            bool takeClose() override
+            {
+                const bool close = m_close;
+                m_close = false;
+                return close;
+            }
             const char* name() const override { return "Linux"; }
 
         private:
@@ -490,7 +497,7 @@ namespace nx
                         XConvertSelection(m_display, m_drop[DropSelection], m_drop[DropList], m_drop[DropHere], m_window, static_cast<Time>(event.xclient.data.l[2]));
                         break;
                     }
-                    m_quit = m_quit || static_cast<Atom>(event.xclient.data.l[0]) == m_closeMessage;
+                    m_close = m_close || static_cast<Atom>(event.xclient.data.l[0]) == m_closeMessage;
                     break;
                 case ConfigureNotify:
                     m_width = static_cast<u32>(event.xconfigure.width);
@@ -962,6 +969,7 @@ namespace nx
             double m_nextPadSearch = 0;
             bool m_focused = true;
             bool m_quit = false;
+            bool m_close = false;
         };
     }
 

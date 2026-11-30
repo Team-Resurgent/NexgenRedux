@@ -345,6 +345,41 @@ namespace nx
                 }
             }
 
+            void listSaves(const char* prefix, FolderCallback callback, void* user) override
+            {
+                char full[260];
+                if (snprintf(full, sizeof(full), "%s\\%s*", m_saves, prefix) >= static_cast<int>(sizeof(full)))
+                {
+                    return;
+                }
+                WIN32_FIND_DATAA found;
+                const HANDLE search = FindFirstFileA(full, &found);
+                if (search == INVALID_HANDLE_VALUE)
+                {
+                    return;
+                }
+                do
+                {
+                    std::string name;
+                    if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 && isSave(found.cFileName, prefix, name))
+                    {
+                        callback(name.c_str(), user);
+                    }
+                } while (FindNextFileA(search, &found));
+                FindClose(search);
+            }
+
+            u64 saveTime(const char* name) override
+            {
+                char full[64];
+                WIN32_FILE_ATTRIBUTE_DATA data;
+                if (!savePath(name, "sav", full) || !GetFileAttributesExA(full, GetFileExInfoStandard, &data))
+                {
+                    return 0;
+                }
+                return secondsOfFileTime((static_cast<u64>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime);
+            }
+
             bool setSaveFolder(const char* path) override
             {
                 m_saves = path;

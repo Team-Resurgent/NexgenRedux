@@ -254,7 +254,17 @@ namespace nx
                     }
                     readPads();
                 }
-                return m_delegate == nil || !m_delegate->quit;
+                return true;
+            }
+
+            bool takeClose() override
+            {
+                if (m_delegate == nil || !m_delegate->quit)
+                {
+                    return false;
+                }
+                m_delegate->quit = false;
+                return true;
             }
 
             const InputState& input() const override { return m_input; }

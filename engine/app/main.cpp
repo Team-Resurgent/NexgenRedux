@@ -657,6 +657,10 @@ namespace
                 int frame = 0;
                 while (!done && platform.pumpEvents() && !screens.quitRequested())
                 {
+                    if (platform.takeClose() && screens.closeAsked())
+                    {
+                        break;
+                    }
                     const double now = platform.seconds();
                     if (frame == 30)
                     {

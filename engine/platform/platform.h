@@ -4,6 +4,7 @@
 #include "base/types.h"
 
 #include <string>
+#include <string.h>
 
 namespace nx
 {
@@ -197,11 +198,29 @@ namespace nx
         virtual void removeSave(const char* name) = 0;
         // Somewhere else for them, so that a trial leaves the player's own alone. False if there is no such place.
         virtual bool setSaveFolder(const char*) { return false; }
+        // When one was last written, in seconds since 1970; 0 if there is none, or it can't be told.
+        virtual u64 saveTime(const char*) { return 0; }
+
+        // A Windows or Xbox file time, in seconds since 1970.
+        static u64 secondsOfFileTime(u64 time) { return time > 116444736000000000ull ? (time - 116444736000000000ull) / 10000000u : 0; }
+        // Whether a name in the saves' folder is a save that begins so; if it is, the save's name.
+        static bool isSave(const char* file, const char* prefix, std::string& name)
+        {
+            const size_t length = strlen(file), start = strlen(prefix);
+            if (length < start + 4 || strncmp(file, prefix, start) != 0 || strcmp(file + length - 4, ".sav") != 0)
+            {
+                return false;
+            }
+            name.assign(file, length - 4);
+            return true;
+        }
 
         // Calls back with the name of each folder, or each file, directly inside one.
         using FolderCallback = void (*)(const char* name, void* user);
         virtual void list(const char* path, bool folders, FolderCallback callback, void* user) = 0;
         void listFolders(const char* path, FolderCallback callback, void* user) { list(path, true, callback, user); }
+        // The names of the saves that begin so, as loadSave() takes them.
+        virtual void listSaves(const char*, FolderCallback, void*) {}
 
         // Files that the player brought: in the folder "own", which is beside the saves, or in the media on the
         // original Xbox. Those that have just been dropped on the window are put there, and are told of once.
@@ -235,6 +254,9 @@ namespace nx
         virtual bool setPointerPicture(const u8*, u32, u32, u32, u32) { return false; }
         virtual void hidePointer(bool) {}
         virtual bool focused() const { return true; }
+        // Whether the player has just asked to close the window, with its close button: told once. The app then quits,
+        // unless a screen keeps it open. Where that can't be stopped, pumpEvents() is false instead.
+        virtual bool takeClose() { return false; }
         // Waits for it to be answered: true for OK or yes. False at once where there are none.
         virtual bool showMessage(const char*, const char*, bool) { return false; }
         // The system's own clipboard; false where there is none, and the engine keeps one of its own.

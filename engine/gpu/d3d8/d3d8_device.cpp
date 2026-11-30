@@ -1249,9 +1249,7 @@ namespace nx::gpu
                 m_device->SetRenderState(D3DRS_FOGENABLE, draw.fogged);
                 m_device->SetRenderState(D3DRS_CULLMODE, draw.cull == Cull::Back ? D3DCULL_CW : D3DCULL_NONE);
                 m_device->SetRenderState(D3DRS_ZWRITEENABLE, draw.depthWrite);
-                m_device->SetRenderState(D3DRS_ALPHABLENDENABLE, draw.blend != Blend::None);
-                m_device->SetRenderState(D3DRS_SRCBLEND, draw.blend == Blend::Multiply ? D3DBLEND_DESTCOLOR : D3DBLEND_SRCALPHA);
-                m_device->SetRenderState(D3DRS_DESTBLEND, draw.blend == Blend::Additive ? D3DBLEND_ONE : draw.blend == Blend::Multiply ? D3DBLEND_ZERO : D3DBLEND_INVSRCALPHA);
+                setBlend(draw.blend);
                 // Cut out where the picture is clear. The wind's bending needs a vertex shader, so here it stays still.
                 m_device->SetRenderState(D3DRS_ALPHATESTENABLE, draw.cutout > 0);
                 if (draw.cutout > 0)
@@ -2385,6 +2383,28 @@ namespace nx::gpu
             }
             bool m_stencilOn = false;
 
+            static DWORD factor(BlendFactor f)
+            {
+                switch (f)
+                {
+                case BlendFactor::Zero: return D3DBLEND_ZERO;
+                case BlendFactor::One: return D3DBLEND_ONE;
+                case BlendFactor::SrcAlpha: return D3DBLEND_SRCALPHA;
+                case BlendFactor::DestColor: return D3DBLEND_DESTCOLOR;
+                case BlendFactor::InvSrcColor: return D3DBLEND_INVSRCCOLOR;
+                default: return D3DBLEND_INVSRCALPHA;
+                }
+            }
+
+            void setBlend(Blend blend)
+            {
+                const BlendSpec b = blendSpec(blend);
+                m_device->SetRenderState(D3DRS_ALPHABLENDENABLE, blend != Blend::None);
+                m_device->SetRenderState(D3DRS_BLENDOP, b.op == BlendOp::ReverseSubtract ? D3DBLENDOP_REVSUBTRACT : b.op == BlendOp::Min ? D3DBLENDOP_MIN : b.op == BlendOp::Max ? D3DBLENDOP_MAX : D3DBLENDOP_ADD);
+                m_device->SetRenderState(D3DRS_SRCBLEND, factor(b.src));
+                m_device->SetRenderState(D3DRS_DESTBLEND, factor(b.dst));
+            }
+
             void bind(const PipelineDesc& desc)
             {
                 m_device->SetRenderState(D3DRS_CULLMODE, desc.cull == Cull::Back ? D3DCULL_CW : D3DCULL_NONE);
@@ -2392,10 +2412,7 @@ namespace nx::gpu
                 m_device->SetRenderState(D3DRS_ZENABLE, desc.depthTest || desc.depthWrite ? D3DZB_TRUE : D3DZB_FALSE);
                 m_device->SetRenderState(D3DRS_ZFUNC, desc.depthTest ? D3DCMP_LESSEQUAL : D3DCMP_ALWAYS);
                 m_device->SetRenderState(D3DRS_ZWRITEENABLE, desc.depthWrite);
-                m_device->SetRenderState(D3DRS_ALPHABLENDENABLE, desc.blend != Blend::None);
-                m_device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-                m_device->SetRenderState(D3DRS_SRCBLEND, desc.blend == Blend::Multiply ? D3DBLEND_DESTCOLOR : D3DBLEND_SRCALPHA);
-                m_device->SetRenderState(D3DRS_DESTBLEND, desc.blend == Blend::Additive ? D3DBLEND_ONE : desc.blend == Blend::Multiply ? D3DBLEND_ZERO : D3DBLEND_INVSRCALPHA);
+                setBlend(desc.blend);
             }
 
             IDirect3D8* m_d3d = nullptr;

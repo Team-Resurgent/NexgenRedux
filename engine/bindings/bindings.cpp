@@ -1097,6 +1097,8 @@ namespace nx
         void screensPop() { services().screens->pop(); }
         void screensReplace(const std::string& id) { services().screens->replace(id.c_str()); }
         void screensHome() { services().screens->home(); }
+        void screensPost(const std::string& name, const std::string& value) { services().screens->post(name.c_str(), value.c_str()); }
+        bool appQuit() { return services().screens->quit(); }
         u32 screensCount() { return services().screens->count(); }
         const ScreenInfo* screen(u32 index)
         {
@@ -1194,6 +1196,114 @@ namespace nx
             default: return t;
             }
         }
+
+        // A 2D transform kept as a value, as LÖVE's: x' = m0 x + m2 y + m4, y' = m1 x + m3 y + m5, as Canvas keeps it.
+        struct Transform
+        {
+            float m[6] = { 1, 0, 0, 1, 0, 0 };
+
+            // This, then t within it.
+            Transform& apply(const Transform& t)
+            {
+                const float a = m[0] * t.m[0] + m[2] * t.m[1];
+                const float b = m[1] * t.m[0] + m[3] * t.m[1];
+                const float c = m[0] * t.m[2] + m[2] * t.m[3];
+                const float d = m[1] * t.m[2] + m[3] * t.m[3];
+                m[4] += m[0] * t.m[4] + m[2] * t.m[5];
+                m[5] += m[1] * t.m[4] + m[3] * t.m[5];
+                m[0] = a;
+                m[1] = b;
+                m[2] = c;
+                m[3] = d;
+                return *this;
+            }
+            Transform& with(float a, float b, float c, float d, float e, float f)
+            {
+                Transform t;
+                t.m[0] = a;
+                t.m[1] = b;
+                t.m[2] = c;
+                t.m[3] = d;
+                t.m[4] = e;
+                t.m[5] = f;
+                return apply(t);
+            }
+            Transform& translate(float x, float y) { return with(1, 0, 0, 1, x, y); }
+            Transform& rotate(float degrees)
+            {
+                const float r = degrees * 3.14159265358979f / 180.0f, c = cosf(r), s = sinf(r);
+                return with(c, s, -s, c, 0, 0);
+            }
+            Transform& scale(float x, float y) { return with(x, 0, 0, y, 0, 0); }
+            Transform& shear(float x, float y) { return with(1, y, x, 1, 0, 0); }
+            Transform& reset()
+            {
+                *this = Transform();
+                return *this;
+            }
+            Transform times(const Transform& t) const
+            {
+                Transform r = *this;
+                r.apply(t);
+                return r;
+            }
+            // Undoes it; one that squashes everything flat has none, and gives back itself unchanged.
+            Transform inverse() const
+            {
+                const float det = m[0] * m[3] - m[1] * m[2];
+                if (det == 0)
+                {
+                    return *this;
+                }
+                Transform r;
+                r.m[0] = m[3] / det;
+                r.m[1] = -m[1] / det;
+                r.m[2] = -m[2] / det;
+                r.m[3] = m[0] / det;
+                r.m[4] = -(r.m[0] * m[4] + r.m[2] * m[5]);
+                r.m[5] = -(r.m[1] * m[4] + r.m[3] * m[5]);
+                return r;
+            }
+            Vec2 point(Vec2 p) const { return Vec2(m[0] * p.x + m[2] * p.y + m[4], m[1] * p.x + m[3] * p.y + m[5]); }
+            Vec2 back(Vec2 p) const { return inverse().point(p); }
+            float get(u32 i) const
+            {
+                if (i >= 6)
+                {
+                    scriptError("a transform has 6 numbers");
+                    return 0;
+                }
+                return m[i];
+            }
+        };
+
+        void makeTransform(void* memory) { new (memory) Transform(); }
+        // Where something is drawn, as LÖVE's newTransform: from its origin, scaled, turned, then moved.
+        void makeTransformPlaced(float x, float y, float degrees, float sx, float sy, float ox, float oy, void* memory)
+        {
+            Transform* t = new (memory) Transform();
+            t->translate(x, y).rotate(degrees).scale(sx, sy).translate(-ox, -oy);
+        }
+        Transform canvasGetTransform(const Canvas& canvas)
+        {
+            Transform t;
+            canvas.getTransform(t.m);
+            return t;
+        }
+        void canvasSetTransform(const Transform& t, Canvas& canvas) { canvas.setTransform(t.m); }
+        void canvasApply(const Transform& t, Canvas& canvas) { canvas.transform(t.m); }
+        void canvasShear(float x, float y, Canvas& canvas)
+        {
+            const float t[6] = { 1, y, x, 1, 0, 0 };
+            canvas.transform(t);
+        }
+        void canvasOrigin(Canvas& canvas)
+        {
+            const float t[6] = { 1, 0, 0, 1, 0, 0 };
+            canvas.setTransform(t);
+        }
+        Vec2 canvasToScreen(Vec2 p, const Canvas& canvas) { return canvasGetTransform(canvas).point(p); }
+        Vec2 canvasFromScreen(Vec2 p, const Canvas& canvas) { return canvasGetTransform(canvas).back(p); }
 
         // Keeps its own time, so there is nothing to update and nothing to clean up.
         struct Tween
@@ -1373,6 +1483,11 @@ namespace nx
             b.enumValue("BlendAlpha", static_cast<int>(gpu::Blend::Alpha), "Covers it, by alpha.");
             b.enumValue("BlendAdd", static_cast<int>(gpu::Blend::Additive), "Adds light to it.");
             b.enumValue("BlendMultiply", static_cast<int>(gpu::Blend::Multiply), "Darkens it by the colour: white leaves it as it was. For shading, and maps of light.");
+            b.enumValue("BlendScreen", static_cast<int>(gpu::Blend::Screen), "Lightens it, as two pictures shone on a wall together: black leaves it as it was, and nothing goes past white. A picture's clear parts are to be black.");
+            b.enumValue("BlendSubtract", static_cast<int>(gpu::Blend::Subtract), "Takes the colour away from it, by alpha: for shadows that tint, and darkness.");
+            b.enumValue("BlendLighten", static_cast<int>(gpu::Blend::Lighten), "Keeps the lighter of the two, each of red, green and blue. A picture's clear parts are to be black.");
+            b.enumValue("BlendDarken", static_cast<int>(gpu::Blend::Darken), "Keeps the darker of the two, each of red, green and blue. Alpha isn't used: clear parts darken too.");
+            b.enumValue("BlendPremultiplied", static_cast<int>(gpu::Blend::Premultiplied), "Covers it, by alpha, for pictures whose colours were already multiplied by their alpha, as some tools save them: their edges stay clean. Colours and fading are as usual.");
             b.enumType("Filter", "How images are scaled.");
             b.enumValue("FilterLinear", static_cast<int>(gpu::Filter::Linear), "Smoothly.");
             b.enumValue("FilterNearest", static_cast<int>(gpu::Filter::Nearest), "As sharp pixels.");
@@ -1421,6 +1536,21 @@ namespace nx
             b.method("uint get_count() const property", NX_OBJ_LAST(batchCount), "How many there are.");
             b.method("Texture@ get_texture() const property", NX_OBJ_LAST(batchTexture), "The picture they are of.");
 
+            b.valueType("Transform", sizeof(Transform), asOBJ_POD | asGetTypeTraits<Transform>(), "Moving, turning, scaling and shearing, kept to use again, as Canvas has them: for drawing with, or for finding where a point goes. Each change is within what is already there, as the Canvas's are.");
+            b.constructor("void f()", NX_OBJ_LAST(makeTransform), "One that changes nothing.");
+            b.constructor("void f(float x, float y, float degrees = 0, float scaleX = 1, float scaleY = 1, float originX = 0, float originY = 0)", NX_OBJ_LAST(makeTransformPlaced), "Puts the origin at x, y, turned and scaled about it.");
+            b.method("Transform& translate(float x, float y)", NX_METHOD(Transform, translate), "Moves.");
+            b.method("Transform& rotate(float degrees)", NX_METHOD(Transform, rotate), "Turns clockwise.");
+            b.method("Transform& scale(float x, float y)", NX_METHOD(Transform, scale), "Resizes.");
+            b.method("Transform& shear(float x, float y)", NX_METHOD(Transform, shear), "Slants: x moves by x times y, and y by y times x.");
+            b.method("Transform& apply(const Transform &in other)", NX_METHOD(Transform, apply), "Another within this one.");
+            b.method("Transform& reset()", NX_METHOD(Transform, reset), "Back to changing nothing.");
+            b.method("Transform opMul(const Transform &in other) const", NX_METHOD(Transform, times), "This, then the other within it, as apply() but new.");
+            b.method("Transform inverse() const", NX_METHOD(Transform, inverse), "The one that undoes it; itself if it squashes everything flat.");
+            b.method("Vec2 transformPoint(Vec2 point) const", NX_METHOD(Transform, point), "Where a point goes.");
+            b.method("Vec2 inverseTransformPoint(Vec2 point) const", NX_METHOD(Transform, back), "Where a point came from.");
+            b.method("float opIndex(uint index) const", NX_METHOD(Transform, get), "Its six numbers: x goes to [0] x + [2] y + [4], y to [1] x + [3] y + [5].");
+
             b.refType("Canvas", asOBJ_NOCOUNT, "2D drawing, passed to a screen's draw(). Positions are in design units from the top left, y down.");
             b.method("void design(float width, float height)", NX_METHOD(Canvas, design), "Draws on a screen of this size, fitted inside the real one. Call it first.");
             b.method("void designHeight(float height)", NX_METHOD(Canvas, designHeight), "The same, but as wide as the real screen's shape allows. Lay out by width.");
@@ -1431,6 +1561,13 @@ namespace nx
             b.method("void translate(float x, float y)", NX_METHOD(Canvas, translate), "Moves what is drawn next.");
             b.method("void rotate(float degrees)", NX_METHOD(Canvas, rotate), "Turns it clockwise.");
             b.method("void scale(float x, float y)", NX_METHOD(Canvas, scale), "Resizes it.");
+            b.method("void shear(float x, float y)", NX_OBJ_LAST(canvasShear), "Slants it: x moves by x times y, and y by y times x.");
+            b.method("void applyTransform(const Transform &in transform)", NX_OBJ_LAST(canvasApply), "Moves, turns and scales it as a Transform does, within what is there already.");
+            b.method("Transform get_transform() const property", NX_OBJ_LAST(canvasGetTransform), "Where what is drawn next goes, from design units.");
+            b.method("void set_transform(const Transform &in) property", NX_OBJ_LAST(canvasSetTransform), "Puts it somewhere instead.");
+            b.method("void origin()", NX_OBJ_LAST(canvasOrigin), "Back to design units, unmoved, unturned and unscaled; push() and pop() still keep what was.");
+            b.method("Vec2 transformPoint(Vec2 point) const", NX_OBJ_LAST(canvasToScreen), "Where a point would be drawn, in design units.");
+            b.method("Vec2 inverseTransformPoint(Vec2 point) const", NX_OBJ_LAST(canvasFromScreen), "Where a point in design units, such as the mouse, is in what is drawn next.");
             b.method("float get_alpha() const property", NX_METHOD(Canvas, alpha), "How opaque what is drawn next will be.");
             b.method("void set_alpha(float) property", NX_METHOD(Canvas, setAlpha), "Fades everything drawn next.");
             b.method("Blend get_blend() const property", NX_OBJ_LAST(canvasBlend), "How what is drawn next combines with what is behind.");
@@ -1659,6 +1796,12 @@ namespace nx
             b.callback("void onSuspend()", "Called when another screen opens on top.");
             b.callback("void onResume()", "Called when that one closes again.");
             b.callback("void onExit()", "Called once, before it closes.");
+            b.callback("void onResize(uint width, uint height)", "Called before an update when what is drawn has changed size, in pixels: the window was resized, or went full-screen.");
+            b.callback("void onFocus(bool focused)", "Called when the window is gone to or left for another: a time to pause.");
+            b.callback("void onKey(const string &in key, bool down)", "Called when a key goes down or up, by its name as Input::key() takes it. Not down while someone is typing in a field.");
+            b.callback("void onText(const string &in text)", "Called with what was typed since the last update, as UTF-8, after the keyboard's layout and Shift: for a field of the screen's own. Backspace and Enter are keys, not text.");
+            b.callback("bool onQuit()", "Called when the player closes the window: true keeps it open, as to ask first whether to save. App::quit() then closes it.");
+            b.callback("void onEvent(const string &in name, const string &in value)", "Called before the next update with each event Screens::post() posted, in order.");
 
             b.section("Screens", "Moving between screens. Changes happen after the current update.");
             b.names("Screens");
@@ -1671,6 +1814,7 @@ namespace nx
             b.function("string title(uint index)", NX_FN(screensTitle), "From its screen.json.");
             b.function("string description(uint index)", NX_FN(screensDescription), "From its screen.json.");
             b.function("string category(uint index)", NX_FN(screensCategory), "From its screen.json.");
+            b.function("void post(const string &in name, const string &in value = \"\")", NX_FN(screensPost), "An event of the script's own, for the screen on top's onEvent() before its next update. Up to 256 wait.");
             b.names("");
         }
 
@@ -1681,6 +1825,7 @@ namespace nx
             b.function("float get_time() property", NX_FN(appTime), "Seconds since the app started.");
             b.function("double get_now() property", NX_FN(appNow), "Seconds from some moment, to a millionth or so: for timing how long something takes. Unlike `time`, it goes on during a frame.");
             b.function("float get_fps() property", NX_FN(appFps), "Frames a second, averaged.");
+            b.function("bool quit()", NX_FN(appQuit), "Closes the app after this update, without asking onQuit(). On a console it goes back to the dashboard, as the menu's Quit does. False where it can't.");
             b.function("Pixels@ screenshot()", NX_FN(takeScreenshot), "The last frame shown, as pixels to look at, draw or save: from update(), not draw(). Null where the GPU can't read it back (the Xbox 360).");
             b.function("uint get_draws() property", NX_FN(appDraws), "Draw calls in the last frame.");
             b.function("string get_version() property", NX_FN(appVersion), "The engine's version, as 1.0.2.");

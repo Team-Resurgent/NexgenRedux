@@ -260,6 +260,35 @@ namespace nx::gpu
                 }
             }
 
+            static D3D11_BLEND factor(BlendFactor f)
+            {
+                switch (f)
+                {
+                case BlendFactor::Zero: return D3D11_BLEND_ZERO;
+                case BlendFactor::One: return D3D11_BLEND_ONE;
+                case BlendFactor::SrcAlpha: return D3D11_BLEND_SRC_ALPHA;
+                case BlendFactor::DestColor: return D3D11_BLEND_DEST_COLOR;
+                case BlendFactor::InvSrcColor: return D3D11_BLEND_INV_SRC_COLOR;
+                default: return D3D11_BLEND_INV_SRC_ALPHA;
+                }
+            }
+            static D3D11_BLEND_OP operation(BlendOp o)
+            {
+                return o == BlendOp::ReverseSubtract ? D3D11_BLEND_OP_REV_SUBTRACT : o == BlendOp::Min ? D3D11_BLEND_OP_MIN : o == BlendOp::Max ? D3D11_BLEND_OP_MAX : D3D11_BLEND_OP_ADD;
+            }
+            static void describe(Blend blend, D3D11_RENDER_TARGET_BLEND_DESC& rt)
+            {
+                const BlendSpec b = blendSpec(blend);
+                rt.BlendEnable = blend != Blend::None;
+                rt.SrcBlend = factor(b.src);
+                rt.DestBlend = factor(b.dst);
+                rt.BlendOp = operation(b.op);
+                rt.SrcBlendAlpha = factor(b.srcAlpha);
+                rt.DestBlendAlpha = factor(b.dstAlpha);
+                rt.BlendOpAlpha = operation(b.opAlpha);
+                rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+            }
+
             Pipeline createPipeline(const PipelineDesc& desc) override
             {
                 PipelineSlot p = {};
@@ -267,14 +296,7 @@ namespace nx::gpu
 
                 D3D11_BLEND_DESC blend = {};
                 D3D11_RENDER_TARGET_BLEND_DESC& rt = blend.RenderTarget[0];
-                rt.BlendEnable = desc.blend != Blend::None;
-                rt.SrcBlend = desc.blend == Blend::Multiply ? D3D11_BLEND_DEST_COLOR : D3D11_BLEND_SRC_ALPHA;
-                rt.DestBlend = desc.blend == Blend::Additive ? D3D11_BLEND_ONE : desc.blend == Blend::Multiply ? D3D11_BLEND_ZERO : D3D11_BLEND_INV_SRC_ALPHA;
-                rt.BlendOp = D3D11_BLEND_OP_ADD;
-                rt.SrcBlendAlpha = desc.blend == Blend::Multiply ? D3D11_BLEND_ZERO : D3D11_BLEND_ONE;
-                rt.DestBlendAlpha = desc.blend == Blend::Multiply ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
-                rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
-                rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+                describe(desc.blend, rt);
 
                 D3D11_DEPTH_STENCIL_DESC depth = {};
                 // With the test off, D3D11 also stops writing depth, so writes keep it on and always pass.
@@ -1443,14 +1465,7 @@ namespace nx::gpu
                 {
                     const Blend b = static_cast<Blend>(i);
                     D3D11_BLEND_DESC desc = {};
-                    D3D11_RENDER_TARGET_BLEND_DESC& rt = desc.RenderTarget[0];
-                    rt.BlendEnable = i != 0;
-                    rt.SrcBlend = b == Blend::Multiply ? D3D11_BLEND_DEST_COLOR : D3D11_BLEND_SRC_ALPHA;
-                    rt.DestBlend = b == Blend::Additive ? D3D11_BLEND_ONE : b == Blend::Multiply ? D3D11_BLEND_ZERO : D3D11_BLEND_INV_SRC_ALPHA;
-                    rt.BlendOp = rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
-                    rt.SrcBlendAlpha = b == Blend::Multiply ? D3D11_BLEND_ZERO : D3D11_BLEND_ONE;
-                    rt.DestBlendAlpha = b == Blend::Multiply ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
-                    rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+                    describe(b, desc.RenderTarget[0]);
                     fine = fine && ok(m_device->CreateBlendState(&desc, &m_meshBlend[i]), "blend state");
                 }
                 D3D11_DEPTH_STENCIL_DESC depth = {};

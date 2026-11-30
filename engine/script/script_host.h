@@ -81,12 +81,15 @@ namespace nx
             Argument(void* value) : object(value) {}
             Argument(int value) : kind(1), number(value) {}
             Argument(float value) : kind(2), fraction(value) {}
+            Argument(bool value) : kind(3), number(value ? 1 : 0) {}
             u8 kind = 0;
             void* object = nullptr;
             int number = 0;
             float fraction = 0;
         };
         bool callWith(asIScriptFunction* function, const Argument* arguments, u32 count);
+        // The same for a method; what it gives back, if it is a bool, in answer. Not for use inside another call.
+        bool callMethodWith(asIScriptObject* object, asIScriptFunction* method, const Argument* arguments, u32 count, bool* answer = nullptr);
 
         // For coroutines: a context of their own, with the same limits.
         asIScriptContext* createContext();
@@ -119,6 +122,7 @@ namespace nx
     private:
         bool prepare(asIScriptFunction* function);
         bool prepareMethod(asIScriptObject* object, asIScriptFunction* method);
+        bool setArguments(const Argument* arguments, u32 count);
         bool run();
         bool finished(asIScriptContext* context, int result);
         static void lineCallback(asIScriptContext* context, void* host);

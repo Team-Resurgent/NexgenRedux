@@ -418,7 +418,8 @@ public partial class SoundWindow : Window
         var shown = _presets.Where(p => find.Length == 0 || p.Name.Contains(find, StringComparison.OrdinalIgnoreCase) || p.About.Contains(find, StringComparison.OrdinalIgnoreCase))
             .Select(p =>
             {
-                var item = new ListBoxItem { Content = p.Name, Tag = p.Name };
+                // Shown begun with a capital, as a SoundFont's presets are; known by its own name.
+                var item = new ListBoxItem { Content = p.Name.Length > 0 ? char.ToUpperInvariant(p.Name[0]) + p.Name[1..] : p.Name, Tag = p.Name };
                 if (p.About.Length > 0) ToolTip.SetTip(item, p.About);
                 return item;
             }).ToList();

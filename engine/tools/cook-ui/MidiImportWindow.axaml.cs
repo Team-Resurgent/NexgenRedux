@@ -29,6 +29,9 @@ public partial class MidiImportWindow : Window
     private readonly List<(string Label, int Bank, int Program, bool Kit)> _fontPresets = [];
     private const string FontPick = "SoundFont: ";
     private const string MadePick = "Instrument: ";   // one of the instruments the Sounds window lists
+
+    // An instrument as the list shows it: its name begun with a capital, as the SoundFont's are.
+    private static string MadeChoice(string name) => MadePick + (name.Length > 0 ? char.ToUpperInvariant(name[0]) + name[1..] : name);
     private const string SongPick = "Song: ";         // one of the song's own samples
 
     // The preset a SoundFont gives a part, as cook music import finds it: the program in bank 0 (the drums, the kit in
@@ -53,7 +56,7 @@ public partial class MidiImportWindow : Window
     }
 
     // The preset the SoundFont gives it, as cook would choose it.
-    private string FontDefault(Part p) => DefaultPreset(p) is { } own ? FontPick + own.Label : MadePick + p.Made;
+    private string FontDefault(Part p) => DefaultPreset(p) is { } own ? FontPick + own.Label : MadeChoice(p.Made);
 
     // The preset a choice means: the part's own from the SoundFont, or another chosen.
     private (string Label, int Bank, int Program, bool Kit)? PresetOf(Part p, string choice) =>
@@ -117,7 +120,7 @@ public partial class MidiImportWindow : Window
     }
 
     // Made sounds as lines, to begin a line of one's own from.
-    private static readonly Dictionary<string, string> MadeLines = new()
+    private static readonly Dictionary<string, string> MadeLines = new(StringComparer.OrdinalIgnoreCase)
     {
         ["piano"] = "triangle 261.6 1.6s vol 0.45 grit 0.02 fade 2.2", ["bells"] = "sine 261.6 1.4s vol 0.45 fade 1.6",
         ["guitar"] = "saw 261.6 1.2s vol 0.35 soft 0.5 fade 2", ["bass"] = "saw 261.6 1.0s vol 0.45 soft 0.6 fade 1.4",
@@ -142,7 +145,7 @@ public partial class MidiImportWindow : Window
         ["splash"] = "noise 0 0.5s vol 0.4 soft 0.02 fade 1.6", ["guiro"] = "noise 2500 0.25s vol 0.3 tremolo 1 40 fade 1",
     };
 
-    private const string OwnLine = "a line of my own";
+    private const string OwnLine = "A line of my own";
     private const string FromFont = "from the SoundFont";
     private string? _font;   // the SoundFont chosen, if one is
     private readonly List<Part> _parts = [];
@@ -164,7 +167,7 @@ public partial class MidiImportWindow : Window
         _song = song;
         _songPath = songPath;
         Heading.Text = "MIDI into an XM: " + Path.GetFileName(midi);
-        _choices.AddRange(MadeLines.Keys.Select(k => MadePick + k));
+        _choices.AddRange(MadeLines.Keys.Select(MadeChoice));
         for (int i = 0; i < Song.MostInstruments; i++)
         {
             if (song.Samples[i].Data.Length > 0)
@@ -172,7 +175,7 @@ public partial class MidiImportWindow : Window
         }
         _choices.Add(OwnLine);
         AutoAll.Click += (_, _) => Auto();
-        MadeAll.Click += (_, _) => { foreach (Part p in _parts) p.Choice.SelectedItem = MadePick + p.Made; };
+        MadeAll.Click += (_, _) => { foreach (Part p in _parts) p.Choice.SelectedItem = MadeChoice(p.Made); };
         Cancel.Click += (_, _) => { Stop(); Close(); };
         HearIt.Click += async (_, _) => await Hear();
         StopIt.Click += (_, _) => { Stop(); Status.Text = ""; };
@@ -236,7 +239,7 @@ public partial class MidiImportWindow : Window
         int row = Rows.RowDefinitions.Count;
         Rows.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
         var label = new TextBlock { Text = about, TextWrapping = Avalonia.Media.TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-        part.Choice = new ComboBox { ItemsSource = _choices, HorizontalAlignment = HorizontalAlignment.Stretch, SelectedItem = MadePick + part.Made };
+        part.Choice = new ComboBox { ItemsSource = _choices, HorizontalAlignment = HorizontalAlignment.Stretch, SelectedItem = MadeChoice(part.Made) };
         part.Line = new TextBox { FontFamily = new Avalonia.Media.FontFamily("Consolas,Menlo,monospace"), IsVisible = false, PlaceholderText = "a sound's line" };
         part.Edit = new Button { Content = "Edit…", IsVisible = false };
         ToolTip.SetTip(part.Edit, "In the Sounds window, heard as it changes");
@@ -356,7 +359,7 @@ public partial class MidiImportWindow : Window
                 if (by != 0) a.AddRange(["--transpose", p.Channel > 0 ? $"{p.Channel}={by}" : $"d{p.Drum}={by}"]);
                 continue;
             }
-            string sound = choice.StartsWith(MadePick, StringComparison.Ordinal) ? choice[MadePick.Length..]
+            string sound = choice.StartsWith(MadePick, StringComparison.Ordinal) ? choice[MadePick.Length..].ToLowerInvariant()
                          : choice.StartsWith(SongPick, StringComparison.Ordinal) ? $"mod:{_songPath}:{int.Parse(choice[SongPick.Length..(SongPick.Length + 2)], NumberStyles.HexNumber, CultureInfo.InvariantCulture)}"
                          : "line:" + (p.Line.Text ?? "").Trim();
             if (sound == "line:")
@@ -420,7 +423,7 @@ public partial class MidiImportWindow : Window
             p.Choice.ItemsSource = ChoicesFor(p);
             // From the SoundFont, as it was; its own sounds, if there is none now.
             bool fromFont = chose is not null && (chose.StartsWith(FromFont, StringComparison.Ordinal) || chose.StartsWith(FontPick, StringComparison.Ordinal));
-            p.Choice.SelectedItem = path is null && (fromFont || chose is null) ? MadePick + p.Made
+            p.Choice.SelectedItem = path is null && (fromFont || chose is null) ? MadeChoice(p.Made)
                                   : fromFont && chose!.StartsWith(FromFont, StringComparison.Ordinal) ? FontDefault(p) : chose;
         }
         FontName.Text = path is null ? "No SoundFont" : Path.GetFileName(path);

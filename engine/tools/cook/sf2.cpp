@@ -371,3 +371,194 @@ namespace sf2
         return true;
     }
 }
+
+namespace sf2
+{
+    namespace
+    {
+        void w16(std::string& o, unsigned v)
+        {
+            o += static_cast<char>(v & 0xFF);
+            o += static_cast<char>((v >> 8) & 0xFF);
+        }
+        void w32(std::string& o, unsigned v)
+        {
+            w16(o, v & 0xFFFF);
+            w16(o, v >> 16);
+        }
+        void name20(std::string& o, const std::string& n)
+        {
+            std::string t = n.substr(0, 19);
+            t.resize(20, '\0');
+            o += t;
+        }
+        std::string chunk(const char* id, const std::string& body)
+        {
+            std::string o(id, 4);
+            w32(o, static_cast<unsigned>(body.size()));
+            o += body;
+            if (body.size() & 1) o += '\0';
+            return o;
+        }
+        std::string list(const char* kind, const std::string& body) { return chunk("LIST", std::string(kind, 4) + body); }
+        void gen(std::string& o, unsigned op, int amount)
+        {
+            w16(o, op);
+            w16(o, static_cast<unsigned>(amount) & 0xFFFF);
+        }
+        void range(std::string& o, unsigned op, int low, int high)
+        {
+            w16(o, op);
+            o += static_cast<char>(low);
+            o += static_cast<char>(high);
+        }
+        int timecents(double seconds) { return seconds <= 0.001 ? -12000 : std::max(-12000, std::min(8000, static_cast<int>(lround(1200 * log2(seconds))))); }
+        int centibels(double gain) { return gain <= 0.00001 ? 1440 : std::max(0, std::min(1440, static_cast<int>(lround(-200 * log10(gain))))); }
+    }
+
+    std::string write(const std::string& name, const std::vector<xm::Instrument>& instruments, double tickSeconds)
+    {
+        // The samples, one after another, each followed by 46 silent points as the format asks.
+        std::string smpl, shdr;
+        std::vector<std::vector<int>> headerOf(instruments.size());   // each sample's header number, or -1
+        unsigned headers = 0, at = 0;
+        for (size_t i = 0; i < instruments.size(); i++)
+        {
+            for (const xm::Sample& s : instruments[i].samples)
+            {
+                if (s.data.size() < 2)
+                {
+                    headerOf[i].push_back(-1);
+                    continue;
+                }
+                const unsigned length = static_cast<unsigned>(s.data.size());
+                for (short v : s.data) w16(smpl, static_cast<unsigned short>(v));
+                for (int k = 0; k < 46; k++) w16(smpl, 0);
+                const bool loops = s.loopLength > 1 && s.loopStart + s.loopLength <= s.data.size();
+                name20(shdr, s.name.empty() ? instruments[i].name : s.name);
+                w32(shdr, at);
+                w32(shdr, at + length);
+                w32(shdr, at + (loops ? static_cast<unsigned>(s.loopStart) : 0));
+                w32(shdr, at + (loops ? static_cast<unsigned>(s.loopStart + s.loopLength) : length));
+                w32(shdr, 8363);   // the rate an XM's C-4 plays its sample at, before its own tuning
+                shdr += static_cast<char>(60);
+                shdr += '\0';
+                w16(shdr, 0);
+                w16(shdr, 1);      // mono
+                headerOf[i].push_back(static_cast<int>(headers++));
+                at += length + 46;
+            }
+        }
+        name20(shdr, "EOS");
+        shdr.append(26, '\0');
+
+        // Each instrument: a zone for each run of keys one sample plays (XM's C-0 to B-7 as MIDI's 12 to 107, the ends
+        // reaching to 0 and 127), tuned as the XM plays it, its envelope as near as a SoundFont's comes.
+        std::string inst, ibag, igen, phdr, pbag, pgen;
+        unsigned bags = 0, gens = 0, pbags = 0, pgens = 0, made = 0;
+        for (size_t i = 0; i < instruments.size(); i++)
+        {
+            const xm::Instrument& in = instruments[i];
+            const unsigned zonesBefore = bags;
+            name20(inst, in.name.empty() ? "Instrument " + std::to_string(i + 1) : in.name);
+            w16(inst, bags);
+
+            // Its envelope: up to its loudest point, down to where it holds (or ends), let go over its fade.
+            double attack = 0, decay = 0, sustain = 1, release = 0.01;
+            if (!in.volume.empty())
+            {
+                size_t peak = 0;
+                for (size_t k = 0; k < in.volume.size(); k++)
+                    if (in.volume[k].second > in.volume[peak].second) peak = k;
+                const size_t hold = in.sustain >= 0 && static_cast<size_t>(in.sustain) < in.volume.size() ? static_cast<size_t>(in.sustain) : in.volume.size() - 1;
+                const double top = std::max(1, in.volume[peak].second);
+                attack = (in.volume[peak].first - in.volume[0].first) * tickSeconds;
+                decay = hold > peak ? (in.volume[hold].first - in.volume[peak].first) * tickSeconds : 0;
+                sustain = in.volume[hold].second / top;
+                release = in.fadeout > 0 ? 32768.0 / in.fadeout * tickSeconds : (in.sustain >= 0 ? 8.0 : 0.01);
+            }
+            for (int key = 0; key < 96;)
+            {
+                const int which = in.map[key];
+                int last = key;
+                while (last + 1 < 96 && in.map[last + 1] == which) last++;
+                const int low = key == 0 ? 0 : key + 12, high = last == 95 ? 127 : last + 12;
+                key = last + 1;
+                if (which >= static_cast<int>(in.samples.size()) || headerOf[i][static_cast<size_t>(which)] < 0) continue;
+                const xm::Sample& s = in.samples[static_cast<size_t>(which)];
+                w16(ibag, gens);
+                w16(ibag, 0);
+                bags++;
+                const int before = static_cast<int>(igen.size());
+                range(igen, 43, low, high);
+                // Played at its own rate at MIDI's 60 less its relative note, less its finetune in cents.
+                const int root = 60 - s.relative, used = std::max(0, std::min(127, root));
+                if (s.data.size() > 1 && s.loopLength > 1) gen(igen, 54, 1);
+                gen(igen, 58, used);
+                if (used != root) gen(igen, 51, used - root);
+                gen(igen, 52, static_cast<int>(lround(s.finetune * 100.0 / 128)));
+                gen(igen, 48, centibels(s.volume / 64.0));
+                gen(igen, 17, static_cast<int>(lround((s.pan - 128) * 500.0 / 128)));
+                gen(igen, 34, timecents(attack));
+                gen(igen, 36, timecents(decay));
+                gen(igen, 37, centibels(sustain));
+                gen(igen, 38, timecents(release));
+                gen(igen, 53, headerOf[i][static_cast<size_t>(which)]);   // last, as the format asks
+                gens += static_cast<unsigned>(igen.size() - static_cast<size_t>(before)) / 4;
+            }
+            if (bags == zonesBefore)
+            {
+                // Nothing to play: a silent zone, so that its preset is still there.
+                w16(ibag, gens);
+                w16(ibag, 0);
+                bags++;
+                range(igen, 43, 0, 127);
+                gens++;
+            }
+
+            // Its preset: program i in bank 0, all of the instrument.
+            name20(phdr, in.name.empty() ? "Instrument " + std::to_string(i + 1) : in.name);
+            w16(phdr, static_cast<unsigned>(i));
+            w16(phdr, 0);
+            w16(phdr, pbags);
+            w32(phdr, 0);
+            w32(phdr, 0);
+            w32(phdr, 0);
+            w16(pbag, pgens);
+            w16(pbag, 0);
+            pbags++;
+            gen(pgen, 41, static_cast<int>(made++));
+            pgens++;
+        }
+        name20(inst, "EOI");
+        w16(inst, bags);
+        w16(ibag, gens);
+        w16(ibag, 0);
+        igen.append(4, '\0');
+        name20(phdr, "EOP");
+        w16(phdr, 0);
+        w16(phdr, 0);
+        w16(phdr, pbags);
+        phdr.append(12, '\0');
+        w16(pbag, pgens);
+        w16(pbag, 0);
+        pgen.append(4, '\0');
+        const std::string mod(10, '\0');   // no modulators: a terminal one each
+
+        std::string ifil, isng = "EMU8000";
+        w16(ifil, 2);
+        w16(ifil, 1);
+        isng.resize(8, '\0');
+        std::string title = name.empty() ? "Nexgen" : name;
+        title += '\0';
+        if (title.size() & 1) title += '\0';
+        const std::string info = list("INFO", chunk("ifil", ifil) + chunk("isng", isng) + chunk("INAM", title) + chunk("ISFT", std::string("Nexgen cook\0", 12)));
+        const std::string sdta = list("sdta", chunk("smpl", smpl));
+        const std::string pdta = list("pdta", chunk("phdr", phdr) + chunk("pbag", pbag) + chunk("pmod", mod) + chunk("pgen", pgen) + chunk("inst", inst) +
+                                                  chunk("ibag", ibag) + chunk("imod", mod) + chunk("igen", igen) + chunk("shdr", shdr));
+        std::string out = "RIFF";
+        w32(out, static_cast<unsigned>(4 + info.size() + sdta.size() + pdta.size()));
+        out += "sfbk";
+        return out + info + sdta + pdta;
+    }
+}

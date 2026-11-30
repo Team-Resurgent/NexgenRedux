@@ -924,9 +924,10 @@ public partial class MusicWindow : Window
 
     private static readonly FilePickerFileType WavFiles = new("WAV, the song heard, once through") { Patterns = ["*.wav"] };
     private static readonly FilePickerFileType OggFiles = new("Ogg Vorbis, the song heard, once through") { Patterns = ["*.ogg"] };
+    private static readonly FilePickerFileType MidiFiles = new("MIDI, for a DAW, with its instruments as a SoundFont (.sf2) beside it") { Patterns = ["*.mid"] };
 
-    // As an XM; or, asked where, as it sounds, a WAV or Ogg, from its start, once through: the XM still the one being
-    // changed.
+    // As an XM; or, asked where, as it sounds, a WAV or Ogg, from its start, once through; or as MIDI with a SoundFont:
+    // the XM still the one being changed.
     private async Task Save(bool asked)
     {
         string? path = _path;
@@ -935,18 +936,18 @@ public partial class MusicWindow : Window
             IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = "Save the song", DefaultExtension = "xm", SuggestedFileName = (_song.Title.Length > 0 ? _song.ShownTitle.Trim() : "song").Replace(' ', '-') + ".xm",
-                FileTypeChoices = asked ? [XmFiles, WavFiles, OggFiles] : [XmFiles],
+                FileTypeChoices = asked ? [XmFiles, WavFiles, OggFiles, MidiFiles] : [XmFiles],
             });
             path = file?.TryGetLocalPath();
         }
         if (path is null) return;
         string ending = Path.GetExtension(path).ToLowerInvariant();
-        if (ending is ".wav" or ".ogg")
+        if (ending is ".wav" or ".ogg" or ".mid" or ".midi")
         {
             string song = Temp(".xm");
             await File.WriteAllBytesAsync(song, _song.Write());
             Status.Text = $"Making {Path.GetFileName(path)}…";
-            (int code, string output, string error) = await FontTool.Run(["music", "render", song, path]);
+            (int code, string output, string error) = await FontTool.Run(["music", ending is ".wav" or ".ogg" ? "render" : "export", song, path]);
             Status.Text = code == 0 ? $"Saved {Path.GetFileName(path)}, {output.Trim()[(output.Trim().LastIndexOf(": ", StringComparison.Ordinal) + 2)..]}" : error.Trim();
             return;
         }

@@ -58,6 +58,10 @@ namespace xm
     // The XM's bytes.
     std::string write(const Song& song);
 
+    // An XM read back: any FastTracker 2 or OpenMPT made, 8 or 16 bits, its samples' ping-pong loops played out forwards.
+    // Its pans, effects and pan envelopes are kept only as the cells have them. False, with why, if it can't be.
+    bool read(const std::string& bytes, Song& song, std::string& why);
+
     // The note an Amiga period is nearest, 1 to 96 (428 is C-4, 49); 0 for none.
     int noteOfPeriod(int period);
 

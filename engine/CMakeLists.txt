@@ -341,7 +341,7 @@ if(NOT XBOXOG AND NOT XBOX360 AND NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
     COMMAND ${CMAKE_COMMAND} -DFROM=${CMAKE_CURRENT_SOURCE_DIR}/tools/cook/templates -DGLOBAL=${NX_MEDIA}/engine
             -DTO=${CMAKE_CURRENT_BINARY_DIR}/cook_templates.cpp -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedTemplates.cmake
     DEPENDS ${NX_TEMPLATES} ${NX_MEDIA}/engine/freesans.sfn ${NX_MEDIA}/engine/certificates.pem ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedTemplates.cmake)
-  add_executable(cook tools/cook/cook.cpp tools/cook/font.cpp tools/cook/font_bitmaps.cpp tools/cook/woff2.cpp tools/cook/new.cpp tools/cook/sound.cpp tools/cook/picture.cpp tools/cook/music.cpp tools/cook/midi.cpp tools/cook/sid.cpp tools/cook/xm.cpp tools/cook/sf2.cpp tools/cook/play.cpp audio/tracker.cpp tools/cook/third_party.c
+  add_executable(cook tools/cook/cook.cpp tools/cook/font.cpp tools/cook/font_bitmaps.cpp tools/cook/woff2.cpp tools/cook/new.cpp tools/cook/sound.cpp tools/cook/picture.cpp tools/cook/music.cpp tools/cook/midi.cpp tools/cook/sid.cpp tools/cook/xm.cpp tools/cook/sf2.cpp tools/cook/export.cpp tools/cook/play.cpp audio/tracker.cpp tools/cook/third_party.c
                       ${CMAKE_CURRENT_BINARY_DIR}/cook_templates.cpp)
   if(WIN32)
     target_include_directories(cook PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)   # for the .rc

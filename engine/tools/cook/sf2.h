@@ -58,4 +58,9 @@ namespace sf2
 
     // One key of a preset (a drum kit's), as an XM instrument of one sample: played at XM's C-4, it sounds as the key.
     bool key(const Font& font, const Preset& preset, int key, double tickMs, xm::Instrument& out);
+
+    // XM instruments as a SoundFont's bytes: each preset i of bank 0 (MIDI's program i), its samples across the keys as
+    // the XM's map has them, tuned so that MIDI's 60 plays as the XM's C-4, its volume envelope as near as a SoundFont's
+    // comes (up to its loudest point, down to where it holds, let go over its fadeout), with ticks tickSeconds long.
+    std::string write(const std::string& name, const std::vector<xm::Instrument>& instruments, double tickSeconds);
 }

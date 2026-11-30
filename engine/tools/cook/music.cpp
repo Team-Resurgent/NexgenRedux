@@ -15,6 +15,7 @@
 
 int musicImport(int argc, char** argv);
 int musicImportSid(int argc, char** argv);
+int musicExport(int argc, char** argv);
 int musicPlay();
 int musicInstruments();
 
@@ -57,6 +58,10 @@ namespace
         "      --speed N            frames a row (found from its notes if not said)\n"
         "  cook music import --info <tune.sid>   its name, author and tunes, a line of JSON each; --lengths each tune's\n"
         "                           seconds too, and where it comes round (followed up to 20 minutes to find out)\n"
+        "  cook music export <song.xm> <out.mid> [options]   a MIDI file for a DAW, each channel a track and each\n"
+        "                           instrument a program, with a SoundFont of the instruments beside it (out.sf2)\n"
+        "      --soundfont FILE     where the SoundFont goes\n"
+        "      --no-soundfont       the MIDI file alone\n"
         "  cook music info <song>   its name and channels\n"
         "  cook music instruments   the sounds made for instruments and drums, a line of JSON each: name, line, held,\n"
         "                           and General MIDI's instruments it is for\n"
@@ -342,6 +347,10 @@ int cookMusic(int argc, char** argv)
             }
         }
         return musicImport(argc - 1, argv + 1);
+    }
+    if (!strcmp(argv[0], "export"))
+    {
+        return musicExport(argc - 1, argv + 1);
     }
     if (!strcmp(argv[0], "info") && argc == 2)
     {

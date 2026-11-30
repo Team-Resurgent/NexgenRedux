@@ -144,3 +144,134 @@ namespace xm
         return o;
     }
 }
+
+namespace xm
+{
+    bool read(const std::string& f, Song& song, std::string& why)
+    {
+        const auto byte = [&](size_t at) { return at < f.size() ? static_cast<unsigned char>(f[at]) : 0; };
+        const auto le16 = [&](size_t at) { return static_cast<unsigned>(byte(at) | byte(at + 1) << 8); };
+        const auto le32 = [&](size_t at) { return le16(at) | le16(at + 2) << 16; };
+        const auto text = [&](size_t at, size_t size) {
+            std::string t = at + size <= f.size() ? f.substr(at, size) : std::string();
+            t = t.substr(0, t.find('\0'));
+            for (char& c : t) c = static_cast<unsigned char>(c) < 32 ? ' ' : c;
+            while (!t.empty() && t.back() == ' ') t.pop_back();
+            return t;
+        };
+        if (f.size() < 80 || f.compare(0, 17, "Extended Module: ") != 0)
+        {
+            why = "it isn't an XM";
+            return false;
+        }
+        song = Song();
+        song.name = text(17, 20);
+        const size_t header = le32(60);
+        const unsigned orders = std::min(256u, le16(64)), patterns = le16(70), instruments = std::min(128u, le16(72));
+        song.restart = static_cast<int>(le16(66));
+        song.channels = static_cast<int>(std::max(1u, std::min(32u, le16(68))));
+        song.speed = static_cast<int>(le16(76));
+        song.tempo = static_cast<int>(le16(78));
+        for (unsigned k = 0; k < orders; k++) song.orders.push_back(byte(80 + k));
+
+        // The patterns, unpacked.
+        size_t at = 60 + header;
+        for (unsigned p = 0; p < patterns; p++)
+        {
+            const size_t length = le32(at);
+            const int rows = static_cast<int>(le16(at + 5));
+            const size_t packed = le16(at + 7);
+            size_t k = at + length;
+            const size_t end = k + packed;
+            at = end;
+            if (end > f.size())
+            {
+                why = "it ends in a pattern";
+                return false;
+            }
+            std::vector<Cell> cells(static_cast<size_t>(rows * song.channels));
+            for (Cell& c : cells)
+            {
+                if (packed == 0 || k >= end) break;
+                const unsigned first = byte(k++);
+                int* parts[5] = { &c.note, &c.instrument, &c.volume, &c.effect, &c.param };
+                if (first & 0x80)
+                {
+                    for (int b = 0; b < 5; b++)
+                        if (first & (1u << b)) *parts[b] = byte(k++);
+                }
+                else
+                {
+                    *parts[0] = static_cast<int>(first);
+                    for (int b = 1; b < 5; b++) *parts[b] = byte(k++);
+                }
+            }
+            song.rows.push_back(rows);
+            song.patterns.push_back(cells);
+        }
+
+        // The instruments: their headers, then their samples' headers and sounds.
+        for (unsigned i = 0; i < instruments && at + 29 <= f.size(); i++)
+        {
+            Instrument in;
+            const size_t size = le32(at);
+            in.name = text(at + 4, 22);
+            const unsigned count = le16(at + 27);
+            const size_t sampleHeader = count ? le32(at + 29) : 40;
+            if (count)
+            {
+                for (int k = 0; k < 96; k++) in.map[k] = static_cast<unsigned char>(byte(at + 33 + static_cast<size_t>(k)));
+                const unsigned points = std::min(12u, static_cast<unsigned>(byte(at + 225)));
+                const unsigned flags = byte(at + 233);
+                if (flags & 1)
+                {
+                    for (unsigned k = 0; k < points; k++) in.volume.push_back({ static_cast<int>(le16(at + 129 + k * 4)), static_cast<int>(le16(at + 131 + k * 4)) });
+                    in.sustain = (flags & 2) ? byte(at + 227) : -1;
+                }
+                in.fadeout = static_cast<int>(le16(at + 239));
+            }
+            at += size;
+            size_t data = at + count * sampleHeader;
+            for (unsigned s = 0; s < count; s++)
+            {
+                const size_t h = at + s * sampleHeader;
+                Sample x;
+                const size_t bytes = le32(h);
+                const unsigned type = byte(h + 14);
+                const bool wide = type & 0x10;
+                const size_t unit = wide ? 2 : 1;
+                x.volume = std::min(64, static_cast<int>(byte(h + 12)));
+                x.finetune = static_cast<signed char>(byte(h + 13));
+                x.pan = byte(h + 15);
+                x.relative = static_cast<signed char>(byte(h + 16));
+                x.name = text(h + 18, 22);
+                const size_t length = std::min(bytes, f.size() > data ? f.size() - data : 0) / unit;
+                x.data.resize(length);
+                int v = 0;
+                for (size_t n = 0; n < length; n++)
+                {
+                    v = wide ? static_cast<short>(v + static_cast<short>(le16(data + n * 2))) : static_cast<signed char>(v + static_cast<signed char>(byte(data + n)));
+                    x.data[n] = static_cast<short>(wide ? v : v * 256);
+                }
+                data += bytes;
+                if (type & 3)
+                {
+                    x.loopStart = std::min<size_t>(le32(h + 4) / unit, length);
+                    x.loopLength = std::min<size_t>(le32(h + 8) / unit, length - x.loopStart);
+                    if ((type & 3) == 2 && x.loopLength > 1)
+                    {
+                        // Ping-pong: the loop and then it backwards, looped forwards.
+                        const size_t end = x.loopStart + x.loopLength;
+                        x.data.resize(end);
+                        for (size_t n = end - 1; n > x.loopStart + 1; n--) x.data.push_back(x.data[n - 1]);
+                        x.loopLength = x.data.size() - x.loopStart;
+                    }
+                }
+                in.samples.push_back(x);
+            }
+            at = data;
+            song.instruments.push_back(in);
+        }
+        return true;
+    }
+}

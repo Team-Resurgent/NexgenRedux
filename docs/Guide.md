@@ -1099,6 +1099,12 @@ loop and finetune, so that a MIDI file can be played by a song's instruments. `-
 bank 0, or the nearest), the drums its kit (bank 128), every one not given another sound; each preset an XM instrument
 of up to 16 of its samples across the keyboard, tuned from their root keys, with its volume envelope (attack, hold,
 decay to its sustain) and its release as the fading after a key off, which ends each of its notes.
+`cook music export song.xm out.mid` goes the other way, for a DAW: a MIDI file of the song as it plays (its speed and
+tempo, breaks, jumps, loops, delays and cuts), each channel a track and each instrument a program, its notes' loudness their
+velocity and changes while they sound the expression; and `out.sf2` beside it, a SoundFont of the instruments, their samples
+across the keys, tuned so that MIDI's 60 is the XM's C-4, their envelopes as near as a SoundFont's come. Load both in a
+sampler that plays SoundFonts. Slides, vibratos and the like are a tracker's, and stay behind. A MOD or S3M is saved as an
+XM first (the Music window's Save as… does both).
 `cook music import tune.sid out.xm` makes a Commodore 64 SID tune (PSID or RSID) an XM: its 6502 code is run, as a C64 would,
 and what it writes to the SID's three voices each frame becomes notes on three channels. `--info` says its name, author and
 tunes (a SID can hold several), `--tune 3` makes that one (the file's main tune if not said), `--seconds 60` how much of it

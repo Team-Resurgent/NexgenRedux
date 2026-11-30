@@ -6,7 +6,7 @@
     <Style Selector="Border.card"><Setter Property="Background" Value="#182032" /><Setter Property="CornerRadius" Value="10" /><Setter Property="Padding" Value="18" /></Style>
     <Style Selector="ListBoxItem"><Setter Property="Padding" Value="12,5" /></Style>
   </Window.Styles>
-  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="20" RowSpacing="14">
+  <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" Margin="20" RowSpacing="14">
     <!-- The tagline has what room is left, and is cut short when there is too little: never under the buttons. -->
     <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="14">
       <TextBlock Text="Nexgen Cook" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -72,12 +72,10 @@
     </Border>
 
     <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
-      <StackPanel VerticalAlignment="Center" Spacing="6">
-        <TextBlock x:Name="Status" Text="Ready" TextTrimming="CharacterEllipsis" />
-        <ProgressBar x:Name="Progress" Height="6" MinWidth="0" />
-      </StackPanel>
-      <Button x:Name="Open" Grid.Column="1" Content="Show the folder" IsEnabled="False" />
+      <Button x:Name="Open" Grid.Column="1" Content="Open cooked folder" IsEnabled="False" ToolTip.Tip="The folder cooked into, to see what was made: once something has been cooked" />
       <Button x:Name="Go" Grid.Column="2" Content="Cook" Classes="accent" Width="110" HorizontalContentAlignment="Center" IsDefault="True" />
     </Grid>
+    <!-- What is going on, along the bottom, edge to edge, as in every window. -->
+    <n:StatusBar x:Name="Status" Grid.Row="4" Margin="-20,0,-20,-20" />
   </Grid>
 </Window>

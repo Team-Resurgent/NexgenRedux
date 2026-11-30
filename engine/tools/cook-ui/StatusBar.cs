@@ -16,6 +16,9 @@ public sealed class StatusBar : Border
     private static readonly IBrush Caption = SolidColorBrush.Parse("#1D4590");
     private static readonly IBrush Problem = SolidColorBrush.Parse("#C2413C");
 
+    // How far along something is, along the top of the bar: shown while it goes.
+    public ProgressBar Progress { get; } = new() { Height = 3, MinHeight = 3, MinWidth = 0, VerticalAlignment = VerticalAlignment.Top, IsVisible = false, Background = Brushes.Transparent, Foreground = Brushes.White };
+
     private readonly Border _left;
     private readonly TextBlock _caption;
     private readonly TextBlock _message;
@@ -41,8 +44,10 @@ public sealed class StatusBar : Border
         _message = new TextBlock { Text = "Ready", Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 3) };
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
         Grid.SetColumn(_message, 1);
+        Grid.SetColumnSpan(Progress, 2);
         grid.Children.Add(_left);
         grid.Children.Add(_message);
+        grid.Children.Add(Progress);
         Child = grid;
     }
 

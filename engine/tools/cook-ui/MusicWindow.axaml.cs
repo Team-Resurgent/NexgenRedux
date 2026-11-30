@@ -381,7 +381,8 @@ public partial class MusicWindow : Window
         string effect = Effects.Say(c.Effect, c.Param);
         if (effect.Length > 0) said.Add(effect);
         string where = $"Row {Grid.Row:D2}, channel {Grid.Channel + 1}";
-        CellSays.Text = said.Count > 0 ? $"{where}: {string.Join(", ", said)}"
+        // The cell under the cursor, said in words, in the status bar.
+        Status.Text = said.Count > 0 ? $"{where}: {string.Join(", ", said)}"
             : Grid.Part >= 5 ? $"{where}: an effect is a digit or letter, 0 to 9 or A to Z, and two hex digits for its value; Effects says what each does"
             : Grid.Part >= 3 ? $"{where}: the volume, 00 to 64, typed in tens and ones"
             : $"{where}: empty";
@@ -901,8 +902,9 @@ public partial class MusicWindow : Window
 
     private async Task Open()
     {
-        // Whether to save what there is first, before choosing what is to replace it.
+        // Whether to save what there is first, before choosing what is to replace it; the song stopped, as it is going.
         if (!await MayReplace("opening another")) return;
+        Stop();
         IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "A song", FileTypeFilter = [SongFiles, TrackerFiles, MidiFiles2, SidFiles] });
         if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
         // A MIDI file or a SID tune is made into an XM, its sounds or tune chosen first; the others are opened as they are.

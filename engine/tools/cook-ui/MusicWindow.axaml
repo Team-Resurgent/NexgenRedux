@@ -80,14 +80,10 @@
         </Grid>
       </Border>
       <Border Grid.Column="1" Classes="card" Padding="4">
-        <Grid RowDefinitions="*,Auto,Auto">
+        <Grid RowDefinitions="*,Auto">
           <n:PatternView x:Name="Grid" />
           <ScrollBar x:Name="ChannelBar" Grid.Row="1" Orientation="Horizontal" AllowAutoHide="False" IsVisible="False" Margin="0,4,0,0"
                      ToolTip.Tip="The channels: Shift and the wheel, or the wheel tilted, too" />
-          <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="6,6,2,2">
-            <TextBlock x:Name="CellSays" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#A8B2CB" FontSize="13" />
-            <Button x:Name="EffectsKey" Grid.Column="1" Content="Effects" ToolTip.Tip="What each effect does" />
-          </Grid>
         </Grid>
       </Border>
       <Border Grid.Column="2" Classes="card">
@@ -144,6 +140,7 @@
         <ColumnDefinition Width="Auto" SharedSizeGroup="Play" />
         <ColumnDefinition Width="Auto" SharedSizeGroup="Play" />
         <ColumnDefinition Width="Auto" SharedSizeGroup="Play" />
+        <ColumnDefinition Width="Auto" SharedSizeGroup="Play" />
         <ColumnDefinition Width="*" />
       </Grid.ColumnDefinitions>
       <Grid.Styles>
@@ -154,6 +151,7 @@
       <Button x:Name="PlayHere" Grid.Column="2" Content="Play from here" ToolTip.Tip="F7: from the cursor's row, on into the song; looped, the pattern from there" />
       <Button x:Name="StopIt" Grid.Column="3" Content="Stop" IsEnabled="False" ToolTip.Tip="F8, or Space while playing" />
       <ToggleButton x:Name="LoopIt" Grid.Column="4" Content="Loop" ToolTip.Tip="F9: the pattern round and round, or the song round again when it ends; changed as it plays" />
+      <Button x:Name="EffectsKey" Grid.Column="6" Content="Effects" ToolTip.Tip="What each effect does" />
       <ToggleButton x:Name="EditMode" Grid.Column="5" Content="Edit" ToolTip.Tip="Space. Editing, keys write notes, and record them where the song is while it plays; not, they play the sample chosen" />
     </Grid>
     <!-- What is going on, along the bottom, edge to edge. -->

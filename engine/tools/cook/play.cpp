@@ -27,7 +27,7 @@
 
 extern "C"
 {
-    int nx_device_start(void (*mix)(short* stereo, unsigned int frames, void* user), void* user, unsigned int rate);
+    int nx_device_start(void (*mix)(short* stereo, unsigned int frames, void* user), void* user, unsigned int rate, int steady);
     void nx_device_stop(void);
 }
 
@@ -228,7 +228,9 @@ namespace
 
 int musicPlay()
 {
-    if (!nx_device_start(mix, &live, nx::kMixRate))
+    // Held well ahead: Nexgen Cook drawing the song as it plays, and whatever else the computer is doing, keep it
+    // busy, and a sound late is a gap heard.
+    if (!nx_device_start(mix, &live, nx::kMixRate, 1))
     {
         say(live, "error there is no sound to play on");
         return 1;

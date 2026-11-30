@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -199,7 +201,15 @@ public sealed class SampleWindow : Window
     private readonly TempFiles _temp = new("sample");
     private int _shownIndex = -1;
 
-    const int Rate = 8363;   // a sample's own speed: how it sounds at C-4
+    const int Rate = 8363;   // a sample's own speed with no tuning: how it sounds at C-4
+
+    // How fast it is played at C-4: 8363 a second, moved by its tuning.
+    static double RateOf(SongSample m) => Rate * Math.Pow(2, (m.Relative + m.FineTune / 128.0) / 12);
+    private double SampleRate => RateOf(_sample());
+
+    // As it was before it was last re-made, to hear it beside what it is now.
+    private (short[] Data, int LoopStart, int LoopLength, double Rate)? _old;
+    private bool _remaking;
     const int Longest = 4_000_000;
 
     public SampleWindow(Func<int> index, Func<SongSample> sample, Action before, Action after, Action<bool> undo)
@@ -254,6 +264,9 @@ public sealed class SampleWindow : Window
         Add("Normalise", "As loud as it can be without clipping", Normalise);
         Add("Louder", "Half again as loud, clipped at the most", () => Change("Louder", d => Each(d, (v, _) => v * 1.5)));
         Add("Quieter", "Two thirds as loud", () => Change("Quieter", d => Each(d, (v, _) => v / 1.5)));
+        Group("Re-make");
+        Add("Re-make", "Made again, cleaner, at a higher rate: a note held is heard for its pitch and harmonics and played again from them, its noise and graininess gone; a drum, a noise or a voice is only made smoother. Ctrl+Z undoes", () => _ = Remake());
+        Add("Hear before", "As it was before it was re-made, to compare", () => { if (_old is { } o && WavOf(o.Data, o.LoopStart, o.LoopLength, o.Rate, false) is { } p) Player.Play(p); else Say("Nothing re-made yet to compare with"); });
         Group("Loop");
         Add("Loop this", "The loop made the part chosen", LoopChosen);
         Add("No loop", "Plays once", () => SetLoop(0, 2, "No loop"));
@@ -315,7 +328,7 @@ public sealed class SampleWindow : Window
     // The part chosen, or all of it.
     private (int From, int To) Part => _view.From >= 0 && _view.To > _view.From ? (_view.From, _view.To) : (0, _view.Data.Length);
 
-    static string Time(int samples) => (samples / (double)Rate).ToString("0.000", CultureInfo.InvariantCulture) + " s";
+    private string Time(int samples) => (samples / SampleRate).ToString("0.000", CultureInfo.InvariantCulture) + " s";
 
     private void Say(string? done = null)
     {
@@ -419,11 +432,14 @@ public sealed class SampleWindow : Window
         if (HeardWav() is { } path) Player.Play(path);
     }
 
-    private string? HeardWav()
+    private string? HeardWav() => WavOf(_view.Data, _view.LoopStart, _view.LoopLength, SampleRate, true);
+
+    private string? WavOf(short[] d, int loopStart, int loopLength, double speed, bool chosen)
     {
-        short[] d = _view.Data;
         if (d.Length == 0) return null;
-        bool part = _view.From >= 0 && _view.To > _view.From && !(_view.Loops && _view.From == _view.LoopStart && _view.To == _view.LoopStart + _view.LoopLength);
+        bool loops = loopLength > 0;
+        int rate = (int)Math.Round(speed);
+        bool part = chosen && _view.From >= 0 && _view.To > _view.From && _view.To <= d.Length && !(loops && _view.From == loopStart && _view.To == loopStart + loopLength);
         List<short> heard = [];
         if (part)
         {
@@ -431,14 +447,14 @@ public sealed class SampleWindow : Window
         }
         else
         {
-            int end = _view.Loops ? Math.Min(d.Length, _view.LoopStart + _view.LoopLength) : d.Length;
+            int end = loops ? Math.Min(d.Length, loopStart + loopLength) : d.Length;
             heard.AddRange(d[..end]);
-            if (_view.Loops)
+            if (loops)
             {
-                short[] loop = d[_view.LoopStart..end];
-                while (heard.Count < Rate * 3) heard.AddRange(loop);
+                short[] loop = d[loopStart..end];
+                while (heard.Count < rate * 3) heard.AddRange(loop);
                 // The last tenth of a second dying away, rather than stopping mid-wave.
-                int fade = Math.Min(heard.Count, Rate / 10);
+                int fade = Math.Min(heard.Count, rate / 10);
                 for (int i = 0; i < fade; i++)
                     heard[heard.Count - fade + i] = (short)(heard[heard.Count - fade + i] * (fade - i) / fade);
             }
@@ -453,8 +469,8 @@ public sealed class SampleWindow : Window
             w.Write(16);
             w.Write((short)1);
             w.Write((short)1);
-            w.Write(Rate);
-            w.Write(Rate * 2);
+            w.Write(rate);
+            w.Write(rate * 2);
             w.Write((short)2);
             w.Write((short)16);
             w.Write("data"u8);
@@ -462,6 +478,84 @@ public sealed class SampleWindow : Window
             foreach (short v in heard) w.Write(v);
         }
         return path;
+    }
+
+    // Made again by the cook: a note from its harmonics, anything else only smoother, at a higher rate, its tuning
+    // moved to match so it plays at the same pitch.
+    private async Task Remake()
+    {
+        SongSample m = _sample();
+        if (m.Data.Length == 0 || _remaking) return;
+        _remaking = true;
+        Say("Re-making it");
+        try
+        {
+            double rate = RateOf(m);
+            string from = _temp.Next(".wav"), to = _temp.Next(".wav");
+            using (var w = new BinaryWriter(File.Create(from)))
+            {
+                int r = (int)Math.Round(rate), n = m.Data.Length;
+                w.Write("RIFF"u8); w.Write(36 + n * 2); w.Write("WAVEfmt "u8); w.Write(16); w.Write((short)1); w.Write((short)1);
+                w.Write(r); w.Write(r * 2); w.Write((short)2); w.Write((short)16); w.Write("data"u8); w.Write(n * 2);
+                foreach (short v in m.Data) w.Write(v);
+            }
+            List<string> args = ["music", "remake", from, to];
+            if (m.Loops) args.AddRange(["--loop", $"{m.LoopStart},{m.LoopLength}"]);
+            (int code, string output, string error) = await FontTool.Run(args);
+            if (code != 0)
+            {
+                Say("It couldn't be re-made: " + (error.Length > 0 ? error : $"the cook ended with {code}"));
+                return;
+            }
+            using JsonDocument j = JsonDocument.Parse(output.Trim().Split('\n')[^1]);
+            JsonElement o = j.RootElement;
+            string kind = o.GetProperty("kind").GetString() ?? "";
+            int made = o.GetProperty("rate").GetInt32();
+            short[] data;
+            byte[] wav = File.ReadAllBytes(to);
+            int at = 12;
+            while (at + 8 <= wav.Length && Encoding.ASCII.GetString(wav, at, 4) != "data") at += 8 + BitConverter.ToInt32(wav, at + 4);
+            if (at + 8 > wav.Length)
+            {
+                Say("It couldn't be re-made: what the cook made can't be read");
+                return;
+            }
+            int bytes = Math.Min(BitConverter.ToInt32(wav, at + 4), wav.Length - at - 8);
+            data = new short[bytes / 2];
+            Buffer.BlockCopy(wav, at + 8, data, 0, data.Length * 2);
+            if (data.Length > Longest)
+            {
+                Say("Re-made, it would be too long to keep");
+                return;
+            }
+            _old = (m.Data, m.LoopStart, m.LoopLength, rate);
+            _before();
+            m.Data = data;
+            m.LoopStart = o.GetProperty("loopStart").GetInt32();
+            m.LoopLength = o.GetProperty("loopLength").GetInt32();
+            double semitones = 12 * Math.Log2(made / (double)Rate);
+            m.Relative = (int)Math.Floor(semitones);
+            m.FineTune = (int)Math.Round((semitones - m.Relative) * 128);
+            if (m.FineTune > 127) { m.Relative++; m.FineTune -= 128; }
+            _view.From = _view.To = -1;
+            _after();
+            Refresh();
+            int harmonic = (int)Math.Round(o.GetProperty("harmonic").GetDouble() * 100);
+            Say(kind switch
+            {
+                "pitched" => $"Re-made as a note of {o.GetProperty("hz").GetDouble():0.#} Hz, {harmonic}% of it its harmonics, at {made:N0} a second; Hear before to compare",
+                "changing" => $"Its pitch moves, as a voice's or a slide's does, so it was only made smoother, at {made:N0} a second",
+                _ => $"It isn't a note held (a drum, a noise, a voice, a chord), so it was only made smoother, at {made:N0} a second",
+            });
+        }
+        catch (Exception e) when (e is IOException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            Say("It couldn't be re-made: " + e.Message);
+        }
+        finally
+        {
+            _remaking = false;
+        }
     }
 
     private bool _holding;   // Space held: heard until it is let go

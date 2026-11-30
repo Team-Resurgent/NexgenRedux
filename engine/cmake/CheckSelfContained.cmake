@@ -63,6 +63,8 @@ foreach(_file IN LISTS _sources)
         continue()
       elseif(_name MATCHES "^script/" AND EXISTS "${ROOT}/third_party/angelscript/sdk/add_on/${_header}")
         continue()
+      elseif(_header MATCHES "^engine:")
+        continue()   # a script's own include, in a script written out in a test
       elseif(_header STREQUAL "base/version.h" AND EXISTS "${ROOT}/cmake/version.h.in")
         continue()   # made by CMake from VERSION, at the top of the repository
       endif()

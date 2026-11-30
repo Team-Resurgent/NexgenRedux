@@ -3,7 +3,7 @@
 
 extern "C"
 {
-    int nx_device_start(void (*mix)(short* stereo, unsigned int frames, void* user), void* user, unsigned int rate);
+    int nx_device_start(void (*mix)(short* stereo, unsigned int frames, void* user), void* user, unsigned int rate, int steady);
     void nx_device_stop(void);
     const char* nx_device_name(void);
 }
@@ -19,7 +19,7 @@ namespace nx
 
             bool start(Mix mix, void* user) override
             {
-                m_started = nx_device_start(mix, user, kMixRate) != 0;
+                m_started = nx_device_start(mix, user, kMixRate, 0) != 0;
                 return m_started;
             }
 

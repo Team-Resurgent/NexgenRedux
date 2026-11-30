@@ -26,9 +26,16 @@ static void fill(ma_device* device, void* output, const void* input, ma_uint32 f
     self->mix((short*)output, frames, self->user);
 }
 
-int nx_device_start(NxMix mix, void* user, unsigned int rate)
+/* steady: more held ready, for a tool on a busy computer rather than a game, which wants it heard at once. */
+int nx_device_start(NxMix mix, void* user, unsigned int rate, int steady)
 {
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
+    if (steady)
+    {
+        config.performanceProfile = ma_performance_profile_conservative;
+        config.periodSizeInMilliseconds = 30;
+        config.periods = 4;
+    }
     config.playback.format = ma_format_s16;
     config.playback.channels = 2;
     config.sampleRate = rate;

@@ -40,6 +40,15 @@ execute_process(COMMAND "${COOK}" sound "soundfont \"${SF2}\" 0:0 key 72" "${OUT
 if(NOT code EQUAL 0 OR NOT EXISTS "${OUT}/piano.wav")
   message(FATAL_ERROR "cook sound didn't play a SoundFont's note: ${why}")
 endif()
+# That note re-made: heard as a note, a loop of it made whole waves at the rate asked for; a song, which isn't one note,
+# only brought to another rate; a rate it can't make at refused.
+cook("\"kind\":\"pitched\",\"harmonic\":(0\\.9|1\\.0)" remake "${OUT}/piano.wav" "${OUT}/piano-new.wav")
+cook("\"kind\":\"pitched\".*\"rate\":32000,\"length\":16677,\"loopStart\":16000,\"loopLength\":677" remake "${OUT}/piano.wav" "${OUT}/piano-loop.wav" --loop 24000,4800 --rate 32000)
+cook("\"kind\":\"unpitched\".*\"rate\":22050" remake "${OUT}/song.wav" "${OUT}/song-new.wav" --rate 22050)
+execute_process(COMMAND "${COOK}" music remake "${OUT}/piano.wav" "${OUT}/x.wav" --rate 100 RESULT_VARIABLE code OUTPUT_QUIET ERROR_QUIET)
+if(NOT code EQUAL 2)
+  message(FATAL_ERROR "cook music remake took a rate of 100 (${code})")
+endif()
 execute_process(COMMAND "${COOK}" music soundfont "${SF2}" 5:5 "${OUT}/none.xm" RESULT_VARIABLE code OUTPUT_QUIET ERROR_QUIET)
 if(NOT code EQUAL 1)
   message(FATAL_ERROR "cook music soundfont made a preset that isn't there (${code})")
@@ -76,4 +85,4 @@ execute_process(COMMAND "${COOK}" music import "${SID}" "${OUT}/three.xm" --tune
 if(NOT code EQUAL 2)
   message(FATAL_ERROR "cook music took a tune the SID hasn't (${code})")
 endif()
-message(STATUS "cook music: render, from, a pattern, and MIDI and SID made into a MOD")
+message(STATUS "cook music: render, from, a pattern, MIDI and SID made into a MOD, and samples re-made")

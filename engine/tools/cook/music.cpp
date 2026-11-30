@@ -21,6 +21,7 @@ int musicImportSid(int argc, char** argv);
 int musicExport(int argc, char** argv);
 int musicPlay();
 int musicInstruments();
+int musicRemake(int argc, char** argv);
 
 using nx::i16;
 using nx::u8;
@@ -69,6 +70,15 @@ namespace
         "  cook music soundfont <font.sf2> <bank:program> <out.xm> [--tempo N]   one of them as an XM of one\n"
         "                           instrument: its samples across the keys, tuned, with its envelope;\n"
         "                           --key N one key of it alone, played at C-4, as a drum of a kit\n"
+        "  cook music remake <in.wav> <out.wav> [options]   a sample made again, cleaner, at a higher rate: one that\n"
+        "                           holds a note heard for its pitch and its harmonics through time and played again\n"
+        "                           from them, its noise gone and its loop whole waves; any other (a drum, speech)\n"
+        "                           only brought to the higher rate, smoothly. Says what it did as a line of JSON:\n"
+        "                           kind (pitched, unpitched, changing), harmonic (how much of it its harmonics are), hz, rate, length,\n"
+        "                           loopStart, loopLength\n"
+        "      --loop START,LENGTH  its loop, in samples\n"
+        "      --rate N             the rate to make it at (4 times its own, up to 44100)\n"
+        "      --bright B           0 to 1: harmonics above what its old rate held, falling away (0.3)\n"
         "  cook music info <song>   its name and channels\n"
         "  cook music instruments   the sounds made for instruments and drums, a line of JSON each: name, line, held,\n"
         "                           and General MIDI's instruments it is for\n"
@@ -509,6 +519,10 @@ int cookMusic(int argc, char** argv)
     if (!strcmp(argv[0], "soundfont"))
     {
         return musicSoundfont(argc - 1, argv + 1);
+    }
+    if (!strcmp(argv[0], "remake"))
+    {
+        return musicRemake(argc - 1, argv + 1);
     }
     if (!strcmp(argv[0], "export"))
     {

@@ -39,18 +39,19 @@ public partial class MidiImportWindow : Window
         return _fontPresets.Count > 0 ? _fontPresets[0] : null;
     }
 
-    // What a part may be: from the SoundFont as it would be (its preset named), another of its presets (kits for drums,
-    // instruments for channels), or the sounds made here, the song's samples and a line of one's own.
+    // What a part may be: one of the SoundFont's presets (kits for drums, instruments for channels), or the sounds made
+    // here, the song's samples and a line of one's own.
     private List<string> ChoicesFor(Part p)
     {
         if (_font is null) return _choices;
-        var list = new List<string> { FromFont + ": " + (DefaultPreset(p)?.Label ?? "none") };
-        list.AddRange(_fontPresets.Where(f => f.Kit == (p.Channel == 0)).Select(f => FontPick + f.Label));
+        var list = _fontPresets.Where(f => f.Kit == (p.Channel == 0)).Select(f => FontPick + f.Label).ToList();
+        if (DefaultPreset(p) is { } own && !list.Contains(FontPick + own.Label)) list.Insert(0, FontPick + own.Label);
         list.AddRange(_choices);
         return list;
     }
 
-    private string FontDefault(Part p) => ChoicesFor(p)[0];
+    // The preset the SoundFont gives it, as cook would choose it.
+    private string FontDefault(Part p) => DefaultPreset(p) is { } own ? FontPick + own.Label : "made: " + p.Made;
 
     // The preset a choice means: the part's own from the SoundFont, or another chosen.
     private (string Label, int Bank, int Program, bool Kit)? PresetOf(Part p, string choice) =>

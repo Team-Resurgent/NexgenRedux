@@ -1100,7 +1100,7 @@ menus, until it is stopped: `if (!Audio::kept.playing) Assets::sound("shared:mus
 Tracker music plays as any other sound: `Assets::sound("asset:tune.xm").playMusic()`. The engine plays MOD (ProTracker and
 the like, 4 to 32 channels) and XM (FastTracker 2) itself, its patterns as it goes, so a whole song is the size of its
 samples: small enough for the original Xbox. A song ends where it would go back to a part already played; looping, it plays
-from its start again. Every MOD effect is played but E0x (the Amiga's filter) and EFx (invert loop), which few players do. S3M and IT aren't read: save them as XM in a tracker (OpenMPT does). The cook tool copies them as they are.
+from its start again. Its effects are played as OpenMPT plays them (an XM as FastTracker 2 would, a MOD as ProTracker), but E0x (the Amiga's filter), EFx (invert loop) and ProTracker's own few quirks (its period limits, its one-shot loops). An XM plays a little quieter than a MOD, as OpenMPT has them, but one Nexgen wrote (the Music window, a MIDI or SID made into one) is as loud as the MOD it was. S3M and IT aren't read by the engine: the Music window opens an S3M as an XM, and a tracker (OpenMPT) saves either as one. The cook tool copies them as they are.
 
 Everything on a bus can be heard through effects, each gliding to its new setting over the seconds given:
 

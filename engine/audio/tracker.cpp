@@ -72,6 +72,10 @@ namespace nx
             // Effects, and what they remember.
             u8 effect = 0, param = 0;
             u8 portaUp = 0, portaDown = 0, portaNote = 0, volumeSlide = 0, fine = 0, offset = 0, retrig = 0, panSlide = 0, globalSlide = 0, extraFine = 0;
+            u8 fineUp = 0, fineDown = 0, fineVolumeUp = 0, fineVolumeDown = 0;   // XM's, each its own
+            u8 tremor = 0;
+            int tremorAt = 0, retrigCount = 0;
+            bool tremorOff = false;   // Txy: silent for now
             u8 vibratoSpeed = 0, vibratoDepth = 0, vibratoAt = 0, tremoloSpeed = 0, tremoloDepth = 0, tremoloAt = 0;
             u8 vibratoWave = 0, tremoloWave = 0;   // E4x, E7x: 0 sine, 1 a ramp down, 2 square, 3 at random; 4 more, not begun again by a note
             bool glissando = false;                // E3x: slides to a note in semitones
@@ -92,6 +96,7 @@ namespace nx
     {
         char name[24] = {};
         bool linear = false, mod = false;
+        bool ours = false;   // an XM Nexgen wrote (a MOD made one, a MIDI or SID made into one): as loud as a MOD
         u32 channels = 4;
         u32 orderCount = 0, restart = 0;
         u8 orders[256] = {};
@@ -268,6 +273,7 @@ namespace nx
         bool readXm(TrackerSong& s, const u8* file, size_t size)
         {
             memcpy(s.name, file + 17, 20);
+            s.ours = !memcmp(file + 38, "Nexgen", 6);
             const u32 header = le32(file + 60);
             s.orderCount = le16(file + 64);
             s.restart = le16(file + 66);
@@ -488,7 +494,7 @@ namespace nx
         {
             switch (shape & 3)
             {
-            case 1: return 255 - (at & 63) * 8;   // a ramp down
+            case 1: return (((at & 63) < 32 ? 0 : 255) - (at & 63) * 4) * 2;   // a ramp down, as OpenMPT's
             case 2: return (at & 32) ? -255 : 255;
             case 3:
             {
@@ -594,9 +600,17 @@ namespace nx
 
         void vibrato(const TrackerSong& s, Channel& c)
         {
-            const int delta = wave(c.vibratoAt, c.vibratoWave) * c.vibratoDepth;
+            const int delta = wave(c.vibratoAt, c.vibratoWave) * c.vibratoDepth * ((c.vibratoWave & 3) == 1 ? -1 : 1);
             c.period = c.base + (s.linear ? delta >> 5 : delta >> 7);
             c.vibratoAt = static_cast<u8>(c.vibratoAt + c.vibratoSpeed);
+        }
+
+        void again(Channel& c)
+        {
+            cut(c);
+            c.position = 0;
+            c.backwards = false;
+            c.playing = c.sample != nullptr;
         }
 
         void trigger(TrackerSong& s, Channel& c, int note)
@@ -624,16 +638,21 @@ namespace nx
             // vibrato or tremolo left on its last tick is gone.
             c.period = c.base;
             c.tremolo = 0;
+            const bool noted = cell.note && cell.note < 97;
             if (cell.instrument && cell.instrument <= s.instrumentCount)
             {
-                c.instrument = &s.instruments[cell.instrument - 1];
-                if (s.mod)
+                // As OpenMPT plays it: a MOD's number with no note gives its volume, the sample playing going on; an XM's
+                // with no note, or sliding to a note, keeps its instrument (FastTracker 2's), its volume and pan the
+                // playing sample's, its envelopes begun again.
+                const Instrument* named = &s.instruments[cell.instrument - 1];
+                const bool keep = !s.mod && (!noted || slide);
+                if (!keep) c.instrument = named;
+                if (s.mod && (noted || !c.sample))
                 {
                     c.sample = &c.instrument->samples[0];
                 }
-                // The sample the note plays takes its volume and pan from it; with no note, the one playing.
-                const Sample* sample = c.sample;
-                if (!s.mod && cell.note && cell.note < 97)
+                const Sample* sample = s.mod && !noted && named->sampleCount ? &named->samples[0] : c.sample;
+                if (!s.mod && noted && !keep)
                 {
                     const u8 which = c.instrument->map[cell.note - 1];
                     sample = which < c.instrument->sampleCount ? &c.instrument->samples[which] : nullptr;
@@ -660,7 +679,16 @@ namespace nx
             }
             else if (cell.note && cell.note < 97)
             {
-                trigger(s, c, cell.note);
+                if (slide && c.sample && c.playing)
+                {
+                    c.note = cell.note;
+                    c.target = periodOf(s, cell.note + c.sample->relative, c.sample->finetune);
+                    clampPeriod(s, c.target);
+                }
+                else
+                {
+                    trigger(s, c, cell.note);
+                }
                 if (!slide && c.sample)
                 {
                     c.base = c.period = c.target;
@@ -699,7 +727,7 @@ namespace nx
             }
             else if (v >> 4 == 0xC)
             {
-                c.pan = (v & 15) * 17;
+                c.pan = (v & 15) << 4;   // as FastTracker 2: 0 to 240
             }
             else if (v >> 4 == 0xF && (v & 15))
             {
@@ -709,6 +737,7 @@ namespace nx
 
             c.effect = cell.effect;
             c.param = cell.param;
+            if (cell.effect != 29) c.tremorOff = false;
             const u8 p = cell.param, x = p >> 4, y = p & 15;
             switch (cell.effect)
             {
@@ -727,25 +756,29 @@ namespace nx
                 break;
             case 0x8: c.pan = p; break;
             case 0x9:
-                if (p) c.offset = p;
-                if (cell.note && cell.note < 97)
+                if (p && (s.mod || noted)) c.offset = p;
+                if (noted && !(!s.mod && (cell.volume >> 4) == 0xF))
                 {
                     cut(c);
                     c.position = c.offset * 256.0;
-                    if (c.sample && c.position >= c.sample->length)
+                    if (c.sample)
                     {
-                        c.playing = false;
+                        const Sample& m = *c.sample;
+                        const u32 loopEnd = m.loopStart + m.loopLength;
+                        if (s.mod && m.loop && c.position >= m.length) c.position = m.loopStart;
+                        else if (!s.mod && m.loop && c.position >= loopEnd) c.playing = false;
+                        else if (c.position >= m.length) c.playing = false;
                     }
                 }
                 break;
-            case 0xB: s.jumpOrder = p; s.breakRow = s.breakRow < 0 ? 0 : s.breakRow; break;
+            case 0xB: s.jumpOrder = p; s.breakRow = 0; break;   // a break to its left is undone, as OpenMPT
             case 0xC: c.volume = p > 64 ? 64 : p; break;
             case 0xD: s.breakRow = x * 10 + y; if (s.jumpOrder < 0) s.jumpOrder = static_cast<int>(s.order) + 1; break;
             case 0xE:
                 switch (x)
                 {
-                case 0x1: if (y) c.fine = y; c.base -= c.fine * (s.linear ? 4 : 1); clampPeriod(s, c.base); c.period = c.base; break;
-                case 0x2: if (y) c.fine = y; c.base += c.fine * (s.linear ? 4 : 1); clampPeriod(s, c.base); c.period = c.base; break;
+                case 0x1: if (y) c.fineUp = y; c.base -= (s.mod ? y : c.fineUp) * (s.linear ? 4 : 1); clampPeriod(s, c.base); c.period = c.base; break;
+                case 0x2: if (y) c.fineDown = y; c.base += (s.mod ? y : c.fineDown) * (s.linear ? 4 : 1); clampPeriod(s, c.base); c.period = c.base; break;
                 case 0x3: c.glissando = y != 0; break;
                 case 0x4: c.vibratoWave = y & 7; break;
                 case 0x7: c.tremoloWave = y & 7; break;
@@ -754,7 +787,7 @@ namespace nx
                     // The note on this row at another finetune, eighths of a semitone, -8 to 7.
                     if (c.sample && cell.note && cell.note < 97)
                     {
-                        const int finetune = (y > 7 ? y - 16 : y) * 16;
+                        const int finetune = s.mod ? (y > 7 ? y - 16 : y) * 16 : (y - 8) * 16;   // an XM's from 8
                         c.target = periodOf(s, c.note + c.sample->relative, finetune);
                         clampPeriod(s, c.target);
                         if (cell.effect != 3 && cell.effect != 5)
@@ -782,8 +815,12 @@ namespace nx
                         s.loopJump = true;
                     }
                     break;
-                case 0xA: c.volume += y; clampVolume(c.volume); break;
-                case 0xB: c.volume -= y; clampVolume(c.volume); break;
+                case 0xA: if (y) c.fineVolumeUp = y; c.volume += s.mod ? y : c.fineVolumeUp; clampVolume(c.volume); break;
+                case 0xB: if (y) c.fineVolumeDown = y; c.volume -= s.mod ? y : c.fineVolumeDown; clampVolume(c.volume); break;
+                case 0x9:
+                    // On the first tick too: a MOD's with no note, an XM's E90.
+                    if (s.mod ? (y && !noted) : y == 0) again(c);
+                    break;
                 case 0xC: if (y == 0) c.volume = 0; break;   // EC0: silent at once
                 case 0xE: s.patternDelay = y; break;
                 default: break;
@@ -798,7 +835,28 @@ namespace nx
             case 17: if (p) c.globalSlide = p; break;     // H
             case 20: break;                               // K: at its tick
             case 25: if (p) c.panSlide = p; break;        // P
-            case 27: if (p) c.retrig = p; break;          // R
+            case 27:                                      // R
+                if (x) c.retrig = static_cast<u8>((c.retrig & 0x0F) | x << 4);
+                if (y) c.retrig = static_cast<u8>((c.retrig & 0xF0) | y);
+                if (noted)
+                {
+                    c.retrigCount = 0;
+                }
+                else if ((c.retrig & 15) && ++c.retrigCount >= (c.retrig & 15))
+                {
+                    c.retrigCount = 0;
+                    static const int kAdd[16] = { 0, -1, -2, -4, -8, -16, 0, 0, 0, 1, 2, 4, 8, 16, 0, 0 };
+                    const int how = c.retrig >> 4;
+                    c.volume = how == 6 ? c.volume * 2 / 3 : how == 7 ? c.volume / 2 : how == 14 ? c.volume * 3 / 2 : how == 15 ? c.volume * 2 : c.volume + kAdd[how];
+                    clampVolume(c.volume);
+                    again(c);
+                }
+                break;
+            case 29: if (p) c.tremor = p; break;          // T
+            case 21:                                      // L: the envelope from tick xx
+                c.volumeTick = p;
+                if (c.instrument && (c.instrument->volume.flags & 2)) c.panTick = p;
+                break;
             case 33:                                      // X
                 if (x == 1) { if (y) c.extraFine = y; c.base -= c.extraFine; }
                 if (x == 2) { if (y) c.extraFine = y; c.base += c.extraFine; }
@@ -875,11 +933,15 @@ namespace nx
                 c.pan += (c.panSlide & 0xF0) ? c.panSlide >> 4 : -(c.panSlide & 15);
                 c.pan = c.pan < 0 ? 0 : c.pan > 255 ? 255 : c.pan;
                 break;
+            case 29:   // T: on x+1 ticks, off y+1, over and over
+                c.tremorOff = (c.tremorAt++ % ((c.tremor >> 4) + (c.tremor & 15) + 2)) > (c.tremor >> 4);
+                break;
             case 27:   // R
             {
                 const int every = c.retrig & 15;
-                if (every && tick % every == 0)
+                if (every && ++c.retrigCount >= every)
                 {
+                    c.retrigCount = 0;
                     static const int kAdd[16] = { 0, -1, -2, -4, -8, -16, 0, 0, 0, 1, 2, 4, 8, 16, 0, 0 };
                     const int how = c.retrig >> 4;
                     c.volume = how == 6 ? c.volume * 2 / 3 : how == 7 ? c.volume / 2 : how == 14 ? c.volume * 3 / 2 : how == 15 ? c.volume * 2 : c.volume + kAdd[how];
@@ -911,7 +973,7 @@ namespace nx
                 // A slide to the note, unless the effect column slides already.
                 if (c.effect != 0x3 && c.effect != 0x5) slideToNote(s, c);
                 break;
-            case 0xD: c.pan -= v & 15; break;
+            case 0xD: c.pan = (v & 15) ? c.pan - (v & 15) : 0; break;   // D0 hard left, as FastTracker 2
             case 0xE: c.pan += v & 15; break;
             default: break;
             }
@@ -1030,6 +1092,18 @@ namespace nx
             {
                 Channel& c = s.channel[i];
                 const Cell& cell = row[i];
+                // Envelopes and fading, each tick: stepped before the tick's cell, so that a note begun on it is heard
+                // from its envelope's first point, as OpenMPT plays it.
+                if (c.instrument && !s.mod)
+                {
+                    envelopeStep(c.instrument->volume, c.volumeTick, c.keyOn);
+                    envelopeStep(c.instrument->pan, c.panTick, c.keyOn);
+                    if (!c.keyOn)
+                    {
+                        c.fade -= c.instrument->fadeout * 2;   // as FastTracker 2 fades
+                        c.fade = c.fade < 0 ? 0 : c.fade;
+                    }
+                }
                 if (s.tick == 0)
                 {
                     const bool delay = cell.effect == 0xE && (cell.param >> 4) == 0xD && (cell.param & 15);
@@ -1049,7 +1123,7 @@ namespace nx
                         // MOD's goes back to the note there, as ProTracker's (as OpenMPT plays a MOD).
                         if (!s.mod && (cell.effect == 0x4 || cell.effect == 0x6))
                         {
-                            const int delta = wave(c.vibratoAt, c.vibratoWave) * c.vibratoDepth;
+                            const int delta = wave(c.vibratoAt, c.vibratoWave) * c.vibratoDepth * ((c.vibratoWave & 3) == 1 ? -1 : 1);
                             c.period = c.base + (s.linear ? delta >> 5 : delta >> 7);
                         }
                     }
@@ -1066,16 +1140,8 @@ namespace nx
                     tickCell(s, c, s.tick);
                     tickVolumeColumn(s, c, cell);
                 }
-                // Envelopes and fading, each tick.
                 if (c.instrument && !s.mod)
                 {
-                    envelopeStep(c.instrument->volume, c.volumeTick, c.keyOn);
-                    envelopeStep(c.instrument->pan, c.panTick, c.keyOn);
-                    if (!c.keyOn)
-                    {
-                        c.fade -= c.instrument->fadeout * 2;   // as FastTracker 2 fades
-                        c.fade = c.fade < 0 ? 0 : c.fade;
-                    }
                     // The instrument's own vibrato, every tick, as FastTracker 2's: sweeping in while the key is held.
                     const Instrument& in = *c.instrument;
                     if (in.vibratoDepth && c.sample)
@@ -1118,7 +1184,7 @@ namespace nx
             {
                 return;
             }
-            int volume = c.volume + c.tremolo;
+            int volume = c.tremorOff ? 0 : c.volume + c.tremolo;
             clampVolume(volume);
             float level = volume / 64.0f * s.global / 64.0f;
             int pan = c.pan;
@@ -1287,7 +1353,8 @@ namespace nx
             float mix[512 * 2], unheard[512 * 2];
             u32 done = 0;
             // Louder with fewer channels, as a tracker's own mixer is.
-            const float master = (s.mod ? 1.0f : 0.65f) * (s.channels <= 4 ? 0.42f : 0.84f / sqrtf(static_cast<float>(s.channels)));
+            // An XM as OpenMPT plays one, a little quieter than a MOD; one Nexgen wrote as loud as the MOD it was.
+            const float master = (s.mod || s.ours ? 1.0f : 0.65f) * (s.channels <= 4 ? 0.42f : 0.84f / sqrtf(static_cast<float>(s.channels)));
             while (done < frames)
             {
                 if (rows && s.left == 0)

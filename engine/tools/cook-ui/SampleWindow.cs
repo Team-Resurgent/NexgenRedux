@@ -215,6 +215,7 @@ public sealed class SampleWindow : Window
     // The sample as it was when it came to be edited here: what Cancel puts back.
     private (short[] Data, int LoopStart, int LoopLength, bool PingPong, int Relative, int FineTune) _came;
     const int Longest = 4_000_000;
+    const double Wide = 128;   // each of its buttons
 
     public SampleWindow(Func<int> index, Func<SongSample> sample, Action before, Action after, Action<bool> undo)
     {
@@ -226,9 +227,9 @@ public sealed class SampleWindow : Window
         Title = "Nexgen Cook: sample";
         Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://nexgen-cook/cook.ico")));
         Width = 980;
-        Height = 560;
+        Height = 700;
         MinWidth = 700;
-        MinHeight = 440;
+        MinHeight = 560;
         Background = new SolidColorBrush(Color.Parse("#10141F"));
 
         // The buttons in groups, each named, that wrap as wholes.
@@ -246,7 +247,7 @@ public sealed class SampleWindow : Window
         }
         void Add(string text, string tip, Action does)
         {
-            var b = new Button { Content = text };
+            var b = new Button { Content = text, MinWidth = Wide, HorizontalContentAlignment = HorizontalAlignment.Center };   // all one width, as the widest
             ToolTip.SetTip(b, tip);
             b.Click += (_, _) => { does(); _view.Focus(); };
             row!.Children.Add(b);
@@ -268,15 +269,25 @@ public sealed class SampleWindow : Window
         Add("Normalise", "As loud as it can be without clipping", Normalise);
         Add("Louder", "Half again as loud, clipped at the most", () => Change("Louder", d => Each(d, (v, _) => v * 1.5)));
         Add("Quieter", "Two thirds as loud", () => Change("Quieter", d => Each(d, (v, _) => v / 1.5)));
-        Group("Re-make");
-        Add("Re-make", "Made again, cleaner, at a higher rate: a note held is heard for its pitch and harmonics and played again from them, its noise and graininess gone; a drum, a noise or a voice is only made smoother. Ctrl+Z undoes", () => _ = Remake());
-        Add("Hear before", "As it was before it was re-made, to compare", () => { if (_old is { } o && WavOf(o.Data, o.LoopStart, o.LoopLength, o.Rate, false) is { } p) Player.Play(p); else Say("Nothing re-made yet to compare with"); });
-        // How it is re-made: changed after a Re-make here, it is made again from what it was, to be heard as it is.
-        Group("Re-make as");
-        void Labelled(string label, Control control, string tip)
+        Group("Loop");
+        Add("Loop this", "The loop made the part chosen", LoopChosen);
+        Add("No loop", "Plays once", () => SetLoop(0, 2, "No loop"));
+
+        // Re-making, a part of its own: its two buttons, and how it is re-made, lined up in two rows of three. Changed
+        // after a Re-make here, it is made again from what it was, to be heard as it is.
+        var how = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,160,Auto,160,Auto,160"), RowDefinitions = new RowDefinitions("Auto,Auto"), ColumnSpacing = 8, RowSpacing = 8 };
+        void Setting(int r, int c, string label, Control control, string tip)
         {
             ToolTip.SetTip(control, tip);
-            row!.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(Color.Parse("#A8B2CB")) }, control } });
+            var name = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(Color.Parse("#A8B2CB")), Margin = new Thickness(c == 0 ? 0 : 14, 0, 0, 0) };
+            Grid.SetRow(name, r);
+            Grid.SetColumn(name, c * 2);
+            control.HorizontalAlignment = HorizontalAlignment.Stretch;
+            control.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetRow(control, r);
+            Grid.SetColumn(control, c * 2 + 1);
+            how.Children.Add(name);
+            how.Children.Add(control);
         }
         ComboBox Choices(string[] names, int chosen, Action<int> chose)
         {
@@ -285,26 +296,50 @@ public sealed class SampleWindow : Window
             return c;
         }
         string[] asIs = ["auto", "note", "smooth"];
-        Labelled("As", Choices(["it seems", "a note", "only smoother"], Array.IndexOf(asIs, Remaker.As), i => Remaker.As = asIs[i]),
-                 "A note made again from its harmonics, or only made smoother; as it seems, unless it was taken wrongly");
-        var bright = new Slider { Minimum = 0, Maximum = 1, Value = Remaker.Bright, Width = 80, Margin = new Thickness(0, -8) };
-        bright.ValueChanged += (_, _) => { Remaker.Bright = bright.Value; Tweaked(); };
-        Labelled("Bright", bright, "A note's harmonics above what its old rate could hold, falling away: none to the most");
+        Setting(0, 0, "As", Choices(["it seems", "a note", "only smoother"], Array.IndexOf(asIs, Remaker.As), i => Remaker.As = asIs[i]),
+                "A note made again from its harmonics, or only made smoother; as it seems, unless it was taken wrongly");
         int[] times = [2, 4, 0];
-        Labelled("Rate", Choices(["×2", "×4", "44,100"], Math.Max(0, Array.IndexOf(times, Remaker.Times)), i => Remaker.Times = times[i]),
-                 "How much faster it is made: more holds higher harmonics, and takes more memory");
-        var attack = new NumericUpDown { Minimum = 0, Maximum = 500, Increment = 5, Value = (decimal)Remaker.AttackMs, FormatString = "0", Width = 110 };
+        Setting(0, 1, "Rate", Choices(["×2", "×4", "44,100"], Math.Max(0, Array.IndexOf(times, Remaker.Times)), i => Remaker.Times = times[i]),
+                "How much faster it is made: more holds higher harmonics, and takes more memory");
+        var bright = new Slider { Minimum = 0, Maximum = 1, Value = Remaker.Bright, Margin = new Thickness(0, -8) };
+        bright.ValueChanged += (_, _) => { Remaker.Bright = bright.Value; Tweaked(); };
+        Setting(0, 2, "Bright", bright, "A note's harmonics above what its old rate could hold, falling away: none to the most");
+        var attack = new NumericUpDown { Minimum = 0, Maximum = 500, Increment = 5, Value = (decimal)Remaker.AttackMs, FormatString = "0 ms" };
         attack.ValueChanged += (_, _) => { Remaker.AttackMs = (double)(attack.Value ?? 0); Tweaked(); };
-        Labelled("Attack ms", attack, "Its start faded in over so long, softening a hard or clicking start; 0 as it is");
+        Setting(1, 0, "Attack", attack, "Its start faded in over so long, softening a hard or clicking start; 0 as it is");
         double[] decays = [0.5, 0.75, 1, 1.5, 2, 3, 4];
-        Labelled("Decay", Choices(["½ as fast", "¾ as fast", "as it is", "1½ times as fast", "twice as fast", "3 times as fast", "4 times as fast"], Math.Max(0, Array.IndexOf(decays, Remaker.Decay)), i => Remaker.Decay = decays[i]),
-                 "How fast it dies away after its loudest; where it loops, only up to the loop");
+        Setting(1, 1, "Decay", Choices(["½ as fast", "¾ as fast", "as it is", "1½ times as fast", "twice as fast", "3 times as fast", "4 times as fast"], Math.Max(0, Array.IndexOf(decays, Remaker.Decay)), i => Remaker.Decay = decays[i]),
+                "How fast it dies away after its loudest; where it loops, only up to the loop");
         string[] ends = ["keep", "fade", "trim"];
-        Labelled("End", Choices(["as it is", "faded out", "trimmed where quiet"], Array.IndexOf(ends, Remaker.End), i => Remaker.End = ends[i]),
-                 "Its end, where it doesn't loop: faded out, or cut where it is all but silent, its noisy tail gone");
-        Group("Loop");
-        Add("Loop this", "The loop made the part chosen", LoopChosen);
-        Add("No loop", "Plays once", () => SetLoop(0, 2, "No loop"));
+        Setting(1, 2, "End", Choices(["as it is", "faded out", "trimmed where quiet"], Array.IndexOf(ends, Remaker.End), i => Remaker.End = ends[i]),
+                "Its end, where it doesn't loop: faded out, or cut where it is all but silent, its noisy tail gone");
+        Button Across(string text, string tip, Action does)
+        {
+            var b = new Button { Content = text, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+            ToolTip.SetTip(b, tip);
+            b.Click += (_, _) => { does(); _view.Focus(); };
+            return b;
+        }
+        var remakeButtons = new StackPanel
+        {
+            Width = Wide,
+            Spacing = 8,
+            Children =
+            {
+                Across("Re-make", "Made again, cleaner, at a higher rate: a note held is heard for its pitch and harmonics and played again from them, its noise and graininess gone; a drum, a noise or a voice is only made smoother. Ctrl+Z undoes", () => _ = Remake()),
+                Across("Hear before", "As it was before it was re-made, to compare", () => { if (_old is { } o && WavOf(o.Data, o.LoopStart, o.LoopLength, o.Rate, false) is { } p) Player.Play(p); else Say("Nothing re-made yet to compare with"); }),
+            },
+        };
+        Grid.SetColumn(how, 1);
+        var remaking = new StackPanel
+        {
+            Spacing = 4,
+            Children =
+            {
+                new TextBlock { Text = "Re-make", FontSize = 12, Foreground = new SolidColorBrush(Color.Parse("#8A94AE")) },
+                new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 22, Children = { remakeButtons, how } },
+            },
+        };
 
         // Kept as it is now, or put back as it came, and the window closed.
         var keep = new Button { Content = "Keep", MinWidth = 90, HorizontalContentAlignment = HorizontalAlignment.Center };
@@ -317,7 +352,7 @@ public sealed class SampleWindow : Window
         Content = new Grid
         {
             Margin = new Thickness(18),
-            RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto,Auto"),
+            RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto,Auto,Auto"),
             RowSpacing = 10,
             Children =
             {
@@ -325,7 +360,8 @@ public sealed class SampleWindow : Window
                 new Border { [Grid.RowProperty] = 1, Child = _view },
                 new Border { [Grid.RowProperty] = 2, Child = _says },
                 new Border { [Grid.RowProperty] = 3, Child = buttons },
-                new StackPanel { [Grid.RowProperty] = 4, Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, keep } },
+                new Border { [Grid.RowProperty] = 4, Child = remaking, Margin = new Thickness(0, 0, 0, 4) },
+                new StackPanel { [Grid.RowProperty] = 5, Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, keep } },
             },
         };
         _view.Height = double.NaN;

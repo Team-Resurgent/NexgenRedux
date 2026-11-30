@@ -210,6 +210,9 @@ public sealed class SampleWindow : Window
     // As it was before it was last re-made, to hear it beside what it is now.
     private (short[] Data, int LoopStart, int LoopLength, double Rate)? _old;
     private bool _remaking;
+
+    // The sample as it was when it came to be edited here: what Cancel puts back.
+    private (short[] Data, int LoopStart, int LoopLength, bool PingPong, int Relative, int FineTune) _came;
     const int Longest = 4_000_000;
 
     public SampleWindow(Func<int> index, Func<SongSample> sample, Action before, Action after, Action<bool> undo)
@@ -271,10 +274,18 @@ public sealed class SampleWindow : Window
         Add("Loop this", "The loop made the part chosen", LoopChosen);
         Add("No loop", "Plays once", () => SetLoop(0, 2, "No loop"));
 
+        // Kept as it is now, or put back as it came, and the window closed.
+        var keep = new Button { Content = "Keep", MinWidth = 90, HorizontalContentAlignment = HorizontalAlignment.Center };
+        keep.Classes.Add("accent");
+        ToolTip.SetTip(keep, "The sample as it is now, and this closed");
+        keep.Click += (_, _) => Close();
+        var cancel = new Button { Content = "Cancel", MinWidth = 90, HorizontalContentAlignment = HorizontalAlignment.Center };
+        ToolTip.SetTip(cancel, "The sample put back as it was when it came here, re-made or not, and this closed");
+        cancel.Click += (_, _) => Cancel();
         Content = new Grid
         {
             Margin = new Thickness(18),
-            RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto"),
+            RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto,Auto"),
             RowSpacing = 10,
             Children =
             {
@@ -282,6 +293,7 @@ public sealed class SampleWindow : Window
                 new Border { [Grid.RowProperty] = 1, Child = _view },
                 new Border { [Grid.RowProperty] = 2, Child = _says },
                 new Border { [Grid.RowProperty] = 3, Child = buttons },
+                new StackPanel { [Grid.RowProperty] = 4, Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, keep } },
             },
         };
         _view.Height = double.NaN;
@@ -308,6 +320,10 @@ public sealed class SampleWindow : Window
         SongSample m = _sample();
         bool another = _index() != _shownIndex;
         _shownIndex = _index();
+        if (another)
+        {
+            _came = (m.Data, m.LoopStart, m.LoopLength, m.PingPong, m.Relative, m.FineTune);
+        }
         bool longer = m.Data.Length != _view.Data.Length;
         _view.Data = m.Data;
         _view.LoopStart = m.LoopStart;
@@ -556,6 +572,21 @@ public sealed class SampleWindow : Window
         {
             _remaking = false;
         }
+    }
+
+    // Put back as it came, if it has changed since (Ctrl+Z in the Music window brings the changes back), and closed.
+    private void Cancel()
+    {
+        SongSample m = _sample();
+        bool changed = !ReferenceEquals(m.Data, _came.Data) || m.LoopStart != _came.LoopStart || m.LoopLength != _came.LoopLength ||
+                       m.PingPong != _came.PingPong || m.Relative != _came.Relative || m.FineTune != _came.FineTune;
+        if (changed)
+        {
+            _before();
+            (m.Data, m.LoopStart, m.LoopLength, m.PingPong, m.Relative, m.FineTune) = _came;
+            _after();
+        }
+        Close();
     }
 
     private bool _holding;   // Space held: heard until it is let go

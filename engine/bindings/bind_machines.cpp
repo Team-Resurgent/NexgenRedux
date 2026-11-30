@@ -107,6 +107,19 @@ namespace nx
             }
         }
         bool windowFocused() { return platform().focused(); }
+        u32 windowDisplays() { return platform().displayCount(); }
+        u32 windowDisplay() { return platform().currentDisplay(); }
+        Vec2 windowDisplaySize(int index)
+        {
+            u32 w = 0, h = 0;
+            const u32 which = index < 0 ? platform().currentDisplay() : static_cast<u32>(index);
+            if (!platform().displaySize(which, w, h) && which == 0)
+            {
+                services().device->size(w, h);   // a console's screen: what is drawn
+            }
+            return Vec2(static_cast<float>(w), static_cast<float>(h));
+        }
+        float windowDpiScale() { return platform().dpiScale(); }
         int windowAntialias() { return services().solids ? static_cast<int>(services().solids->antialias()) : 0; }
         void windowSetAntialias(int value)
         {
@@ -280,6 +293,10 @@ namespace nx
         b.function("Pointer get_pointer() property", NX_FN(windowPointer), "How the pointer looks.");
         b.function("void set_pointer(Pointer) property", NX_FN(windowSetPointer), "Changes how it looks over the window, until changed again: a hand over a button, a bar over a field.");
         b.function("bool get_focused() property", NX_FN(windowFocused), "Whether it is the window being used: false while the player is in another, which is a time to pause.");
+        b.function("uint get_displays() property", NX_FN(windowDisplays), "How many displays there are: 1 on a console. Linux counts all of X's monitors as one.");
+        b.function("uint get_display() property", NX_FN(windowDisplay), "Which the window is most on, from 0.");
+        b.function("Vec2 displaySize(int display = -1)", NX_FN(windowDisplaySize), "A display's size in pixels, the window's own if -1: for choosing a window's size, or a full screen's. 0, 0 if there is no such display.");
+        b.function("float get_dpiScale() property", NX_FN(windowDpiScale), "How many pixels the system draws where a plain display draws one: 1 at 96 dots an inch, 1.5 or 2 on a sharp laptop's or a Retina display. 1 on a console.");
         b.function("bool message(const string &in title, const string &in text)", NX_FN(windowMessage), "The system's own box with a message and OK, waited for. False where there is none: on a console, or Linux with no zenity, kdialog or xmessage.");
         b.function("bool ask(const string &in title, const string &in question)", NX_FN(windowAsk), "The same with Yes and No: true for yes.");
         b.names("");

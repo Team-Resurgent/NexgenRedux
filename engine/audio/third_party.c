@@ -113,6 +113,11 @@ void nx_ogg_rewind(NxOgg* ogg)
     stb_vorbis_seek_start(ogg->vorbis);
 }
 
+int nx_ogg_seek(NxOgg* ogg, unsigned int frame)
+{
+    return stb_vorbis_seek(ogg->vorbis, frame);
+}
+
 void nx_ogg_close(NxOgg* ogg)
 {
     if (ogg)

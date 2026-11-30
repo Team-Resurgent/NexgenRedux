@@ -197,6 +197,59 @@ namespace nx
 
             const InputState& input() const override { return m_input; }
 
+            // Every monitor, as Windows lists them.
+            static std::vector<RECT> monitors()
+            {
+                std::vector<RECT> all;
+                EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR, HDC, LPRECT rect, LPARAM user) -> BOOL {
+                    reinterpret_cast<std::vector<RECT>*>(user)->push_back(*rect);
+                    return TRUE;
+                }, reinterpret_cast<LPARAM>(&all));
+                return all;
+            }
+
+            u32 displayCount() override
+            {
+                const size_t count = monitors().size();
+                return count ? static_cast<u32>(count) : 1;
+            }
+
+            bool displaySize(u32 index, u32& width, u32& height) override
+            {
+                const std::vector<RECT> all = monitors();
+                if (index >= all.size())
+                {
+                    return false;
+                }
+                width = static_cast<u32>(all[index].right - all[index].left);
+                height = static_cast<u32>(all[index].bottom - all[index].top);
+                return true;
+            }
+
+            u32 currentDisplay() override
+            {
+                MONITORINFO info = { sizeof(info) };
+                if (m_window == nullptr || !GetMonitorInfoW(MonitorFromWindow(m_window, MONITOR_DEFAULTTONEAREST), &info))
+                {
+                    return 0;
+                }
+                const std::vector<RECT> all = monitors();
+                for (size_t i = 0; i < all.size(); i++)
+                {
+                    if (EqualRect(&all[i], &info.rcMonitor))
+                    {
+                        return static_cast<u32>(i);
+                    }
+                }
+                return 0;
+            }
+
+            float dpiScale() override
+            {
+                const UINT dpi = m_window ? GetDpiForWindow(m_window) : GetDpiForSystem();
+                return dpi ? static_cast<float>(dpi) / 96.0f : 1.0f;
+            }
+
             bool takeClose() override
             {
                 const bool close = m_close;
@@ -471,6 +524,7 @@ namespace nx
                         pad.connected = connected;
                     }
                     m_input.pads[i] = pad;
+                    m_input.namePad(i, pad.connected ? "Xbox controller" : "");
                 }
                 u32 slot = 0;
                 for (HidPad& h : m_hidPads)
@@ -489,6 +543,7 @@ namespace nx
                         pad = {};
                         pad.connected = true;
                     }
+                    m_input.namePad(slot, h.mapping ? h.mapping->name : "Gamepad");
                     m_input.pads[slot++] = pad;
                 }
             }

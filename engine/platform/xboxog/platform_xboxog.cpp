@@ -88,6 +88,7 @@ namespace nx
                         m_rumble[i] = PadRumble();
                     }
                     m_input.pads[i] = m_pads[i] ? readPad(m_pads[i]) : Gamepad();
+                    m_input.namePad(i, m_pads[i] ? "Xbox controller" : "");
                     sendRumble(i);
                 }
                 readKeyboard();

@@ -509,8 +509,19 @@ namespace nx
             callWith(entry, "void onFocus(bool)", now, 1);
             m_focused = focused;
         }
-        // Keys, by name: down only while nobody is typing, up whenever a key told of as down is let go.
         Input& input = *m_services->input;
+        // Gamepads plugged in and taken out.
+        for (u32 p = 0; p < kMaxPads && !entry.failed; p++)
+        {
+            const bool connected = input.raw().pads[p].connected;
+            if (connected != m_pads[p])
+            {
+                m_pads[p] = connected;
+                const Arg pad[] = { Arg(static_cast<int>(p)), Arg(connected) };
+                callWith(entry, "void onPad(uint, bool)", pad, 2);
+            }
+        }
+        // Keys, by name: down only while nobody is typing, up whenever a key told of as down is let go.
         const InputState& raw = input.raw();
         for (u32 k = 0; k < static_cast<u32>(Key::Count) && !entry.failed; k++)
         {

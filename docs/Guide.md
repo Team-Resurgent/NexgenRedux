@@ -81,6 +81,7 @@ A screen is a class that implements `Screen`. The engine calls the methods it ha
 | `onSuspend()`, `onResume()` | When another screen opens on top, and closes again |
 | `onExit()` | Once, before it closes |
 | `onResize(width, height)` | Before an update, when what is drawn has changed size |
+| `onPad(pad, connected)` | When a gamepad is plugged in or taken out; `Input::padName(pad)` says what it is |
 | `onFocus(focused)` | When the window is left for another, and gone back to: a time to pause |
 | `onKey(key, down)` | When a key goes down or up, by the name `Input::key` takes |
 | `onText(text)` | With what was typed, as UTF-8, for a field of the screen's own |
@@ -1072,6 +1073,8 @@ screen is instant, until the budget needs the room. A missing image draws as a c
 hit.play();                      // as an effect
 hit.play(0.5f, -1, 1.2f);        // quieter, from the left, higher
 Voice music = tune.playMusic(0.8f, 2);
+music.loop(true, 12.5f, 60);     // its introduction once, then 12.5 to 60 seconds over and over
+music.position = 30;             // on to 30 seconds in, at once
 music.stop(1.5f);                // fading out
 ```
 
@@ -1505,6 +1508,8 @@ Window::antialias = AntialiasMsaa;         // smooth edges in space: AntialiasFx
 Window::pointer = PointerHand;             // over a button; PointerText over a field, PointerCrosshair to aim
 Window::pointerPicture(Assets::pixels("asset:sword.png"), 2, 2);   // a picture as the pointer, pointing from 2, 2
 if (!Window::focused) pause();             // the player is in another window
+Vec2 screen = Window::displaySize();       // the display it is on, in pixels; Window::displays says how many
+float sharp = Window::dpiScale;            // 1.5 at 150%, 2 on a Retina display: for text the system's own size
 if (Window::ask("Quit", "Leave without saving?")) Screens::home();   // the system's own box, waited for
 ```
 

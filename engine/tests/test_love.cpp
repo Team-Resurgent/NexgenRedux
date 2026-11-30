@@ -228,3 +228,42 @@ NX_TEST(gamesKeepTheirOwnFiles)
     open(bad, "class A : Screen { void onEnter() { Files::write(\"../x\", \"\"); } }");
     NX_EXPECT(bad.screens.failed());
 }
+
+NX_TEST(screensAreToldOfGamepads)
+{
+    Rig r;
+    NX_EXPECT(r.ok);
+    open(r, R"(
+        class A : Screen
+        {
+            string log;
+            void onPad(uint pad, bool connected) { log += "" + pad + (connected ? " in " + Input::padName(pad) : " out " + Input::padName(pad)) + ";"; Save::set("log", log); }
+        }
+    )");
+    NX_EXPECT(!r.screens.failed());
+    r.platform.state.pads[1].connected = true;
+    r.platform.state.namePad(1, "PS4 Controller");
+    r.step();
+    r.platform.state.pads[2].connected = true;   // one the system has no name for
+    r.step();
+    r.platform.state.pads[1].connected = false;
+    r.step();
+    NX_EXPECT(saved(r, "log", "1 in PS4 Controller;2 in Gamepad;1 out ;"));
+}
+
+NX_TEST(scriptsAskAboutDisplays)
+{
+    Rig r;
+    NX_EXPECT(r.ok);
+    open(r, R"(
+        class A : Screen
+        {
+            void onEnter()
+            {
+                Save::set("displays", "" + Window::displays + " " + Window::display + " " + Window::displaySize().x + "x" + Window::displaySize().y + " " + Window::displaySize(3).x + " " + Window::dpiScale);
+            }
+        }
+    )");
+    // Where there is one screen and nothing else known: what is drawn.
+    NX_EXPECT(saved(r, "displays", "1 0 1280x720 0 1"));
+}

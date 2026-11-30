@@ -70,6 +70,7 @@ namespace nx
         float pan = 0;    // -1 left to 1 right
         float pitch = 1;
         bool loop = false;
+        float loopStart = 0, loopEnd = 0;   // seconds: where a loop goes back to, and from (0, the end)
         Bus bus = Bus::Effects;
         u8 priority = 128;  // a higher one may take the voice of a lower one
         float fadeIn = 0;   // seconds
@@ -123,6 +124,10 @@ namespace nx
         void setPan(Voice voice, float pan);
         void setPitch(Voice voice, float pitch);
         void setPaused(Voice voice, bool paused);
+        // To so many seconds in, at once; not a stream, and a tracker's song only to its start.
+        void seek(Voice voice, float seconds);
+        // Loops it between two points in seconds (an end of 0 is the sound's end) from now; loop false plays on to the end.
+        void setLoop(Voice voice, bool loop, float start, float end);
         bool playing(Voice voice) const;
         // Seconds into the sound.
         float position(Voice voice) const;

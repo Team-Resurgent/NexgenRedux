@@ -80,6 +80,7 @@ namespace nx
                 for (DWORD i = 0; i < kMaxPads; i++)
                 {
                     m_input.pads[i] = readPad(i);
+                    m_input.namePad(i, m_input.pads[i].connected ? "Xbox 360 controller" : "");
                 }
                 readKeyboard();
                 return true;

@@ -22,7 +22,7 @@ namespace nx
         }
     }
 
-    enum class Verb : u8 { Play, Stop, Volume, Pan, Pitch, Pause, BusVolume, Master, Effects, GiveReverb, GiveEcho, GiveWaver };
+    enum class Verb : u8 { Play, Stop, Volume, Pan, Pitch, Pause, Seek, Loop, BusVolume, Master, Effects, GiveReverb, GiveEcho, GiveWaver };
 
     struct Audio::Command
     {
@@ -354,6 +354,46 @@ namespace nx
         return slotOf(voice) != nullptr;
     }
 
+    void Audio::seek(Voice voice, float seconds)
+    {
+        if (slotOf(voice))
+        {
+            Command command = {};
+            command.verb = Verb::Seek;
+            command.voice = static_cast<u8>(voice.value & 0xFF);
+            command.generation = voice.value >> 8;
+            command.value = seconds > 0 ? seconds : 0;
+            send(command);
+        }
+    }
+
+    void Audio::setLoop(Voice voice, bool loop, float start, float end)
+    {
+        if (slotOf(voice))
+        {
+            Command command = {};
+            command.verb = Verb::Loop;
+            command.voice = static_cast<u8>(voice.value & 0xFF);
+            command.generation = voice.value >> 8;
+            command.options.loop = loop;
+            command.value = start > 0 ? start : 0;
+            command.seconds = end > 0 ? end : 0;
+            send(command);
+        }
+    }
+
+    // The source to a frame, what is buffered left as it is. False if it can't go there.
+    static bool seekSource(const SoundData& sound, SoundDecoder* decoder, u64& played, u64 frame)
+    {
+        frame = frame < sound.frames ? frame : sound.frames;
+        if (decoder && !seekDecoder(*decoder, static_cast<u32>(frame)))
+        {
+            return false;
+        }
+        played = frame;
+        return true;
+    }
+
     float Audio::position(Voice voice) const
     {
         const Slot* slot = slotOf(voice);
@@ -630,6 +670,19 @@ namespace nx
         case Verb::Pause:
             channel.paused = c.value != 0 && !channel.stopping;
             break;
+        case Verb::Seek:
+            if (seekSource(*channel.sound, channel.decoder, channel.played, static_cast<u64>(c.value * channel.sound->rate)))
+            {
+                channel.position = 0;
+                channel.available = 0;
+                channel.ended = false;
+            }
+            break;
+        case Verb::Loop:
+            channel.options.loop = c.options.loop;
+            channel.options.loopStart = c.value;
+            channel.options.loopEnd = c.seconds;
+            break;
         default:
             break;
         }
@@ -662,14 +715,24 @@ namespace nx
                 ch.position -= used;
                 ch.available = keep;
                 u32 got = 0;
-                const u32 room = kSourceChunk + 1 - keep;
+                u32 room = kSourceChunk + 1 - keep;
                 i16* to = ch.samples + static_cast<size_t>(keep) * channels;
+                // A loop's points, in frames: back to its start from its end (the sound's, if it has none).
+                const u64 loopStart = static_cast<u64>(ch.options.loopStart * sound.rate);
+                const u64 loopEnd = ch.options.loopEnd > 0 ? static_cast<u64>(ch.options.loopEnd * sound.rate) : 0;
+                if (ch.options.loop && loopEnd > loopStart && ch.played >= loopEnd)
+                {
+                    seekSource(sound, ch.decoder, ch.played, loopStart);
+                }
+                if (ch.options.loop && loopEnd > loopStart && ch.played < loopEnd && loopEnd - ch.played < room)
+                {
+                    room = static_cast<u32>(loopEnd - ch.played);
+                }
                 if (ch.decoder)
                 {
                     got = decode(*ch.decoder, to, room);
-                    if (got == 0 && ch.options.loop && rewindDecoder(*ch.decoder))
+                    if (got == 0 && ch.options.loop && seekSource(sound, ch.decoder, ch.played, loopStart < sound.frames ? loopStart : 0))
                     {
-                        ch.played = 0;
                         got = decode(*ch.decoder, to, room);
                     }
                 }
@@ -677,7 +740,7 @@ namespace nx
                 {
                     if (ch.played >= sound.frames && ch.options.loop)
                     {
-                        ch.played = 0;
+                        ch.played = loopStart < sound.frames ? loopStart : 0;
                     }
                     const u64 left = sound.frames - ch.played;
                     got = left < room ? static_cast<u32>(left) : room;

@@ -4,6 +4,7 @@
 #include "base/types.h"
 
 #include <string>
+#include <stdio.h>
 #include <string.h>
 
 namespace nx
@@ -80,6 +81,15 @@ namespace nx
         bool mouseButtons[3] = {};     // left, right, middle
         bool hasMouse = false;
         Gamepad pads[kMaxPads];
+        // What each pad is, as the system or the pad database says: "Xbox controller", "PS4 Controller". Empty if not known.
+        char padNames[kMaxPads][48] = {};
+        void namePad(u32 pad, const char* name)
+        {
+            if (pad < kMaxPads)
+            {
+                snprintf(padNames[pad], sizeof(padNames[pad]), "%s", name ? name : "");
+            }
+        }
         // Fingers on a touch screen now, in the order they came: each keeps its id while it stays down.
         struct Touch
         {
@@ -254,6 +264,12 @@ namespace nx
         virtual bool setPointerPicture(const u8*, u32, u32, u32, u32) { return false; }
         virtual void hidePointer(bool) {}
         virtual bool focused() const { return true; }
+        // The displays there are, each's size in pixels, and the one the window is most on. A console's is its screen.
+        virtual u32 displayCount() { return 1; }
+        virtual bool displaySize(u32, u32&, u32&) { return false; }
+        virtual u32 currentDisplay() { return 0; }
+        // How many pixels the system draws for one of a plain display's: 1 at 96 dots an inch, 2 on a Retina display.
+        virtual float dpiScale() { return 1; }
         // Whether the player has just asked to close the window, with its close button: told once. The app then quits,
         // unless a screen keeps it open. Where that can't be stopped, pumpEvents() is false instead.
         virtual bool takeClose() { return false; }

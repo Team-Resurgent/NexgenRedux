@@ -569,6 +569,8 @@ namespace nx
             void setPitch(float pitch) { services().audio->setPitch(voice(), pitch); }
             void setPaused(bool paused) { services().audio->setPaused(voice(), paused); }
             void keep() { services().audio->keep(voice()); }
+            void seek(float seconds) { services().audio->seek(voice(), seconds); }
+            void loop(bool on, float start, float end) { services().audio->setLoop(voice(), on, start, end); }
         };
 
         static_assert(std::is_trivial_v<PlayingSound>);
@@ -1080,6 +1082,16 @@ namespace nx
         }
         const Gamepad* pad(u32 index) { return index < kMaxPads ? &services().input->raw().pads[index] : nullptr; }
         bool padConnected(u32 index) { const Gamepad* p = pad(index); return p && p->connected; }
+        std::string padName(u32 index)
+        {
+            const Gamepad* p = pad(index);
+            if (p == nullptr || !p->connected)
+            {
+                return "";
+            }
+            const char* name = services().input->raw().padNames[index];
+            return name[0] ? name : "Gamepad";
+        }
         Vec2 padLeft(u32 index) { const Gamepad* p = pad(index); return p ? Vec2(p->leftX, p->leftY) : Vec2(); }
         Vec2 padRight(u32 index) { const Gamepad* p = pad(index); return p ? Vec2(p->rightX, p->rightY) : Vec2(); }
         Vec2 padTriggers(u32 index) { const Gamepad* p = pad(index); return p ? Vec2(p->leftTrigger, p->rightTrigger) : Vec2(); }
@@ -1645,6 +1657,7 @@ namespace nx
             b.function("float get_wheel() property", NX_FN(inputWheel), "How far the mouse's wheel has just turned: up is more than 0.");
             b.function("bool key(const string &in name)", NX_FN(inputKey), "Whether a key is down, by its name: `A`, `1`, `Up`, `Space`, `Shift`, `Control`. Not while someone is typing. Actions are better for playing with, as they can be changed.");
             b.function("bool padConnected(uint pad)", NX_FN(padConnected), "Whether a gamepad (0 to 3) is plugged in.");
+            b.function("string padName(uint pad)", NX_FN(padName), "What it is, as the system or the pad database says: Xbox controller, a PlayStation or Switch pad's own name. Empty if none is plugged in.");
             b.function("bool addPadMapping(const string &in line)", NX_FN(inputAddPadMapping), "Which of a gamepad's buttons and axes is which, as a line of SDL's gamecontrollerdb.txt, for pads plugged in after it: on Windows and Linux, for pads that aren't XInput's or the kernel's own gamepads. False if it isn't one, or is for another system. A gamecontrollerdb.txt in the game's shared folder is read as the engine starts.");
             b.function("Vec2 padLeft(uint pad)", NX_FN(padLeft), "Left stick, -1 to 1, y up.");
             b.function("Vec2 padRight(uint pad)", NX_FN(padRight), "Right stick, -1 to 1, y up.");
@@ -1669,6 +1682,8 @@ namespace nx
             b.constructor("void f()", NX_OBJ_LAST(makePlaying), "Nothing.");
             b.method("bool get_playing() const property", NX_METHOD(PlayingSound, playing), "Whether it still is.");
             b.method("float get_position() const property", NX_METHOD(PlayingSound, position), "Seconds in.");
+            b.method("void set_position(float) property", NX_METHOD(PlayingSound, seek), "Goes there at once, in seconds, as a player's slider does. Not for an AudioStream, and a tracker's song only back to its start.");
+            b.method("void loop(bool on, float start = 0, float end = 0)", NX_METHOD(PlayingSound, loop), "Loops it from now, between two points in seconds (an end of 0 is its end): music with an introduction played once, then a part over and over. Off plays on to the end.");
             b.method("void stop(float fadeSeconds = 0)", NX_METHOD(PlayingSound, stop), "Ends it.");
             b.method("void fade(float volume, float seconds)", NX_METHOD(PlayingSound, setVolume), "Changes how loud it is, over a time.");
             b.method("void set_pan(float) property", NX_METHOD(PlayingSound, setPan), "From -1, left, to 1, right.");
@@ -1797,6 +1812,7 @@ namespace nx
             b.callback("void onResume()", "Called when that one closes again.");
             b.callback("void onExit()", "Called once, before it closes.");
             b.callback("void onResize(uint width, uint height)", "Called before an update when what is drawn has changed size, in pixels: the window was resized, or went full-screen.");
+            b.callback("void onPad(uint pad, bool connected)", "Called when a gamepad is plugged in or taken out, and for each that is there when the app starts: a time to pause, or to ask who is playing.");
             b.callback("void onFocus(bool focused)", "Called when the window is gone to or left for another: a time to pause.");
             b.callback("void onKey(const string &in key, bool down)", "Called when a key goes down or up, by its name as Input::key() takes it. Not down while someone is typing in a field.");
             b.callback("void onText(const string &in text)", "Called with what was typed since the last update, as UTF-8, after the keyboard's layout and Shift: for a field of the screen's own. Backspace and Enter are keys, not text.");

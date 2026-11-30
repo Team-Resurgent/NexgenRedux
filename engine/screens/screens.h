@@ -144,6 +144,7 @@ namespace nx
         bool m_quit = false;
         u32 m_width = 0, m_height = 0;
         bool m_focused = true;
+        bool m_pads[kMaxPads] = {};   // connected, as the screen was told
         bool m_keys[static_cast<size_t>(Key::Count)] = {};   // as the screen was told
         std::vector<std::pair<std::string, std::string>> m_events;
         std::vector<std::string> m_included;

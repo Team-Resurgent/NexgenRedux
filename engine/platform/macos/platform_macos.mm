@@ -257,6 +257,39 @@ namespace nx
                 return true;
             }
 
+            u32 displayCount() override
+            {
+                const NSUInteger count = [[NSScreen screens] count];
+                return count ? static_cast<u32>(count) : 1;
+            }
+
+            bool displaySize(u32 index, u32& width, u32& height) override
+            {
+                NSArray<NSScreen*>* screens = [NSScreen screens];
+                if (index >= [screens count])
+                {
+                    return false;
+                }
+                NSScreen* screen = screens[index];
+                const CGFloat scale = [screen backingScaleFactor] > 0 ? [screen backingScaleFactor] : 1;
+                width = static_cast<u32>([screen frame].size.width * scale);
+                height = static_cast<u32>([screen frame].size.height * scale);
+                return true;
+            }
+
+            u32 currentDisplay() override
+            {
+                NSScreen* screen = m_window ? [m_window screen] : nil;
+                const NSUInteger at = screen ? [[NSScreen screens] indexOfObject:screen] : NSNotFound;
+                return at == NSNotFound ? 0 : static_cast<u32>(at);
+            }
+
+            float dpiScale() override
+            {
+                const CGFloat scale = m_window ? [m_window backingScaleFactor] : [[NSScreen mainScreen] backingScaleFactor];
+                return scale > 0 ? static_cast<float>(scale) : 1.0f;
+            }
+
             bool takeClose() override
             {
                 if (m_delegate == nil || !m_delegate->quit)
@@ -628,9 +661,10 @@ namespace nx
 
             void readPads()
             {
-                for (Gamepad& pad : m_input.pads)
+                for (u32 i = 0; i < kMaxPads; i++)
                 {
-                    pad = {};
+                    m_input.pads[i] = {};
+                    m_input.namePad(i, "");
                 }
                 u32 next = 0;
                 for (GCController* controller in [GCController controllers])
@@ -640,6 +674,7 @@ namespace nx
                     {
                         continue;
                     }
+                    m_input.namePad(next, [controller vendorName] ? [[controller vendorName] UTF8String] : "Gamepad");
                     Gamepad& pad = m_input.pads[next++];
                     pad.connected = true;
                     // A pad works only while the window is in front.

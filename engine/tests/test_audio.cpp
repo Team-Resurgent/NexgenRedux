@@ -8,6 +8,7 @@
 #include "base/thread.h"
 
 #include <math.h>
+#include <algorithm>
 #include <stdlib.h>
 #include <string.h>
 #include <string>
@@ -767,4 +768,51 @@ NX_TEST(trackerLoopsMutesAndTakesChangesAsItPlays)
     NX_EXPECT(other == nullptr || !updateTracker(*song, *other));
     closeTracker(other);
     closeTracker(song);
+}
+
+NX_TEST(voicesSeekAndLoopBetweenPoints)
+{
+    Mixer m;
+    i16 samples[48000];
+    for (int i = 0; i < 48000; i++)
+    {
+        samples[i] = static_cast<i16>(sinf(static_cast<float>(i) * 0.06f) * 15000);
+    }
+    SoundData* sounds[2] = { load(makeWav(48000, 1, 48000, 440, 0.5f)), load(makeAdpcm(samples, 48000, 1, 48000)) };
+    for (SoundData* sound : sounds)
+    {
+        NX_EXPECT(sound != nullptr);
+        int owner = 0, l = 0, r = 0;
+        const Voice v = m.audio.play(*sound, &owner, {});
+        m.mix(480, l, r);
+        m.audio.seek(v, 0.5f);
+        m.mix(480, l, r);
+        NX_EXPECT(fabsf(m.audio.position(v) - 0.51f) < 0.005f);
+        // Between two points, over and over, from wherever it is.
+        m.audio.setLoop(v, true, 0.2f, 0.3f);
+        float lowest = 1, highest = 0;
+        for (int i = 0; i < 100; i++)
+        {
+            m.mix(480, l, r);
+            if (i > 60)
+            {
+                lowest = std::min(lowest, m.audio.position(v));
+                highest = std::max(highest, m.audio.position(v));
+            }
+        }
+        NX_EXPECT(m.audio.playing(v) && l > 5000);
+        NX_EXPECT(lowest >= 0.19f && highest <= 0.31f && highest - lowest > 0.05f);
+        // Let go: on to the end, and over.
+        m.audio.setLoop(v, false, 0, 0);
+        for (int i = 0; i < 20; i++)
+        {
+            m.mix(4800, l, r);
+        }
+        NX_EXPECT(!m.audio.playing(v));
+    }
+    m.audio.shutdown();
+    for (SoundData* sound : sounds)
+    {
+        freeSound(sound);
+    }
 }

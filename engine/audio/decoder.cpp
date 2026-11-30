@@ -276,6 +276,25 @@ namespace nx
         return true;
     }
 
+    bool seekDecoder(SoundDecoder& d, u32 frame)
+    {
+        if (frame == 0)
+        {
+            return rewindDecoder(d);
+        }
+        switch (d.sound->kind)
+        {
+        case SoundKind::Pcm:
+        case SoundKind::Adpcm:
+            d.frame = frame < d.sound->frames ? frame : d.sound->frames;
+            return true;
+        case SoundKind::Ogg:
+            return d.ogg && nx_ogg_seek(d.ogg, frame) != 0;
+        default:
+            return false;
+        }
+    }
+
     i16* decodeAll(const SoundData& sound, u32& frames)
     {
         SoundDecoder* d = openDecoder(sound);

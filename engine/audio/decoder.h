@@ -12,6 +12,8 @@ namespace nx
     // Interleaved samples, in the sound's own channels. Returns the frames written; 0 at the end.
     u32 decode(SoundDecoder& decoder, i16* samples, u32 frames);
     bool rewindDecoder(SoundDecoder& decoder);
+    // To a frame: false where it can't (a stream, or a tracker's song but to its start).
+    bool seekDecoder(SoundDecoder& decoder, u32 frame);
 
     // All of a sound as samples, for tools. Free with memFree.
     i16* decodeAll(const SoundData& sound, u32& frames);

@@ -366,6 +366,7 @@ Actions are `up`, `down`, `left`, `right`, `accept`, `cancel`, `fire`, `alternat
 | `float Input::get_wheel() property` | How far the mouse's wheel has just turned: up is more than 0. |
 | `bool Input::key(const string &in name)` | Whether a key is down, by its name: `A`, `1`, `Up`, `Space`, `Shift`, `Control`. Not while someone is typing. Actions are better for playing with, as they can be changed. |
 | `bool Input::padConnected(uint pad)` | Whether a gamepad (0 to 3) is plugged in. |
+| `string Input::padName(uint pad)` | What it is, as the system or the pad database says: Xbox controller, a PlayStation or Switch pad's own name. Empty if none is plugged in. |
 | `bool Input::addPadMapping(const string &in line)` | Which of a gamepad's buttons and axes is which, as a line of SDL's gamecontrollerdb.txt, for pads plugged in after it: on Windows and Linux, for pads that aren't XInput's or the kernel's own gamepads. False if it isn't one, or is for another system. A gamecontrollerdb.txt in the game's shared folder is read as the engine starts. |
 | `Vec2 Input::padLeft(uint pad)` | Left stick, -1 to 1, y up. |
 | `Vec2 Input::padRight(uint pad)` | Right stick, -1 to 1, y up. |
@@ -396,6 +397,8 @@ Something that is playing. Safe to use after it has ended.
 | `Voice()` | Nothing. |
 | `bool get_playing() const property` | Whether it still is. |
 | `float get_position() const property` | Seconds in. |
+| `void set_position(float) property` | Goes there at once, in seconds, as a player's slider does. Not for an AudioStream, and a tracker's song only back to its start. |
+| `void loop(bool on, float start = 0, float end = 0)` | Loops it from now, between two points in seconds (an end of 0 is its end): music with an introduction played once, then a part over and over. Off plays on to the end. |
 | `void stop(float fadeSeconds = 0)` | Ends it. |
 | `void fade(float volume, float seconds)` | Changes how loud it is, over a time. |
 | `void set_pan(float) property` | From -1, left, to 1, right. |
@@ -1642,6 +1645,10 @@ The window, on a computer: full-screen or not, its size, title and pointer, and 
 | `Pointer Window::get_pointer() property` | How the pointer looks. |
 | `void Window::set_pointer(Pointer) property` | Changes how it looks over the window, until changed again: a hand over a button, a bar over a field. |
 | `bool Window::get_focused() property` | Whether it is the window being used: false while the player is in another, which is a time to pause. |
+| `uint Window::get_displays() property` | How many displays there are: 1 on a console. Linux counts all of X's monitors as one. |
+| `uint Window::get_display() property` | Which the window is most on, from 0. |
+| `Vec2 Window::displaySize(int display = -1)` | A display's size in pixels, the window's own if -1: for choosing a window's size, or a full screen's. 0, 0 if there is no such display. |
+| `float Window::get_dpiScale() property` | How many pixels the system draws where a plain display draws one: 1 at 96 dots an inch, 1.5 or 2 on a sharp laptop's or a Retina display. 1 on a console. |
 | `bool Window::message(const string &in title, const string &in text)` | The system's own box with a message and OK, waited for. False where there is none: on a console, or Linux with no zenity, kdialog or xmessage. |
 | `bool Window::ask(const string &in title, const string &in question)` | The same with Yes and No: true for yes. |
 
@@ -1824,6 +1831,7 @@ One place in the app. A screen's main.as has a class that implements this; it ma
 | `void onResume()` | Called when that one closes again. |
 | `void onExit()` | Called once, before it closes. |
 | `void onResize(uint width, uint height)` | Called before an update when what is drawn has changed size, in pixels: the window was resized, or went full-screen. |
+| `void onPad(uint pad, bool connected)` | Called when a gamepad is plugged in or taken out, and for each that is there when the app starts: a time to pause, or to ask who is playing. |
 | `void onFocus(bool focused)` | Called when the window is gone to or left for another: a time to pause. |
 | `void onKey(const string &in key, bool down)` | Called when a key goes down or up, by its name as Input::key() takes it. Not down while someone is typing in a field. |
 | `void onText(const string &in text)` | Called with what was typed since the last update, as UTF-8, after the keyboard's layout and Shift: for a field of the screen's own. Backspace and Enter are keys, not text. |

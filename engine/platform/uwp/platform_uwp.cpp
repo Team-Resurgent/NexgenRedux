@@ -218,6 +218,7 @@ namespace nx
                         pad.rightTrigger = static_cast<float>(reading.RightTrigger);
                     }
                     m_input.pads[i] = pad;
+                    m_input.namePad(i, pad.connected ? "Xbox controller" : "");
                 }
             }
 

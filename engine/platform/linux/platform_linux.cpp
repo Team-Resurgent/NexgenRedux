@@ -75,6 +75,7 @@ namespace nx
             // For a pad the gamepad database knows: its own buttons and axes, numbered as SDL numbers them on Linux, so
             // that the database's lines fit. Without one, the kernel's names for its buttons are used.
             const PadMapping* mapping = nullptr;
+            char name[48] = {};
             RawPad raw;
             u16 buttonCodes[RawPad::kButtons] = {};
             u32 buttonCount = 0;
@@ -102,6 +103,9 @@ namespace nx
                 ioctl(file, EVIOCGBIT(EV_ABS, sizeof(absolutes)), absolutes);
                 const auto hasKey = [&](u32 code) { return (keys[code / 8] & (1 << (code % 8))) != 0; };
                 const auto hasAbs = [&](u32 code) { return (absolutes[code / 8] & (1 << (code % 8))) != 0; };
+                name[0] = 0;
+                ioctl(file, EVIOCGNAME(sizeof(name)), name);
+                name[sizeof(name) - 1] = 0;
                 input_id id = {};
                 if (ioctl(file, EVIOCGID, &id) >= 0)
                 {
@@ -419,6 +423,25 @@ namespace nx
             }
 
             const InputState& input() const override { return m_input; }
+
+            // X's screen, which holds every monitor; its scale as the desktop sets Xft.dpi.
+            bool displaySize(u32 index, u32& width, u32& height) override
+            {
+                if (m_display == nullptr || index > 0)
+                {
+                    return false;
+                }
+                width = static_cast<u32>(DisplayWidth(m_display, DefaultScreen(m_display)));
+                height = static_cast<u32>(DisplayHeight(m_display, DefaultScreen(m_display)));
+                return true;
+            }
+
+            float dpiScale() override
+            {
+                const char* dpi = m_display ? XGetDefault(m_display, "Xft", "dpi") : nullptr;
+                const float value = dpi ? static_cast<float>(atof(dpi)) : 0;
+                return value > 0 ? value / 96.0f : 1.0f;
+            }
 
             bool takeClose() override
             {
@@ -917,6 +940,7 @@ namespace nx
                         pad.connected = true;
                     }
                     m_input.pads[i] = pad;
+                    m_input.namePad(i, m_pads[i].file < 0 ? "" : m_pads[i].mapping ? m_pads[i].mapping->name : m_pads[i].name);
                 }
             }
 

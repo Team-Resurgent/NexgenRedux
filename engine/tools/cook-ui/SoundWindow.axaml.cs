@@ -47,6 +47,13 @@ public partial class SoundWindow : Window
         public List<(string Name, string Line, string About)> Presets = [];
     }
     private static readonly List<FontEntry> s_fonts = [];
+    private static readonly List<string> s_known = [];   // told of by other windows, read as this one opens
+
+    // A SoundFont used elsewhere (a MIDI file made into a song with it), to be listed here too.
+    public static void KnowFont(string path)
+    {
+        if (!s_known.Contains(path, StringComparer.OrdinalIgnoreCase)) s_known.Add(path);
+    }
     private string? _fontLine;   // a SoundFont's preset chosen: the sound is it, not the line's
 
     private const int Effects = 0, Instruments = 1, FirstFont = 2;
@@ -379,12 +386,18 @@ public partial class SoundWindow : Window
                 _instruments.Add((r.GetProperty("name").GetString() ?? "", r.GetProperty("line").GetString() ?? "", about));
             }
         }
+        // SoundFonts other windows used, listed too.
+        foreach (string known in s_known.ToList())
+        {
+            await LoadFont(known);
+        }
+        ShowKinds(StartKind.SelectedIndex);
         // Opened on a SoundFont's line: that SoundFont, and its preset chosen.
         if (_fontLine is { } seededFont && System.Text.RegularExpressions.Regex.Match(seededFont, "^soundfont\\s+\"([^\"]+)\"") is { Success: true } m)
         {
             int kind = await LoadFont(m.Groups[1].Value);
             ShowKinds(kind >= 0 ? kind : Instruments);
-            _name = PresetsOf(StartKind.SelectedIndex).FirstOrDefault(p => p.Line == seededFont).Name ?? _name;
+            _name = PresetsOf(StartKind.SelectedIndex).FirstOrDefault(p => p.Line == seededFont || seededFont.StartsWith(p.Line + " ", StringComparison.Ordinal)).Name ?? _name;
         }
         _presets.Clear();
         _presets.AddRange(PresetsOf(StartKind.SelectedIndex));

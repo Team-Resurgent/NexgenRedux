@@ -220,6 +220,7 @@ namespace
         std::vector<signed char> data;
         bool loops = false;     // all of it, as those made here loop
         bool fromFont = false;  // a SoundFont's: its XM instrument as it was made, not the sample here
+        int fontBank = 0, fontProgram = 0, fontKey = -1;   // which preset, and for a drum which key
         xm::Instrument made;
         int volume = 52;
         // A MOD's own sample keeps its loop and finetune as they were.
@@ -921,6 +922,9 @@ int musicImport(int argc, char** argv)
                 inst.made.name = name;
                 inst.name = name;
                 inst.fromFont = true;
+                inst.fontBank = preset->bank;
+                inst.fontProgram = preset->program;
+                inst.fontKey = n.channel == 9 ? n.key : -1;
                 inst.volume = 64;
                 instruments.push_back(inst);
                 keyOf.push_back(key);
@@ -1176,6 +1180,16 @@ int musicImport(int argc, char** argv)
     {
         fprintf(stderr, "cannot write %s\n", to.c_str());
         return 1;
+    }
+    // Which of the SoundFont's presets each of its instruments is, for an editor to change it again.
+    for (size_t i = 0; i < instruments.size(); i++)
+    {
+        const Instrument& inst = instruments[i];
+        if (!inst.fromFont) continue;
+        if (inst.fontKey >= 0)
+            printf("instrument %zu soundfont %d:%d key %d\n", i + 1, inst.fontBank, inst.fontProgram, inst.fontKey);
+        else
+            printf("instrument %zu soundfont %d:%d\n", i + 1, inst.fontBank, inst.fontProgram);
     }
     printf("%s: %zu notes, %zu instruments, %d channels, %ld patterns", to.c_str(), notes.size() - static_cast<size_t>(dropped), instruments.size(), channels, patterns);
     if (dropped) printf(", %d notes left out where more played at once than there are channels", dropped);

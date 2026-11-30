@@ -67,7 +67,8 @@ namespace
         "      --no-soundfont       the MIDI file alone\n"
         "  cook music soundfont <font.sf2>   its presets, a line of JSON each: bank, program, name, kit\n"
         "  cook music soundfont <font.sf2> <bank:program> <out.xm> [--tempo N]   one of them as an XM of one\n"
-        "                           instrument: its samples across the keys, tuned, with its envelope\n"
+        "                           instrument: its samples across the keys, tuned, with its envelope;\n"
+        "                           --key N one key of it alone, played at C-4, as a drum of a kit\n"
         "  cook music info <song>   its name and channels\n"
         "  cook music instruments   the sounds made for instruments and drums, a line of JSON each: name, line, held,\n"
         "                           and General MIDI's instruments it is for\n"
@@ -326,7 +327,7 @@ namespace
 {
     // A SoundFont's preset as an XM of one instrument, its notes C-0 to B-7 as MIDI's 12 to 107, envelopes in ticks at
     // a tempo; with a note at a key held for a while, if asked, to hear it.
-    bool soundfontSong(const sf2::Font& font, int bank, int program, int tempo, int key, xm::Song& song, std::string& why)
+    bool soundfontSong(const sf2::Font& font, int bank, int program, int tempo, int key, xm::Song& song, std::string& why, int only = -1)
     {
         const sf2::Preset* preset = nullptr;
         for (const sf2::Preset& p : font.presets)
@@ -337,7 +338,8 @@ namespace
             return false;
         }
         xm::Instrument inst;
-        if (!sf2::instrument(font, *preset, 2500.0 / std::max(32, tempo), inst))
+        const double tickMs = 2500.0 / std::max(32, tempo);
+        if (only >= 0 ? !sf2::key(font, *preset, only, tickMs, inst) : !sf2::instrument(font, *preset, tickMs, inst))
         {
             why = "its preset " + preset->name + " has no samples to play";
             return false;
@@ -393,15 +395,18 @@ namespace
             }
             return 0;
         }
-        int bank = 0, program = 0, tempo = 125;
+        int bank = 0, program = 0, tempo = 125, only = -1;
         if (argc < 3 || !readPreset(argv[1], bank, program))
         {
-            return wrong("cook music soundfont FILE.sf2 BANK:PROGRAM OUT.xm [--tempo N]");
+            return wrong("cook music soundfont FILE.sf2 BANK:PROGRAM OUT.xm [--tempo N] [--key N]");
         }
         for (int i = 3; i + 1 < argc; i++)
+        {
             if (!strcmp(argv[i], "--tempo")) tempo = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--key")) only = std::max(0, std::min(127, atoi(argv[++i])));
+        }
         xm::Song song;
-        if (!soundfontSong(font, bank, program, tempo, -1, song, why))
+        if (!soundfontSong(font, bank, program, tempo, -1, song, why, only))
         {
             fprintf(stderr, "%s: %s\n", argv[0], why.c_str());
             return 1;

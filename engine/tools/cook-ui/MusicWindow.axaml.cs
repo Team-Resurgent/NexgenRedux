@@ -1007,6 +1007,17 @@ public partial class MusicWindow : Window
         OpenPath(to);
         _path = null;   // saved where the user says, not the made one
         _clean = null;  // and not saved yet
+        _lines.Clear();
+        int fontAt = chosen.IndexOf("--soundfont");
+        if (fontAt >= 0 && fontAt + 1 < chosen.Count)
+        {
+            string font = chosen[fontAt + 1];
+            SoundWindow.KnowFont(font);
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(output, "^instrument (\\d+) soundfont (\\d+:\\d+)( key \\d+)?\\s*$", System.Text.RegularExpressions.RegexOptions.Multiline))
+            {
+                _lines[int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)] = $"soundfont \"{font}\" {m.Groups[2].Value}{m.Groups[3].Value}";
+            }
+        }
         Status.Text = output.Trim()[(output.Trim().LastIndexOf(": ", StringComparison.Ordinal) + 2)..];
     }
 
@@ -1059,12 +1070,13 @@ public partial class MusicWindow : Window
     {
         string line = (SoundLine.Text ?? "").Trim();
         if (line.Length == 0) return;
-        if (System.Text.RegularExpressions.Regex.Match(line, "^soundfont\\s+\"([^\"]+)\"\\s+(\\d+:\\d+)") is { Success: true } font)
+        if (System.Text.RegularExpressions.Regex.Match(line, "^soundfont\\s+\"([^\"]+)\"\\s+(\\d+:\\d+)(?:\\s+key\\s+(\\d+))?") is { Success: true } font)
         {
+            List<string> keyed = font.Groups[3].Success ? ["--key", font.Groups[3].Value] : [];
             // A SoundFont's preset: the cook makes it an instrument of its own, all its samples across the keys, tuned, with
             // its envelope, at the song's tempo; that fills this slot as it is.
             string made = Temp(".xm");
-            (int done, _, string why) = await FontTool.Run(["music", "soundfont", font.Groups[1].Value, font.Groups[2].Value, made, "--tempo", _song.Tempo.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+            (int done, _, string why) = await FontTool.Run(["music", "soundfont", font.Groups[1].Value, font.Groups[2].Value, made, "--tempo", _song.Tempo.ToString(System.Globalization.CultureInfo.InvariantCulture), .. keyed]);
             if (done != 0 || !File.Exists(made))
             {
                 Status.Text = why.Trim();

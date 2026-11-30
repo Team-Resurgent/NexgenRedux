@@ -1244,6 +1244,12 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `bool Space::get_lines() property` | Whether only the edges of triangles are drawn. |
 | `void Space::set_lines(bool) property` | Draws only those, to see how things are made. |
 | `void Space::shadows(float strength, float distance = 40)` | How dark they are, 0 to 1, and how far they reach. Simple ones are drawn where the GPU can't do real ones. |
+| `bool Space::get_hdr() property` | Whether it is drawn in light brighter than white. |
+| `void Space::set_hdr(bool) property` | Draws it in light brighter than white, and brings that back for the screen: what is brighter than white spills light and rolls off toward white instead of being cut off. Lights, glows and colours above 1 then mean something. Where `floatPictures`; elsewhere as it was. |
+| `float Space::get_exposure() property` | How much brighter or darker light brighter than white is made for the screen. |
+| `void Space::set_exposure(float) property` | 1 as it is; 2 twice as bright, 0.5 half. |
+| `void Space::hdrBloom(float strength = 0.4, float threshold = 1, float spread = 1)` | How much light spills from what is brighter than the threshold, with `hdr`: 1 is white. 0 for none. |
+| `bool Space::get_floatPictures() property` | Whether the GPU has float pictures, for `hdr` and particles with "gpu": true. On Windows, Linux and macOS; not on the Xboxes. |
 | `void Space::farthest(float distance)` | Nothing beyond is drawn. |
 | `Vec3 Space::get_gravity() property` | What pulls on those that feel it. |
 | `void Space::set_gravity(const Vec3 &in) property` | Metres a second, each second. It starts as that of the Earth. |

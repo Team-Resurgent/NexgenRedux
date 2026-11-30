@@ -544,6 +544,18 @@ namespace nx
             {
                 s.spin = v.number();
             }
+            else if (is("gpu"))
+            {
+                s.gpu = v.flag();
+            }
+            else if (is("most"))
+            {
+                s.most = v.number() < 1 ? 1 : v.number() > 1048576 ? 1048576 : static_cast<u32>(v.number());
+            }
+            else if (is("turbulence"))
+            {
+                s.turbulence = v.number();
+            }
             else
             {
                 if (s.texture)

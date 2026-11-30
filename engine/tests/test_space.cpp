@@ -1496,6 +1496,10 @@ NX_TEST(scriptsUseSpace)
                 uint first = roof.vertices;
                 roof.cylinder(Vec3(), 1, 1, 0);
                 roof.move(first, Vec3(0, 1, 0), Vec3(0, 45, 0));
+                Space::hdr = true;
+                Space::exposure = 1.5f;
+                Space::hdrBloom(0.5f, 1.2f);
+                if (!Space::hdr || abs(Space::exposure - 1.5f) > 0.001f || !Space::floatPictures) { array<int> nope; nope[1] = 0; }
                 roof.setPlace(0, Vec3(0.5f, 3, 1));
                 roof.setColor(0, Green);
                 roof.setNormal(0, Vec3(0, 2, 0));
@@ -1796,7 +1800,8 @@ NX_TEST(particlesFlyInSpace)
     p.rig.platform.extraPath = "scene.json";
     p.rig.platform.extraText = R"({ "particles": {
         "spark": { "life": [0.5, 1], "speed": [4, 5], "size": [0.2, 0], "spread": 60, "color": "#ffff00", "gravity": 1 },
-        "smoke": { "life": 2, "speed": 1, "size": [0.5, 2], "spread": 20, "color": "#808080", "blend": "alpha", "fadeIn": 0.2, "spin": 90 } } })";
+        "smoke": { "life": 2, "speed": 1, "size": [0.5, 2], "spread": 20, "color": "#808080", "blend": "alpha", "fadeIn": 0.2, "spin": 90 },
+        "swarm": { "gpu": true, "most": 5000, "turbulence": 2, "life": 3, "speed": 1, "size": 0.1, "color": "#ffffff" } } })";
     NX_EXPECT(p.world.load("scene.json", "showcase/shapes"));
     NX_EXPECT(p.space.burst("spark", { 0, 1, 0 }, 100, { 0, 1, 0 }));
     NX_EXPECT(!p.space.burst("none", { 0, 1, 0 }, 100, { 0, 1, 0 }));
@@ -1815,6 +1820,12 @@ NX_TEST(particlesFlyInSpace)
     // Never more than there is room for.
     p.space.burst("smoke", {}, 100000, { 0, 1, 0 });
     NX_EXPECT(p.space.particles() <= 500);
+    // On the GPU: not counted among those on the CPU, made new when it is next drawn, and all of them drawn.
+    const u32 before = p.space.particles();
+    NX_EXPECT(p.space.burst("swarm", {}, 1000, { 0, 1, 0 }) && p.space.particles() == before);
+    p.step();
+    p.draw(1);
+    NX_EXPECT(p.rig.device->stats().rejected == 0 && p.rig.device->stats().triangles >= 128 * 128 * 2);
     p.world.clear();
     NX_EXPECT(p.space.particles() == 0);
 }

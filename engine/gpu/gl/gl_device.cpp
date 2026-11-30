@@ -36,7 +36,7 @@ namespace nx::gpu
             GL_TEXTURE_MAX_LEVEL = 0x813D, GL_RGBA8 = 0x8058, GL_TEXTURE0 = 0x84C0, GL_DEPTH24_STENCIL8 = 0x88F0, GL_ARRAY_BUFFER = 0x8892,
             GL_STREAM_DRAW = 0x88E0, GL_STATIC_DRAW = 0x88E4, GL_FRAGMENT_SHADER = 0x8B30, GL_VERTEX_SHADER = 0x8B31, GL_COMPILE_STATUS = 0x8B81,
             GL_LINK_STATUS = 0x8B82, GL_READ_FRAMEBUFFER = 0x8CA8, GL_DRAW_FRAMEBUFFER = 0x8CA9, GL_FRAMEBUFFER_COMPLETE = 0x8CD5,
-            GL_COLOR_ATTACHMENT0 = 0x8CE0, GL_FRAMEBUFFER = 0x8D40, GL_RENDERBUFFER = 0x8D41, GL_DEPTH_STENCIL_ATTACHMENT = 0x821A, GL_RGBA16F = 0x881A, GL_DEPTH_STENCIL = 0x84F9, GL_UNSIGNED_INT_24_8 = 0x84FA,
+            GL_COLOR_ATTACHMENT0 = 0x8CE0, GL_FRAMEBUFFER = 0x8D40, GL_RENDERBUFFER = 0x8D41, GL_DEPTH_STENCIL_ATTACHMENT = 0x821A, GL_RGBA16F = 0x881A, GL_RGBA32F = 0x8814, GL_POINTS = 0x0000, GL_COLOR_ATTACHMENT1 = 0x8CE1, GL_DEPTH_STENCIL = 0x84F9, GL_UNSIGNED_INT_24_8 = 0x84FA,
             GL_CULL_NONE = 0, GL_UNSIGNED_SHORT = 0x1403, GL_REPEAT = 0x2901, GL_MIRRORED_REPEAT = 0x8370, GL_NO_ERROR = 0, GL_LINEAR_MIPMAP_LINEAR = 0x2703, GL_POLYGON_OFFSET_FILL = 0x8037,
             GL_DEPTH_CLAMP = 0x864F, GL_TEXTURE1 = 0x84C1, GL_TEXTURE2 = 0x84C2, GL_TEXTURE_3D = 0x806F, GL_TEXTURE_2D_ARRAY = 0x8C1A, GL_TEXTURE_WRAP_R = 0x8072, GL_DEPTH_COMPONENT = 0x1902, GL_DEPTH_COMPONENT32F = 0x8CAC, GL_DEPTH_ATTACHMENT = 0x8D00,
             GL_TEXTURE_COMPARE_MODE = 0x884C, GL_TEXTURE_COMPARE_FUNC = 0x884D, GL_COMPARE_REF_TO_TEXTURE = 0x884E, GL_ELEMENT_ARRAY_BUFFER = 0x8893,
@@ -95,6 +95,7 @@ namespace nx::gpu
         F(void, DisableVertexAttribArray, (GLuint)) \
         F(void, DrawArrays, (GLenum, GLint, GLsizei)) \
         F(void, DrawBuffer, (GLenum)) \
+        F(void, DrawBuffers, (GLsizei, const GLenum*)) \
         F(void, DrawElements, (GLenum, GLsizei, GLenum, const void*)) \
         F(void, DrawElementsInstanced, (GLenum, GLsizei, GLenum, const void*, GLsizei)) \
         F(void, Enable, (GLenum)) \
@@ -245,6 +246,25 @@ void main()
             bool dynamic;
         };
 
+        // Particles on the GPU: places and ages, then speeds and lives, twice over, one read as the other is written.
+        struct SwarmSlot
+        {
+            GLuint texture[2][2];
+            GLuint target[2];
+            u32 side, current, next;
+            bool used;
+        };
+
+        // What the Swarm block holds: see kSwarmCommon.
+        struct SwarmUniforms
+        {
+            float viewProjection[16];
+            float right[4], up[4], colorStart[4], colorEnd[4], light[4], sizes[4], move[4], more[4], fresh[4];
+        };
+
+        constexpr u32 kSwarms = 16;
+        constexpr u32 kFreshMost = 65536;
+
         struct TextureSlot
         {
             GLuint texture;
@@ -263,6 +283,7 @@ void main()
             GLuint target, color, depth;
             u32 width, height, samples;
             bool tried;
+            bool bright;   // in light brighter than white
         };
 
         class GlDevice final : public Device
@@ -289,6 +310,20 @@ void main()
                 m_effects.forEach([&](EffectSlot& e) { gl.DeleteProgram(e.program); });
                 gl.DeleteProgram(m_blurProgram);
                 gl.DeleteProgram(m_copyProgram);
+                gl.DeleteProgram(m_tonemapProgram);
+                for (u32 i = 0; i < kSwarms; i++)
+                {
+                    Swarm h;
+                    h.value = i + 1;
+                    destroySwarm(h);
+                }
+                for (GLuint& program : m_swarmPrograms)
+                {
+                    gl.DeleteProgram(program);
+                }
+                gl.DeleteBuffers(1, &m_swarmBlock);
+                gl.DeleteBuffers(1, &m_swarmFresh);
+                gl.DeleteVertexArrays(1, &m_swarmArray);
                 for (GLuint& program : m_spacePrograms)
                 {
                     gl.DeleteProgram(program);
@@ -871,6 +906,9 @@ void main()
                 NX_ASSERT(m_inFrame && !m_shadowing);
                 ViewUniforms u;
                 fillView(u, view, true);
+                m_swarmViewProjection = u.viewProjection;
+                m_swarmRight = view.right.normalized();
+                m_swarmUp = view.up.normalized();
                 // The sky shown in what shines: its picture, on 14, repeated round, its smaller copies for the rough.
                 const TextureSlot* sky = view.skyPicture ? m_textures.get(view.skyPicture) : nullptr;
                 u.skyInfo[0] = sky ? 1.0f : 0.0f;
@@ -1389,6 +1427,361 @@ void main()
                 out[11] = 0;
             }
 
+            bool floatPictures() const override { return true; }
+
+            bool beginHdr() override
+            {
+                if (m_screenTarget || !m_inFrame || m_hdrOn || m_smoothing || !copyTargets())
+                {
+                    return false;
+                }
+                if (m_tonemapProgram == 0)
+                {
+                    char error[256];
+                    const char* vertex[2] = { shaders::kMeshCommon, shaders::kScreenVertex };
+                    const char* fragment[2] = { "#version 330 core\n", shaders::kTonemapFragment };
+                    m_tonemapProgram = effectProgram(vertex, 2, fragment, 2, error, sizeof(error));
+                    if (m_tonemapProgram == 0)
+                    {
+                        NX_ERROR("opengl: tone: %s", error);
+                        return false;
+                    }
+                }
+                if (m_hdrTarget == 0)
+                {
+                    // Float colour, and the screen's own depth.
+                    const bool fine = makeTarget(m_hdrColor, m_hdrTarget, GL_RGBA16F, GL_FLOAT_, m_width, m_height);
+                    gl.BindFramebuffer(GL_FRAMEBUFFER, m_hdrTarget);
+                    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, m_depth);
+                    const bool complete = fine && gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+                    gl.BindFramebuffer(GL_FRAMEBUFFER, m_target);
+                    if (!complete)
+                    {
+                        gl.DeleteFramebuffers(1, &m_hdrTarget);
+                        gl.DeleteTextures(1, &m_hdrColor);
+                        m_hdrTarget = m_hdrColor = 0;
+                        return false;
+                    }
+                }
+                // What the screen has so far, under what is drawn now.
+                gl.Disable(GL_SCISSOR_TEST);
+                gl.BindFramebuffer(GL_READ_FRAMEBUFFER, m_target);
+                gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_hdrTarget);
+                const GLint w = static_cast<GLint>(m_width), h = static_cast<GLint>(m_height);
+                gl.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                m_hdrWas = m_target;
+                m_target = m_hdrTarget;
+                gl.BindFramebuffer(GL_FRAMEBUFFER, m_target);
+                m_hdrOn = true;
+                return true;
+            }
+
+            void endHdr(const Hdr& hdr, const Scissor& area) override
+            {
+                if (!m_hdrOn)
+                {
+                    return;
+                }
+                endSmooth({});
+                m_hdrOn = false;
+                const Scissor all;
+                if (hdr.bloom > 0)
+                {
+                    const auto step = [&](float what, u32 width, u32 height, float strength)
+                    {
+                        float values[16] = { what, hdr.threshold, strength, 0, hdr.spread / static_cast<float>(width), hdr.spread / static_cast<float>(height) };
+                        setValues(values, 0, all);
+                    };
+                    for (u32 i = 0; i < kBlurs; i++)
+                    {
+                        step(i == 0 ? 0.0f : 1.0f, i == 0 ? m_width : m_blurs[i - 1].width, i == 0 ? m_height : m_blurs[i - 1].height, 1);
+                        pass(m_blurProgram, i == 0 ? m_hdrColor : m_blurs[i - 1].texture, m_blurs[i].target, all, m_blurs[i].width, m_blurs[i].height, false);
+                    }
+                    for (u32 i = kBlurs - 1; i > 0; i--)
+                    {
+                        step(2, m_blurs[i].width, m_blurs[i].height, 0.8f);
+                        pass(m_blurProgram, m_blurs[i].texture, m_blurs[i - 1].target, all, m_blurs[i - 1].width, m_blurs[i - 1].height, true);
+                    }
+                    step(2, m_blurs[0].width, m_blurs[0].height, hdr.bloom * 0.5f);
+                    pass(m_blurProgram, m_blurs[0].texture, m_hdrTarget, all, m_width, m_height, true, area);
+                }
+                m_target = m_hdrWas;
+                const float values[16] = { hdr.exposure > 0 ? hdr.exposure : 1 };
+                setValues(values, 0, all);
+                pass(m_tonemapProgram, m_hdrColor, m_target, all, m_width, m_height, false, area);
+            }
+
+            // --- Particles on the GPU ---
+
+            SwarmSlot* swarmOf(Swarm handle)
+            {
+                return handle.value >= 1 && handle.value <= kSwarms && m_swarmSlots[handle.value - 1].used ? &m_swarmSlots[handle.value - 1] : nullptr;
+            }
+
+            bool swarmPrograms()
+            {
+                if (m_swarmTried)
+                {
+                    return m_swarmPrograms[2] != 0;
+                }
+                m_swarmTried = true;
+                char error[256];
+                const char* stepVertex[2] = { shaders::kSwarmCommon, shaders::kScreenVertex };
+                const char* stepFragment[2] = { shaders::kSwarmCommon, shaders::kSwarmStepFragment };
+                const char* freshVertex[2] = { shaders::kSwarmCommon, shaders::kSwarmFreshVertex };
+                const char* freshFragment[2] = { shaders::kSwarmCommon, shaders::kSwarmFreshFragment };
+                const char* drawVertex[2] = { shaders::kSwarmCommon, shaders::kSwarmVertex };
+                const char* drawFragment[2] = { shaders::kSwarmCommon, shaders::kSwarmFragment };
+                const char* const* parts[3][2] = { { stepVertex, stepFragment }, { freshVertex, freshFragment }, { drawVertex, drawFragment } };
+                for (u32 i = 0; i < 3; i++)
+                {
+                    m_swarmPrograms[i] = effectProgram(parts[i][0], 2, parts[i][1], 2, error, sizeof(error));
+                    if (m_swarmPrograms[i] == 0)
+                    {
+                        NX_ERROR("opengl: particles: %s", error);
+                        return false;
+                    }
+                    const GLuint block = gl.GetUniformBlockIndex(m_swarmPrograms[i], "Swarm");
+                    if (block != 0xFFFFFFFFu)
+                    {
+                        gl.UniformBlockBinding(m_swarmPrograms[i], block, 4);
+                    }
+                    gl.UseProgram(m_swarmPrograms[i]);
+                    const char* const names[3] = { "places", "speeds", "picture" };
+                    for (int k = 0; k < 3; k++)
+                    {
+                        const GLint at = gl.GetUniformLocation(m_swarmPrograms[i], names[k]);
+                        if (at >= 0)
+                        {
+                            gl.Uniform1i(at, k == 2 ? 5 : k);
+                        }
+                    }
+                }
+                gl.GenBuffers(1, &m_swarmBlock);
+                gl.BindBuffer(GL_UNIFORM_BUFFER, m_swarmBlock);
+                gl.BufferData(GL_UNIFORM_BUFFER, sizeof(SwarmUniforms), nullptr, GL_DYNAMIC_DRAW);
+                gl.GenBuffers(1, &m_swarmFresh);
+                gl.BindBuffer(GL_ARRAY_BUFFER, m_swarmFresh);
+                gl.BufferData(GL_ARRAY_BUFFER, kFreshMost * sizeof(SwarmStart), nullptr, GL_STREAM_DRAW);
+                gl.GenVertexArrays(1, &m_swarmArray);
+                gl.BindVertexArray(m_swarmArray);
+                gl.EnableVertexAttribArray(0);
+                gl.EnableVertexAttribArray(1);
+                gl.VertexAttribPointer(0, 4, GL_FLOAT_, 0, sizeof(SwarmStart), nullptr);
+                gl.VertexAttribPointer(1, 4, GL_FLOAT_, 0, sizeof(SwarmStart), reinterpret_cast<const void*>(16));
+                gl.BindVertexArray(m_empty);
+                m_boundArray = m_empty;
+                return true;
+            }
+
+            Swarm createSwarm(u32 most) override
+            {
+                Swarm handle;
+                u32 slot = 0;
+                while (slot < kSwarms && m_swarmSlots[slot].used)
+                {
+                    slot++;
+                }
+                if (slot == kSwarms || !swarmPrograms())
+                {
+                    return handle;
+                }
+                SwarmSlot& s = m_swarmSlots[slot];
+                s = {};
+                s.side = 64;
+                while (s.side * s.side < most && s.side < 1024)
+                {
+                    s.side *= 2;
+                }
+                bool fine = true;
+                const GLenum both[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+                for (u32 i = 0; i < 2 && fine; i++)
+                {
+                    gl.GenFramebuffers(1, &s.target[i]);
+                    gl.BindFramebuffer(GL_FRAMEBUFFER, s.target[i]);
+                    for (u32 k = 0; k < 2; k++)
+                    {
+                        gl.GenTextures(1, &s.texture[i][k]);
+                        gl.BindTexture(GL_TEXTURE_2D, s.texture[i][k]);
+                        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+                        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, static_cast<GLsizei>(s.side), static_cast<GLsizei>(s.side), 0, GL_RGBA, GL_FLOAT_, nullptr);
+                        gl.FramebufferTexture2D(GL_FRAMEBUFFER, both[k], GL_TEXTURE_2D, s.texture[i][k], 0);
+                    }
+                    gl.DrawBuffers(2, both);
+                    fine = gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+                    if (fine)
+                    {
+                        // None alive: no age, no life.
+                        gl.Disable(GL_SCISSOR_TEST);
+                        gl.ClearColor(0, 0, 0, 0);
+                        gl.Clear(GL_COLOR_BUFFER_BIT);
+                    }
+                }
+                gl.BindFramebuffer(GL_FRAMEBUFFER, m_target);
+                m_boundTexture = {};
+                s.used = true;
+                handle.value = slot + 1;
+                if (!fine)
+                {
+                    destroySwarm(handle);
+                    return {};
+                }
+                return handle;
+            }
+
+            void destroySwarm(Swarm handle) override
+            {
+                SwarmSlot* s = swarmOf(handle);
+                if (s == nullptr)
+                {
+                    return;
+                }
+                gl.DeleteFramebuffers(2, s->target);
+                gl.DeleteTextures(4, &s->texture[0][0]);
+                *s = {};
+            }
+
+            u32 swarmSize(Swarm handle) const override
+            {
+                return handle.value >= 1 && handle.value <= kSwarms && m_swarmSlots[handle.value - 1].used ? m_swarmSlots[handle.value - 1].side * m_swarmSlots[handle.value - 1].side : 0;
+            }
+
+            void swarmValues(const SwarmSlot& s, const SwarmLook& look, float seconds, float time)
+            {
+                SwarmUniforms u = {};
+                memcpy(u.viewProjection, m_swarmViewProjection.m, sizeof(u.viewProjection));
+                const auto put3 = [](float (&to)[4], const Vec3& v, float w) { to[0] = v.x; to[1] = v.y; to[2] = v.z; to[3] = w; };
+                const auto putColor = [](float (&to)[4], const Color& c) { to[0] = c.r; to[1] = c.g; to[2] = c.b; to[3] = c.a; };
+                put3(u.right, m_swarmRight, 0);
+                put3(u.up, m_swarmUp, 0);
+                putColor(u.colorStart, look.colorStart);
+                putColor(u.colorEnd, look.colorEnd);
+                putColor(u.light, look.light);
+                const TextureSlot* picture = look.texture ? m_textures.get(look.texture) : nullptr;
+                u.sizes[0] = look.sizeStart;
+                u.sizes[1] = look.sizeEnd;
+                u.sizes[2] = look.fadeIn;
+                u.sizes[3] = picture ? 1.0f : 0.0f;
+                put3(u.move, look.gravity, look.drag);
+                u.more[0] = look.turbulence;
+                u.more[1] = seconds;
+                u.more[2] = time;
+                u.more[3] = static_cast<float>(s.side);
+                u.fresh[0] = static_cast<float>(s.next);
+                u.fresh[1] = static_cast<float>(s.side * s.side);
+                gl.BindBuffer(GL_UNIFORM_BUFFER, m_swarmBlock);
+                gl.BufferData(GL_UNIFORM_BUFFER, sizeof(u), &u, GL_DYNAMIC_DRAW);
+                gl.BindBufferBase(GL_UNIFORM_BUFFER, 4, m_swarmBlock);
+            }
+
+            void bindState(const SwarmSlot& s, u32 which)
+            {
+                for (u32 k = 0; k < 2; k++)
+                {
+                    gl.ActiveTexture(GL_TEXTURE0 + k);
+                    gl.BindTexture(GL_TEXTURE_2D, s.texture[which][k]);
+                    gl.BindSampler(k, 0);
+                }
+                gl.ActiveTexture(GL_TEXTURE0);
+            }
+
+            void stepSwarm(Swarm handle, const SwarmLook& look, const SwarmStart* fresh, u32 count, float seconds, float time) override
+            {
+                SwarmSlot* s = swarmOf(handle);
+                if (s == nullptr || !m_inFrame || m_shadowing)
+                {
+                    return;
+                }
+                swarmValues(*s, look, seconds, time);
+                const u32 other = 1 - s->current;
+                use(Mode::None);
+                m_mode = Mode::None;
+                m_bound = {};
+                m_boundTexture = {};
+                gl.BindFramebuffer(GL_FRAMEBUFFER, s->target[other]);
+                gl.Viewport(0, 0, static_cast<GLsizei>(s->side), static_cast<GLsizei>(s->side));
+                gl.Disable(GL_SCISSOR_TEST);
+                gl.Disable(GL_DEPTH_TEST);
+                gl.Disable(GL_CULL_FACE);
+                gl.Disable(GL_BLEND);
+                gl.DepthMask(0);
+                // On, from the one to the other.
+                gl.UseProgram(m_swarmPrograms[0]);
+                bindState(*s, s->current);
+                gl.BindVertexArray(m_empty);
+                gl.DrawArrays(GL_TRIANGLES, 0, 3);
+                // Those that are new, after the newest, in place of the oldest.
+                count = count < kFreshMost ? count : kFreshMost;
+                count = count < s->side * s->side ? count : s->side * s->side;
+                if (fresh && count)
+                {
+                    gl.BindBuffer(GL_ARRAY_BUFFER, m_swarmFresh);
+                    gl.BufferData(GL_ARRAY_BUFFER, kFreshMost * sizeof(SwarmStart), nullptr, GL_STREAM_DRAW);
+                    gl.BufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(count * sizeof(SwarmStart)), fresh);
+                    gl.UseProgram(m_swarmPrograms[1]);
+                    gl.BindVertexArray(m_swarmArray);
+                    gl.DrawArrays(GL_POINTS, 0, static_cast<GLsizei>(count));
+                    s->next = (s->next + count) % (s->side * s->side);
+                }
+                for (u32 k = 0; k < 2; k++)
+                {
+                    gl.ActiveTexture(GL_TEXTURE0 + k);
+                    gl.BindTexture(GL_TEXTURE_2D, 0);
+                }
+                gl.ActiveTexture(GL_TEXTURE0);
+                gl.BindVertexArray(m_empty);
+                m_boundArray = m_empty;
+                s->current = other;
+                gl.DepthMask(1);
+                gl.BindFramebuffer(GL_FRAMEBUFFER, m_target);
+                gl.Viewport(0, 0, static_cast<GLsizei>(m_width), static_cast<GLsizei>(m_height));
+                m_current.draws += 2;
+            }
+
+            void drawSwarm(Swarm handle, const SwarmLook& look) override
+            {
+                SwarmSlot* s = swarmOf(handle);
+                if (s == nullptr || !m_inFrame)
+                {
+                    return;
+                }
+                use(Mode::Mesh);
+                swarmValues(*s, look, 0, 0);
+                gl.UseProgram(m_swarmPrograms[2]);
+                bindState(*s, s->current);
+                const TextureSlot* picture = look.texture ? m_textures.get(look.texture) : nullptr;
+                if (picture)
+                {
+                    gl.ActiveTexture(GL_TEXTURE0 + 5);
+                    gl.BindTexture(GL_TEXTURE_2D, picture->texture);
+                    gl.BindSampler(5, m_samplers[0]);
+                    gl.ActiveTexture(GL_TEXTURE0);
+                }
+                set(GL_BLEND, look.blend != Blend::None);
+                blendFor(look.blend);
+                gl.Enable(GL_DEPTH_TEST);
+                gl.DepthFunc(GL_LEQUAL);
+                gl.DepthMask(0);
+                gl.Disable(GL_CULL_FACE);
+                gl.BindVertexArray(m_empty);
+                m_boundArray = m_empty;
+                gl.DrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(s->side * s->side * 6));
+                gl.DepthMask(1);
+                for (u32 k = 0; k < 2; k++)
+                {
+                    gl.ActiveTexture(GL_TEXTURE0 + k);
+                    gl.BindTexture(GL_TEXTURE_2D, 0);
+                }
+                gl.ActiveTexture(GL_TEXTURE0);
+                // Whatever is drawn next sets itself up again.
+                m_mode = Mode::None;
+                m_bound = {};
+                m_boundTexture = {};
+                m_current.draws++;
+            }
+
             bool bloom(const Bloom& bloom, const Scissor& area) override
             {
                 if (m_screenTarget)
@@ -1465,7 +1858,8 @@ void main()
                     return false;
                 }
                 Smooth& m = m_smooths[inPicture ? 1 : 0];
-                if (m.tried && (m.width != m_width || m.height != m_height || m.samples != samples))
+                const bool bright = !inPicture && m_hdrOn;
+                if (m.tried && (m.width != m_width || m.height != m_height || m.samples != samples || m.bright != bright))
                 {
                     releaseSmooth(m);
                 }
@@ -1479,6 +1873,7 @@ void main()
                     m.width = m_width;
                     m.height = m_height;
                     m.samples = samples;
+                    m.bright = bright;
                     if (m_copyProgram == 0)
                     {
                         char error[256];
@@ -1494,7 +1889,7 @@ void main()
                     const GLsizei w = static_cast<GLsizei>(m_width), h = static_cast<GLsizei>(m_height), n = static_cast<GLsizei>(samples);
                     gl.GenRenderbuffers(1, &m.color);
                     gl.BindRenderbuffer(GL_RENDERBUFFER, m.color);
-                    gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, n, GL_RGBA8, w, h);
+                    gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, n, bright ? GL_RGBA16F : GL_RGBA8, w, h);
                     gl.GenRenderbuffers(1, &m.depth);
                     gl.BindRenderbuffer(GL_RENDERBUFFER, m.depth);
                     gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, n, GL_DEPTH24_STENCIL8, w, h);
@@ -1511,6 +1906,7 @@ void main()
                         m.width = m_width;
                         m.height = m_height;
                         m.samples = samples;
+                        m.bright = bright;
                         return false;
                     }
                 }
@@ -1518,6 +1914,10 @@ void main()
                 if (inPicture)
                 {
                     pass(m_copyProgram, picture->drawn, m.target, {}, m_width, m_height, false);
+                }
+                else if (bright)
+                {
+                    pass(m_copyProgram, m_hdrColor, m.target, {}, m_width, m_height, false);
                 }
                 else
                 {
@@ -1559,6 +1959,7 @@ void main()
             {
                 NX_ASSERT(m_inFrame);
                 endSmooth({});
+                endHdr({}, {});
                 endTarget();
                 m_inFrame = false;
                 gl.Disable(GL_SCISSOR_TEST);
@@ -2166,6 +2567,9 @@ void main()
                 gl.DeleteFramebuffers(1, &m_copyTarget);
                 gl.DeleteTextures(1, &m_copy);
                 m_copy = m_copyTarget = 0;
+                gl.DeleteFramebuffers(1, &m_hdrTarget);
+                gl.DeleteTextures(1, &m_hdrColor);
+                m_hdrTarget = m_hdrColor = 0;
                 for (Blur* b : { &m_work, &m_meter })
                 {
                     gl.DeleteFramebuffers(1, &b->target);
@@ -2249,6 +2653,16 @@ void main()
             GLuint m_copy = 0, m_copyTarget = 0, m_blurProgram = 0, m_gradeProgram = 0;
             // Many samples to a pixel, for smooth edges.
             GLuint m_copyProgram = 0, m_smoothWas = 0;
+            // Light brighter than white: drawn into this meanwhile, then brought back to what was.
+            GLuint m_hdrTarget = 0, m_hdrColor = 0, m_hdrWas = 0, m_tonemapProgram = 0;
+            bool m_hdrOn = false;
+            // Particles on the GPU: stepped, made, drawn.
+            SwarmSlot m_swarmSlots[kSwarms] = {};
+            GLuint m_swarmPrograms[3] = {};
+            GLuint m_swarmBlock = 0, m_swarmFresh = 0, m_swarmArray = 0;
+            bool m_swarmTried = false;
+            Mat4 m_swarmViewProjection;
+            Vec3 m_swarmRight, m_swarmUp;
             Smooth m_smooths[2] = {};   // the screen's, and a picture's
             Smooth* m_smoothing = nullptr;
             GLuint m_spacePrograms[6] = {};

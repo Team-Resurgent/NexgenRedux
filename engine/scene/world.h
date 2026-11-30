@@ -113,6 +113,10 @@ namespace nx
         float radius;            // of the area they start in
         float fadeIn;            // part of their life
         float spin;              // degrees a second, at most, in space
+        // In space, kept and moved on the GPU where it can: many more, as many as `most`, swirled by turbulence.
+        bool gpu;
+        u32 most;
+        float turbulence;        // metres a second each second
     };
 
     struct Particle

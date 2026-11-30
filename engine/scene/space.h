@@ -394,6 +394,13 @@ namespace nx
         bool emit(u32 id, const char* style, float rate);
         u32 particles() const { return m_particleCount; }
         void clearParticles();
+        // Whether a style's particles are on the GPU: asked for, and the GPU can.
+        bool onGpu(u32 style);
+
+        // --- Light brighter than white: drawn so, then brought back for the screen, where the GPU can ---
+        void setHdr(bool on) { m_hdr = on; }
+        bool hdr() const { return m_hdr; }
+        gpu::Hdr& hdrLook() { return m_hdrLook; }
 
         // --- Sound ---
 
@@ -792,6 +799,9 @@ namespace nx
         void emitParticles(float dt);
         void moveParticles(float dt);
         void drawParticles(const gpu::View& view);
+        void stepSwarms(gpu::Device& device);
+        void drawSwarms(gpu::Device& device);
+        gpu::SwarmLook swarmLook(u32 style) const;
         // Colliders and where things can walk, drawn as lines over the view.
         void drawOverlays();
         void listen(float dt);
@@ -968,6 +978,13 @@ namespace nx
         GrowArray<Emitter3> m_emitters;
         GrowArray<Particle3> m_particles[16];
         u32 m_particleCount = 0;
+        // Styles on the GPU: each its own swarm, and those that are new this frame.
+        gpu::Swarm m_swarms[16];
+        bool m_swarmFailed[16] = {};
+        GrowArray<gpu::SwarmStart, MemTag::General> m_fresh[16];
+        float m_swarmSeconds = 0;
+        bool m_hdr = false;
+        gpu::Hdr m_hdrLook;
         gpu::Mesh m_particleMeshes[6];      // used in turn, as each can be filled once a frame
         u32 m_particleMesh = 0;
         MeshData m_particleData;

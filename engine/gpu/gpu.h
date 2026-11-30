@@ -293,6 +293,36 @@ namespace nx::gpu
         float spread = 1;
     };
 
+    // A view drawn in light brighter than white, and brought back for the screen: made brighter or darker, light spilled
+    // from what is brighter than the threshold, and what is brighter than white rolled off towards it.
+    struct Hdr
+    {
+        float exposure = 1;
+        float bloom = 0.4f;      // how much spills, 0 for none
+        float threshold = 1;     // how bright before it spills: 1 is white
+        float spread = 1;
+    };
+
+    // Particles kept and moved on the GPU, many more than the CPU could: their places and speeds in float pictures.
+    using Swarm = Handle<struct SwarmTag>;
+    struct SwarmStart
+    {
+        float x, y, z, age;
+        float vx, vy, vz, life;
+    };
+    struct SwarmLook
+    {
+        Vec3 gravity;               // metres a second each second
+        float drag = 0;             // of their speed lost each second
+        float turbulence = 0;       // metres a second each second, swirling
+        float sizeStart = 1, sizeEnd = 1;
+        float fadeIn = 0;           // part of their life
+        Color colorStart = { 1, 1, 1, 1 }, colorEnd = { 1, 1, 1, 0 };
+        Color light = { 1, 1, 1, 1 };  // what their colour is lit by
+        Blend blend = Blend::Additive;
+        Texture texture;            // none: a soft dot
+    };
+
     // How a view in space is finished, from how far away each pixel is: on GPUs that can see that (seesDepth).
     struct SpaceLook
     {
@@ -456,6 +486,26 @@ namespace nx::gpu
         // until something reads it back: an effect, bloom, a look. False where it can't.
         virtual bool beginSmooth(u32 samples) { (void)samples; return false; }
         virtual void endSmooth(const Scissor& area) { (void)area; }
+        // Light brighter than white: what is drawn from here, over what the screen has, keeps it, until endHdr brings it
+        // back to the screen within the area. Only on the screen. False where it can't.
+        virtual bool beginHdr() { return false; }
+        // Whether it has float pictures: for light brighter than white, and particles on the GPU.
+        virtual bool floatPictures() const { return false; }
+        virtual void endHdr(const Hdr& hdr, const Scissor& area) { (void)hdr; (void)area; }
+
+        // Particles on the GPU, as many as `most` or a few more. None where it can't.
+        virtual Swarm createSwarm(u32 most) { (void)most; return {}; }
+        virtual void destroySwarm(Swarm swarm) { (void)swarm; }
+        // How many it holds: the newest take the place of the oldest when it is full.
+        virtual u32 swarmSize(Swarm swarm) const { (void)swarm; return 0; }
+        // Within a frame, before beginView: those that are new join it, then all move on by so many seconds.
+        virtual void stepSwarm(Swarm swarm, const SwarmLook& look, const SwarmStart* fresh, u32 count, float seconds, float time)
+        {
+            (void)swarm; (void)look; (void)fresh; (void)count; (void)seconds; (void)time;
+        }
+        // Within a view: drawn as squares that face the camera, as they are, in no order.
+        virtual void drawSwarm(Swarm swarm, const SwarmLook& look) { (void)swarm; (void)look; }
+
         // Finishes the view just drawn, over its area.
         virtual bool spaceLook(const SpaceLook& look, const Scissor& area)
         {

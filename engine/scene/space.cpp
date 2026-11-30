@@ -527,6 +527,9 @@ float4 effect(float2 uv, float4 color)
             }
         }
         m_waterMesh = {};
+        clearParticles();
+        m_hdr = false;
+        m_hdrLook = {};
         while (m_chunks.count())
         {
             removeChunk(m_chunks.count() - 1);
@@ -2021,7 +2024,10 @@ float4 effect(float2 uv, float4 color)
             break;
         }
 
+        stepSwarms(device);
         m_lastView = view;
+        // Light brighter than white, if it is asked for and the GPU can.
+        const bool bright = m_hdr && device.beginHdr();
         // Many samples to a pixel, if they are chosen and nothing of this view's look reads its depth.
         const Antialias antialias = m_solids->antialias();
         const bool readsDepth = m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0;
@@ -2203,6 +2209,16 @@ float4 effect(float2 uv, float4 color)
             }
         }
         drawParticles(view);
+        drawSwarms(device);
+        if (bright)
+        {
+            // Back for the screen; then what is finished from its depth is finished from what the screen shows.
+            if (smooth)
+            {
+                device.endSmooth(view.area);
+            }
+            device.endHdr(m_hdrLook, view.area);
+        }
         if (m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0)
         {
             device.spaceLook(m_look, view.area);
@@ -2213,7 +2229,10 @@ float4 effect(float2 uv, float4 color)
         }
         if (smooth)
         {
-            device.endSmooth(view.area);
+            if (!bright)
+            {
+                device.endSmooth(view.area);
+            }
         }
         else if (antialias != Antialias::Off && m_solids->fxaa())
         {
@@ -2236,6 +2255,28 @@ float4 effect(float2 uv, float4 color)
         const Vec3 side = (fabsf(up.x) > 0.7f ? Vec3(0, 1, 0) : Vec3(1, 0, 0)).cross(up).normalized();
         const Vec3 along = up.cross(side);
         const float widest = cosf(fminf(s.spread, 360) * 0.5f * kDegrees);
+        if (onGpu(index))
+        {
+            // As many as there is room for this frame; the newest take the place of the oldest.
+            GrowArray<gpu::SwarmStart, MemTag::General>& fresh = m_fresh[index];
+            for (u32 i = 0; i < count && fresh.count() < 65536; i++)
+            {
+                const float height = m_world.random(widest, 1), angle = m_world.random(0, 6.2831853f);
+                const float out = sqrtf(fmaxf(0, 1 - height * height));
+                const Vec3 velocity = (up * height + side * (out * cosf(angle)) + along * (out * sinf(angle))) * m_world.random(s.speedMin, s.speedMax);
+                Vec3 at = place;
+                if (s.radius > 0)
+                {
+                    const float a = m_world.random(0, 6.2831853f), away = sqrtf(m_world.random(0, 1)) * s.radius;
+                    at = at + side * (cosf(a) * away) + along * (sinf(a) * away);
+                }
+                if (!fresh.push({ at.x, at.y, at.z, 0, velocity.x, velocity.y, velocity.z, m_world.random(s.lifeMin, s.lifeMax) }))
+                {
+                    break;
+                }
+            }
+            return true;
+        }
         for (u32 i = 0; i < count && m_particleCount + m_world.m_particleCount < m_world.m_maxParticles; i++)
         {
             Particle3 p;
@@ -2286,6 +2327,83 @@ float4 effect(float2 uv, float4 color)
             particles.clear();
         }
         m_particleCount = 0;
+        for (u32 i = 0; i < 16; i++)
+        {
+            if (m_swarms[i] && m_solids && m_solids->device())
+            {
+                m_solids->device()->destroySwarm(m_swarms[i]);
+            }
+            m_swarms[i] = {};
+            m_swarmFailed[i] = false;
+            m_fresh[i].clear();
+        }
+    }
+
+    bool Space::onGpu(u32 style)
+    {
+        if (style >= 16 || m_swarmFailed[style] || !m_world.style(style).gpu || m_solids == nullptr || m_solids->device() == nullptr)
+        {
+            return false;
+        }
+        if (!m_swarms[style])
+        {
+            const u32 most = m_world.style(style).most;
+            m_swarms[style] = m_solids->device()->createSwarm(most ? most : 65536);
+            m_swarmFailed[style] = !m_swarms[style];
+        }
+        return static_cast<bool>(m_swarms[style]);
+    }
+
+    gpu::SwarmLook Space::swarmLook(u32 index) const
+    {
+        const ParticleStyle& style = m_world.style(index);
+        gpu::SwarmLook look;
+        look.gravity = m_gravity * style.gravity;
+        look.drag = style.drag;
+        look.turbulence = style.turbulence;
+        look.sizeStart = style.sizeStart;
+        look.sizeEnd = style.sizeEnd;
+        look.fadeIn = style.fadeIn;
+        look.colorStart = { style.colorStart.r, style.colorStart.g, style.colorStart.b, style.colorStart.a };
+        look.colorEnd = { style.colorEnd.r, style.colorEnd.g, style.colorEnd.b, style.colorEnd.a };
+        look.blend = style.blend;
+        look.texture = style.texture && style.texture->ready ? style.texture->texture : gpu::Texture();
+        if (style.blend != gpu::Blend::Additive)
+        {
+            // Smoke is lit by the day, all over, as on the CPU.
+            look.light = { fminf(1, m_ambientSky.r * 0.7f + m_sunColor.r * 0.5f), fminf(1, m_ambientSky.g * 0.7f + m_sunColor.g * 0.5f), fminf(1, m_ambientSky.b * 0.7f + m_sunColor.b * 0.5f), 1 };
+        }
+        return look;
+    }
+
+    // Each frame, before the view: what is new joins them, and all move on.
+    void Space::stepSwarms(gpu::Device& device)
+    {
+        const float seconds = m_swarmSeconds < 0.1f ? m_swarmSeconds : 0.1f;
+        m_swarmSeconds = 0;
+        for (u32 i = 0; i < 16; i++)
+        {
+            if (m_swarms[i])
+            {
+                device.stepSwarm(m_swarms[i], swarmLook(i), m_fresh[i].begin(), m_fresh[i].count(), seconds, m_time);
+                m_fresh[i].clear();
+            }
+        }
+    }
+
+    void Space::drawSwarms(gpu::Device& device)
+    {
+        // Those that cover first, then those that add light.
+        for (u32 pass = 0; pass < 2; pass++)
+        {
+            for (u32 i = 0; i < 16; i++)
+            {
+                if (m_swarms[i] && (m_world.style(i).blend == gpu::Blend::Additive) == (pass == 1))
+                {
+                    device.drawSwarm(m_swarms[i], swarmLook(i));
+                }
+            }
+        }
     }
 
     void Space::emitParticles(float dt)
@@ -2311,6 +2429,7 @@ float4 effect(float2 uv, float4 color)
 
     void Space::moveParticles(float dt)
     {
+        m_swarmSeconds += dt;
         for (u32 s = 0; s < 16; s++)
         {
             GrowArray<Particle3>& particles = m_particles[s];

@@ -54,6 +54,17 @@ float4 gradePs(float2 at : TEXCOORD0) : SV_Target
     return float4(lerp(color, graded, values[0].x), 1.0);
 }
 
+// Light brighter than white brought back for the screen: made brighter or darker, then as it was below a knee, and
+// above it rolling off towards white, never quite reaching it.
+float4 tonemapPs(float2 at : TEXCOORD0) : SV_Target
+{
+    float3 color = image.SampleLevel(imageSampler, float2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5), 0).rgb * values[0].x;
+    const float knee = 0.6;
+    float3 over = max(color - knee, 0.0);
+    color = min(color, knee) + (1.0 - knee) * (1.0 - exp(-over / (1.0 - knee)));
+    return float4(color, 1.0);
+}
+
 // --- Effects of a view in space, from how far away each pixel is. ---
 // effectScene: the projection's x and y scales, and what turns depth into away; effectUp: which way is up, as the
 // camera sees it, and how far it sees. Within the view's own area, `local` is 0 to 1 across it.

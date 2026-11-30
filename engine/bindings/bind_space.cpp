@@ -606,6 +606,18 @@ namespace nx
         bool spaceLines() { return space().lines(); }
         void spaceSetLines(bool v) { space().setLines(v); }
         void spaceShadows(float strength, float distance) { space().setShadows(strength, distance); }
+        bool spaceGetHdr() { return space().hdr(); }
+        void spaceSetHdr(bool on) { space().setHdr(on); }
+        float spaceGetExposure() { return space().hdrLook().exposure; }
+        void spaceSetExposure(float v) { space().hdrLook().exposure = v > 0 ? v : 0.0001f; }
+        void spaceHdrBloom(float strength, float threshold, float spread)
+        {
+            gpu::Hdr& h = space().hdrLook();
+            h.bloom = strength > 0 ? strength : 0;
+            h.threshold = threshold > 0 ? threshold : 0;
+            h.spread = spread > 0 ? spread : 0;
+        }
+        bool spaceFloatPictures() { return services().device && services().device->floatPictures(); }
         void spaceFarthest(float distance) { space().setFar(distance); }
         Vec3 spaceGetGravity() { return space().gravity(); }
         void spaceGravity(const Vec3& g) { space().setGravity(g); }
@@ -1131,6 +1143,12 @@ namespace nx
         b.function("bool get_lines() property", NX_FN(spaceLines), "Whether only the edges of triangles are drawn.");
         b.function("void set_lines(bool) property", NX_FN(spaceSetLines), "Draws only those, to see how things are made.");
         b.function("void shadows(float strength, float distance = 40)", NX_FN(spaceShadows), "How dark they are, 0 to 1, and how far they reach. Simple ones are drawn where the GPU can't do real ones.");
+        b.function("bool get_hdr() property", NX_FN(spaceGetHdr), "Whether it is drawn in light brighter than white.");
+        b.function("void set_hdr(bool) property", NX_FN(spaceSetHdr), "Draws it in light brighter than white, and brings that back for the screen: what is brighter than white spills light and rolls off toward white instead of being cut off. Lights, glows and colours above 1 then mean something. Where `floatPictures`; elsewhere as it was.");
+        b.function("float get_exposure() property", NX_FN(spaceGetExposure), "How much brighter or darker light brighter than white is made for the screen.");
+        b.function("void set_exposure(float) property", NX_FN(spaceSetExposure), "1 as it is; 2 twice as bright, 0.5 half.");
+        b.function("void hdrBloom(float strength = 0.4, float threshold = 1, float spread = 1)", NX_FN(spaceHdrBloom), "How much light spills from what is brighter than the threshold, with `hdr`: 1 is white. 0 for none.");
+        b.function("bool get_floatPictures() property", NX_FN(spaceFloatPictures), "Whether the GPU has float pictures, for `hdr` and particles with \"gpu\": true. On Windows, Linux and macOS; not on the Xboxes.");
         b.function("void farthest(float distance)", NX_FN(spaceFarthest), "Nothing beyond is drawn.");
         b.function("Vec3 get_gravity() property", NX_FN(spaceGetGravity), "What pulls on those that feel it.");
         b.function("void set_gravity(const Vec3 &in) property", NX_FN(spaceGravity), "Metres a second, each second. It starts as that of the Earth.");

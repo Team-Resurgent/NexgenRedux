@@ -3,6 +3,7 @@
 #include "gpu/d3d11/shaders/mesh_shaders.h"
 #include "gpu/d3d11/shaders/mesh_source.h"
 #include "gpu/d3d11/shaders/post_shaders.h"
+#include "gpu/d3d11/shaders/swarm_shaders.h"
 #include "gpu/effect_source.h"
 #include "gpu/mesh_uniforms.h"
 
@@ -105,7 +106,29 @@ namespace nx::gpu
             ID3D11Texture2D* depth;
             ID3D11DepthStencilView* depthView;
             u32 width, height, samples;
+            bool bright;   // in light brighter than white
         };
+
+        // Particles on the GPU: places and ages, then speeds and lives, twice over, one read as the other is written.
+        struct SwarmSlot
+        {
+            ID3D11Texture2D* texture[2][2];
+            ID3D11RenderTargetView* target[2][2];
+            ID3D11ShaderResourceView* view[2][2];
+            u32 side, current, next;
+            bool used;
+        };
+
+        // What swarm.hlsl is told: see its Swarm.
+        struct SwarmUniforms
+        {
+            float viewProjection[16];
+            float right[4], up[4], colorStart[4], colorEnd[4], light[4], sizes[4], move[4], more[4], fresh[4];
+        };
+        static_assert(sizeof(SwarmUniforms) % 16 == 0);
+
+        constexpr u32 kSwarms = 16;
+        constexpr u32 kFreshMost = 65536;   // new ones in a frame, for each swarm
 
         void releasePipeline(PipelineSlot& p)
         {
@@ -203,6 +226,21 @@ namespace nx::gpu
                 release(m_focusPs);
                 release(m_meterPs);
                 release(m_exposePs);
+                release(m_tonemapPs);
+                release(m_swarmStepPs);
+                release(m_swarmFreshPs);
+                release(m_swarmPs);
+                release(m_swarmFreshVs);
+                release(m_swarmVs);
+                release(m_swarmLayout);
+                release(m_swarmUniforms);
+                release(m_swarmFresh);
+                for (u32 i = 0; i < kSwarms; i++)
+                {
+                    Swarm h;
+                    h.value = i + 1;
+                    destroySwarm(h);
+                }
                 release(m_meter.view);
                 release(m_meter.target);
                 release(m_meter.texture);
@@ -768,6 +806,9 @@ namespace nx::gpu
                 upload(m_viewUniforms, &u, sizeof(u));
                 m_viewTime = view.time;
                 sceneOf(view, m_scene);
+                m_swarmViewProjection = view.projection * view.view;
+                m_swarmRight = view.right.normalized();
+                m_swarmUp = view.up.normalized();
                 m_viewDrawn = m_viewDrawn || !m_screen.colorView;
                 m_context->ClearDepthStencilView(m_depthView, D3D11_CLEAR_DEPTH, 1.0f, 0);
                 m_area = view.area;
@@ -1124,6 +1165,298 @@ namespace nx::gpu
                 return true;
             }
 
+            bool floatPictures() const override { return m_tonemapPs != nullptr && m_swarmsWork; }
+
+            bool beginHdr() override
+            {
+                if (m_screen.colorView || !m_inFrame || m_hdrOn || m_smoothing || m_tonemapPs == nullptr || !copyTargets())
+                {
+                    return false;
+                }
+                if (m_hdr.view == nullptr)
+                {
+                    D3D11_TEXTURE2D_DESC desc = {};
+                    desc.Width = m_width;
+                    desc.Height = m_height;
+                    desc.MipLevels = desc.ArraySize = 1;
+                    desc.SampleDesc.Count = 1;
+                    desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+                    m_hdr.width = m_width;
+                    m_hdr.height = m_height;
+                    if (!ok(m_device->CreateTexture2D(&desc, nullptr, &m_hdr.texture), "bright picture") || !ok(m_device->CreateRenderTargetView(m_hdr.texture, nullptr, &m_hdr.target), "bright picture") ||
+                        !ok(m_device->CreateShaderResourceView(m_hdr.texture, nullptr, &m_hdr.view), "bright picture"))
+                    {
+                        release(m_hdr.view);
+                        release(m_hdr.target);
+                        release(m_hdr.texture);
+                        return false;
+                    }
+                }
+                // What the screen has so far, under what is drawn now.
+                m_context->CopyResource(m_copy, m_color);
+                pass(m_copyPs, m_copyView, m_hdr.target, {}, m_width, m_height, false);
+                m_hdrWas = m_colorView;
+                m_colorView = m_hdr.target;
+                D3D11_VIEWPORT viewport = { 0, 0, static_cast<float>(m_width), static_cast<float>(m_height), 0, 1 };
+                m_context->RSSetViewports(1, &viewport);
+                m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
+                m_hdrOn = true;
+                return true;
+            }
+
+            void endHdr(const Hdr& hdr, const Scissor& area) override
+            {
+                if (!m_hdrOn)
+                {
+                    return;
+                }
+                endSmooth({});
+                m_hdrOn = false;
+                const Scissor all;
+                // Light spilled from what is brighter than the threshold, into the bright picture itself.
+                if (hdr.bloom > 0)
+                {
+                    const auto step = [&](float what, u32 width, u32 height, float strength)
+                    {
+                        float values[16] = { what, hdr.threshold, strength, 0, hdr.spread / static_cast<float>(width), hdr.spread / static_cast<float>(height) };
+                        setValues(values, 0, all);
+                    };
+                    for (u32 i = 0; i < kBlurs; i++)
+                    {
+                        step(i == 0 ? 0.0f : 1.0f, i == 0 ? m_width : m_blurs[i - 1].width, i == 0 ? m_height : m_blurs[i - 1].height, 1);
+                        pass(m_blurPs, i == 0 ? m_hdr.view : m_blurs[i - 1].view, m_blurs[i].target, all, m_blurs[i].width, m_blurs[i].height, false);
+                    }
+                    for (u32 i = kBlurs - 1; i > 0; i--)
+                    {
+                        step(2, m_blurs[i].width, m_blurs[i].height, 0.8f);
+                        pass(m_blurPs, m_blurs[i].view, m_blurs[i - 1].target, all, m_blurs[i - 1].width, m_blurs[i - 1].height, true);
+                    }
+                    step(2, m_blurs[0].width, m_blurs[0].height, hdr.bloom * 0.5f);
+                    pass(m_blurPs, m_blurs[0].view, m_hdr.target, all, m_width, m_height, true, area);
+                }
+                // Brought back for the screen, within the area: what is outside it was copied in, and is as it was.
+                m_colorView = m_hdrWas;
+                const float values[16] = { hdr.exposure > 0 ? hdr.exposure : 1 };
+                setValues(values, 0, all);
+                pass(m_tonemapPs, m_hdr.view, m_colorView, all, m_width, m_height, false, area);
+                m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
+            }
+
+            // --- Particles on the GPU ---
+
+            SwarmSlot* swarmOf(Swarm handle)
+            {
+                return handle.value >= 1 && handle.value <= kSwarms && m_swarmSlots[handle.value - 1].used ? &m_swarmSlots[handle.value - 1] : nullptr;
+            }
+
+            Swarm createSwarm(u32 most) override
+            {
+                Swarm handle;
+                if (!m_swarmsWork)
+                {
+                    return handle;
+                }
+                u32 slot = 0;
+                while (slot < kSwarms && m_swarmSlots[slot].used)
+                {
+                    slot++;
+                }
+                if (slot == kSwarms)
+                {
+                    return handle;
+                }
+                SwarmSlot& s = m_swarmSlots[slot];
+                s = {};
+                s.side = 64;
+                while (s.side * s.side < most && s.side < 1024)
+                {
+                    s.side *= 2;
+                }
+                D3D11_TEXTURE2D_DESC desc = {};
+                desc.Width = desc.Height = s.side;
+                desc.MipLevels = desc.ArraySize = 1;
+                desc.SampleDesc.Count = 1;
+                desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+                desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+                bool fine = true;
+                const float clear[4] = {};
+                for (u32 i = 0; i < 2; i++)
+                {
+                    for (u32 k = 0; k < 2; k++)
+                    {
+                        fine = fine && ok(m_device->CreateTexture2D(&desc, nullptr, &s.texture[i][k]), "particles") && ok(m_device->CreateRenderTargetView(s.texture[i][k], nullptr, &s.target[i][k]), "particles") &&
+                               ok(m_device->CreateShaderResourceView(s.texture[i][k], nullptr, &s.view[i][k]), "particles");
+                        if (fine)
+                        {
+                            m_context->ClearRenderTargetView(s.target[i][k], clear);   // none alive: no age, no life
+                        }
+                    }
+                }
+                s.used = true;
+                handle.value = slot + 1;
+                if (!fine)
+                {
+                    destroySwarm(handle);
+                    return {};
+                }
+                return handle;
+            }
+
+            void destroySwarm(Swarm handle) override
+            {
+                SwarmSlot* s = swarmOf(handle);
+                if (s == nullptr)
+                {
+                    return;
+                }
+                for (u32 i = 0; i < 2; i++)
+                {
+                    for (u32 k = 0; k < 2; k++)
+                    {
+                        release(s->view[i][k]);
+                        release(s->target[i][k]);
+                        release(s->texture[i][k]);
+                    }
+                }
+                *s = {};
+            }
+
+            u32 swarmSize(Swarm handle) const override
+            {
+                return handle.value >= 1 && handle.value <= kSwarms && m_swarmSlots[handle.value - 1].used ? m_swarmSlots[handle.value - 1].side * m_swarmSlots[handle.value - 1].side : 0;
+            }
+
+            void swarmValues(const SwarmSlot& s, const SwarmLook& look, float seconds, float time)
+            {
+                SwarmUniforms u = {};
+                memcpy(u.viewProjection, m_swarmViewProjection.m, sizeof(u.viewProjection));
+                const auto put3 = [](float (&to)[4], const Vec3& v, float w) { to[0] = v.x; to[1] = v.y; to[2] = v.z; to[3] = w; };
+                const auto putColor = [](float (&to)[4], const Color& c) { to[0] = c.r; to[1] = c.g; to[2] = c.b; to[3] = c.a; };
+                put3(u.right, m_swarmRight, 0);
+                put3(u.up, m_swarmUp, 0);
+                putColor(u.colorStart, look.colorStart);
+                putColor(u.colorEnd, look.colorEnd);
+                putColor(u.light, look.light);
+                const TextureSlot* picture = look.texture ? m_textures.get(look.texture) : nullptr;
+                u.sizes[0] = look.sizeStart;
+                u.sizes[1] = look.sizeEnd;
+                u.sizes[2] = look.fadeIn;
+                u.sizes[3] = picture && picture->view ? 1.0f : 0.0f;
+                put3(u.move, look.gravity, look.drag);
+                u.more[0] = look.turbulence;
+                u.more[1] = seconds;
+                u.more[2] = time;
+                u.more[3] = static_cast<float>(s.side);
+                u.fresh[0] = static_cast<float>(s.next);
+                u.fresh[1] = static_cast<float>(s.side * s.side);
+                upload(m_swarmUniforms, &u, sizeof(u));
+            }
+
+            void stepSwarm(Swarm handle, const SwarmLook& look, const SwarmStart* fresh, u32 count, float seconds, float time) override
+            {
+                SwarmSlot* s = swarmOf(handle);
+                if (s == nullptr || !m_inFrame || m_shadowing)
+                {
+                    return;
+                }
+                swarmValues(*s, look, seconds, time);
+                const u32 other = 1 - s->current;
+                m_mode = Mode::None;
+                m_bound = {};
+                m_boundTexture = {};
+                ID3D11ShaderResourceView* none[2] = {};
+                m_context->PSSetShaderResources(0, 2, none);
+                m_context->VSSetShaderResources(0, 2, none);
+                m_context->OMSetRenderTargets(2, s->target[other], nullptr);
+                const D3D11_VIEWPORT viewport = { 0, 0, static_cast<float>(s->side), static_cast<float>(s->side), 0, 1 };
+                m_context->RSSetViewports(1, &viewport);
+                m_context->RSSetState(m_meshRaster[1]);
+                m_context->OMSetDepthStencilState(m_noDepth, 0);
+                m_context->OMSetBlendState(m_meshBlend[0], nullptr, 0xFFFFFFFF);
+                m_context->VSSetConstantBuffers(4, 1, &m_swarmUniforms);
+                m_context->PSSetConstantBuffers(4, 1, &m_swarmUniforms);
+                // On, from the one to the other.
+                m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                m_context->IASetInputLayout(nullptr);
+                m_context->VSSetShader(m_screenVs, nullptr, 0);
+                m_context->PSSetShader(m_swarmStepPs, nullptr, 0);
+                m_context->PSSetShaderResources(0, 2, s->view[s->current]);
+                m_context->Draw(3, 0);
+                m_context->PSSetShaderResources(0, 2, none);
+                // Those that are new, after the newest, in place of the oldest.
+                count = count < kFreshMost ? count : kFreshMost;
+                count = count < s->side * s->side ? count : s->side * s->side;
+                if (fresh && count)
+                {
+                    if (m_swarmFresh == nullptr)
+                    {
+                        D3D11_BUFFER_DESC desc = {};
+                        desc.ByteWidth = kFreshMost * sizeof(SwarmStart);
+                        desc.Usage = D3D11_USAGE_DYNAMIC;
+                        desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+                        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+                        ok(m_device->CreateBuffer(&desc, nullptr, &m_swarmFresh), "new particles");
+                    }
+                    D3D11_MAPPED_SUBRESOURCE mapped = {};
+                    if (m_swarmFresh && SUCCEEDED(m_context->Map(m_swarmFresh, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                    {
+                        memcpy(mapped.pData, fresh, count * sizeof(SwarmStart));
+                        m_context->Unmap(m_swarmFresh, 0);
+                        const UINT stride = sizeof(SwarmStart), offset = 0;
+                        m_context->IASetVertexBuffers(0, 1, &m_swarmFresh, &stride, &offset);
+                        m_context->IASetInputLayout(m_swarmLayout);
+                        m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+                        m_context->VSSetShader(m_swarmFreshVs, nullptr, 0);
+                        m_context->PSSetShader(m_swarmFreshPs, nullptr, 0);
+                        m_context->Draw(count, 0);
+                        m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                        s->next = (s->next + count) % (s->side * s->side);
+                    }
+                }
+                s->current = other;
+                m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
+                const D3D11_VIEWPORT screen = { 0, 0, static_cast<float>(m_width), static_cast<float>(m_height), 0, 1 };
+                m_context->RSSetViewports(1, &screen);
+                m_current.draws += 2;
+            }
+
+            void drawSwarm(Swarm handle, const SwarmLook& look) override
+            {
+                SwarmSlot* s = swarmOf(handle);
+                if (s == nullptr || !m_inFrame)
+                {
+                    return;
+                }
+                use(Mode::Mesh);
+                swarmValues(*s, look, 0, 0);
+                m_context->IASetInputLayout(nullptr);
+                m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                m_context->VSSetShader(m_swarmVs, nullptr, 0);
+                m_context->PSSetShader(m_swarmPs, nullptr, 0);
+                m_context->VSSetConstantBuffers(4, 1, &m_swarmUniforms);
+                m_context->PSSetConstantBuffers(4, 1, &m_swarmUniforms);
+                m_context->VSSetShaderResources(0, 2, s->view[s->current]);
+                const TextureSlot* picture = look.texture ? m_textures.get(look.texture) : nullptr;
+                if (picture && picture->view)
+                {
+                    m_context->PSSetShaderResources(5, 1, &picture->view);
+                    m_context->PSSetSamplers(0, 1, &m_linear);
+                }
+                m_context->RSSetState(m_meshRaster[1]);
+                m_context->OMSetBlendState(m_meshBlend[static_cast<u32>(look.blend)], nullptr, 0xFFFFFFFF);
+                m_context->OMSetDepthStencilState(m_meshDepth[0], 0);
+                m_context->Draw(s->side * s->side * 6, 0);
+                ID3D11ShaderResourceView* none[2] = {};
+                m_context->VSSetShaderResources(0, 2, none);
+                m_context->PSSetShaderResources(5, 1, none);
+                // Whatever is drawn next sets itself up again.
+                m_mode = Mode::None;
+                m_bound = {};
+                m_boundTexture = {};
+                m_current.draws++;
+            }
+
             bool bloom(const Bloom& bloom, const Scissor& area) override
             {
                 if (m_screen.colorView)
@@ -1350,14 +1683,16 @@ namespace nx::gpu
                     return false;
                 }
                 Smooth& m = m_smooths[inPicture ? 1 : 0];
-                if (m.color && (m.width != m_width || m.height != m_height || m.samples != samples))
+                const bool bright = !inPicture && m_hdrOn;
+                const DXGI_FORMAT format = bright ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+                if (m.color && (m.width != m_width || m.height != m_height || m.samples != samples || m.bright != bright))
                 {
                     releaseSmooth(m);
                 }
                 if (m.color == nullptr)
                 {
                     UINT levels = 0;
-                    if (FAILED(m_device->CheckMultisampleQualityLevels(DXGI_FORMAT_R8G8B8A8_UNORM, samples, &levels)) || levels == 0)
+                    if (FAILED(m_device->CheckMultisampleQualityLevels(format, samples, &levels)) || levels == 0)
                     {
                         return false;
                     }
@@ -1366,7 +1701,7 @@ namespace nx::gpu
                     desc.Height = m_height;
                     desc.MipLevels = desc.ArraySize = 1;
                     desc.SampleDesc.Count = samples;
-                    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                    desc.Format = format;
                     desc.BindFlags = D3D11_BIND_RENDER_TARGET;
                     D3D11_TEXTURE2D_DESC depth = desc;
                     depth.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
@@ -1380,12 +1715,17 @@ namespace nx::gpu
                     m.width = m_width;
                     m.height = m_height;
                     m.samples = samples;
+                    m.bright = bright;
                 }
                 // What is there so far, under what is drawn now.
                 const u32 width = m_width, height = m_height;
                 if (inPicture)
                 {
                     pass(m_copyPs, picture->view, m.view, {}, width, height, false);
+                }
+                else if (bright)
+                {
+                    pass(m_copyPs, m_hdr.view, m.view, {}, width, height, false);
                 }
                 else
                 {
@@ -1401,7 +1741,7 @@ namespace nx::gpu
                 m_context->RSSetViewports(1, &viewport);
                 m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
                 m_smoothing = &m;
-                m_smoothInto = inPicture ? picture->texture : m_color;
+                m_smoothInto = inPicture ? picture->texture : bright ? m_hdr.texture : m_color;
                 return true;
             }
 
@@ -1413,7 +1753,7 @@ namespace nx::gpu
                 }
                 // Straight back where it came from: what is outside the area was copied in, and comes back the same.
                 (void)area;
-                m_context->ResolveSubresource(m_smoothInto, 0, m_smoothing->color, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+                m_context->ResolveSubresource(m_smoothInto, 0, m_smoothing->color, 0, m_smoothing->bright ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM);
                 m_smoothing = nullptr;
                 m_colorView = m_smoothWas;
                 m_depthView = m_smoothDepthWas;
@@ -1432,6 +1772,7 @@ namespace nx::gpu
             void endFrame() override
             {
                 endSmooth({});
+                endHdr({}, {});
                 endTarget();
                 NX_ASSERT(m_inFrame);
                 m_inFrame = false;
@@ -1755,7 +2096,20 @@ namespace nx::gpu
                        ok(m_device->CreatePixelShader(reflectPs, sizeof(reflectPs), nullptr, &m_reflectPs), "reflection shader") &&
                        ok(m_device->CreatePixelShader(focusPs, sizeof(focusPs), nullptr, &m_focusPs), "focus shader") &&
                        ok(m_device->CreatePixelShader(meterPs, sizeof(meterPs), nullptr, &m_meterPs), "exposure shader") &&
-                       ok(m_device->CreatePixelShader(exposePs, sizeof(exposePs), nullptr, &m_exposePs), "exposure shader");
+                       ok(m_device->CreatePixelShader(exposePs, sizeof(exposePs), nullptr, &m_exposePs), "exposure shader") &&
+                       ok(m_device->CreatePixelShader(tonemapPs, sizeof(tonemapPs), nullptr, &m_tonemapPs), "tone shader");
+                // Particles on the GPU: where they can't be made, there are none, and the CPU's are used.
+                const D3D11_INPUT_ELEMENT_DESC freshLayout[] = {
+                    { "TEXCOORD", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+                    { "TEXCOORD", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+                };
+                uniforms(sizeof(SwarmUniforms), &m_swarmUniforms);
+                m_swarmsWork = fine && SUCCEEDED(m_device->CreatePixelShader(swarmStepPs, sizeof(swarmStepPs), nullptr, &m_swarmStepPs)) &&
+                               SUCCEEDED(m_device->CreatePixelShader(swarmFreshPs, sizeof(swarmFreshPs), nullptr, &m_swarmFreshPs)) &&
+                               SUCCEEDED(m_device->CreatePixelShader(swarmPs, sizeof(swarmPs), nullptr, &m_swarmPs)) &&
+                               SUCCEEDED(m_device->CreateVertexShader(swarmFreshVs, sizeof(swarmFreshVs), nullptr, &m_swarmFreshVs)) &&
+                               SUCCEEDED(m_device->CreateVertexShader(swarmVs, sizeof(swarmVs), nullptr, &m_swarmVs)) &&
+                               SUCCEEDED(m_device->CreateInputLayout(freshLayout, 2, swarmFreshVs, sizeof(swarmFreshVs), &m_swarmLayout));
                 for (u32 i = 0; i < static_cast<u32>(Blend::Count); i++)
                 {
                     const Blend b = static_cast<Blend>(i);
@@ -1940,6 +2294,9 @@ namespace nx::gpu
                 release(m_work.view);
                 release(m_work.target);
                 release(m_work.texture);
+                release(m_hdr.view);
+                release(m_hdr.target);
+                release(m_hdr.texture);
                 release(m_colorView);
                 release(m_depthView);
                 release(m_depthRead);
@@ -2037,6 +2394,24 @@ namespace nx::gpu
             ID3D11PixelShader* m_focusPs = nullptr;
             ID3D11PixelShader* m_meterPs = nullptr;
             ID3D11PixelShader* m_exposePs = nullptr;
+            ID3D11PixelShader* m_tonemapPs = nullptr;
+            // Light brighter than white: the screen as it is drawn meanwhile, and what it was.
+            Blur m_hdr = {};
+            ID3D11RenderTargetView* m_hdrWas = nullptr;
+            bool m_hdrOn = false;
+            // Particles on the GPU.
+            SwarmSlot m_swarmSlots[kSwarms] = {};
+            ID3D11PixelShader* m_swarmStepPs = nullptr;
+            ID3D11PixelShader* m_swarmFreshPs = nullptr;
+            ID3D11PixelShader* m_swarmPs = nullptr;
+            ID3D11VertexShader* m_swarmFreshVs = nullptr;
+            ID3D11VertexShader* m_swarmVs = nullptr;
+            ID3D11InputLayout* m_swarmLayout = nullptr;
+            ID3D11Buffer* m_swarmUniforms = nullptr;
+            ID3D11Buffer* m_swarmFresh = nullptr;
+            bool m_swarmsWork = false;
+            Mat4 m_swarmViewProjection;
+            Vec3 m_swarmRight, m_swarmUp;
             ID3D11ShaderResourceView* m_depthRead = nullptr;
             // The last view in space this frame: what effects need to see it. See EffectUniforms.
             float m_scene[12] = {};

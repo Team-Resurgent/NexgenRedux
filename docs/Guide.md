@@ -981,6 +981,35 @@ boom.playAt(place, 1, 60);                              // once, from a place
 
 What is heard fades with distance from the camera, and moves from one side to the other.
 
+A style with `"gpu": true` is kept and moved on the GPU, where it can be: hundreds of thousands at once, as many as `most`
+(up to a million), and `turbulence` swirls them, in metres a second each second:
+
+```json
+"fireflies": { "gpu": true, "most": 262144, "life": [6, 10], "speed": [0.4, 2], "size": [0.05, 0.02], "radius": 10,
+               "color": "#ffd070a0", "colorEnd": "#ff803000", "drag": 0.4, "turbulence": 1.6 }
+```
+
+They are burst and emitted as any others, up to 65,536 new ones a frame for each style; when there are `most`, the newest
+take the place of the oldest. They aren't sorted, nor spun, and `Space::particles` doesn't count them. Where the GPU has no
+float pictures (`Space::floatPictures`: the Xboxes), they are ordinary particles, as many as there is room for. The
+**Bright Light** showcase has a quarter of a million fireflies, and a hundred thousand sparks with Accept.
+
+### Light brighter than white
+
+```cpp
+Space::hdr = true;                    // drawn in light brighter than white
+Space::exposure = 1.2f;               // made brighter or darker for the screen
+Space::hdrBloom(0.6f, 1);             // light spills from what is brighter than white; 0 for none
+ball.shape(SolidSphere, Color(6, 2.4f, 0.8f));
+ball.glowing = 1;                     // six times as bright as orange: it glows, and spills light round it
+```
+
+What is drawn then keeps light brighter than white, and is brought back for the screen softly: as it was below a knee, and
+rolling off toward white above it, instead of being cut off flat. Colours, lights and glows above 1 then mean something:
+highlights stay coloured, and bright things spill light. Looks that read depth come after, on what the screen shows. On
+Windows, Linux and macOS (`Space::floatPictures`); elsewhere it is drawn as before. In the **Bright Light** showcase,
+Alternate shows the same the old way.
+
 ### Shapes that melt
 
 `Space::field` adds one of up to 24 shapes that are drawn by marching along rays, so that they join softly, cut each other and

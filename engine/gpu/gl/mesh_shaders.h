@@ -534,6 +534,152 @@ void main()
 }
 )";
 
+    // Light brighter than white brought back for the screen, as tonemapPs in post.hlsl.
+    inline const char kTonemapFragment[] = R"(
+uniform sampler2D image;
+layout(location = 0) out vec4 result;
+in vec2 at;
+layout(std140) uniform EffectValues
+{
+    vec4 values[4];
+    vec4 effectArea;
+    vec4 effectInfo;
+};
+void main()
+{
+    vec3 color = texture(image, at * 0.5 + 0.5).rgb * values[0].x;
+    const float knee = 0.6;
+    vec3 over = max(color - knee, 0.0);
+    color = min(color, vec3(knee)) + (1.0 - knee) * (1.0 - exp(-over / (1.0 - knee)));
+    result = vec4(color, 1.0);
+}
+)";
+
+    // Particles kept on the GPU, as swarm.hlsl. Rows go up here, as framebuffers do, and stay so throughout.
+    inline const char kSwarmCommon[] = R"(#version 330 core
+layout(std140) uniform Swarm
+{
+    mat4 swarmViewProjection;
+    vec4 cameraRight;
+    vec4 cameraUp;
+    vec4 colorStart;
+    vec4 colorEnd;
+    vec4 light;
+    vec4 sizes;
+    vec4 move;
+    vec4 more;
+    vec4 fresh;
+};
+uniform sampler2D places;
+uniform sampler2D speeds;
+uniform sampler2D picture;
+)";
+
+    inline const char kSwarmStepFragment[] = R"(
+layout(location = 0) out vec4 placeOut;
+layout(location = 1) out vec4 speedOut;
+vec3 swirl(vec3 p, float t)
+{
+    return vec3(sin(p.y * 0.73 + t * 0.9) + cos(p.z * 1.31 - t * 0.5),
+                sin(p.z * 0.89 - t * 0.7) + cos(p.x * 1.13 + t * 0.6),
+                sin(p.x * 0.97 + t * 0.8) + cos(p.y * 1.27 - t * 0.4));
+}
+void main()
+{
+    ivec2 at = ivec2(gl_FragCoord.xy);
+    vec4 place = texelFetch(places, at, 0);
+    vec4 speed = texelFetch(speeds, at, 0);
+    float seconds = more.y;
+    if (place.w < speed.w)
+    {
+        speed.xyz = (speed.xyz + move.xyz * seconds + swirl(place.xyz, more.z) * (more.x * seconds)) * max(0.0, 1.0 - move.w * seconds);
+        place.xyz += speed.xyz * seconds;
+        place.w += seconds;
+    }
+    placeOut = place;
+    speedOut = speed;
+}
+)";
+
+    inline const char kSwarmFreshVertex[] = R"(
+layout(location = 0) in vec4 freshPlace;
+layout(location = 1) in vec4 freshSpeed;
+out vec4 place;
+out vec4 speed;
+void main()
+{
+    uint side = uint(more.w);
+    uint index = (uint(fresh.x) + uint(gl_VertexID)) % uint(fresh.y);
+    vec2 pixel = vec2(float(index % side), float(index / side)) + 0.5;
+    place = freshPlace;
+    speed = freshSpeed;
+    gl_Position = vec4(pixel / more.w * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+
+    inline const char kSwarmFreshFragment[] = R"(
+in vec4 place;
+in vec4 speed;
+layout(location = 0) out vec4 placeOut;
+layout(location = 1) out vec4 speedOut;
+void main()
+{
+    placeOut = place;
+    speedOut = speed;
+}
+)";
+
+    inline const char kSwarmVertex[] = R"(
+out vec2 uv;
+out vec4 color;
+void main()
+{
+    const vec2 corners[6] = vec2[6](vec2(-1, -1), vec2(1, -1), vec2(1, 1), vec2(-1, -1), vec2(1, 1), vec2(-1, 1));
+    int side = int(more.w);
+    int index = gl_VertexID / 6;
+    vec2 corner = corners[gl_VertexID % 6];
+    ivec2 at = ivec2(index % side, index / side);
+    vec4 place = texelFetch(places, at, 0);
+    vec4 speed = texelFetch(speeds, at, 0);
+    uv = vec2(corner.x * 0.5 + 0.5, 0.5 - corner.y * 0.5);
+    if (place.w >= speed.w)
+    {
+        color = vec4(0.0);
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+        return;
+    }
+    float t = place.w / speed.w;
+    float size = mix(sizes.x, sizes.y, t) * 0.5;
+    vec3 world = place.xyz + (cameraRight.xyz * corner.x + cameraUp.xyz * corner.y) * size;
+    gl_Position = swarmViewProjection * vec4(world, 1.0);
+    gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;
+    color = mix(colorStart, colorEnd, t);
+    color.a *= sizes.z > 0.0 && t < sizes.z ? t / sizes.z : 1.0;
+    color.rgb *= light.rgb;
+}
+)";
+
+    inline const char kSwarmFragment[] = R"(
+in vec2 uv;
+in vec4 color;
+layout(location = 0) out vec4 result;
+void main()
+{
+    vec4 c = color;
+    if (sizes.w > 0.5)
+    {
+        c *= texture(picture, uv);
+    }
+    else
+    {
+        vec2 d = uv * 2.0 - 1.0;
+        float soft = clamp(1.0 - dot(d, d), 0.0, 1.0);
+        c.a *= soft * soft;
+    }
+    result = c;
+}
+)";
+
     // Grading: each colour looked up in a table of what it becomes, and mixed with what it was.
     inline const char kGradeFragment[] = R"(
 uniform sampler2D image;

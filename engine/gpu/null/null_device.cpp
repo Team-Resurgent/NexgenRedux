@@ -278,10 +278,80 @@ namespace nx::gpu
                 m_shadows = false;
             }
 
+            // Light brighter than white and particles on the GPU, only checked: begun and ended in turn, swarms that are there.
+            bool floatPictures() const override { return true; }
+            bool beginHdr() override
+            {
+                if (!m_inFrame || m_hdr || m_screenWidth)
+                {
+                    return false;
+                }
+                m_hdr = true;
+                return true;
+            }
+            void endHdr(const Hdr&, const Scissor&) override
+            {
+                if (m_hdr)
+                {
+                    m_hdr = false;
+                    m_current.draws++;
+                }
+            }
+            Swarm createSwarm(u32 most) override
+            {
+                Swarm handle;
+                for (u32 i = 0; i < 16; i++)
+                {
+                    if (m_swarmSides[i] == 0)
+                    {
+                        u32 side = 64;
+                        while (side * side < most && side < 1024)
+                        {
+                            side *= 2;
+                        }
+                        m_swarmSides[i] = side;
+                        handle.value = i + 1;
+                        break;
+                    }
+                }
+                return handle;
+            }
+            bool swarmThere(Swarm s) const { return s.value >= 1 && s.value <= 16 && m_swarmSides[s.value - 1]; }
+            void destroySwarm(Swarm s) override
+            {
+                if (swarmThere(s))
+                {
+                    m_swarmSides[s.value - 1] = 0;
+                }
+            }
+            u32 swarmSize(Swarm s) const override { return swarmThere(s) ? m_swarmSides[s.value - 1] * m_swarmSides[s.value - 1] : 0; }
+            void stepSwarm(Swarm s, const SwarmLook&, const SwarmStart* fresh, u32 count, float seconds, float) override
+            {
+                if (!swarmThere(s) || !m_inFrame || m_shadows || seconds < 0 || (count && fresh == nullptr))
+                {
+                    m_current.rejected++;
+                    return;
+                }
+                m_swarmFresh += count;
+                m_current.draws += count ? 2 : 1;
+            }
+            void drawSwarm(Swarm s, const SwarmLook&) override
+            {
+                if (!swarmThere(s) || !m_viewing)
+                {
+                    m_current.rejected++;
+                    return;
+                }
+                m_current.draws++;
+                m_current.triangles += swarmSize(s) * 2;
+            }
+            // How many have been made new, all told.
+            u32 swarmFresh() const { return m_swarmFresh; }
+
             void endFrame() override
             {
                 endTarget();
-                NX_ASSERT(m_inFrame);
+                NX_ASSERT(m_inFrame && !m_hdr);
                 m_inFrame = m_viewing = false;
                 m_last = m_current;
             }
@@ -313,6 +383,9 @@ namespace nx::gpu
             bool m_ready = false;
             bool m_viewing = false;
             bool m_shadows = false;
+            bool m_hdr = false;
+            u32 m_swarmSides[16] = {};
+            u32 m_swarmFresh = 0;
         };
     }
 

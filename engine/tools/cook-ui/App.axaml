@@ -6,5 +6,9 @@
       </FluentTheme.Palettes>
     </FluentTheme>
     <StyleInclude Source="avares://Avalonia.Controls.ColorPicker/Themes/Fluent/Fluent.xaml" />
+    <!-- Number boxes as tall as the buttons beside them, not stretched to the height of a row of something taller. -->
+    <Style Selector="NumericUpDown">
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
   </Application.Styles>
 </Application>

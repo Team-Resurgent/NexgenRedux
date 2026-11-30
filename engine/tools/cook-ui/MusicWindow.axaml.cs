@@ -1056,6 +1056,39 @@ public partial class MusicWindow : Window
     {
         string line = (SoundLine.Text ?? "").Trim();
         if (line.Length == 0) return;
+        if (System.Text.RegularExpressions.Regex.Match(line, "^soundfont\\s+\"([^\"]+)\"\\s+(\\d+:\\d+)") is { Success: true } font)
+        {
+            // A SoundFont's preset: the cook makes it an instrument of its own, all its samples across the keys, tuned, with
+            // its envelope, at the song's tempo; that fills this slot as it is.
+            string made = Temp(".xm");
+            (int done, _, string why) = await FontTool.Run(["music", "soundfont", font.Groups[1].Value, font.Groups[2].Value, made, "--tempo", _song.Tempo.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+            if (done != 0 || !File.Exists(made))
+            {
+                Status.Text = why.Trim();
+                return;
+            }
+            SongSample from = Song.Read(await File.ReadAllBytesAsync(made)).Samples[0];
+            if (!quietly) Remember();
+            SongSample m = Current;
+            m.Name = from.Name;
+            m.SampleName = from.SampleName;
+            m.Data = from.Data;
+            m.LoopStart = from.LoopStart;
+            m.LoopLength = from.LoopLength;
+            m.PingPong = from.PingPong;
+            m.Volume = from.Volume;
+            m.FineTune = from.FineTune;
+            m.Relative = from.Relative;
+            m.Pan = from.Pan;
+            m.Header = from.Header;
+            m.More = from.More;
+            _changed = true;
+            _lines[_sample] = line;
+            ShowSample();
+            ShowSampleNames();
+            Status.Text = $"Instrument {_sample:X2}: {from.Shown}, {1 + from.More.Count} samples across the keys";
+            return;
+        }
         string wav = Temp(".wav");
         (int code, _, string error) = await FontTool.Run(["sound", line, wav]);
         if (code != 0 || Wav.ReadAny(wav, out int rate) is not { } mono)

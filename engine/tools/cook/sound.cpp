@@ -454,6 +454,8 @@ bool makeSoundLine(const std::string& line, std::vector<float>& out, std::string
     return true;
 }
 
+int soundfontSound(const std::string& line, const std::string& to);
+
 int cookSound(int argc, char** argv)
 {
     std::string line, to;
@@ -511,6 +513,10 @@ int cookSound(int argc, char** argv)
     if (!haveLine || to.empty())
     {
         return wrong("say how the sound goes, and the WAV to write");
+    }
+    if (line.compare(0, 10, "soundfont ") == 0)
+    {
+        return soundfontSound(line, to);   // one note of a SoundFont's preset, as the engine plays it
     }
     Sound s;
     if (const std::string why = parse(line, s); !why.empty())

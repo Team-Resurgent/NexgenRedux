@@ -37,6 +37,90 @@ public partial class SoundWindow : Window
     private string _lineShown = "", _notesShown = "";   // TextChanged comes later than the change: what was set here isn't the user's
     private CancellationTokenSource? _making;
     private string? _wav;   // the last one made
+
+    // SoundFonts loaded, for every window while Nexgen Cook is open: each listed as "SoundFont: name" to start from, its
+    // presets as lines: soundfont "FILE" BANK:PROGRAM.
+    private sealed class FontEntry
+    {
+        public required string Path;
+        public required string Name;
+        public List<(string Name, string Line, string About)> Presets = [];
+    }
+    private static readonly List<FontEntry> s_fonts = [];
+    private string? _fontLine;   // a SoundFont's preset chosen: the sound is it, not the line's
+
+    private const int Effects = 0, Instruments = 1, FirstFont = 2;
+    private int LoadFontItem => FirstFont + s_fonts.Count;
+
+    // The kinds to start from: the two of every game, each SoundFont, and one to load another.
+    private void ShowKinds(int chosen)
+    {
+        _setting = true;
+        var items = new List<string> { "Sound effects", "Instruments" };
+        items.AddRange(s_fonts.Select(f => "SoundFont: " + f.Name));
+        items.Add("SoundFont…");
+        StartKind.ItemsSource = items;
+        StartKind.SelectedIndex = Math.Clamp(chosen, 0, items.Count - 1);
+        _setting = false;
+    }
+
+    private List<(string Name, string Line, string About)> PresetsOf(int kind) =>
+        kind == Effects ? _effects : kind == Instruments ? _instruments : kind - FirstFont < s_fonts.Count ? s_fonts[kind - FirstFont].Presets : [];
+
+    // A SoundFont read, its presets listed; the one already loaded, if it is.
+    private async Task<int> LoadFont(string path)
+    {
+        int at = s_fonts.FindIndex(f => string.Equals(f.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (at >= 0) return FirstFont + at;
+        Status.Text = "Reading " + System.IO.Path.GetFileName(path) + "…";
+        (int code, string output, string error) = await FontTool.Run(["music", "soundfont", path]);
+        if (code != 0)
+        {
+            Status.Text = error.Trim();
+            return -1;
+        }
+        var font = new FontEntry { Path = path, Name = System.IO.Path.GetFileNameWithoutExtension(path) };
+        foreach (string row in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            using System.Text.Json.JsonDocument d = System.Text.Json.JsonDocument.Parse(row);
+            var r = d.RootElement;
+            int bank = r.GetProperty("bank").GetInt32(), program = r.GetProperty("program").GetInt32();
+            bool kit = r.GetProperty("kit").GetBoolean();
+            string name = r.GetProperty("name").GetString() ?? "";
+            font.Presets.Add(((kit ? "Kit: " : "") + name, $"soundfont \"{path}\" {bank}:{program}",
+                (kit ? "Drums, a sound for each key" : "A recorded instrument") + $", bank {bank} program {program}"));
+        }
+        s_fonts.Add(font);
+        Status.Text = $"{font.Name}: {font.Presets.Count} presets";
+        return FirstFont + s_fonts.Count - 1;
+    }
+
+    private async Task PickFont()
+    {
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "A SoundFont", FileTypeFilter = [new FilePickerFileType("SoundFont") { Patterns = ["*.sf2", "*.SF2"] }],
+        });
+        int kind = files.FirstOrDefault()?.TryGetLocalPath() is { } path ? await LoadFont(path) : -1;
+        ShowKinds(kind >= 0 ? kind : Instruments);
+        _presets.Clear();
+        _presets.AddRange(PresetsOf(StartKind.SelectedIndex));
+        ShowPresets();
+    }
+
+    // A SoundFont's preset chosen: heard at middle C, the keys playing it as a piano.
+    private void UseFont(string name, string line, bool play)
+    {
+        _fontLine = line;
+        _name = name;
+        _setting = true;
+        Line.Text = _lineShown = line;
+        _setting = false;
+        Hint.Text = "A SoundFont's recorded instrument: its own samples across the keys, as it is. The sliders are for sounds made here.";
+        Hint.IsVisible = true;
+        Knobs.IsEnabled = false;
+        _ = Make(play && PlayOnChange.IsChecked == true, tell: !_opening);
+    }
     private readonly TempFiles _temp = new("sounds");
     private readonly Random _chance = new();
 
@@ -53,7 +137,16 @@ public partial class SoundWindow : Window
         {
             PlayOnChange.IsChecked = false;   // what is heard is the other window's: the song, with this sound in it
         }
-        if (SoundLine.Parse(line).Sound is { } s)
+        Title = "Nexgen Cook: a sound for the song";
+        ShowKinds(Instruments);   // for a song: its instruments to start from
+        if (line.StartsWith("soundfont ", StringComparison.Ordinal))
+        {
+            _seeded = true;
+            _opening = true;
+            UseFont("sound", line, false);
+            _opening = false;
+        }
+        else if (SoundLine.Parse(line).Sound is { } s)
         {
             _sound = s;
             _seeded = true;
@@ -61,12 +154,10 @@ public partial class SoundWindow : Window
             Changed(false);
             _opening = false;
         }
-        Title = "Nexgen Cook: a sound for the song";
-        StartKind.SelectedIndex = 1;   // for a song: its instruments to start from
         UseIt.IsVisible = true;
         UseIt.Click += (_, _) =>
         {
-            use(_sound.ToString());
+            use(_fontLine ?? _sound.ToString());
             Close();
         };
     }
@@ -203,7 +294,11 @@ public partial class SoundWindow : Window
             if (_setting) return;   // the list narrowed, not a sound chosen
             // By its name, as the list may be only some of them.
             int at = (Presets.SelectedItem as ListBoxItem)?.Tag is string chosen ? _presets.FindIndex(p => p.Name == chosen) : -1;
-            if (at >= 0 && SoundLine.Parse(_presets[at].Line).Sound is { } s)
+            if (at >= 0 && _presets[at].Line.StartsWith("soundfont ", StringComparison.Ordinal))
+            {
+                UseFont(_presets[at].Name, _presets[at].Line, true);
+            }
+            else if (at >= 0 && SoundLine.Parse(_presets[at].Line).Sound is { } s)
             {
                 _sound = s;
                 _name = _presets[at].Name;
@@ -227,10 +322,17 @@ public partial class SoundWindow : Window
         PresetFilter.TextChanged += (_, _) => ShowPresets();
         StartKind.SelectionChanged += (_, _) =>
         {
+            if (_setting) return;
+            if (StartKind.SelectedIndex == LoadFontItem)
+            {
+                _ = PickFont();
+                return;
+            }
             _presets.Clear();
-            _presets.AddRange(StartKind.SelectedIndex == 1 ? _instruments : _effects);
+            _presets.AddRange(PresetsOf(StartKind.SelectedIndex));
             ShowPresets();
         };
+        ShowKinds(Effects);
         PresetFilter.KeyDown += (_, e) =>
         {
             if (e.Key == Avalonia.Input.Key.Escape) PresetFilter.Text = "";
@@ -277,7 +379,15 @@ public partial class SoundWindow : Window
                 _instruments.Add((r.GetProperty("name").GetString() ?? "", r.GetProperty("line").GetString() ?? "", about));
             }
         }
-        _presets.AddRange(StartKind.SelectedIndex == 1 ? _instruments : _effects);
+        // Opened on a SoundFont's line: that SoundFont, and its preset chosen.
+        if (_fontLine is { } seededFont && System.Text.RegularExpressions.Regex.Match(seededFont, "^soundfont\\s+\"([^\"]+)\"") is { Success: true } m)
+        {
+            int kind = await LoadFont(m.Groups[1].Value);
+            ShowKinds(kind >= 0 ? kind : Instruments);
+            _name = PresetsOf(StartKind.SelectedIndex).FirstOrDefault(p => p.Line == seededFont).Name ?? _name;
+        }
+        _presets.Clear();
+        _presets.AddRange(PresetsOf(StartKind.SelectedIndex));
         ShowPresets();
         if (!_seeded)
         {
@@ -337,6 +447,8 @@ public partial class SoundWindow : Window
     // The window shows the sound as it is now, and makes it.
     private void Changed(bool play, bool lineToo = true, bool notesToo = true)
     {
+        _fontLine = null;
+        Knobs.IsEnabled = true;
         _setting = true;
         WaveKind.SelectedIndex = _sound.Wave;
         FilterKind.SelectedIndex = _sound.Filter;
@@ -380,11 +492,20 @@ public partial class SoundWindow : Window
 
     private async Task PlayAt(int semitones)
     {
-        SoundLine s = _sound.Copy();
-        double ratio = Math.Pow(2, semitones / 12.0);
-        s.Notes = s.Notes.Select(n => (float)(n * ratio)).ToList();
+        string line;
+        if (_fontLine is not null)
+        {
+            line = $"{_fontLine} key {60 + semitones}";   // the SoundFont's own sample for that key
+        }
+        else
+        {
+            SoundLine s = _sound.Copy();
+            double ratio = Math.Pow(2, semitones / 12.0);
+            s.Notes = s.Notes.Select(n => (float)(n * ratio)).ToList();
+            line = s.ToString();
+        }
         string path = _temp.Next(".wav", "key");
-        if ((await FontTool.Run(["sound", s.ToString(), path])).Code == 0)
+        if ((await FontTool.Run(["sound", line, path])).Code == 0)
             Player.Play(path);
     }
 
@@ -400,7 +521,7 @@ public partial class SoundWindow : Window
         {
             return;
         }
-        string line = _sound.ToString();
+        string line = _fontLine ?? _sound.ToString();
         string path = _temp.Next(".wav");
         (int code, _, string error) = await FontTool.Run(["sound", line, path]);
         if (making.IsCancellationRequested)
@@ -415,7 +536,7 @@ public partial class SoundWindow : Window
         _wav = path;
         Wave.Samples = Wav.Read(path);
         if (tell) _live?.Invoke(line);
-        Status.Text = $"{_sound.Seconds:0.00} seconds";
+        Status.Text = _fontLine is not null ? $"{_name}, at middle C: the keys play it" : $"{_sound.Seconds:0.00} seconds";
         if (play)
         {
             Player.Play(path);
@@ -489,6 +610,11 @@ public partial class SoundWindow : Window
         {
             return;
         }
+        if (_fontLine is not null)
+        {
+            Status.Text = "A SoundFont's instrument isn't made by script: Save as WAV, or use it in a song";
+            return;
+        }
         await clipboard.SetTextAsync($"Sfx::sound(\"{_sound}\")");
         Status.Text = "Copied: paste it into a script that has #include \"shared:sfx.as\"";
     }
@@ -506,7 +632,7 @@ public partial class SoundWindow : Window
         {
             return;
         }
-        (int code, _, string error) = await FontTool.Run(["sound", _sound.ToString(), path]);
+        (int code, _, string error) = await FontTool.Run(["sound", _fontLine ?? _sound.ToString(), path]);
         Status.Text = code == 0 ? $"Saved {Path.GetFileName(path)}: Assets::sound(\"shared:sound/{Path.GetFileName(path)}\") if it is in the game's shared/sound" : error;
     }
 }

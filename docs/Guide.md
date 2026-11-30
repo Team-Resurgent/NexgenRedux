@@ -1147,6 +1147,9 @@ loop and finetune, so that a MIDI file can be played by a song's instruments. `-
 bank 0, or the nearest), the drums its kit (bank 128), every one not given another sound; each preset an XM instrument
 of up to 16 of its samples across the keyboard, tuned from their root keys, with its volume envelope (attack, hold,
 decay to its sustain) and its release as the fading after a key off, which ends each of its notes.
+`cook music soundfont FluidR3_GM.sf2` lists a SoundFont's presets, and `cook music soundfont FluidR3_GM.sf2 0:24 guitar.xm`
+makes one an XM of that one instrument. In Nexgen Cook, the Sounds window lists a SoundFont beside the sound effects and
+instruments, as "SoundFont: name", and Use in the song puts the preset chosen in the song's instrument being edited.
 `cook music export song.xm out.mid` goes the other way, for a DAW: a MIDI file of the song as it plays (its speed and
 tempo, breaks, jumps, loops, delays and cuts), each channel a track and each instrument a program, its notes' loudness their
 velocity and changes while they sound the expression; and `out.sf2` beside it, a SoundFont of the instruments, their samples

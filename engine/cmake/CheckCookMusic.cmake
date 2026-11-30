@@ -33,6 +33,17 @@ execute_process(COMMAND "${COOK}" music import "${MIDI}" "${OUT}/none.xm" --soun
 if(NOT code EQUAL 1)
   message(FATAL_ERROR "cook music import took a SoundFont that isn't there (${code})")
 endif()
+# A SoundFont's presets listed, one made an instrument of its own, and a note of it heard; one it hasn't refused.
+cook("\"name\":\"Test kit\",\"kit\":true" soundfont "${SF2}")
+cook("Test piano, 1 samples" soundfont "${SF2}" 0:0 "${OUT}/piano.xm")
+execute_process(COMMAND "${COOK}" sound "soundfont \"${SF2}\" 0:0 key 72" "${OUT}/piano.wav" RESULT_VARIABLE code OUTPUT_QUIET ERROR_VARIABLE why)
+if(NOT code EQUAL 0 OR NOT EXISTS "${OUT}/piano.wav")
+  message(FATAL_ERROR "cook sound didn't play a SoundFont's note: ${why}")
+endif()
+execute_process(COMMAND "${COOK}" music soundfont "${SF2}" 5:5 "${OUT}/none.xm" RESULT_VARIABLE code OUTPUT_QUIET ERROR_QUIET)
+if(NOT code EQUAL 1)
+  message(FATAL_ERROR "cook music soundfont made a preset that isn't there (${code})")
+endif()
 # Exported for a DAW, MIDI and a SoundFont of its instruments, and read back through them: every note, as long.
 cook("back.mid: 516 notes, 9 tracks, 29.7 seconds" export "${OUT}/font.xm" "${OUT}/back.mid")
 cook("516 notes" import "${OUT}/back.mid" "${OUT}/again.xm" --channels 12 --soundfont "${OUT}/back.sf2")

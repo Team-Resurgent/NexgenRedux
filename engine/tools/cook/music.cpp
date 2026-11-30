@@ -3,11 +3,14 @@
 #include "audio/audio.h"
 #include "audio/tracker.h"
 #include "tools/cook/third_party.h"
+#include "tools/cook/sf2.h"
+#include "tools/cook/xm.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -62,6 +65,9 @@ namespace
         "                           instrument a program, with a SoundFont of the instruments beside it (out.sf2)\n"
         "      --soundfont FILE     where the SoundFont goes\n"
         "      --no-soundfont       the MIDI file alone\n"
+        "  cook music soundfont <font.sf2>   its presets, a line of JSON each: bank, program, name, kit\n"
+        "  cook music soundfont <font.sf2> <bank:program> <out.xm> [--tempo N]   one of them as an XM of one\n"
+        "                           instrument: its samples across the keys, tuned, with its envelope\n"
         "  cook music info <song>   its name and channels\n"
         "  cook music instruments   the sounds made for instruments and drums, a line of JSON each: name, line, held,\n"
         "                           and General MIDI's instruments it is for\n"
@@ -316,6 +322,153 @@ namespace
     }
 }
 
+namespace
+{
+    // A SoundFont's preset as an XM of one instrument, its notes C-0 to B-7 as MIDI's 12 to 107, envelopes in ticks at
+    // a tempo; with a note at a key held for a while, if asked, to hear it.
+    bool soundfontSong(const sf2::Font& font, int bank, int program, int tempo, int key, xm::Song& song, std::string& why)
+    {
+        const sf2::Preset* preset = nullptr;
+        for (const sf2::Preset& p : font.presets)
+            if (p.bank == bank && p.program == program) preset = &p;
+        if (preset == nullptr)
+        {
+            why = "it has no preset " + std::to_string(bank) + ":" + std::to_string(program);
+            return false;
+        }
+        xm::Instrument inst;
+        if (!sf2::instrument(font, *preset, 2500.0 / std::max(32, tempo), inst))
+        {
+            why = "its preset " + preset->name + " has no samples to play";
+            return false;
+        }
+        song = xm::Song();
+        song.name = preset->name;
+        song.channels = 2;
+        song.tempo = std::max(32, std::min(255, tempo));
+        song.speed = 6;
+        song.orders = { 0 };
+        song.rows = { 64 };
+        song.patterns.push_back(std::vector<xm::Cell>(64 * 2));
+        if (key >= 0)
+        {
+            song.patterns[0][0].note = std::max(1, std::min(96, key - 11));
+            song.patterns[0][0].instrument = 1;
+            song.patterns[0][16 * 2].note = 97;   // let go after a while, its release heard
+        }
+        song.instruments.push_back(inst);
+        return true;
+    }
+
+    bool readPreset(const char* text, int& bank, int& program)
+    {
+        return sscanf(text, "%d:%d", &bank, &program) == 2 && bank >= 0 && program >= 0;
+    }
+
+    // cook music soundfont FILE                      its presets, a line of JSON each
+    // cook music soundfont FILE BANK:PROGRAM OUT.xm  one as an XM of one instrument [--tempo N]
+    int musicSoundfont(int argc, char** argv)
+    {
+        if (argc < 1)
+        {
+            return wrong("say which SoundFont");
+        }
+        sf2::Font font;
+        std::string why;
+        if (!sf2::read(argv[0], font, why))
+        {
+            fprintf(stderr, "%s\n", why.c_str());
+            return 1;
+        }
+        if (argc == 1)
+        {
+            std::vector<const sf2::Preset*> sorted;
+            for (const sf2::Preset& p : font.presets) sorted.push_back(&p);
+            std::sort(sorted.begin(), sorted.end(), [](const sf2::Preset* a, const sf2::Preset* b) { return a->bank != b->bank ? a->bank < b->bank : a->program < b->program; });
+            for (const sf2::Preset* p : sorted)
+            {
+                std::string name;
+                for (char c : p->name) name += c == '"' || c == '\\' ? ' ' : c;
+                printf("{\"bank\":%d,\"program\":%d,\"name\":\"%s\",\"kit\":%s}\n", p->bank, p->program, name.c_str(), p->bank >= 128 ? "true" : "false");
+            }
+            return 0;
+        }
+        int bank = 0, program = 0, tempo = 125;
+        if (argc < 3 || !readPreset(argv[1], bank, program))
+        {
+            return wrong("cook music soundfont FILE.sf2 BANK:PROGRAM OUT.xm [--tempo N]");
+        }
+        for (int i = 3; i + 1 < argc; i++)
+            if (!strcmp(argv[i], "--tempo")) tempo = atoi(argv[++i]);
+        xm::Song song;
+        if (!soundfontSong(font, bank, program, tempo, -1, song, why))
+        {
+            fprintf(stderr, "%s: %s\n", argv[0], why.c_str());
+            return 1;
+        }
+        const std::string bytes = xm::write(song);
+        std::ofstream out(std::filesystem::path(std::u8string(argv[2], argv[2] + strlen(argv[2]))), std::ios::binary);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        if (!out)
+        {
+            fprintf(stderr, "cannot write %s\n", argv[2]);
+            return 1;
+        }
+        printf("%s: %s, %zu samples\n", argv[2], song.name.c_str(), song.instruments[0].samples.size());
+        return 0;
+    }
+}
+
+// A sound line of a SoundFont's: soundfont "FILE" BANK:PROGRAM [key N], one note of it written to a WAV, as the engine
+// plays it. For cook sound.
+int soundfontSound(const std::string& line, const std::string& to)
+{
+    std::string path;
+    size_t at = 9;
+    while (at < line.size() && line[at] == ' ') at++;
+    if (at < line.size() && line[at] == '"')
+    {
+        const size_t end = line.find('"', at + 1);
+        if (end == std::string::npos) return wrong("the SoundFont's name wants its closing quote");
+        path = line.substr(at + 1, end - at - 1);
+        at = end + 1;
+    }
+    else
+    {
+        const size_t end = line.find(' ', at);
+        path = line.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? line.size() : end;
+    }
+    int bank = 0, program = 0, key = 60;
+    char rest[64] = {};
+    const std::string tail = line.substr(at);
+    if (sscanf(tail.c_str(), " %d:%d %63[^\n]", &bank, &program, rest) < 2)
+    {
+        return wrong("soundfont \"FILE.sf2\" BANK:PROGRAM [key N]");
+    }
+    if (rest[0]) sscanf(rest, "key %d", &key);
+    sf2::Font font;
+    std::string why;
+    xm::Song song;
+    if (!sf2::read(path, font, why) || !soundfontSong(font, bank, program, 125, std::max(12, std::min(107, key)), song, why))
+    {
+        fprintf(stderr, "%s\n", why.c_str());
+        return 1;
+    }
+    const std::string xmPath = to + ".xm";
+    {
+        const std::string bytes = xm::write(song);
+        std::ofstream out(std::filesystem::path(std::u8string(xmPath.begin(), xmPath.end())), std::ios::binary);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    std::string a0 = xmPath, a1 = to, a2 = "--seconds", a3 = "3";
+    char* args[4] = { a0.data(), a1.data(), a2.data(), a3.data() };
+    const int code = render(4, args);
+    std::error_code ignored;
+    std::filesystem::remove(std::filesystem::path(std::u8string(xmPath.begin(), xmPath.end())), ignored);
+    return code;
+}
+
 int cookMusic(int argc, char** argv)
 {
     if (argc == 0 || !strcmp(argv[0], "-h") || !strcmp(argv[0], "--help"))
@@ -347,6 +500,10 @@ int cookMusic(int argc, char** argv)
             }
         }
         return musicImport(argc - 1, argv + 1);
+    }
+    if (!strcmp(argv[0], "soundfont"))
+    {
+        return musicSoundfont(argc - 1, argv + 1);
     }
     if (!strcmp(argv[0], "export"))
     {

@@ -16,7 +16,7 @@
         <Grid x:Name="Rows" ColumnDefinitions="290,240,96,Auto,*,Auto" ColumnSpacing="10" RowSpacing="8" />
       </ScrollViewer>
     </Border>
-    <Grid Grid.Row="2" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8" RowSpacing="8">
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
       <Button x:Name="AutoAll" Content="Auto" ToolTip.Tip="Each the song's sample whose name says it is one; those with none keep what they had" />
       <Button x:Name="MadeAll" Grid.Column="1" Content="All instruments" ToolTip.Tip="Each the instrument made here for its MIDI instrument or drum, as the Sounds window lists them" />
       <TextBlock Grid.Column="2" Classes="label" Text="Channels" Margin="12,0,0,0" />
@@ -24,14 +24,10 @@
       <Button x:Name="HearIt" Grid.Column="4" Content="Hear" Margin="12,0,0,0" ToolTip.Tip="As it would be made, now: and again as sounds are changed" />
       <Button x:Name="StopIt" Grid.Column="5" Content="Stop" />
       <TextBlock x:Name="Status" Grid.Column="6" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#A8B2CB" />
-      <Button x:Name="Cancel" Grid.Column="7" Content="Cancel" />
-      <Button x:Name="MakeIt" Grid.Column="8" Content="Make the XM" Classes="accent" />
-      <StackPanel Grid.Row="1" Grid.ColumnSpan="7" Orientation="Horizontal" Spacing="8">
-        <Button x:Name="ChooseFont" Content="SoundFont…" ToolTip.Tip="A SoundFont (.sf2): its recorded instruments for each MIDI program, its drum kit for the drums" />
-        <Button x:Name="FontAll" Content="All from it" IsEnabled="False" ToolTip.Tip="Every channel and drum from the SoundFont, each its own preset" />
-        <Button x:Name="NoFont" Content="Remove" IsEnabled="False" ToolTip.Tip="Takes the SoundFont away: every part from it goes back to its instrument. To keep it, and only change some, choose for each" />
-        <TextBlock x:Name="FontName" Classes="label" Text="No SoundFont" />
-      </StackPanel>
+      <Button x:Name="ChooseFont" Grid.Column="7" Content="SoundFont…" ToolTip.Tip="A SoundFont (.sf2): its recorded instruments for each MIDI program, its drum kit for the drums, each part's chosen from it" />
+      <Button x:Name="NoFont" Grid.Column="8" Content="Remove" IsVisible="False" ToolTip.Tip="Takes the SoundFont away: every part from it goes back to its instrument" />
+      <Button x:Name="Cancel" Grid.Column="9" Content="Cancel" Margin="12,0,0,0" />
+      <Button x:Name="MakeIt" Grid.Column="10" Content="Make the XM" Classes="accent" />
     </Grid>
   </Grid>
 </Window>

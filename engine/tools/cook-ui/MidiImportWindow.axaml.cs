@@ -185,7 +185,6 @@ public partial class MidiImportWindow : Window
         _live.Failed += why => Status.Text = why;
         MakeIt.Click += (_, _) => Finish();
         ChooseFont.Click += async (_, _) => await PickFont();
-        FontAll.Click += (_, _) => { foreach (Part p in _parts) p.Choice.SelectedItem = FontDefault(p); };
         NoFont.Click += async (_, _) => await SetFont(null);
         Opened += async (_, _) => await Read();
     }
@@ -437,9 +436,10 @@ public partial class MidiImportWindow : Window
             p.Choice.SelectedItem = path is null && (fromFont || chose is null) ? MadeChoice(p.Made)
                                   : fromFont && chose!.StartsWith(FromFont, StringComparison.Ordinal) ? FontDefault(p) : chose;
         }
-        FontName.Text = path is null ? "No SoundFont" : Path.GetFileName(path);
-        FontAll.IsEnabled = NoFont.IsEnabled = path is not null;
-        Status.Text = path is null ? "" : "Every channel and drum from the SoundFont, as it says: ▶ hears one, and another of its presets, or any sound, can be chosen";
+        NoFont.IsVisible = path is not null;
+        ToolTip.SetTip(ChooseFont, path is null ? "A SoundFont (.sf2): its recorded instruments for each MIDI program, its drum kit for the drums, each part's chosen from it"
+                                                : Path.GetFileName(path) + ": another instead");
+        Status.Text = "";
         return true;
     }
 

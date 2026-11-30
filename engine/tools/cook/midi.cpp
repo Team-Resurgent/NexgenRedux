@@ -1126,6 +1126,23 @@ int musicImport(int argc, char** argv)
                 x.volume = 0x10 + std::min(64, c.param);
                 x.effect = x.param = 0;
             }
+            // Each note panned as its channel was in a MOD (as the Amiga's: left, right, right, left), an XM having no
+            // pans of its own channels': in the effect column if it is free, or else the volume column. A SoundFont's
+            // instruments keep their own.
+            const int channel = static_cast<int>(i % static_cast<size_t>(channels));
+            const bool left = (channel & 3) == 0 || (channel & 3) == 3;
+            if (c.period && c.sample && !instruments[static_cast<size_t>(c.sample - 1)].fromFont)
+            {
+                if (x.effect == 0 && x.param == 0)
+                {
+                    x.effect = 8;
+                    x.param = left ? 0x40 : 0xC0;
+                }
+                else if (x.volume == 0)
+                {
+                    x.volume = left ? 0xC4 : 0xCC;
+                }
+            }
         }
         song.patterns.push_back(laid);
     }

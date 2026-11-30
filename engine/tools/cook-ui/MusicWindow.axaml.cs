@@ -64,8 +64,6 @@ public partial class MusicWindow : Window
         OpenSong.Click += async (_, _) => await Open();
         SaveSong.Click += async (_, _) => await Save(false);
         SaveSongAs.Click += async (_, _) => await Save(true);
-        ImportMidi.Click += async (_, _) => await Import();
-        ImportSid.Click += async (_, _) => await ImportFromSid();
         // An edit, not the window showing it (which comes later, as text boxes tell): only then are the bytes changed.
         SongTitle.TextChanged += (_, _) => { if (!_setting && SongTitle.Text != _song.ShownTitle) _song.Title = SongTitle.Text ?? ""; };
         Orders.SelectionChanged += (_, _) =>
@@ -873,7 +871,10 @@ public partial class MusicWindow : Window
     // --- Files ---
 
     private static readonly FilePickerFileType XmFiles = new("FastTracker 2 XM") { Patterns = ["*.xm"] };
-    private static readonly FilePickerFileType SongFiles = new("A song: XM, MOD or S3M") { Patterns = ["*.xm", "*.mod", "*.s3m"] };
+    private static readonly FilePickerFileType SongFiles = new("A song: XM, MOD, S3M, MIDI or SID") { Patterns = ["*.xm", "*.mod", "*.s3m", "*.mid", "*.midi", "*.sid", "*.XM", "*.MOD", "*.S3M", "*.MID", "*.SID"] };
+    private static readonly FilePickerFileType TrackerFiles = new("Tracker music: XM, MOD or S3M") { Patterns = ["*.xm", "*.mod", "*.s3m"] };
+    private static readonly FilePickerFileType MidiFiles2 = new("MIDI") { Patterns = ["*.mid", "*.midi"] };
+    private static readonly FilePickerFileType SidFiles = new("Commodore 64 SID tune") { Patterns = ["*.sid", "*.SID"] };
 
     // Whether the song has changes not saved.
     private bool Unsaved => _clean is null || !_song.Write().AsSpan().SequenceEqual(_clean);
@@ -894,9 +895,21 @@ public partial class MusicWindow : Window
 
     private async Task Open()
     {
-        if (!await MayReplace("opening another")) return;
-        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "A song", FileTypeFilter = [SongFiles] });
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "A song", FileTypeFilter = [SongFiles, TrackerFiles, MidiFiles2, SidFiles] });
         if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
+        // A MIDI file or a SID tune is made into an XM, its sounds or tune chosen first; the others are opened as they are.
+        string ending = Path.GetExtension(path).ToLowerInvariant();
+        if (ending is ".mid" or ".midi")
+        {
+            await Import(path);
+            return;
+        }
+        if (ending == ".sid")
+        {
+            await ImportFromSid(path);
+            return;
+        }
+        if (!await MayReplace("opening another")) return;
         OpenPath(path);
     }
 
@@ -957,13 +970,8 @@ public partial class MusicWindow : Window
         Status.Text = $"Saved {Path.GetFileName(path)}";
     }
 
-    private async Task Import()
+    private async Task Import(string midi)
     {
-        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "A MIDI file", FileTypeFilter = [new FilePickerFileType("MIDI") { Patterns = ["*.mid", "*.midi"] }],
-        });
-        if (files.FirstOrDefault()?.TryGetLocalPath() is not { } midi) return;
         Stop();
         // Which sample each channel and drum is to be: the song's own, if it has them, or sounds made here.
         string mine = Temp(".xm");
@@ -975,13 +983,8 @@ public partial class MusicWindow : Window
         await Imported(midi, chosen);
     }
 
-    private async Task ImportFromSid()
+    private async Task ImportFromSid(string sid)
     {
-        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "A SID tune", FileTypeFilter = [new FilePickerFileType("SID") { Patterns = ["*.sid", "*.SID"] }],
-        });
-        if (files.FirstOrDefault()?.TryGetLocalPath() is not { } sid) return;
         Stop();
         var choose = new SidImportWindow(sid);
         await choose.ShowDialog(this);

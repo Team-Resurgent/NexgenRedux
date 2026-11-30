@@ -679,7 +679,7 @@ namespace nx
             }
             else if (v >> 4 == 0xA)
             {
-                c.vibratoSpeed = static_cast<u8>((v & 15) << 2);
+                c.vibratoSpeed = static_cast<u8>(v & 15);
             }
             else if (v >> 4 == 0xC)
             {
@@ -701,12 +701,12 @@ namespace nx
             case 0x2: if (p || s.mod) c.portaDown = p; break;
             case 0x3: if (p) c.portaNote = p; break;
             case 0x4:
-                if (x) c.vibratoSpeed = static_cast<u8>(x << 2);
+                if (x) c.vibratoSpeed = x;   // a step a tick of its 64: round in 64/x ticks, as ProTracker's
                 if (y) c.vibratoDepth = y;
                 break;
             case 0x5: case 0x6: case 0xA: if (p || s.mod) c.volumeSlide = p; break;
             case 0x7:
-                if (x) c.tremoloSpeed = static_cast<u8>(x << 2);
+                if (x) c.tremoloSpeed = x;
                 if (y) c.tremoloDepth = y;
                 break;
             case 0x8: c.pan = p; break;
@@ -1011,6 +1011,13 @@ namespace nx
                     else if (s.delayed == 0)
                     {
                         startCell(s, c, cell);
+                        // A vibrato going on holds where it is on a row's first tick, not back to the note and on again
+                        // (as OpenMPT plays them, and FastTracker; only a strict ProTracker drops it there).
+                        if (cell.effect == 0x4 || cell.effect == 0x6)
+                        {
+                            const int delta = wave(c.vibratoAt, c.vibratoWave) * c.vibratoDepth;
+                            c.period = c.base + (s.linear ? delta >> 5 : delta >> 7);
+                        }
                     }
                 }
                 else

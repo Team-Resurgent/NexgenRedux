@@ -1,6 +1,7 @@
 #include "bindings/bindings.h"
 #include "audio/decoder.h"
 #include "base/version.h"
+#include "assets/decode.h"
 #include "input/pad_mapping.h"
 #include "script/debugger.h"
 #include "bindings/script_refs.h"
@@ -1119,7 +1120,81 @@ namespace nx
         bool inputWantsPointer() { return services().input->wantsPointer(); }
         void inputSetWantsPointer(bool on) { services().input->setWantsPointer(on); }
         Vec2 inputMouse() { const InputState& i = services().input->raw(); return services().canvas->toDesign(i.mouseX, i.mouseY); }
-        bool inputMouseDown(u32 button) { return button < 3 && services().input->raw().mouseButtons[button]; }
+        bool inputMouseDown(u32 button) { return button < InputState::kMouseButtons && services().input->raw().mouseButtons[button]; }
+        bool inputMousePressed(u32 button) { return services().input->mousePressed(button); }
+        bool inputMouseReleased(u32 button) { return services().input->mouseReleased(button); }
+        // The pointer put somewhere, in design units, as it is read.
+        void inputSetMouse(const Vec2& at)
+        {
+            const Vec2 pixel = services().canvas->fromDesign(at.x, at.y);
+            services().platform->movePointer(pixel.x, pixel.y);
+        }
+        float inputWheelAcross() { return services().input->wheelAcross(); }
+        bool keyOf(const std::string& name, Key& out)
+        {
+            for (size_t k = 1; k < static_cast<size_t>(Key::Count); k++)
+            {
+                if (name == Input::keyName(static_cast<Key>(k)))
+                {
+                    out = static_cast<Key>(k);
+                    return true;
+                }
+            }
+            scriptError("no key called " + name);
+            return false;
+        }
+        bool inputKeyPressed(const std::string& name) { Key k; return keyOf(name, k) && services().input->keyPressed(k); }
+        bool inputKeyReleased(const std::string& name) { Key k; return keyOf(name, k) && services().input->keyReleased(k); }
+        // Gestures, in design units.
+        Vec2 designOf(const Vec2& pixel) { return services().canvas->toDesign(pixel.x, pixel.y); }
+        Vec2 designMove(const Vec2& by)
+        {
+            const Vec2 a = services().canvas->toDesign(0, 0), b = services().canvas->toDesign(by.x, by.y);
+            return { b.x - a.x, b.y - a.y };
+        }
+        bool inputTapped() { return services().input->tapped(); }
+        bool inputDoubleTapped() { return services().input->doubleTapped(); }
+        bool inputLongPressed() { return services().input->longPressed(); }
+        Vec2 inputTapPlace() { return designOf(services().input->tapPlace()); }
+        Vec2 inputSwiped() { return designMove(services().input->swiped()); }
+        float inputPinch() { return services().input->pinch(); }
+        float inputTwist() { return services().input->twist(); }
+        Vec2 inputTwoFingerMove() { return designMove(services().input->twoFingerMove()); }
+        // The original Xbox's DVD remote.
+        bool inputRemote(const std::string& name)
+        {
+            for (const RemoteButton& b : kRemoteButtons)
+            {
+                if (name == b.name)
+                {
+                    return services().input->raw().remote == b.code;
+                }
+            }
+            scriptError("no button called " + name + " on the remote");
+            return false;
+        }
+        // Recording, and replaying: kept as bytes, made smaller.
+        void inputRecord() { services().input->record(); }
+        bool inputRecording() { return services().input->recording(); }
+        std::string inputStopRecording()
+        {
+            const std::string raw = services().input->stopRecording();
+            size_t size = 0;
+            u8* packed = compressBytes(reinterpret_cast<const u8*>(raw.data()), raw.size(), size, 6);
+            std::string out = packed ? std::string(reinterpret_cast<const char*>(packed), size) : std::string();
+            freeImage(packed);
+            return out;
+        }
+        bool inputReplay(const std::string& recording)
+        {
+            size_t size = 0;
+            u8* raw = uncompressBytes(reinterpret_cast<const u8*>(recording.data()), recording.size(), size);
+            const bool fine = raw && services().input->replay(std::string(reinterpret_cast<const char*>(raw), size));
+            freeImage(raw);
+            return fine;
+        }
+        bool inputReplaying() { return services().input->replaying(); }
+        void inputStopReplaying() { services().input->stopReplaying(); }
         u32 inputTouches() { return services().input->raw().touchCount; }
         bool inputAddPadMapping(const std::string& line) { return addPadMappings(line.c_str()) > 0; }
         Vec2 inputTouch(u32 i)
@@ -1739,7 +1814,28 @@ namespace nx
             b.function("bool get_wantsPointer() property", NX_FN(inputWantsPointer), "Whether this screen has a use for a pointer.");
             b.function("void set_wantsPointer(bool) property", NX_FN(inputSetWantsPointer), "Says this screen has a use for a pointer, such as clicking in a 3D view: then, if the player chose it, the stick moves one. Where nothing else shows a pointer, it is drawn. Off again when the screen closes.");
             b.function("Vec2 get_mouse() property", NX_FN(inputMouse), "Where the mouse is, in design units.");
-            b.function("bool mouseDown(uint button)", NX_FN(inputMouseDown), "Left is 0, right 1, middle 2.");
+            b.function("bool mouseDown(uint button)", NX_FN(inputMouseDown), "Left is 0, right 1, middle 2, back 3 and forward 4, the buttons at the side.");
+            b.function("bool mousePressed(uint button)", NX_FN(inputMousePressed), "Whether it went down in this step.");
+            b.function("bool mouseReleased(uint button)", NX_FN(inputMouseReleased), "Whether it was let go in this step.");
+            b.function("void set_mouse(const Vec2 &in) property", NX_FN(inputSetMouse), "Puts the pointer there, as the player might: on Windows, Linux and macOS.");
+            b.function("float get_wheelAcross() property", NX_FN(inputWheelAcross), "How far the wheel was tilted, or a touchpad swiped across, in this step: right is more.");
+            b.function("bool keyPressed(const string &in name)", NX_FN(inputKeyPressed), "Whether a key went down in this step, by its name as key() takes it. Not while someone is typing.");
+            b.function("bool keyReleased(const string &in name)", NX_FN(inputKeyReleased), "Whether a key was let go in this step.");
+            b.function("bool get_tapped() property", NX_FN(inputTapped), "Whether a finger touched and lifted quickly, in this step: tapPlace says where.");
+            b.function("bool get_doubleTapped() property", NX_FN(inputDoubleTapped), "Whether that was the second of two taps close together, in place and time.");
+            b.function("bool get_longPressed() property", NX_FN(inputLongPressed), "Whether a finger has been held still long enough, once, in this step: tapPlace says where.");
+            b.function("Vec2 get_tapPlace() property", NX_FN(inputTapPlace), "Where the last tap or long press was.");
+            b.function("Vec2 get_swiped() property", NX_FN(inputSwiped), "Which way, and how far, a finger moved quickly and let go, in this step; nothing if none did.");
+            b.function("float get_pinch() property", NX_FN(inputPinch), "How much further apart two fingers are than in the step before: 1 the same, more apart, less together. To zoom.");
+            b.function("float get_twist() property", NX_FN(inputTwist), "How many degrees two fingers turned round each other in this step, clockwise. To turn.");
+            b.function("Vec2 get_twoFingerMove() property", NX_FN(inputTwoFingerMove), "How far the point between two fingers moved in this step. To move a map.");
+            b.function("bool remote(const string &in button)", NX_FN(inputRemote), "Whether a button of the original Xbox's DVD remote is held: up, down, left, right, select, back, menu, title, info, display, play, pause, stop, reverse, forward, skip back, skip on, 0 to 9. Its arrows, select, back and menu are the actions too.");
+            b.function("void record()", NX_FN(inputRecord), "Keeps what every device does from now on, step by step: for a replay, a demo, a bug to see again.");
+            b.function("bool get_recording() property", NX_FN(inputRecording), "Whether it is keeping them.");
+            b.function("string stopRecording()", NX_FN(inputStopRecording), "Stops, and gives what was kept, as bytes: for Files::write, or to send.");
+            b.function("bool replay(const string &in recording)", NX_FN(inputReplay), "Every device does what it did then, step by step, whatever the player does now, until it ends. Begun as the recording was, with the same random seed, a game plays the same again. False if it isn't a recording.");
+            b.function("bool get_replaying() property", NX_FN(inputReplaying), "Whether one is being played back.");
+            b.function("void stopReplaying()", NX_FN(inputStopReplaying), "The devices back to what they do now.");
             b.function("uint get_touches() property", NX_FN(inputTouches), "How many fingers are on a touch screen now, up to 10. The first is a mouse too, so menus work by touch. Windows only, so far.");
             b.function("Vec2 touch(uint finger)", NX_FN(inputTouch), "Where one is, from 0, in design units: in the order they came down. -1, -1 if there aren't that many.");
             b.function("uint touchId(uint finger)", NX_FN(inputTouchId), "A finger's own number, which stays the same while it is down, as others come and go.");

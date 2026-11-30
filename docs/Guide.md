@@ -1437,6 +1437,38 @@ A touch screen's fingers, on Windows so far: `Input::touches` is how many are do
 units, in the order they came, `Input::touchId(i)` a number that stays with a finger while it is down, and
 `Input::touchStarted(i)` whether it has just come down. The first finger is a mouse too, so menus and buttons work by touch.
 
+Gestures are worked out from the fingers, each for one step, in design units:
+
+```cpp
+if (Input::doubleTapped) zoomTo(Input::tapPlace);
+else if (Input::tapped) select(Input::tapPlace);
+if (Input::longPressed) menuAt(Input::tapPlace);
+Vec2 swipe = Input::swiped;              // which way and how far a quick flick went; nothing if none did
+camera.zoom *= Input::pinch;             // two fingers: 1 the same, more apart, less together
+camera.turn += Input::twist;             // degrees they turned round each other
+camera.place -= Input::twoFingerMove;
+```
+
+Keys and buttons themselves, as they go down and up: `Input::keyPressed("F5")`, `keyReleased`, `mousePressed(b)` and
+`mouseReleased(b)`, for the times an action won't do, such as a key to take a screenshot. The mouse has five buttons, the
+back and forward ones at its side 3 and 4; `Input::wheelAcross` is the wheel tilted, or a touchpad swiped, sideways; and
+`Input::mouse = Vec2(640, 360)` puts the pointer somewhere, on Windows, Linux and macOS.
+
+On the original Xbox, the DVD kit's remote works too: its arrows, Select, Back and Menu are the actions, and
+`Input::remote("play")` asks for any of its buttons by name.
+
+### Recording and replaying
+
+```cpp
+Input::record();                          // every device, step by step, from now
+string kept = Input::stopRecording();     // bytes, small: Files::write("run.rec", kept), or sent to someone
+Input::replay(Files::read("run.rec"));    // every device does that again, whatever the player does, until it ends
+```
+
+The engine's steps are always the same length, so a game that is begun as it was when it was recorded (the same screen, the
+same random seed) plays out the same again: a demo that runs itself, a bug to see again, a race against a ghost. Wheel, mouse
+movement and typing are kept as what happened in each step, so a replay can begin at any time.
+
 ## Paths and noise
 
 `Rect` and the tests beside it say whether things on the plane meet, without colliders: `contains` for the mouse over a button,
@@ -1664,6 +1696,11 @@ if (!Window::focused) pause();             // the player is in another window
 Vec2 screen = Window::displaySize();       // the display it is on, in pixels; Window::displays says how many
 float sharp = Window::dpiScale;            // 1.5 at 150%, 2 on a Retina display: for text the system's own size
 if (Window::ask("Quit", "Leave without saving?")) Screens::home();   // the system's own box, waited for
+Window::maximised = true;                  // fills the desktop, its frame still round it
+Window::place = Vec2(100, 80);             // its top left on the desktop
+Window::smallest(800, 450);                // the player can't make its inside smaller
+Window::icon(Assets::pixels("asset:icon.png"));   // on its title and in the task bar; the Dock on macOS
+float hz = Window::refreshRate;            // how often the display it is on refreshes: 60, 144; 0 where it can't be said
 ```
 
 `Window::antialias` smooths the edges of things in space, for every view, and is kept with the settings: `AntialiasFxaa` by a

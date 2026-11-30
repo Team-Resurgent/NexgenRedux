@@ -326,6 +326,114 @@ namespace nx
                 }
             }
 
+            // The pointer put where it is asked, in pixels from the top left of the view: the whole desktop's points
+            // from the top left of the main display, as Quartz has them.
+            bool movePointer(float x, float y) override
+            {
+                if (m_window == nil)
+                {
+                    return false;
+                }
+                NSView* view = [m_window contentView];
+                const NSPoint inView = [view convertPointFromBacking:NSMakePoint(x, [view convertRectToBacking:[view bounds]].size.height - y)];
+                const NSPoint inWindow = [view convertPoint:inView toView:nil];
+                const NSRect onScreen = [m_window convertRectToScreen:NSMakeRect(inWindow.x, inWindow.y, 0, 0)];
+                const CGFloat top = [[[NSScreen screens] firstObject] frame].size.height;
+                CGWarpMouseCursorPosition(CGPointMake(onScreen.origin.x, top - onScreen.origin.y));
+                CGAssociateMouseAndMouseCursorPosition(true);
+                return true;
+            }
+
+            // The application's picture in the Dock.
+            bool setIcon(const u8* rgba, u32 width, u32 height) override
+            {
+                if (rgba == nullptr || width == 0 || height == 0)
+                {
+                    return false;
+                }
+                NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr pixelsWide:width pixelsHigh:height bitsPerSample:8 samplesPerPixel:4
+                                                                                  hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:width * 4 bitsPerPixel:32];
+                if (rep == nil)
+                {
+                    return false;
+                }
+                memcpy([rep bitmapData], rgba, static_cast<size_t>(width) * height * 4);
+                NSImage* image = [[NSImage alloc] initWithSize:NSMakeSize(width, height)];
+                [image addRepresentation:rep];
+                [NSApp setApplicationIconImage:image];
+                [image release];
+                [rep release];
+                return true;
+            }
+
+            // Its top left on the desktop, in points, from the top left of the main display.
+            bool windowPlace(int& x, int& y) override
+            {
+                if (m_window == nil)
+                {
+                    return false;
+                }
+                const NSRect frame = [m_window frame];
+                const CGFloat top = [[[NSScreen screens] firstObject] frame].size.height;
+                x = static_cast<int>(frame.origin.x);
+                y = static_cast<int>(top - frame.origin.y - frame.size.height);
+                return true;
+            }
+
+            bool setWindowPlace(int x, int y) override
+            {
+                if (m_window == nil || fullscreen())
+                {
+                    return false;
+                }
+                const CGFloat top = [[[NSScreen screens] firstObject] frame].size.height;
+                [m_window setFrameTopLeftPoint:NSMakePoint(x, top - y)];
+                return true;
+            }
+
+            bool setMinimumSize(u32 width, u32 height) override
+            {
+                if (m_window == nil)
+                {
+                    return false;
+                }
+                const CGFloat scale = [m_window backingScaleFactor] > 0 ? [m_window backingScaleFactor] : 1;
+                [m_window setContentMinSize:NSMakeSize(width / scale, height / scale)];
+                return true;
+            }
+
+            bool setMaximised(bool on) override
+            {
+                if (m_window == nil || fullscreen())
+                {
+                    return false;
+                }
+                if (static_cast<bool>([m_window isZoomed]) != on)
+                {
+                    [m_window zoom:nil];
+                }
+                return true;
+            }
+
+            bool maximised() const override { return m_window != nil && [m_window isZoomed]; }
+
+            float refreshRate() override
+            {
+                NSScreen* screen = m_window != nil ? [m_window screen] : [NSScreen mainScreen];
+                NSNumber* number = [[screen deviceDescription] objectForKey:@"NSScreenNumber"];
+                if (number == nil)
+                {
+                    return 0;
+                }
+                CGDisplayModeRef mode = CGDisplayCopyDisplayMode(static_cast<CGDirectDisplayID>([number unsignedIntValue]));
+                const double rate = mode ? CGDisplayModeGetRefreshRate(mode) : 0;
+                if (mode)
+                {
+                    CGDisplayModeRelease(mode);
+                }
+                return static_cast<float>(rate);
+            }
+
             bool setWindowSize(u32 width, u32 height) override
             {
                 if (m_window == nil || fullscreen() || width < 64 || height < 64)
@@ -535,11 +643,19 @@ namespace nx
                     break;
                 case NSEventTypeOtherMouseDown:
                 case NSEventTypeOtherMouseUp:
-                    press(event, 2, type == NSEventTypeOtherMouseDown);
+                {
+                    // The middle, then back and forward.
+                    const NSInteger number = [event buttonNumber];
+                    press(event, number == 3 ? 3 : number == 4 ? 4 : 2, type == NSEventTypeOtherMouseDown);
                     break;
+                }
                 case NSEventTypeScrollWheel:
-                    m_input.wheel += static_cast<float>([event hasPreciseScrollingDeltas] ? [event scrollingDeltaY] / 10 : [event scrollingDeltaY]);
+                {
+                    const CGFloat by = [event hasPreciseScrollingDeltas] ? 10 : 1;
+                    m_input.wheel += static_cast<float>([event scrollingDeltaY] / by);
+                    m_input.wheelX -= static_cast<float>([event scrollingDeltaX] / by);
                     break;
+                }
                 default:
                     break;
                 }

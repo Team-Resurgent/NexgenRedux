@@ -90,6 +90,17 @@ namespace nx
         u32 windowWidth() { u32 w = 0, h = 0; services().device->size(w, h); return w; }
         u32 windowHeight() { u32 w = 0, h = 0; services().device->size(w, h); return h; }
         bool windowResize(u32 width, u32 height) { return platform().setWindowSize(width, height); }
+        Vec2 windowPlace()
+        {
+            int x = 0, y = 0;
+            platform().windowPlace(x, y);
+            return { static_cast<float>(x), static_cast<float>(y) };
+        }
+        void windowSetPlace(const Vec2& at) { platform().setWindowPlace(static_cast<int>(at.x), static_cast<int>(at.y)); }
+        bool windowMinimumSize(u32 width, u32 height) { return platform().setMinimumSize(width, height); }
+        bool windowMaximised() { return platform().maximised(); }
+        void windowSetMaximised(bool on) { platform().setMaximised(on); }
+        float windowRefreshRate() { return platform().refreshRate(); }
         bool g_vsync = true;
         bool windowVsync() { return g_vsync; }
         void windowSetVsync(bool on) { g_vsync = on; services().device->setWait(on); }
@@ -286,6 +297,12 @@ namespace nx
         b.function("uint get_width() property", NX_FN(windowWidth), "Pixels across what is drawn: the window's inside, or the screen.");
         b.function("uint get_height() property", NX_FN(windowHeight), "Pixels down.");
         b.function("bool resize(uint width, uint height)", NX_FN(windowResize), "Makes its inside so many pixels, while it isn't full-screen. False where it can't be.");
+        b.function("Vec2 get_place() property", NX_FN(windowPlace), "Where its top left is on the desktop: pixels, or points on macOS.");
+        b.function("void set_place(const Vec2 &in) property", NX_FN(windowSetPlace), "Moves it there, while it isn't full-screen.");
+        b.function("bool smallest(uint width, uint height)", NX_FN(windowMinimumSize), "The smallest the player may make its inside, in pixels: 0 for no less than the system's own. False where it can't be.");
+        b.function("bool get_maximised() property", NX_FN(windowMaximised), "Whether it fills the desktop, its frame still round it.");
+        b.function("void set_maximised(bool) property", NX_FN(windowSetMaximised), "Fills the desktop, or goes back to its size.");
+        b.function("float get_refreshRate() property", NX_FN(windowRefreshRate), "How many times a second the display it is on is drawn: 60, 144... 0 where it can't be said, as on Linux.");
         b.function("bool get_vsync() property", NX_FN(windowVsync), "Whether each frame waits for the screen's refresh: true to begin with.");
         b.function("void set_vsync(bool) property", NX_FN(windowSetVsync), "Waits for the refresh, smooth and without tearing, or doesn't, for as many frames as it can make. Consoles always wait.");
         b.function("Antialias get_antialias() property", NX_FN(windowAntialias), "How the edges of things in space are smoothed: the player's choice, kept with the settings. Off at first.");

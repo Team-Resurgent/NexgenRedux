@@ -261,6 +261,10 @@ namespace nx
         i32 g_pointerHotX = 0, g_pointerHotY = 0;
         bool g_pointerNative = false;
 
+        bool windowIcon(Pixels* p)
+        {
+            return p && p->width && p->height && p->width <= 256 && p->height <= 256 && services().platform->setIcon(p->rgba, p->width, p->height);
+        }
         void windowPointerPicture(Pixels* p, int hotX, int hotY)
         {
             forgetPointerPicture();
@@ -673,6 +677,7 @@ namespace nx
         b.method("string png() const", NX_OBJ_LAST(pixelPng), "As a PNG file, in a string: to send, or to keep in a save.");
         b.method("bool save(const string &in name)", NX_OBJ_LAST(pixelSave), "Keeps them as a PNG with the saves: `saved:` and a short, plain name that ends in .png. Assets::pixels reads it back. On a computer it is a file in the saves' folder. False if it couldn't be.");
         b.names("Window");
+        b.function("bool icon(Pixels@+ picture)", NX_FN(windowIcon), "The game's own picture for its window, on its title and in the task bar, or the Dock on macOS: 256 pixels a side at most. False where it can't be.");
         b.function("void pointerPicture(Pixels@+ picture, int hotX = 0, int hotY = 0)", NX_FN(windowPointerPicture), "A picture as the pointer, up to 256 pixels a side, the point it points with at hotX, hotY from its top left: the system's own pointer on Windows and macOS, drawn by the engine elsewhere and on a console. Null, or choosing a pointer, goes back to the shapes.");
         b.names("Assets");
         b.function("Pixels@ pixelsFrom(const string &in file)", NX_FN(decodePixels), "A picture's pixels from the bytes of a PNG, JPEG, TGA, BMP or GIF: from a Zip, the web or a save. Null if they aren't one, of up to 2048 pixels a side.");

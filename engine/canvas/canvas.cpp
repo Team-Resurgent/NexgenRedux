@@ -237,6 +237,11 @@ namespace nx
         return { (x - m_offsetX) / m_scale, (y - m_offsetY) / m_scale };
     }
 
+    Vec2 Canvas::fromDesign(float x, float y) const
+    {
+        return { x * m_scale + m_offsetX, y * m_scale + m_offsetY };
+    }
+
     bool Canvas::effect(const Asset& effect, const float (&values)[16], float time)
     {
         if (m_inTarget)

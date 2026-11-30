@@ -45,6 +45,7 @@ namespace nx
         float height() const { return m_height; }
         // Real pixels to design units.
         Vec2 toDesign(float x, float y) const;
+        Vec2 fromDesign(float x, float y) const;   // back to pixels
 
         // --- State: set until changed, and saved by push() ---
 

@@ -519,3 +519,105 @@ NX_TEST(ddsTexturesAreRead)
     NX_EXPECT(t && t->ready && !t->failed && t->width == 6 && t->height == 5);
     w.assets.release(t);
 }
+
+NX_TEST(keysButtonsAndGestures)
+{
+    Input input;
+    InputState state;
+    const float dt = 1.0f / 60;
+    const auto step = [&] { input.update(state, dt); };
+    // A key and the side buttons: down and up, once each.
+    state.keys[static_cast<size_t>(Key::K)] = true;
+    state.mouseButtons[3] = true;
+    step();
+    NX_EXPECT(input.keyPressed(Key::K) && input.mousePressed(3) && !input.keyReleased(Key::K));
+    step();
+    NX_EXPECT(!input.keyPressed(Key::K) && !input.mousePressed(3));
+    state.keys[static_cast<size_t>(Key::K)] = false;
+    state.mouseButtons[3] = false;
+    state.wheelX += 2;
+    step();
+    NX_EXPECT(input.keyReleased(Key::K) && input.mouseReleased(3) && input.wheelAcross() == 2);
+    // A tap, then another there at once: a double.
+    const auto tap = [&](float x, float y)
+    {
+        state.touch(1, x, y, true);
+        step();
+        step();
+        state.touch(1, x, y, false);
+        step();
+    };
+    tap(100, 100);
+    NX_EXPECT(input.tapped() && !input.doubleTapped() && input.tapPlace().x == 100);
+    tap(104, 102);
+    NX_EXPECT(input.tapped() && input.doubleTapped());
+    // A swipe: quickly a long way, to the right.
+    state.touch(2, 100, 300, true);
+    step();
+    state.touch(2, 200, 305, true);
+    step();
+    state.touch(2, 300, 310, true);
+    step();
+    state.touch(2, 300, 310, false);
+    step();
+    NX_EXPECT(!input.tapped() && input.swiped().x == 200 && input.swiped().y == 10);
+    // Held still: a long press, once.
+    state.touch(3, 50, 50, true);
+    bool pressed = false;
+    int times = 0;
+    for (int i = 0; i < 60; i++)
+    {
+        step();
+        times += input.longPressed() ? 1 : 0;
+        pressed = pressed || input.longPressed();
+    }
+    state.touch(3, 50, 50, false);
+    step();
+    NX_EXPECT(pressed && times == 1 && !input.tapped());
+    // Two fingers: twice as far apart, and turned a quarter round.
+    state.touch(4, 0, 0, true);
+    state.touch(5, 100, 0, true);
+    step();
+    state.touch(4, 0, 0, true);
+    state.touch(5, 0, 200, true);
+    step();
+    NX_EXPECT(fabsf(input.pinch() - 2) < 0.001f && fabsf(input.twist() - 90) < 0.01f && fabsf(input.twoFingerMove().x + 50) < 0.001f);
+    state.touch(4, 0, 0, false);
+    state.touch(5, 0, 0, false);
+    step();
+}
+
+NX_TEST(inputIsRecordedAndReplayed)
+{
+    Input input;
+    InputState state;
+    const float dt = 1.0f / 60;
+    input.update(state, dt);
+    input.record();
+    // Right held for two steps, a word typed, the wheel turned, a pad's stick pushed.
+    state.keys[static_cast<size_t>(Key::Right)] = true;
+    input.update(state, dt);
+    state.type('h');
+    state.type('i');
+    state.wheel += 3;
+    state.pads[0].connected = true;
+    state.pads[0].leftX = 0.5f;
+    input.update(state, dt);
+    state.keys[static_cast<size_t>(Key::Right)] = false;
+    input.update(state, dt);
+    const std::string kept = input.stopRecording();
+    NX_EXPECT(!input.recording() && kept.size() > 12);
+    // Played back while nothing is touched: the same, step by step.
+    InputState idle;
+    idle.wheel = 50;   // what the devices say now doesn't matter
+    NX_EXPECT(input.replay(kept) && input.replaying());
+    input.update(idle, dt);
+    NX_EXPECT(input.held(Action::Right) && input.pressed(Action::Right));
+    input.update(idle, dt);
+    NX_EXPECT(input.held(Action::Right) && input.typedCount() == 2 && input.typed(0) == 'h' && input.wheel() == 3 && input.raw().pads[0].leftX == 0.5f);
+    input.update(idle, dt);
+    NX_EXPECT(input.released(Action::Right));
+    input.update(idle, dt);
+    NX_EXPECT(!input.replaying() && !input.held(Action::Right));
+    NX_EXPECT(!input.replay("not one"));
+}

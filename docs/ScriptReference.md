@@ -379,7 +379,28 @@ Actions are `up`, `down`, `left`, `right`, `accept`, `cancel`, `fire`, `alternat
 | `bool Input::get_wantsPointer() property` | Whether this screen has a use for a pointer. |
 | `void Input::set_wantsPointer(bool) property` | Says this screen has a use for a pointer, such as clicking in a 3D view: then, if the player chose it, the stick moves one. Where nothing else shows a pointer, it is drawn. Off again when the screen closes. |
 | `Vec2 Input::get_mouse() property` | Where the mouse is, in design units. |
-| `bool Input::mouseDown(uint button)` | Left is 0, right 1, middle 2. |
+| `bool Input::mouseDown(uint button)` | Left is 0, right 1, middle 2, back 3 and forward 4, the buttons at the side. |
+| `bool Input::mousePressed(uint button)` | Whether it went down in this step. |
+| `bool Input::mouseReleased(uint button)` | Whether it was let go in this step. |
+| `void Input::set_mouse(const Vec2 &in) property` | Puts the pointer there, as the player might: on Windows, Linux and macOS. |
+| `float Input::get_wheelAcross() property` | How far the wheel was tilted, or a touchpad swiped across, in this step: right is more. |
+| `bool Input::keyPressed(const string &in name)` | Whether a key went down in this step, by its name as key() takes it. Not while someone is typing. |
+| `bool Input::keyReleased(const string &in name)` | Whether a key was let go in this step. |
+| `bool Input::get_tapped() property` | Whether a finger touched and lifted quickly, in this step: tapPlace says where. |
+| `bool Input::get_doubleTapped() property` | Whether that was the second of two taps close together, in place and time. |
+| `bool Input::get_longPressed() property` | Whether a finger has been held still long enough, once, in this step: tapPlace says where. |
+| `Vec2 Input::get_tapPlace() property` | Where the last tap or long press was. |
+| `Vec2 Input::get_swiped() property` | Which way, and how far, a finger moved quickly and let go, in this step; nothing if none did. |
+| `float Input::get_pinch() property` | How much further apart two fingers are than in the step before: 1 the same, more apart, less together. To zoom. |
+| `float Input::get_twist() property` | How many degrees two fingers turned round each other in this step, clockwise. To turn. |
+| `Vec2 Input::get_twoFingerMove() property` | How far the point between two fingers moved in this step. To move a map. |
+| `bool Input::remote(const string &in button)` | Whether a button of the original Xbox's DVD remote is held: up, down, left, right, select, back, menu, title, info, display, play, pause, stop, reverse, forward, skip back, skip on, 0 to 9. Its arrows, select, back and menu are the actions too. |
+| `void Input::record()` | Keeps what every device does from now on, step by step: for a replay, a demo, a bug to see again. |
+| `bool Input::get_recording() property` | Whether it is keeping them. |
+| `string Input::stopRecording()` | Stops, and gives what was kept, as bytes: for Files::write, or to send. |
+| `bool Input::replay(const string &in recording)` | Every device does what it did then, step by step, whatever the player does now, until it ends. Begun as the recording was, with the same random seed, a game plays the same again. False if it isn't a recording. |
+| `bool Input::get_replaying() property` | Whether one is being played back. |
+| `void Input::stopReplaying()` | The devices back to what they do now. |
 | `uint Input::get_touches() property` | How many fingers are on a touch screen now, up to 10. The first is a mouse too, so menus work by touch. Windows only, so far. |
 | `Vec2 Input::touch(uint finger)` | Where one is, from 0, in design units: in the order they came down. -1, -1 if there aren't that many. |
 | `uint Input::touchId(uint finger)` | A finger's own number, which stays the same while it is down, as others come and go. |
@@ -641,6 +662,7 @@ A picture held as its pixels, from the top left, up to 2048 a side.
 | `Texture@ get_texture() property` | To draw them: the same texture each time, sent to the GPU again if a pixel has changed since it was last asked for. Change many, then draw. Null where the GPU can't. |
 | `string png() const` | As a PNG file, in a string: to send, or to keep in a save. |
 | `bool save(const string &in name)` | Keeps them as a PNG with the saves: `saved:` and a short, plain name that ends in .png. Assets::pixels reads it back. On a computer it is a file in the saves' folder. False if it couldn't be. |
+| `bool Window::icon(Pixels@+ picture)` | The game's own picture for its window, on its title and in the task bar, or the Dock on macOS: 256 pixels a side at most. False where it can't be. |
 | `void Window::pointerPicture(Pixels@+ picture, int hotX = 0, int hotY = 0)` | A picture as the pointer, up to 256 pixels a side, the point it points with at hotX, hotY from its top left: the system's own pointer on Windows and macOS, drawn by the engine elsewhere and on a console. Null, or choosing a pointer, goes back to the shapes. |
 | `Pixels@ Assets::pixelsFrom(const string &in file)` | A picture's pixels from the bytes of a PNG, JPEG, TGA, BMP or GIF: from a Zip, the web or a save. Null if they aren't one, of up to 2048 pixels a side. |
 | `Pixels@ Assets::readPicture(Texture@+ picture)` | A picture drawn into, as pixels: to look at, change, draw elsewhere or save. Not while it is being drawn into. Null where the GPU can't read one back (the Xbox 360), or for a picture that isn't one to draw into. |
@@ -1709,6 +1731,12 @@ The window, on a computer: full-screen or not, its size, title and pointer, and 
 | `uint Window::get_width() property` | Pixels across what is drawn: the window's inside, or the screen. |
 | `uint Window::get_height() property` | Pixels down. |
 | `bool Window::resize(uint width, uint height)` | Makes its inside so many pixels, while it isn't full-screen. False where it can't be. |
+| `Vec2 Window::get_place() property` | Where its top left is on the desktop: pixels, or points on macOS. |
+| `void Window::set_place(const Vec2 &in) property` | Moves it there, while it isn't full-screen. |
+| `bool Window::smallest(uint width, uint height)` | The smallest the player may make its inside, in pixels: 0 for no less than the system's own. False where it can't be. |
+| `bool Window::get_maximised() property` | Whether it fills the desktop, its frame still round it. |
+| `void Window::set_maximised(bool) property` | Fills the desktop, or goes back to its size. |
+| `float Window::get_refreshRate() property` | How many times a second the display it is on is drawn: 60, 144... 0 where it can't be said, as on Linux. |
 | `bool Window::get_vsync() property` | Whether each frame waits for the screen's refresh: true to begin with. |
 | `void Window::set_vsync(bool) property` | Waits for the refresh, smooth and without tearing, or doesn't, for as many frames as it can make. Consoles always wait. |
 | `Antialias Window::get_antialias() property` | How the edges of things in space are smoothed: the player's choice, kept with the settings. Off at first. |

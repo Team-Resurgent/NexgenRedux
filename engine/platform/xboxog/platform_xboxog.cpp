@@ -50,8 +50,9 @@ namespace nx
                 QueryPerformanceCounter(&m_start);
 
                 // A USB keyboard and mouse too, through an adapter in a controller port or its bottom slot.
-                XDEVICE_PREALLOC_TYPE types[] = { { XDEVICE_TYPE_GAMEPAD, kMaxPads }, { XDEVICE_TYPE_DEBUG_KEYBOARD, 1 }, { XDEVICE_TYPE_DEBUG_MOUSE, 1 } };
-                XInitDevices(3, types);
+                // And the DVD kit's remote, whose receiver goes in a controller port.
+                XDEVICE_PREALLOC_TYPE types[] = { { XDEVICE_TYPE_GAMEPAD, kMaxPads }, { XDEVICE_TYPE_DEBUG_KEYBOARD, 1 }, { XDEVICE_TYPE_DEBUG_MOUSE, 1 }, { XDEVICE_TYPE_IR_REMOTE, 1 } };
+                XInitDevices(4, types);
                 XINPUT_DEBUG_KEYQUEUE_PARAMETERS queue = {};
                 queue.dwFlags = XINPUT_DEBUG_KEYQUEUE_FLAG_KEYDOWN | XINPUT_DEBUG_KEYQUEUE_FLAG_KEYREPEAT | XINPUT_DEBUG_KEYQUEUE_FLAG_KEYUP;
                 queue.dwQueueSize = 32;
@@ -93,6 +94,7 @@ namespace nx
                 }
                 readKeyboard();
                 readMouse();
+                readRemote();
                 return true;
             }
 
@@ -201,6 +203,32 @@ namespace nx
                     {
                         m_input.type(static_cast<u8>(stroke.Ascii));
                     }
+                }
+            }
+
+            // The DVD remote sends a button's code again and again while it is held, and nothing when it is let go: it is
+            // held while they come, and a moment after.
+            void readRemote()
+            {
+                openClose(XDEVICE_TYPE_IR_REMOTE, m_remotes, nullptr);
+                const double now = seconds();
+                for (u32 i = 0; i < kPorts; i++)
+                {
+                    XINPUT_STATE state;
+                    if (m_remotes[i] == nullptr || XInputGetState(m_remotes[i], &state) != ERROR_SUCCESS || state.dwPacketNumber == m_remotePacket[i])
+                    {
+                        continue;
+                    }
+                    m_remotePacket[i] = state.dwPacketNumber;
+                    // After the packet's number: the button's code, then how long since the last.
+                    WORD code = 0;
+                    memcpy(&code, reinterpret_cast<const u8*>(&state) + sizeof(state.dwPacketNumber), sizeof(code));
+                    m_input.remote = code & 0xFF;
+                    m_remoteAt = now;
+                }
+                if (m_input.remote && now - m_remoteAt > 0.15)
+                {
+                    m_input.remote = 0;
                 }
             }
 
@@ -412,6 +440,8 @@ namespace nx
 
             u64 totalMemory() override { return memory().dwTotalPhys; }
             u64 freeMemory() override { return memory().dwAvailPhys; }
+            // The television's: 50 for PAL at 50 Hz, otherwise 60.
+            float refreshRate() override { return m_screenHeight > 500 ? 50.0f : 60.0f; }
             const char* name() const override { return "Original Xbox"; }
             bool localTime(u32& hour, u32& minute, u32& second) override
             {
@@ -518,6 +548,9 @@ namespace nx
             HANDLE m_keyboards[kPorts] = {};
             HANDLE m_mice[kPorts] = {};
             DWORD m_mousePacket[kPorts] = {};
+            HANDLE m_remotes[kPorts] = {};
+            DWORD m_remotePacket[kPorts] = {};
+            double m_remoteAt = 0;
             bool m_keyQueue = false, m_locked = false;
             float m_screenHeight = 480;
         };

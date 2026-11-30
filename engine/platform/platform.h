@@ -77,9 +77,13 @@ namespace nx
         bool keys[static_cast<size_t>(Key::Count)] = {};
         float mouseX = 0, mouseY = 0;  // pixels from the top left
         float wheel = 0;               // turned since the start: up is more
+        float wheelX = 0;              // tilted, or a pad swiped, since the start: right is more
         float turnX = 0, turnY = 0;    // how far the mouse has moved since the start, in pixels, even where the pointer can't
-        bool mouseButtons[3] = {};     // left, right, middle
+        static constexpr u32 kMouseButtons = 5;
+        bool mouseButtons[kMouseButtons] = {};  // left, right, middle, back, forward
         bool hasMouse = false;
+        // The button held on the original Xbox's DVD remote: its code, 0 for none.
+        u32 remote = 0;
         Gamepad pads[kMaxPads];
         // What each pad is, as the system or the pad database says: "Xbox controller", "PS4 Controller". Empty if not known.
         char padNames[kMaxPads][48] = {};
@@ -238,6 +242,19 @@ namespace nx
 
         // The pointer is hidden and kept in the window, for looking about with the mouse. Let go when the window is left.
         virtual void lockMouse(bool) {}
+        // The pointer put somewhere, in pixels from the window's top left. False where it can't be.
+        virtual bool movePointer(float, float) { return false; }
+        // The window's own picture, in the task bar and on its title: RGBA, rows from the top.
+        virtual bool setIcon(const u8*, u32, u32) { return false; }
+        // Where the window's top left is on the desktop, and moving it there.
+        virtual bool windowPlace(int&, int&) { return false; }
+        virtual bool setWindowPlace(int, int) { return false; }
+        // The smallest the player may make it, in pixels: 0 for no less than the system's own.
+        virtual bool setMinimumSize(u32, u32) { return false; }
+        virtual bool setMaximised(bool) { return false; }
+        virtual bool maximised() const { return false; }
+        // How many times a second the display the window is on is drawn; 0 where it can't be said.
+        virtual float refreshRate() { return 0; }
         // A pad's motors, 0 to 1: the heavy, slow one and the light, quick one. They run until told otherwise.
         virtual void rumble(u32, float, float) {}
         // Whether the engine draws the mouse pointer, where nothing else does, and it is to be seen now.

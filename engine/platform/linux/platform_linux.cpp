@@ -16,6 +16,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <vector>
+
 extern char** environ;
 
 // Last, because they define a great many plain words.
@@ -600,6 +602,10 @@ namespace nx
                     case Button2: m_input.mouseButtons[2] = down; break;
                     case Button4: m_input.wheel += down ? 1.0f : 0.0f; break;
                     case Button5: m_input.wheel -= down ? 1.0f : 0.0f; break;
+                    case 6: m_input.wheelX -= down ? 1.0f : 0.0f; break;   // tilted left
+                    case 7: m_input.wheelX += down ? 1.0f : 0.0f; break;
+                    case 8: m_input.mouseButtons[3] = down; break;   // back
+                    case 9: m_input.mouseButtons[4] = down; break;   // forward
                     default: break;
                     }
                     break;
@@ -728,6 +734,99 @@ namespace nx
                     XFlush(m_display);
                 }
             }
+
+            bool movePointer(float x, float y) override
+            {
+                if (m_display == nullptr)
+                {
+                    return false;
+                }
+                XWarpPointer(m_display, 0, m_window, 0, 0, 0, 0, static_cast<int>(x), static_cast<int>(y));
+                XFlush(m_display);
+                return true;
+            }
+
+            // The window's own picture, as _NET_WM_ICON has it: its size, then each pixel as ARGB.
+            bool setIcon(const u8* rgba, u32 width, u32 height) override
+            {
+                if (m_display == nullptr || rgba == nullptr || width == 0 || height == 0)
+                {
+                    return false;
+                }
+                std::vector<unsigned long> icon(2 + static_cast<size_t>(width) * height);
+                icon[0] = width;
+                icon[1] = height;
+                for (size_t i = 0; i < static_cast<size_t>(width) * height; i++)
+                {
+                    const u8* p = rgba + i * 4;
+                    icon[2 + i] = static_cast<unsigned long>(p[3]) << 24 | static_cast<unsigned long>(p[0]) << 16 | static_cast<unsigned long>(p[1]) << 8 | p[2];
+                }
+                XChangeProperty(m_display, m_window, XInternAtom(m_display, "_NET_WM_ICON", False), XA_CARDINAL, 32, PropModeReplace,
+                                reinterpret_cast<const unsigned char*>(icon.data()), static_cast<int>(icon.size()));
+                XFlush(m_display);
+                return true;
+            }
+
+            bool windowPlace(int& x, int& y) override
+            {
+                Window child = 0;
+                return m_display && XTranslateCoordinates(m_display, m_window, DefaultRootWindow(m_display), 0, 0, &x, &y, &child);
+            }
+
+            bool setWindowPlace(int x, int y) override
+            {
+                if (m_display == nullptr || m_fullscreen)
+                {
+                    return false;
+                }
+                XMoveWindow(m_display, m_window, x, y);
+                XFlush(m_display);
+                return true;
+            }
+
+            bool setMinimumSize(u32 width, u32 height) override
+            {
+                if (m_display == nullptr)
+                {
+                    return false;
+                }
+                XSizeHints* hints = XAllocSizeHints();
+                if (hints == nullptr)
+                {
+                    return false;
+                }
+                hints->flags = PMinSize;
+                hints->min_width = static_cast<int>(width);
+                hints->min_height = static_cast<int>(height);
+                XSetWMNormalHints(m_display, m_window, hints);
+                XFree(hints);
+                XFlush(m_display);
+                return true;
+            }
+
+            // Asked of the window manager: _NET_WM_STATE_MAXIMIZED_VERT and _HORZ at once.
+            bool setMaximised(bool on) override
+            {
+                if (m_display == nullptr || m_fullscreen)
+                {
+                    return false;
+                }
+                XEvent event = {};
+                event.xclient.type = ClientMessage;
+                event.xclient.window = m_window;
+                event.xclient.message_type = XInternAtom(m_display, "_NET_WM_STATE", False);
+                event.xclient.format = 32;
+                event.xclient.data.l[0] = on ? 1 : 0;
+                event.xclient.data.l[1] = static_cast<long>(XInternAtom(m_display, "_NET_WM_STATE_MAXIMIZED_VERT", False));
+                event.xclient.data.l[2] = static_cast<long>(XInternAtom(m_display, "_NET_WM_STATE_MAXIMIZED_HORZ", False));
+                event.xclient.data.l[3] = 1;
+                XSendEvent(m_display, DefaultRootWindow(m_display), False, SubstructureRedirectMask | SubstructureNotifyMask, &event);
+                XFlush(m_display);
+                m_maximised = on;
+                return true;
+            }
+
+            bool maximised() const override { return m_maximised; }
 
             bool setWindowSize(u32 width, u32 height) override
             {
@@ -982,6 +1081,7 @@ namespace nx
             bool m_pointerHidden = false;
             void* m_interval = nullptr;   // glXSwapIntervalEXT
             bool m_fullscreen = false;
+            bool m_maximised = false;
             bool m_unseen = false;   // opened hidden
             Atom m_drop[kDropAtoms] = {};
             Window m_dropFrom = 0;

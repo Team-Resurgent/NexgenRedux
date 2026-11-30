@@ -367,6 +367,124 @@ namespace nx
             }
 
             // A cursor of the picture: its colours and alpha, with a mask that hides nothing.
+            bool movePointer(float x, float y) override
+            {
+                if (m_window == nullptr)
+                {
+                    return false;
+                }
+                POINT at = { static_cast<LONG>(x), static_cast<LONG>(y) };
+                ClientToScreen(m_window, &at);
+                return SetCursorPos(at.x, at.y) != 0;
+            }
+
+            // The window's own picture: big in the task bar and Alt+Tab, small on its title.
+            bool setIcon(const u8* rgba, u32 width, u32 height) override
+            {
+                if (m_window == nullptr || rgba == nullptr || width == 0 || height == 0)
+                {
+                    return false;
+                }
+                BITMAPINFO info = {};
+                info.bmiHeader.biSize = sizeof(info.bmiHeader);
+                info.bmiHeader.biWidth = static_cast<LONG>(width);
+                info.bmiHeader.biHeight = -static_cast<LONG>(height);   // top row first
+                info.bmiHeader.biPlanes = 1;
+                info.bmiHeader.biBitCount = 32;
+                info.bmiHeader.biCompression = BI_RGB;
+                void* bits = nullptr;
+                HDC screen = GetDC(nullptr);
+                HBITMAP colour = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+                ReleaseDC(nullptr, screen);
+                HBITMAP mask = CreateBitmap(static_cast<int>(width), static_cast<int>(height), 1, 1, nullptr);
+                HICON made = nullptr;
+                if (colour && mask && bits)
+                {
+                    u8* to = static_cast<u8*>(bits);
+                    for (u32 i = 0; i < width * height; i++)
+                    {
+                        to[i * 4 + 0] = rgba[i * 4 + 2];
+                        to[i * 4 + 1] = rgba[i * 4 + 1];
+                        to[i * 4 + 2] = rgba[i * 4 + 0];
+                        to[i * 4 + 3] = rgba[i * 4 + 3];
+                    }
+                    ICONINFO icon = {};
+                    icon.fIcon = TRUE;
+                    icon.hbmMask = mask;
+                    icon.hbmColor = colour;
+                    made = CreateIconIndirect(&icon);
+                }
+                if (colour) DeleteObject(colour);
+                if (mask) DeleteObject(mask);
+                if (made == nullptr)
+                {
+                    return false;
+                }
+                SendMessageW(m_window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(made));
+                SendMessageW(m_window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(made));
+                if (m_icon)
+                {
+                    DestroyIcon(m_icon);
+                }
+                m_icon = made;
+                return true;
+            }
+
+            bool windowPlace(int& x, int& y) override
+            {
+                RECT r;
+                if (m_window == nullptr || !GetWindowRect(m_window, &r))
+                {
+                    return false;
+                }
+                x = r.left;
+                y = r.top;
+                return true;
+            }
+
+            bool setWindowPlace(int x, int y) override
+            {
+                if (m_window == nullptr || m_fullscreen)
+                {
+                    return false;
+                }
+                ShowWindow(m_window, SW_RESTORE);
+                return SetWindowPos(m_window, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER) != 0;
+            }
+
+            bool setMinimumSize(u32 width, u32 height) override
+            {
+                m_minWidth = width;
+                m_minHeight = height;
+                return m_window != nullptr;
+            }
+
+            bool setMaximised(bool on) override
+            {
+                if (m_window == nullptr || m_fullscreen)
+                {
+                    return false;
+                }
+                ShowWindow(m_window, on ? SW_MAXIMIZE : SW_RESTORE);
+                return true;
+            }
+
+            bool maximised() const override { return m_window && IsZoomed(m_window); }
+
+            float refreshRate() override
+            {
+                MONITORINFOEXW monitor = {};
+                monitor.cbSize = sizeof(monitor);
+                DEVMODEW mode = {};
+                mode.dmSize = sizeof(mode);
+                if (m_window && GetMonitorInfoW(MonitorFromWindow(m_window, MONITOR_DEFAULTTONEAREST), &monitor) &&
+                    EnumDisplaySettingsW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)
+                {
+                    return static_cast<float>(mode.dmDisplayFrequency);
+                }
+                return 0;
+            }
+
             bool setPointerPicture(const u8* rgba, u32 width, u32 height, u32 hotX, u32 hotY) override
             {
                 if (m_picture)
@@ -760,7 +878,7 @@ namespace nx
                 {
                     SetCapture(m_window);
                 }
-                else if (!m_input.mouseButtons[0] && !m_input.mouseButtons[1] && !m_input.mouseButtons[2])
+                else if (!m_input.mouseButtons[0] && !m_input.mouseButtons[1] && !m_input.mouseButtons[2] && !m_input.mouseButtons[3] && !m_input.mouseButtons[4])
                 {
                     ReleaseCapture();
                 }
@@ -776,6 +894,16 @@ namespace nx
                         MINMAXINFO* sizes = reinterpret_cast<MINMAXINFO*>(lParam);
                         sizes->ptMaxTrackSize.x = sizes->ptMaxSize.x = 16384;
                         sizes->ptMaxTrackSize.y = sizes->ptMaxSize.y = 16384;
+                        return 0;
+                    }
+                    if (m_minWidth || m_minHeight)
+                    {
+                        // The smallest asked for, inside: the frame round it added.
+                        RECT rect = { 0, 0, static_cast<LONG>(m_minWidth), static_cast<LONG>(m_minHeight) };
+                        AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(window));
+                        MINMAXINFO* sizes = reinterpret_cast<MINMAXINFO*>(lParam);
+                        sizes->ptMinTrackSize.x = m_minWidth ? rect.right - rect.left : sizes->ptMinTrackSize.x;
+                        sizes->ptMinTrackSize.y = m_minHeight ? rect.bottom - rect.top : sizes->ptMinTrackSize.y;
                         return 0;
                     }
                     break;
@@ -897,6 +1025,13 @@ namespace nx
                 case WM_RBUTTONUP: mouse(1, false); return 0;
                 case WM_MBUTTONDOWN: mouse(2, true); return 0;
                 case WM_MBUTTONUP: mouse(2, false); return 0;
+                case WM_XBUTTONDOWN:
+                case WM_XBUTTONUP:
+                    mouse(GET_XBUTTON_WPARAM(wParam) == XBUTTON1 ? 3 : 4, message == WM_XBUTTONDOWN);
+                    return TRUE;
+                case WM_MOUSEHWHEEL:
+                    m_input.wheelX += static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA;
+                    return 0;
                 default:
                     break;
                 }
@@ -915,6 +1050,8 @@ namespace nx
             }
 
             HWND m_window = nullptr;
+            HICON m_icon = nullptr;           // a picture of the game's own, given by a script
+            u32 m_minWidth = 0, m_minHeight = 0;
             HCURSOR m_pointer = nullptr;
             Hid m_hid;
             std::vector<HidPad> m_hidPads;

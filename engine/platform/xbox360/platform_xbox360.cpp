@@ -283,6 +283,7 @@ namespace nx
 
             u64 totalMemory() override { return memory().dwTotalPhys; }
             u64 freeMemory() override { return memory().dwAvailPhys; }
+            float refreshRate() override { return 60; }
             const char* name() const override { return "Xbox 360"; }
             u32 processors() override { return 6; }   // three cores of two threads
             bool localTime(u32& hour, u32& minute, u32& second) override

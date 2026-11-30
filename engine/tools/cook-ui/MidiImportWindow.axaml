@@ -18,7 +18,7 @@
     </Border>
     <Grid Grid.Row="2" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8" RowSpacing="8">
       <Button x:Name="AutoAll" Content="Auto" ToolTip.Tip="Each the song's sample whose name says it is one; those with none keep what they had" />
-      <Button x:Name="MadeAll" Grid.Column="1" Content="All made here" ToolTip.Tip="Each the sound made here for its instrument or drum" />
+      <Button x:Name="MadeAll" Grid.Column="1" Content="All instruments" ToolTip.Tip="Each the instrument made here for its MIDI instrument or drum, as the Sounds window lists them" />
       <TextBlock Grid.Column="2" Classes="label" Text="Channels" Margin="12,0,0,0" />
       <NumericUpDown x:Name="Channels" Grid.Column="3" Minimum="4" Maximum="32" Value="8" Width="110" FormatString="0" ToolTip.Tip="Of the XM: each instrument has its own, as many as it plays at once, if there are enough" />
       <Button x:Name="HearIt" Grid.Column="4" Content="Hear" Margin="12,0,0,0" ToolTip.Tip="As it would be made, now: and again as sounds are changed" />

@@ -905,12 +905,26 @@ int musicImport(int argc, char** argv)
         }
         if (instruments.size() >= 128) return 0;
         // From the SoundFont, unless a sound was chosen for it.
-        const bool chosen = n.channel == 9 ? std::any_of(drumSound.begin(), drumSound.end(), [&](const auto& d) { return d.first == n.key; })
-                                           : !channelSound[n.channel].empty();
-        if (!font.presets.empty() && !chosen)
+        // A sound of preset:BANK:PROGRAM is the SoundFont's own, another than it would choose.
+        std::string asked;
+        if (n.channel == 9)
+        {
+            for (const auto& d : drumSound)
+                if (d.first == n.key) asked = d.second;
+        }
+        else
+        {
+            asked = channelSound[n.channel];
+        }
+        int askedBank = -1, askedProgram = 0;
+        if (asked.compare(0, 7, "preset:") == 0 && sscanf(asked.c_str() + 7, "%d:%d", &askedBank, &askedProgram) == 2)
+        {
+            asked.clear();
+        }
+        if (!font.presets.empty() && asked.empty())
         {
             Instrument inst;
-            const sf2::Preset* preset = sf2::find(font, n.channel == 9 ? 128 : 0, n.channel == 9 ? n.program : n.program);
+            const sf2::Preset* preset = askedBank >= 0 ? sf2::find(font, askedBank, askedProgram) : sf2::find(font, n.channel == 9 ? 128 : 0, n.program);
             const bool made = preset && (n.channel == 9 ? sf2::key(font, *preset, n.key, tickMs, inst.made) : sf2::instrument(font, *preset, tickMs, inst.made));
             if (made)
             {
@@ -932,9 +946,9 @@ int musicImport(int argc, char** argv)
             }
         }
         std::string choice = n.channel == 9 ? soundForDrum(n.key) : soundForProgram(n.program);
-        if (n.channel != 9 && !channelSound[n.channel].empty()) choice = channelSound[n.channel];
+        if (n.channel != 9 && !channelSound[n.channel].empty() && channelSound[n.channel].compare(0, 7, "preset:") != 0) choice = channelSound[n.channel];
         for (const auto& d : drumSound)
-            if (n.channel == 9 && d.first == n.key) choice = d.second;
+            if (n.channel == 9 && d.first == n.key && d.second.compare(0, 7, "preset:") != 0) choice = d.second;
         Instrument inst;
         std::string problem;
         if (!soundNamed(choice, inst, problem))

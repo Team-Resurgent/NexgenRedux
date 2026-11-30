@@ -13,7 +13,7 @@
     </StackPanel>
     <Border Grid.Row="1" Classes="card">
       <ScrollViewer>
-        <Grid x:Name="Rows" ColumnDefinitions="290,240,96,*,Auto" ColumnSpacing="10" RowSpacing="8" />
+        <Grid x:Name="Rows" ColumnDefinitions="290,240,96,Auto,*,Auto" ColumnSpacing="10" RowSpacing="8" />
       </ScrollViewer>
     </Border>
     <Grid Grid.Row="2" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8" RowSpacing="8">

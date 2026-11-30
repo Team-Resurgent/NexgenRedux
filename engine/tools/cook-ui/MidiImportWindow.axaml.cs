@@ -21,6 +21,76 @@ public partial class MidiImportWindow : Window
         public TextBox Line = null!;
         public Button Edit = null!;
         public NumericUpDown Shift = null!;
+        public Button Hear = null!;
+        public int Program, Low = 60, High = 60;
+    }
+
+    // The SoundFont's presets, to choose from for a part instead of the one it would have.
+    private readonly List<(string Label, int Bank, int Program, bool Kit)> _fontPresets = [];
+    private const string FontPick = "SoundFont: ";
+
+    // The preset a SoundFont gives a part, as cook music import finds it: the program in bank 0 (the drums, the kit in
+    // bank 128), or the same program in bank 0, or the first there is.
+    private (string Label, int Bank, int Program, bool Kit)? DefaultPreset(Part p)
+    {
+        int bank = p.Channel > 0 ? 0 : 128, program = p.Channel > 0 ? p.Program : 0;
+        foreach (var f in _fontPresets) if (f.Bank == bank && f.Program == program) return f;
+        foreach (var f in _fontPresets) if (f.Bank == 0 && f.Program == program) return f;
+        return _fontPresets.Count > 0 ? _fontPresets[0] : null;
+    }
+
+    // What a part may be: from the SoundFont as it would be (its preset named), another of its presets (kits for drums,
+    // instruments for channels), or the sounds made here, the song's samples and a line of one's own.
+    private List<string> ChoicesFor(Part p)
+    {
+        if (_font is null) return _choices;
+        var list = new List<string> { FromFont + ": " + (DefaultPreset(p)?.Label ?? "none") };
+        list.AddRange(_fontPresets.Where(f => f.Kit == (p.Channel == 0)).Select(f => FontPick + f.Label));
+        list.AddRange(_choices);
+        return list;
+    }
+
+    private string FontDefault(Part p) => ChoicesFor(p)[0];
+
+    // The preset a choice means: the part's own from the SoundFont, or another chosen.
+    private (string Label, int Bank, int Program, bool Kit)? PresetOf(Part p, string choice) =>
+        choice.StartsWith(FromFont, StringComparison.Ordinal) ? DefaultPreset(p)
+        : choice.StartsWith(FontPick, StringComparison.Ordinal) ? _fontPresets.FirstOrDefault(f => FontPick + f.Label == choice) is { Label: not null } found ? found : null
+        : null;
+
+    // A note of what a part would sound as: in the middle of what it plays, or its drum.
+    private async Task HearPart(Part p)
+    {
+        string choice = p.Choice.SelectedItem as string ?? "";
+        int shift = (int)(p.Shift.Value ?? 0);
+        int key = p.Channel > 0 ? (p.Low + p.High) / 2 + shift : p.Drum;
+        string? line = null;
+        if (PresetOf(p, choice) is { } f && _font is not null)
+        {
+            line = $"soundfont \"{_font}\" {f.Bank}:{f.Program} key {Math.Clamp(key, 12, 107)}";
+        }
+        else if (choice.StartsWith("made: ", StringComparison.Ordinal) && MadeLines.TryGetValue(choice[6..], out string? made))
+        {
+            line = made;
+        }
+        else if (choice == OwnLine)
+        {
+            line = (p.Line.Text ?? "").Trim();
+        }
+        if (string.IsNullOrEmpty(line))
+        {
+            Status.Text = "A sample of the song's: heard in it, with Hear";
+            return;
+        }
+        string wav = Temp(".wav");
+        (int code, _, string error) = await FontTool.Run(["sound", line, wav]);
+        if (code != 0)
+        {
+            Status.Text = error.Trim();
+            return;
+        }
+        Player.Play(wav);
+        Status.Text = PresetOf(p, choice) is { } heard ? $"{heard.Label}, at {Note(key)}" : "";
     }
 
     // Made sounds as lines, to begin a line of one's own from.
@@ -88,8 +158,8 @@ public partial class MidiImportWindow : Window
         _live.Failed += why => Status.Text = why;
         MakeIt.Click += (_, _) => Finish();
         ChooseFont.Click += async (_, _) => await PickFont();
-        FontAll.Click += (_, _) => { foreach (Part p in _parts) p.Choice.SelectedItem = FromFont; };
-        NoFont.Click += (_, _) => SetFont(null);
+        FontAll.Click += (_, _) => { foreach (Part p in _parts) p.Choice.SelectedItem = FontDefault(p); };
+        NoFont.Click += async (_, _) => await SetFont(null);
         Opened += async (_, _) => await Read();
     }
 
@@ -117,7 +187,7 @@ public partial class MidiImportWindow : Window
             JsonElement j = d.RootElement;
             string Text(string k) => j.TryGetProperty(k, out JsonElement v) ? v.GetString() ?? "" : "";
             int Number(string k) => j.TryGetProperty(k, out JsonElement v) ? v.GetInt32() : 0;
-            var part = new Part { Channel = Number("channel"), Drum = Number("drum"), Made = Text("sound"), Track = Text("track"), Family = Text("family") };
+            var part = new Part { Channel = Number("channel"), Drum = Number("drum"), Made = Text("sound"), Track = Text("track"), Family = Text("family"), Program = Number("program"), Low = Number("low"), High = Number("high") };
             int key = part.Channel > 0 ? part.Channel : -1;
             _most[key] = Math.Max(_most.GetValueOrDefault(key), Number("most"));
             string about = part.Channel > 0
@@ -157,6 +227,9 @@ public partial class MidiImportWindow : Window
         part.Shift = new NumericUpDown { Minimum = -48, Maximum = 48, Value = 0, FormatString = "+0;-0;0", Increment = 1 };
         ToolTip.SetTip(part.Shift, "Semitones up or down: for a sample tuned to another note than C, 12 an octave");
         part.Shift.ValueChanged += (_, _) => _ = Again();
+        part.Hear = new Button { Content = "▶", Padding = new Avalonia.Thickness(12, 4) };
+        ToolTip.SetTip(part.Hear, "A note of it: in the middle of what it plays, or its drum");
+        part.Hear.Click += async (_, _) => await HearPart(part);
         part.Choice.SelectionChanged += (_, _) => _ = Again();
         // Each change in the Sounds window heard at once, in the song as it plays.
         part.Edit.Click += (_, _) => new SoundWindow(part.Line.Text ?? "", line => { part.Line.Text = line; _ = Again(); }, line => { part.Line.Text = line; _ = Again(); }).Show(this);
@@ -165,11 +238,14 @@ public partial class MidiImportWindow : Window
         Grid.SetRow(part.Line, row);
         Grid.SetRow(part.Edit, row);
         Grid.SetRow(part.Shift, row);
+        Grid.SetRow(part.Hear, row);
         Grid.SetColumn(part.Choice, 1);
         Grid.SetColumn(part.Shift, 2);
-        Grid.SetColumn(part.Line, 3);
-        Grid.SetColumn(part.Edit, 4);
+        Grid.SetColumn(part.Hear, 3);
+        Grid.SetColumn(part.Line, 4);
+        Grid.SetColumn(part.Edit, 5);
         Rows.Children.Add(part.Shift);
+        Rows.Children.Add(part.Hear);
         Rows.Children.Add(label);
         Rows.Children.Add(part.Choice);
         Rows.Children.Add(part.Line);
@@ -229,7 +305,16 @@ public partial class MidiImportWindow : Window
         foreach (Part p in _parts)
         {
             string choice = p.Choice.SelectedItem as string ?? "";
-            if (choice == FromFont)
+            if (choice.StartsWith(FontPick, StringComparison.Ordinal) && PresetOf(p, choice) is { } other)
+            {
+                // Another of the SoundFont's presets than it would choose.
+                a.Add(p.Channel > 0 ? "--sound" : "--drum");
+                a.Add($"{(p.Channel > 0 ? p.Channel : p.Drum)}={$"preset:{other.Bank}:{other.Program}"}");
+                int moved = (int)(p.Shift.Value ?? 0);
+                if (moved != 0) a.AddRange(["--transpose", p.Channel > 0 ? $"{p.Channel}={moved}" : $"d{p.Drum}={moved}"]);
+                continue;
+            }
+            if (choice.StartsWith(FromFont, StringComparison.Ordinal))
             {
                 // From the SoundFont: no sound said, its own; moved by semitones still.
                 int by = (int)(p.Shift.Value ?? 0);
@@ -264,34 +349,49 @@ public partial class MidiImportWindow : Window
             Title = "A SoundFont", FileTypeFilter = [new Avalonia.Platform.Storage.FilePickerFileType("SoundFont") { Patterns = ["*.sf2", "*.SF2"] }],
         });
         if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
-        SetFont(path);
-        foreach (Part p in _parts) p.Choice.SelectedItem = FromFont;
+        if (!await SetFont(path)) return;
+        foreach (Part p in _parts) p.Choice.SelectedItem = FontDefault(p);
         _ = Again();
     }
 
-    private void SetFont(string? path)
+    private async Task<bool> SetFont(string? path)
     {
+        // Its presets, to name what each part would be and to choose another.
+        var presets = new List<(string Label, int Bank, int Program, bool Kit)>();
+        if (path is not null)
+        {
+            (int code, string output, string error) = await FontTool.Run(["music", "soundfont", path]);
+            if (code != 0)
+            {
+                Status.Text = error.Trim();
+                return false;
+            }
+            foreach (string row in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                using JsonDocument d = JsonDocument.Parse(row);
+                JsonElement r = d.RootElement;
+                int bank = r.GetProperty("bank").GetInt32(), program = r.GetProperty("program").GetInt32();
+                presets.Add(($"{r.GetProperty("name").GetString()} ({bank}:{program})", bank, program, r.GetProperty("kit").GetBoolean()));
+            }
+        }
+        var was = _parts.ToDictionary(p => p, p => p.Choice.SelectedItem as string);
         _font = path;
-        if (path is null)
-        {
-            _choices.Remove(FromFont);
-            foreach (Part p in _parts)
-                if (p.Choice.SelectedItem as string == FromFont || p.Choice.SelectedItem is null) p.Choice.SelectedItem = "made: " + p.Made;
-        }
-        else if (!_choices.Contains(FromFont))
-        {
-            _choices.Insert(0, FromFont);
-        }
+        _fontPresets.Clear();
+        _fontPresets.AddRange(presets);
         foreach (Part p in _parts)
         {
-            object? was = p.Choice.SelectedItem;
+            string? chose = was[p];
             p.Choice.ItemsSource = null;
-            p.Choice.ItemsSource = _choices;
-            p.Choice.SelectedItem = was;
+            p.Choice.ItemsSource = ChoicesFor(p);
+            // From the SoundFont, as it was; its own sounds, if there is none now.
+            bool fromFont = chose is not null && (chose.StartsWith(FromFont, StringComparison.Ordinal) || chose.StartsWith(FontPick, StringComparison.Ordinal));
+            p.Choice.SelectedItem = path is null && (fromFont || chose is null) ? "made: " + p.Made
+                                  : fromFont && chose!.StartsWith(FromFont, StringComparison.Ordinal) ? FontDefault(p) : chose;
         }
         FontName.Text = path is null ? "No SoundFont" : Path.GetFileName(path);
         FontAll.IsEnabled = NoFont.IsEnabled = path is not null;
-        Status.Text = path is null ? "" : "Every channel and drum from the SoundFont: choose another for any of them as you like";
+        Status.Text = path is null ? "" : "Every channel and drum from the SoundFont, as it says: ▶ hears one, and another of its presets, or any sound, can be chosen";
+        return true;
     }
 
     private void Finish()

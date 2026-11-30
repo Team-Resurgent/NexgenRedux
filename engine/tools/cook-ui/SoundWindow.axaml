@@ -15,10 +15,11 @@
 
     <Grid Grid.Row="1" ColumnDefinitions="190,*" ColumnSpacing="12">
       <Border Classes="card" Padding="6">
-        <Grid RowDefinitions="Auto,Auto,*">
-          <ComboBox x:Name="StartKind" SelectedIndex="0" HorizontalAlignment="Stretch" Margin="4,2,4,6" ToolTip.Tip="What to start from: the sounds every game has, the instruments songs made from MIDI are played by, or a SoundFont's recorded instruments (SoundFont… loads one)" />
+        <Grid RowDefinitions="Auto,Auto,*,Auto">
+          <ComboBox x:Name="StartKind" SelectedIndex="0" HorizontalAlignment="Stretch" Margin="4,2,4,6" ToolTip.Tip="What to start from: the sounds every game has, the instruments songs made from MIDI are played by, or a SoundFont's recorded instruments" />
           <TextBox x:Name="PresetFilter" Grid.Row="1" Margin="4,0,4,6" PlaceholderText="Find by name" ToolTip.Tip="Only those whose names have this in them, or, for an instrument, a General MIDI instrument it is for (violin, electric piano, hi-hat); Escape clears it" />
           <ListBox x:Name="Presets" Grid.Row="2" Background="Transparent" />
+          <Button x:Name="FontButton" Grid.Row="3" Content="Load SoundFont…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4,6,4,2" ToolTip.Tip="A .sf2 of recorded instruments, listed above with the rest while Nexgen Cook is open" />
         </Grid>
       </Border>
       <Border Grid.Column="1" Classes="card">

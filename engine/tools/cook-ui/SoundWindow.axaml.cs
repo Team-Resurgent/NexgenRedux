@@ -57,15 +57,13 @@ public partial class SoundWindow : Window
     private string? _fontLine;   // a SoundFont's preset chosen: the sound is it, not the line's
 
     private const int Effects = 0, Instruments = 1, FirstFont = 2;
-    private int LoadFontItem => FirstFont + s_fonts.Count;
 
-    // The kinds to start from: the two of every game, each SoundFont, and one to load another.
+    // The kinds to start from: the two of every game, and each SoundFont loaded.
     private void ShowKinds(int chosen)
     {
         _setting = true;
         var items = new List<string> { "Sound effects", "Instruments" };
         items.AddRange(s_fonts.Select(f => "SoundFont: " + f.Name));
-        items.Add("SoundFont…");
         StartKind.ItemsSource = items;
         StartKind.SelectedIndex = Math.Clamp(chosen, 0, items.Count - 1);
         _setting = false;
@@ -108,8 +106,9 @@ public partial class SoundWindow : Window
         {
             Title = "A SoundFont", FileTypeFilter = [new FilePickerFileType("SoundFont") { Patterns = ["*.sf2", "*.SF2"] }],
         });
-        int kind = files.FirstOrDefault()?.TryGetLocalPath() is { } path ? await LoadFont(path) : -1;
-        ShowKinds(kind >= 0 ? kind : Instruments);
+        if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
+        int kind = await LoadFont(path);
+        ShowKinds(kind >= 0 ? kind : StartKind.SelectedIndex);
         _presets.Clear();
         _presets.AddRange(PresetsOf(StartKind.SelectedIndex));
         ShowPresets();
@@ -330,16 +329,12 @@ public partial class SoundWindow : Window
         StartKind.SelectionChanged += (_, _) =>
         {
             if (_setting) return;
-            if (StartKind.SelectedIndex == LoadFontItem)
-            {
-                _ = PickFont();
-                return;
-            }
             _presets.Clear();
             _presets.AddRange(PresetsOf(StartKind.SelectedIndex));
             ShowPresets();
         };
         ShowKinds(Effects);
+        FontButton.Click += async (_, _) => await PickFont();
         PresetFilter.KeyDown += (_, e) =>
         {
             if (e.Key == Avalonia.Input.Key.Escape) PresetFilter.Text = "";

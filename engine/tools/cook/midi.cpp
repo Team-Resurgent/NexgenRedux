@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "sf2.h"
 #include "xm.h"
 
 bool makeSoundLine(const std::string& line, std::vector<float>& out, std::string& why);
@@ -218,6 +219,8 @@ namespace
         std::string name;
         std::vector<signed char> data;
         bool loops = false;     // all of it, as those made here loop
+        bool fromFont = false;  // a SoundFont's: its XM instrument as it was made, not the sample here
+        xm::Instrument made;
         int volume = 52;
         // A MOD's own sample keeps its loop and finetune as they were.
         int loopStart = 0, loopLength = 0, finetune = 0;
@@ -657,11 +660,12 @@ namespace
     struct Cell
     {
         int period = 0, sample = 0, effect = 0, param = 0;
+        bool off = false;   // the note let go (XM's key off)
     };
 
     int periodOf(int note)   // 0 is C-0, 24 C-2 (428)
     {
-        note = std::max(0, std::min(59, note));
+        note = std::max(-24, std::min(71, note));   // XM's C-0 to B-7
         return static_cast<int>(std::lround(428.0 * std::pow(2.0, -(note - 24) / 12.0)));
     }
 
@@ -717,6 +721,7 @@ int musicImport(int argc, char** argv)
 {
     std::string from, to;
     int channels = 8, perBeat = 4;
+    std::string fontPath;                 // a SoundFont to play every channel and drum not given another sound
     bool info = false;
     std::string channelSound[16];         // chosen for a MIDI channel, from 1
     std::vector<std::pair<int, std::string>> drumSound;   // chosen for a drum key
@@ -755,6 +760,10 @@ int musicImport(int argc, char** argv)
             }
             if (a == "--sound") channelSound[n - 1] = v.substr(eq + 1);
             else drumSound.push_back({ n, v.substr(eq + 1) });
+        }
+        else if (a == "--soundfont" && i + 1 < argc)
+        {
+            fontPath = argv[++i];
         }
         else if (a == "--channels" && i + 1 < argc)
         {
@@ -873,6 +882,20 @@ int musicImport(int argc, char** argv)
     std::vector<Instrument> instruments;
     std::vector<int> keyOf;   // channel * 128 + program, or 100000 + drum key
     bool failed = false;
+    // A SoundFont: its preset for each program, its drum kit (bank 128) for the drums; envelopes in ticks at the song's
+    // first tempo.
+    sf2::Font font;
+    if (!fontPath.empty())
+    {
+        std::string fontWhy;
+        if (!sf2::read(fontPath, font, fontWhy))
+        {
+            fprintf(stderr, "%s\n", fontWhy.c_str());
+            return 1;
+        }
+    }
+    const double firstBpm = m.tempos.empty() || m.tempos[0].tick > 0 ? 120 : m.tempos[0].bpm;
+    const double tickMs = 2500.0 / std::max(32, std::min(255, static_cast<int>(std::lround(firstBpm * perBeat / 4.0))));
     const auto instrumentFor = [&](const Note& n) {
         const int key = n.channel == 9 ? 100000 + n.key : n.channel * 128 + n.program;
         for (size_t i = 0; i < keyOf.size(); i++)
@@ -880,6 +903,30 @@ int musicImport(int argc, char** argv)
             if (keyOf[i] == key) return static_cast<int>(i) + 1;
         }
         if (instruments.size() >= 128) return 0;
+        // From the SoundFont, unless a sound was chosen for it.
+        const bool chosen = n.channel == 9 ? std::any_of(drumSound.begin(), drumSound.end(), [&](const auto& d) { return d.first == n.key; })
+                                           : !channelSound[n.channel].empty();
+        if (!font.presets.empty() && !chosen)
+        {
+            Instrument inst;
+            const sf2::Preset* preset = sf2::find(font, n.channel == 9 ? 128 : 0, n.channel == 9 ? n.program : n.program);
+            const bool made = preset && (n.channel == 9 ? sf2::key(font, *preset, n.key, tickMs, inst.made) : sf2::instrument(font, *preset, tickMs, inst.made));
+            if (made)
+            {
+                char name[64];
+                if (n.channel == 9)
+                    snprintf(name, sizeof(name), "10 %s %d", inst.made.name.c_str(), n.key);
+                else
+                    snprintf(name, sizeof(name), "%d %s", n.channel + 1, inst.made.name.c_str());
+                inst.made.name = name;
+                inst.name = name;
+                inst.fromFont = true;
+                inst.volume = 64;
+                instruments.push_back(inst);
+                keyOf.push_back(key);
+                return static_cast<int>(instruments.size());
+            }
+        }
         std::string choice = n.channel == 9 ? soundForDrum(n.key) : soundForProgram(n.program);
         if (n.channel != 9 && !channelSound[n.channel].empty()) choice = channelSound[n.channel];
         for (const auto& d : drumSound)
@@ -997,13 +1044,16 @@ int musicImport(int argc, char** argv)
         for (int c = 0; c < channels && chosen < 0 && group.count == 0; c++)
             if (free(c)) chosen = c;
         if (chosen < 0) { dropped++; continue; }
-        // MIDI's 60 is C-2, as each sample is made.
+        // MIDI's 60 is C-2 (XM's C-4), as each sample is made; a SoundFont's notes over XM's eight octaves, others a MOD's
+        // five.
+        const bool fromFont = instruments[static_cast<size_t>(sample - 1)].fromFont;
         int note = n.channel == 9 ? 24 : n.key - 36;
         note += channelShift[n.channel];
         for (const auto& d : drumShift)
             if (n.channel == 9 && d.first == n.key) note += d.second;
-        while (note < 0) note += 12;
-        while (note > 59) note -= 12;
+        const int lowest = fromFont ? -24 : 0, highest = fromFont ? 71 : 59;
+        while (note < lowest) note += 12;
+        while (note > highest) note -= 12;
         Cell& c = at(start, chosen);
         c.period = periodOf(note);
         c.sample = sample;
@@ -1011,9 +1061,14 @@ int musicImport(int argc, char** argv)
         const Instrument& inst = instruments[static_cast<size_t>(sample - 1)];
         if (volume < inst.volume) { c.effect = 0xC; c.param = volume; }
         busyUntil[static_cast<size_t>(chosen)] = end;
-        // Let go where it ends, unless another note begins there: a held one is cut, as a key is let go.
+        // Let go where it ends, unless another note begins there: a held one is cut, as a key is let go; a SoundFont's let
+        // go, its release heard.
         const bool holds = inst.loops || (inst.fromMod && inst.loopLength > 2);
-        if (holds && end > start && end < patterns * 64 && at(end, chosen).period == 0 && at(end, chosen).effect == 0)
+        if (inst.fromFont && end > start && end < patterns * 64 && at(end, chosen).period == 0 && !at(end, chosen).off)
+        {
+            at(end, chosen).off = true;
+        }
+        else if (holds && end > start && end < patterns * 64 && at(end, chosen).period == 0 && at(end, chosen).effect == 0)
         {
             at(end, chosen).effect = 0xC;
             at(end, chosen).param = 0;
@@ -1062,7 +1117,7 @@ int musicImport(int argc, char** argv)
         {
             const Cell& c = cells[static_cast<size_t>(p * 64 * channels) + i];
             xm::Cell& x = laid[i];
-            x.note = xm::noteOfPeriod(c.period);
+            x.note = c.off && c.period == 0 ? 97 : xm::noteOfPeriod(c.period);
             x.instrument = c.sample;
             x.effect = c.effect;
             x.param = c.param;
@@ -1076,6 +1131,11 @@ int musicImport(int argc, char** argv)
     }
     for (const Instrument& inst : instruments)
     {
+        if (inst.fromFont)
+        {
+            song.instruments.push_back(inst.made);
+            continue;
+        }
         xm::Sample x;
         x.name = inst.name;
         for (signed char v : inst.data) x.data.push_back(static_cast<short>(v * 256));

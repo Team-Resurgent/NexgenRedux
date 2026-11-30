@@ -1072,6 +1072,10 @@ filter sweeping. Each is that unless it is given another: `--sound 2=bass` for a
 drum key, and either can be `wav:FILE`, `line:LINE` (as cook sound reads it), or `mod:SONG.xm:3`, an XM's own instrument (or a MOD's sample) with its
 loop and finetune, so that a MIDI file can be played by a song's instruments. `--transpose 2=-12` moves a channel's notes, and
 `--transpose d42=5` a drum key's, for a sample tuned to another note than C. Its tempo, and its changes, are the XM's.
+`--soundfont FluidR3_GM.sf2` plays them with a SoundFont's recorded instruments: each channel its program's preset (in
+bank 0, or the nearest), the drums its kit (bank 128), every one not given another sound; each preset an XM instrument
+of up to 16 of its samples across the keyboard, tuned from their root keys, with its volume envelope (attack, hold,
+decay to its sustain) and its release as the fading after a key off, which ends each of its notes.
 `cook music import tune.sid out.xm` makes a Commodore 64 SID tune (PSID or RSID) an XM: its 6502 code is run, as a C64 would,
 and what it writes to the SID's three voices each frame becomes notes on three channels. `--info` says its name, author and
 tunes (a SID can hold several), `--tune 3` makes that one (the file's main tune if not said), `--seconds 60` how much of it

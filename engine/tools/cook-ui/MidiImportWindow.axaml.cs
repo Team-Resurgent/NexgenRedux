@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Platform.Storage;
 
 namespace NexgenCook;
 
@@ -49,6 +50,8 @@ public partial class MidiImportWindow : Window
     };
 
     private const string OwnLine = "a line of my own";
+    private const string FromFont = "from the SoundFont";
+    private string? _font;   // the SoundFont chosen, if one is
     private readonly List<Part> _parts = [];
     private readonly Song _song;
     private readonly string _songPath;
@@ -67,7 +70,7 @@ public partial class MidiImportWindow : Window
         _midi = midi;
         _song = song;
         _songPath = songPath;
-        Heading.Text = "MIDI into a MOD: " + Path.GetFileName(midi);
+        Heading.Text = "MIDI into an XM: " + Path.GetFileName(midi);
         _choices.AddRange(MadeLines.Keys.Select(k => "made: " + k));
         for (int i = 0; i < Song.MostInstruments; i++)
         {
@@ -84,6 +87,9 @@ public partial class MidiImportWindow : Window
         _live.Ended += () => Status.Text = "";
         _live.Failed += why => Status.Text = why;
         MakeIt.Click += (_, _) => Finish();
+        ChooseFont.Click += async (_, _) => await PickFont();
+        FontAll.Click += (_, _) => { foreach (Part p in _parts) p.Choice.SelectedItem = FromFont; };
+        NoFont.Click += (_, _) => SetFont(null);
         Opened += async (_, _) => await Read();
     }
 
@@ -125,7 +131,7 @@ public partial class MidiImportWindow : Window
             MakeIt.IsEnabled = false;
             return;
         }
-        // Channels: as many as each part plays at once, all of them, if a MOD can have them.
+        // Channels: as many as each part plays at once, all of them, if an XM can have them.
         Channels.Value = Math.Clamp(_most.Values.Sum(), 4, 32);
         Auto();
     }
@@ -219,9 +225,17 @@ public partial class MidiImportWindow : Window
     private List<string>? Chosen()
     {
         var a = new List<string> { "--channels", ((int)(Channels.Value ?? 8)).ToString(CultureInfo.InvariantCulture) };
+        if (_font is not null) a.AddRange(["--soundfont", _font]);
         foreach (Part p in _parts)
         {
             string choice = p.Choice.SelectedItem as string ?? "";
+            if (choice == FromFont)
+            {
+                // From the SoundFont: no sound said, its own; moved by semitones still.
+                int by = (int)(p.Shift.Value ?? 0);
+                if (by != 0) a.AddRange(["--transpose", p.Channel > 0 ? $"{p.Channel}={by}" : $"d{p.Drum}={by}"]);
+                continue;
+            }
             string sound = choice.StartsWith("made: ", StringComparison.Ordinal) ? choice[6..]
                          : choice.StartsWith("song: ", StringComparison.Ordinal) ? $"mod:{_songPath}:{int.Parse(choice[6..8], NumberStyles.HexNumber, CultureInfo.InvariantCulture)}"
                          : "line:" + (p.Line.Text ?? "").Trim();
@@ -240,6 +254,44 @@ public partial class MidiImportWindow : Window
             }
         }
         return a;
+    }
+
+    // A SoundFont: offered to every channel and drum, and chosen for each.
+    private async Task PickFont()
+    {
+        IReadOnlyList<Avalonia.Platform.Storage.IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
+        {
+            Title = "A SoundFont", FileTypeFilter = [new Avalonia.Platform.Storage.FilePickerFileType("SoundFont") { Patterns = ["*.sf2", "*.SF2"] }],
+        });
+        if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
+        SetFont(path);
+        foreach (Part p in _parts) p.Choice.SelectedItem = FromFont;
+        _ = Again();
+    }
+
+    private void SetFont(string? path)
+    {
+        _font = path;
+        if (path is null)
+        {
+            _choices.Remove(FromFont);
+            foreach (Part p in _parts)
+                if (p.Choice.SelectedItem as string == FromFont || p.Choice.SelectedItem is null) p.Choice.SelectedItem = "made: " + p.Made;
+        }
+        else if (!_choices.Contains(FromFont))
+        {
+            _choices.Insert(0, FromFont);
+        }
+        foreach (Part p in _parts)
+        {
+            object? was = p.Choice.SelectedItem;
+            p.Choice.ItemsSource = null;
+            p.Choice.ItemsSource = _choices;
+            p.Choice.SelectedItem = was;
+        }
+        FontName.Text = path is null ? "No SoundFont" : Path.GetFileName(path);
+        FontAll.IsEnabled = NoFont.IsEnabled = path is not null;
+        Status.Text = path is null ? "" : "Every channel and drum from the SoundFont: choose another for any of them as you like";
     }
 
     private void Finish()

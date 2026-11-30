@@ -1,5 +1,5 @@
 # cook music: a song rendered as the engine plays it, from a part of it, one pattern of it, and a MIDI file made into one.
-# cmake -DCOOK=cook -DSONG=night.mod -DMIDI=song.mid -DSID=two-tunes.sid -DOUT=folder -P CheckCookMusic.cmake
+# cmake -DCOOK=cook -DSONG=night.mod -DMIDI=song.mid -DSID=two-tunes.sid -DSF2=tiny.sf2 -DOUT=folder -P CheckCookMusic.cmake
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 function(cook expect)
@@ -26,6 +26,13 @@ if(NOT first MATCHES "\"order\":3,\"row\":32")
 endif()
 cook("516 notes, 7 instruments, 12 channels, 4 patterns" import "${MIDI}" "${OUT}/song.xm" --channels 12)
 cook("29.71 seconds" render "${OUT}/song.xm" "${OUT}/song.wav")
+# The MIDI with a SoundFont's instruments, and a SoundFont that isn't there refused.
+cook("516 notes, 7 instruments, 12 channels, 4 patterns" import "${MIDI}" "${OUT}/font.xm" --channels 12 --soundfont "${SF2}")
+cook("29.71 seconds" render "${OUT}/font.xm" "${OUT}/font.wav")
+execute_process(COMMAND "${COOK}" music import "${MIDI}" "${OUT}/none.xm" --soundfont "${OUT}/none.sf2" RESULT_VARIABLE code OUTPUT_QUIET ERROR_QUIET)
+if(NOT code EQUAL 1)
+  message(FATAL_ERROR "cook music import took a SoundFont that isn't there (${code})")
+endif()
 execute_process(COMMAND "${COOK}" music render "${SONG}" "${OUT}/x.wav" --pattern 40 RESULT_VARIABLE code OUTPUT_QUIET ERROR_QUIET)
 if(NOT code EQUAL 2)
   message(FATAL_ERROR "cook music took a pattern the song hasn't (${code})")

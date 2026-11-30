@@ -1,5 +1,6 @@
-// FastTracker 2's XM, as cook writes songs: what MIDI files and SID tunes are made into. Each instrument one sample of
-// 16 bits; the Amiga's table of pitches (as a MOD's, so that slides and vibratos go as they do in one), notes C-0 to B-7.
+// FastTracker 2's XM, as cook writes songs: what MIDI files and SID tunes are made into. An instrument one sample of 16
+// bits, or several across the keyboard with a volume envelope (as a SoundFont's); the Amiga's table of pitches (as a
+// MOD's, so that slides and vibratos go as they do in one), notes C-0 to B-7.
 #pragma once
 
 #include <string>
@@ -26,6 +27,22 @@ namespace xm
         int pan = 128;
     };
 
+    // An instrument: its samples, which plays each note (0 to 95, C-0 to B-7), its volume envelope (ticks and loudness,
+    // 0 to 64, at most 12 points; none, no envelope), the point it holds at while the key is (-1 none), and how fast it
+    // fades after the key is let go (0 not at all, 65536 at once over the tick).
+    struct Instrument
+    {
+        std::string name;
+        std::vector<Sample> samples;
+        unsigned char map[96] = {};
+        std::vector<std::pair<int, int>> volume;
+        int sustain = -1;
+        int fadeout = 0;
+
+        Instrument() = default;
+        Instrument(const Sample& one) : name(one.name), samples{ one } {}   // one sample, every note
+    };
+
     struct Song
     {
         std::string name;
@@ -35,7 +52,7 @@ namespace xm
         std::vector<int> orders;
         std::vector<std::vector<Cell>> patterns;   // each rows * channels, row by row
         std::vector<int> rows;                     // each pattern's, 1 to 256
-        std::vector<Sample> instruments;           // 128 at most
+        std::vector<Instrument> instruments;       // 128 at most
     };
 
     // The XM's bytes.

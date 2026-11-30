@@ -35,6 +35,8 @@ int nx_device_start(NxMix mix, void* user, unsigned int rate, int steady)
         config.performanceProfile = ma_performance_profile_conservative;
         config.periodSizeInMilliseconds = 30;
         config.periods = 4;
+        /* On Windows, its thread run as Pro Audio by the system: ahead of whatever else is keeping it busy. */
+        config.wasapi.usage = ma_wasapi_usage_pro_audio;
     }
     config.playback.format = ma_format_s16;
     config.playback.channels = 2;

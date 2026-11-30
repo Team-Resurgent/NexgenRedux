@@ -491,6 +491,15 @@ Sound written as it plays, by a synthesiser, a tracker or an emulator: write() a
 | `void clear()` | Leaves out what has been written and not yet heard. |
 | `Voice play(float volume = 1, float pan = 0)` | Starts it; the same voice if it is playing already. |
 | `Voice get_voice() const property` | What is playing it, to change its volume, pan or pitch. |
+| `bool Microphone::listen()` | Listens from now: the system's own microphone on Windows, Linux and macOS, the Communicator headset on the original Xbox. False where there is none; on macOS the player is asked first. |
+| `void Microphone::stop()` | Stops listening. |
+| `bool Microphone::get_listening() property` | Whether it is. |
+| `float Microphone::get_level() property` | How loud what it hears is now, 0 to 1, falling away gently: to show someone talking, or for a game played by shouting. |
+| `uint Microphone::get_rate() property` | How many samples a second it hears: 48,000 on a computer, 16,000 on the original Xbox. |
+| `array<string>@ Microphone::devices()` | The microphones there are to listen to, by name: on Windows, Linux and macOS. |
+| `string Microphone::get_device() property` | The one chosen: empty for the system's own. |
+| `void Microphone::set_device(const string &in) property` | Listens to that one from now: empty for the system's own. One taken out is the system's own again. The engine doesn't remember it: a game that lets the player choose keeps the choice itself. |
+| `Samples@ Microphone::heard()` | What it has heard since this was last asked, as samples of one channel, to play back, save, change or send; null if nothing. Its last ten seconds are kept. |
 
 ## Playlist
 
@@ -527,6 +536,9 @@ Volumes, and what is being heard. A screen's sounds pause while it is covered an
 
 | | |
 |---|---|
+| `array<string>@ Audio::devices()` | What there is to play on, by name: speakers, headphones, a monitor's own. On Windows, Linux and macOS. |
+| `string Audio::get_device() property` | The one chosen: empty for the system's own. |
+| `void Audio::set_device(const string &in) property` | Plays on that one from now: empty for the system's own. The engine doesn't remember it: a game that lets the player choose keeps the choice itself. |
 | `void Audio::setVolume(Bus bus, float volume)` | 0 to 1. |
 | `Voice Audio::get_kept() property` | The voice kept playing across screens, by Voice.keep(): nothing if there is none, or it has ended. So that a title screen come back to doesn't start its music again. |
 | `float Audio::volume(Bus bus)` | 0 to 1. |
@@ -1739,8 +1751,8 @@ The window, on a computer: full-screen or not, its size, title and pointer, and 
 | `float Window::get_refreshRate() property` | How many times a second the display it is on is drawn: 60, 144... 0 where it can't be said, as on Linux. |
 | `bool Window::get_vsync() property` | Whether each frame waits for the screen's refresh: true to begin with. |
 | `void Window::set_vsync(bool) property` | Waits for the refresh, smooth and without tearing, or doesn't, for as many frames as it can make. Consoles always wait. |
-| `Antialias Window::get_antialias() property` | How the edges of things in space are smoothed: the player's choice, kept with the settings. Off at first. |
-| `void Window::set_antialias(Antialias) property` | How the edges of things in space are smoothed, for every view: the player's choice, kept with the settings. Text and the interface stay sharp. |
+| `Antialias Window::get_antialias() property` | How the edges of things in space are smoothed. Off at first: a game that lets the player choose keeps the choice itself. |
+| `void Window::set_antialias(Antialias) property` | How the edges of things in space are smoothed, for every view. Text and the interface stay sharp. |
 | `Pointer Window::get_pointer() property` | How the pointer looks. |
 | `void Window::set_pointer(Pointer) property` | Changes how it looks over the window, until changed again: a hand over a button, a bar over a field. |
 | `bool Window::get_focused() property` | Whether it is the window being used: false while the player is in another, which is a time to pause. |

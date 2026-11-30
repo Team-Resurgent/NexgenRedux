@@ -305,8 +305,8 @@ namespace nx
         b.function("float get_refreshRate() property", NX_FN(windowRefreshRate), "How many times a second the display it is on is drawn: 60, 144... 0 where it can't be said, as on Linux.");
         b.function("bool get_vsync() property", NX_FN(windowVsync), "Whether each frame waits for the screen's refresh: true to begin with.");
         b.function("void set_vsync(bool) property", NX_FN(windowSetVsync), "Waits for the refresh, smooth and without tearing, or doesn't, for as many frames as it can make. Consoles always wait.");
-        b.function("Antialias get_antialias() property", NX_FN(windowAntialias), "How the edges of things in space are smoothed: the player's choice, kept with the settings. Off at first.");
-        b.function("void set_antialias(Antialias) property", NX_FN(windowSetAntialias), "How the edges of things in space are smoothed, for every view: the player's choice, kept with the settings. Text and the interface stay sharp.");
+        b.function("Antialias get_antialias() property", NX_FN(windowAntialias), "How the edges of things in space are smoothed. Off at first: a game that lets the player choose keeps the choice itself.");
+        b.function("void set_antialias(Antialias) property", NX_FN(windowSetAntialias), "How the edges of things in space are smoothed, for every view. Text and the interface stay sharp.");
         b.function("Pointer get_pointer() property", NX_FN(windowPointer), "How the pointer looks.");
         b.function("void set_pointer(Pointer) property", NX_FN(windowSetPointer), "Changes how it looks over the window, until changed again: a hand over a button, a bar over a field.");
         b.function("bool get_focused() property", NX_FN(windowFocused), "Whether it is the window being used: false while the player is in another, which is a time to pause.");

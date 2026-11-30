@@ -485,3 +485,26 @@ NX_TEST(spotlightsAndManyLights)
     NX_EXPECT(!r.screens.failed());
     NX_EXPECT(saved(r, "lit", "yes"));
 }
+
+NX_TEST(aMicrophoneWhereThereIsNone)
+{
+    Rig r;
+    NX_EXPECT(r.ok);
+    open(r, R"(
+        class A : Screen
+        {
+            void onEnter()
+            {
+                // Tests have no sound: nothing to listen to, nothing heard, and nothing to choose.
+                bool on = Microphone::listen();
+                Samples@ heard = Microphone::heard();
+                Save::set("mic", "" + on + " " + Microphone::listening + " " + (heard is null) + " " + Microphone::level + " " + Microphone::devices().length() + " " + Audio::devices().length() + " '" + Audio::device + "'");
+                Audio::device = "Speakers";
+                Microphone::device = "";
+                Microphone::stop();
+            }
+        }
+    )");
+    NX_EXPECT(!r.screens.failed());
+    NX_EXPECT(saved(r, "mic", "false false true 0 0 0 ''"));
+}

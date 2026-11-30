@@ -713,6 +713,77 @@ namespace nx
             return s;
         }
 
+        // What there is to play on and listen to, and choosing one. Remembering the choice is the game's to do.
+        CScriptArray* deviceList(bool microphone)
+        {
+            CScriptArray* out = CScriptArray::Create(asGetActiveContext()->GetEngine()->GetTypeInfoByDecl("array<string>"));
+            AudioOutput* output = services().audio->output();
+            static char names[32][128];
+            const u32 count = output ? output->devices(microphone, names, 32) : 0;
+            for (u32 i = 0; i < count && i < 32; i++)
+            {
+                std::string name = names[i];
+                out->InsertLast(&name);
+            }
+            return out;
+        }
+        std::string deviceChosen(bool microphone)
+        {
+            AudioOutput* output = services().audio->output();
+            return output ? output->chosen(microphone) : "";
+        }
+        void chooseDevice(bool microphone, const std::string& name)
+        {
+            if (AudioOutput* output = services().audio->output())
+            {
+                output->choose(microphone, name.c_str());
+            }
+        }
+        CScriptArray* audioDevices() { return deviceList(false); }
+        std::string audioDevice() { return deviceChosen(false); }
+        void audioSetDevice(const std::string& name) { chooseDevice(false, name); }
+        CScriptArray* micDevices() { return deviceList(true); }
+        std::string micDevice() { return deviceChosen(true); }
+        void micSetDevice(const std::string& name) { chooseDevice(true, name); }
+
+        // The microphone.
+        bool micListen() { return services().audio->listen(true); }
+        void micStop() { services().audio->listen(false); }
+        bool micListening() { return services().audio->listening(); }
+        float micLevel() { return services().audio->hearingLevel(); }
+        u32 micRate() { return services().audio->hearingRate(); }
+        // What it has heard since last asked, as samples of one channel; null if nothing.
+        SamplesRef* micHeard()
+        {
+            Audio& audio = *services().audio;
+            const u32 rate = audio.hearingRate();
+            if (!audio.listening() || rate < 1000)
+            {
+                return nullptr;
+            }
+            float chunk[1024];
+            GrowArray<i16, MemTag::Audio> kept;
+            for (u32 got = audio.takeHeard(chunk, 1024); got; got = audio.takeHeard(chunk, 1024))
+            {
+                for (u32 i = 0; i < got; i++)
+                {
+                    const float v = chunk[i] < -1 ? -1 : chunk[i] > 1 ? 1 : chunk[i];
+                    kept.push(static_cast<i16>(v * 32767));
+                }
+            }
+            if (kept.count() == 0)
+            {
+                return nullptr;
+            }
+            i16* data = static_cast<i16*>(memAlloc(kept.count() * sizeof(i16), MemTag::Audio));
+            if (data == nullptr)
+            {
+                return nullptr;
+            }
+            memcpy(data, kept.begin(), kept.count() * sizeof(i16));
+            return adoptSamples(data, kept.count(), rate, 1);
+        }
+
         SamplesRef* makeSamples(u32 frames, u32 rate, u32 channels)
         {
             const size_t bytes = static_cast<size_t>(frames) * channels * sizeof(i16);
@@ -1916,6 +1987,18 @@ namespace nx
             b.method("Voice play(float volume = 1, float pan = 0)", NX_OBJ_LAST(streamPlay), "Starts it; the same voice if it is playing already.");
             b.method("Voice get_voice() const property", NX_OBJ_LAST(streamVoice), "What is playing it, to change its volume, pan or pitch.");
 
+            b.names("Microphone");
+            b.function("bool listen()", NX_FN(micListen), "Listens from now: the system's own microphone on Windows, Linux and macOS, the Communicator headset on the original Xbox. False where there is none; on macOS the player is asked first.");
+            b.function("void stop()", NX_FN(micStop), "Stops listening.");
+            b.function("bool get_listening() property", NX_FN(micListening), "Whether it is.");
+            b.function("float get_level() property", NX_FN(micLevel), "How loud what it hears is now, 0 to 1, falling away gently: to show someone talking, or for a game played by shouting.");
+            b.function("uint get_rate() property", NX_FN(micRate), "How many samples a second it hears: 48,000 on a computer, 16,000 on the original Xbox.");
+            b.function("array<string>@ devices()", NX_FN(micDevices), "The microphones there are to listen to, by name: on Windows, Linux and macOS.");
+            b.function("string get_device() property", NX_FN(micDevice), "The one chosen: empty for the system's own.");
+            b.function("void set_device(const string &in) property", NX_FN(micSetDevice), "Listens to that one from now: empty for the system's own. One taken out is the system's own again. The engine doesn't remember it: a game that lets the player choose keeps the choice itself.");
+            b.function("Samples@ heard()", NX_FN(micHeard), "What it has heard since this was last asked, as samples of one channel, to play back, save, change or send; null if nothing. Its last ten seconds are kept.");
+            b.names("");
+
             b.refType("Playlist", 0, "Music, one track after another, the next fading in as the last fades out: in order or shuffled, round again or not. It moves on by itself while its screen is on top.");
             b.behaviour(asBEHAVE_FACTORY, "Playlist@ f()", NX_FN(makePlaylist));
             b.behaviour(asBEHAVE_ADDREF, "void f()", NX_METHOD(Playlist, addRef));
@@ -1945,6 +2028,9 @@ namespace nx
 
             b.section("Audio", "Volumes, and what is being heard. A screen's sounds pause while it is covered and stop when it closes.");
             b.names("Audio");
+            b.function("array<string>@ devices()", NX_FN(audioDevices), "What there is to play on, by name: speakers, headphones, a monitor's own. On Windows, Linux and macOS.");
+            b.function("string get_device() property", NX_FN(audioDevice), "The one chosen: empty for the system's own.");
+            b.function("void set_device(const string &in) property", NX_FN(audioSetDevice), "Plays on that one from now: empty for the system's own. The engine doesn't remember it: a game that lets the player choose keeps the choice itself.");
             b.function("void setVolume(Bus bus, float volume)", NX_FN(setBus), "0 to 1.");
             b.function("Voice get_kept() property", NX_FN(audioKept), "The voice kept playing across screens, by Voice.keep(): nothing if there is none, or it has ended. So that a title screen come back to doesn't start its music again.");
             b.function("float volume(Bus bus)", NX_FN(getBus), "0 to 1.");
@@ -2143,11 +2229,6 @@ namespace nx
         s.audio->setMasterVolume(static_cast<float>(atof(s.save->get("volume", "1"))));
         s.input->setStickPointer(strcmp(s.save->get("stickPointer", "0"), "1") == 0);
         s.input->setRumbleOn(strcmp(s.save->get("rumble", "1"), "1") == 0);
-        if (s.solids)
-        {
-            const int antialias = atoi(s.save->get("antialias", "0"));
-            s.solids->setAntialias(antialias >= 0 && antialias <= 2 ? static_cast<Antialias>(antialias) : Antialias::Off);
-        }
         if (s.net)
         {
             s.net->setMeetingPlace(s.save->get("meeting", ""));
@@ -2171,10 +2252,6 @@ namespace nx
         s.save->set("bindings", s.input->saveBindings().c_str());
         s.save->set("stickPointer", s.input->stickPointer() ? "1" : "0");
         s.save->set("rumble", s.input->rumbleOn() ? "1" : "0");
-        if (s.solids)
-        {
-            s.save->set("antialias", s.solids->antialias() == Antialias::Msaa ? "2" : s.solids->antialias() == Antialias::Fxaa ? "1" : "0");
-        }
         if (s.net)
         {
             s.save->set("meeting", s.net->meetingPlace().c_str());

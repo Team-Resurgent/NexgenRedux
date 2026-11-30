@@ -1336,6 +1336,27 @@ for (uint i = 0; i < zap.frames; i++)
 zap.play();
 ```
 
+### The microphone
+
+```cpp
+if (Microphone::listen())                   // the system's own, or a Communicator on the original Xbox
+{
+    meter = Microphone::level;              // how loud it is now, 0 to 1
+    Samples@ heard = Microphone::heard();   // what it has heard since last asked, null if nothing
+    if (heard !is null) heard.play(1, 0, 1.5f);   // played back, higher
+}
+Microphone::stop();
+```
+
+It hears 48,000 samples a second on a computer and 16,000 on the original Xbox, one channel, and keeps its last ten
+seconds for `heard()` to take. On macOS the player is asked first.
+
+On Windows, Linux and macOS, `Audio::devices()` and `Microphone::devices()` name what there is to play on and listen to,
+and `Audio::device = name` and `Microphone::device = name` choose one, empty for the system's own. The engine doesn't
+remember the choice, nor antialias: a game that lets the player choose keeps it itself, with `Save::set`, and sets it
+again as it starts. The **Microphone** showcase shows how loud it is, keeps a few seconds while Accept is held, plays them
+back high or low, and chooses among the microphones.
+
 ### Sounds from a line
 
 A game made by `cook new` has `shared/sfx.as`, which makes a sound from a line that says how it goes:
@@ -1703,7 +1724,7 @@ Window::icon(Assets::pixels("asset:icon.png"));   // on its title and in the tas
 float hz = Window::refreshRate;            // how often the display it is on refreshes: 60, 144; 0 where it can't be said
 ```
 
-`Window::antialias` smooths the edges of things in space, for every view, and is kept with the settings: `AntialiasFxaa` by a
+`Window::antialias` smooths the edges of things in space, for every view; a game that lets the player choose keeps the choice itself, with `Save::set`: `AntialiasFxaa` by a
 pass over each view once it is drawn, cheap and on every GPU with effects; `AntialiasMsaa` with four samples to a pixel on
 Windows, Linux and macOS, the cleanest. A view whose look reads its depth (occlusion, reflections, focus, exposure) is smoothed
 as by FXAA instead, and so is every view where the GPU can't. Text and the interface stay sharp either way.

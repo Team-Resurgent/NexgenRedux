@@ -86,6 +86,18 @@ namespace nx
         virtual bool start(Mix mix, void* user) = 0;
         virtual void stop() = 0;
         virtual const char* name() const = 0;
+
+        // The microphone: listened to from now, or not. False where there is none.
+        virtual bool listen(bool on) { (void)on; return false; }
+        // What it has heard since last asked, -1 to 1, one channel, up to so many; and how many of them a second.
+        virtual u32 heard(float* into, u32 most) { (void)into; (void)most; return 0; }
+        virtual u32 hearingRate() const { return 0; }
+
+        // What there is to play on, or listen to: up to most names, how many there are.
+        virtual u32 devices(bool microphone, char (*names)[128], u32 most) { (void)microphone; (void)names; (void)most; return 0; }
+        // Played on, or listened to, from now: by name, "" for the system's own. False where it can't choose.
+        virtual bool choose(bool microphone, const char* name) { (void)microphone; (void)name; return false; }
+        virtual const char* chosen(bool microphone) const { (void)microphone; return ""; }
     };
 
     // The platform's sound, or one that plays nothing. Release with nx::destroy.
@@ -112,6 +124,18 @@ namespace nx
 
         // Once a frame.
         void update();
+
+        // --- The microphone ---
+
+        // Listening from now, or not: false where there is none.
+        bool listen(bool on);
+        bool listening() const { return m_listening; }
+        // How loud it is now, 0 to 1.
+        float hearingLevel() const { return m_hearingLevel; }
+        u32 hearingRate() const { return m_output ? m_output->hearingRate() : 0; }
+        AudioOutput* output() { return m_output; }
+        // What it has heard since last asked, oldest first, up to so many: its last ten seconds are kept.
+        u32 takeHeard(float* into, u32 most);
 
         // The sound must stay loaded until the finished callback gives back its owner. No voice if
         // all are busy with more important things.
@@ -198,6 +222,11 @@ namespace nx
         void analyse();
 
         AudioOutput* m_output = nullptr;
+        // What the microphone has heard, its last ten seconds round and round, and how loud the latest of it was.
+        float* m_heard = nullptr;
+        u32 m_heardSize = 0, m_heardStart = 0, m_heardCount = 0;
+        bool m_listening = false;
+        float m_hearingLevel = 0;
         Slot m_slots[kVoices];
         Channel* m_channels = nullptr;
         Command* m_commands = nullptr;

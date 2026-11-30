@@ -94,6 +94,10 @@ namespace nx
             destroy(m_output);
             m_output = nullptr;
         }
+        memFree(m_heard);
+        m_heard = nullptr;
+        m_heardSize = m_heardStart = m_heardCount = 0;
+        m_listening = false;
         if (m_channels)
         {
             // The mixing thread has gone, so this one may finish its work.
@@ -163,8 +167,69 @@ namespace nx
         return true;
     }
 
+    bool Audio::listen(bool on)
+    {
+        if (m_output == nullptr || on == m_listening)
+        {
+            return on == m_listening;
+        }
+        m_heardStart = m_heardCount = 0;
+        m_hearingLevel = 0;
+        m_listening = m_output->listen(on) && on;
+        if (m_listening && m_heard == nullptr)
+        {
+            m_heardSize = m_output->hearingRate() * 10;
+            m_heard = static_cast<float*>(memAlloc(sizeof(float) * m_heardSize, MemTag::Audio));
+            if (m_heard == nullptr)
+            {
+                m_output->listen(false);
+                m_listening = false;
+            }
+        }
+        return m_listening == on;
+    }
+
+    u32 Audio::takeHeard(float* into, u32 most)
+    {
+        const u32 count = m_heardCount < most ? m_heardCount : most;
+        for (u32 i = 0; i < count; i++)
+        {
+            into[i] = m_heard[(m_heardStart + i) % m_heardSize];
+        }
+        m_heardStart = m_heardSize ? (m_heardStart + count) % m_heardSize : 0;
+        m_heardCount -= count;
+        return count;
+    }
+
     void Audio::update()
     {
+        // What the microphone heard since the last update: kept, ten seconds at most, and how loud it was.
+        if (m_listening && m_output)
+        {
+            float chunk[1024];
+            double sum = 0;
+            u32 total = 0;
+            for (u32 got = m_output->heard(chunk, 1024); got; got = m_output->heard(chunk, 1024))
+            {
+                for (u32 i = 0; i < got; i++)
+                {
+                    sum += static_cast<double>(chunk[i]) * chunk[i];
+                    // Kept round and round: once full, the oldest makes room.
+                    m_heard[(m_heardStart + m_heardCount) % m_heardSize] = chunk[i];
+                    if (m_heardCount < m_heardSize)
+                    {
+                        m_heardCount++;
+                    }
+                    else
+                    {
+                        m_heardStart = (m_heardStart + 1) % m_heardSize;
+                    }
+                }
+                total += got;
+            }
+            const float level = total ? static_cast<float>(sqrt(sum / total)) * 1.4f : 0;
+            m_hearingLevel = level > m_hearingLevel ? (level < 1 ? level : 1) : m_hearingLevel * 0.85f;
+        }
         m_clock++;
         for (Slot& slot : m_slots)
         {

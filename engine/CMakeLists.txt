@@ -266,6 +266,9 @@ if(NX_PLATFORM)
       if(APPLE)
         set_target_properties(showcase PROPERTIES MACOSX_BUNDLE ON MACOSX_BUNDLE_BUNDLE_NAME "Nexgen"
           MACOSX_BUNDLE_GUI_IDENTIFIER com.teamresurgent.nexgen MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION} MACOSX_BUNDLE_ICON_FILE nexgen.icns)
+        # macOS closes a program that listens to the microphone without saying why it would.
+        add_custom_command(TARGET showcase POST_BUILD COMMAND plutil -replace NSMicrophoneUsageDescription -string
+          "Games made with Nexgen hear the microphone only while they ask to listen." "$<TARGET_BUNDLE_CONTENT_DIR:showcase>/Info.plist")
       endif()
       if(NX_PLATFORM STREQUAL "uwp")
         nx_uwp_package(showcase)
@@ -277,7 +280,7 @@ if(NX_PLATFORM)
     set_target_properties(${_app} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/${_app})
     if(XBOXOG)
       set(_d "$<$<CONFIG:Debug>:d>")
-      target_link_libraries(${_app} PRIVATE libd3d8${_d} libdsound${_d} libxnet${_d} libxapi${_d} libxgraphics${_d} libcpp${_d} libc${_d} libkernel${_d} libcompat${_d})
+      target_link_libraries(${_app} PRIVATE libd3d8${_d} libdsound${_d} libxnet${_d} libxvoice${_d} libxapi${_d} libxgraphics${_d} libcpp${_d} libc${_d} libkernel${_d} libcompat${_d})
     endif()
   endforeach()
 

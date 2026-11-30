@@ -2,6 +2,7 @@
 #include "rig.h"
 
 #include "assets/formats.h"
+#include <vector>
 #include "canvas/look.h"
 
 #include <math.h>
@@ -482,4 +483,39 @@ NX_TEST(menusAreDrawnByScript)
     w.step(5);
     w.press(Action::Menu);
     NX_EXPECT(w.screens.menuOpen() && !w.screens.failed());
+}
+
+NX_TEST(ddsTexturesAreRead)
+{
+    // 6 by 5 in DXT5: 8 by 8 of blocks, four of sixteen bytes; then the same as a DX10 file's BC1, and refused kinds.
+    std::vector<u8> file(128 + 64);
+    memcpy(file.data(), "DDS ", 4);
+    file[4] = 124;
+    file[12] = 5;
+    file[16] = 6;
+    memcpy(file.data() + 84, "DXT5", 4);
+    gpu::TextureData data;
+    NX_EXPECT(isDdsTexture(file.data(), file.size()));
+    NX_EXPECT(readDdsTexture(file.data(), file.size(), data) && data.width == 6 && data.height == 5 && data.fullWidth == 8 && data.fullHeight == 8 &&
+              data.format == gpu::PixelFormat::Bc3 && data.pixels == file.data() + 128);
+    NX_EXPECT(!readDdsTexture(file.data(), file.size() - 1, data));
+    std::vector<u8> ten(148 + 32);
+    memcpy(ten.data(), file.data(), 128);
+    memcpy(ten.data() + 84, "DX10", 4);
+    ten[128] = 71;
+    NX_EXPECT(readDdsTexture(ten.data(), ten.size(), data) && data.format == gpu::PixelFormat::Bc1 && data.pixels == ten.data() + 148);
+    ten[128] = 98;   // BC7: not here
+    NX_EXPECT(!readDdsTexture(ten.data(), ten.size(), data));
+    memcpy(file.data() + 84, "DXT3", 4);
+    NX_EXPECT(!readDdsTexture(file.data(), file.size(), data));
+
+    // As an asset, from its first bytes.
+    Rig w;
+    memcpy(file.data() + 84, "DXT5", 4);
+    w.platform.extraPath = "showcase/x.dds";
+    w.platform.extraText.assign(reinterpret_cast<const char*>(file.data()), file.size());
+    Asset* t = w.assets.texture("showcase/x.dds");
+    w.assets.finish();
+    NX_EXPECT(t && t->ready && !t->failed && t->width == 6 && t->height == 5);
+    w.assets.release(t);
 }

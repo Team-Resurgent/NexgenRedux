@@ -33,6 +33,62 @@ namespace nx
         return gpu::validTexture(out) && size - kTextureHeader >= gpu::pixelBytes(out.format, out.fullWidth, out.fullHeight);
     }
 
+    // A DirectDraw Surface (.dds), as other tools write compressed textures: DXT1 or DXT5 (BC1 or BC3, sRGB or not), the
+    // first of its mip levels. Other kinds are left to be refused.
+    inline bool isDdsTexture(const u8* data, size_t size)
+    {
+        return size >= 128 && data[0] == 'D' && data[1] == 'D' && data[2] == 'S' && data[3] == ' ';
+    }
+
+    inline bool readDdsTexture(const u8* data, size_t size, gpu::TextureData& out)
+    {
+        if (!isDdsTexture(data, size) || readU32(data + 4) != 124)
+        {
+            return false;
+        }
+        const u32 height = readU32(data + 12), width = readU32(data + 16);
+        const u32 fourCC = readU32(data + 84);
+        size_t start = 128;
+        gpu::PixelFormat format;
+        if (fourCC == 0x31545844u)   // DXT1
+        {
+            format = gpu::PixelFormat::Bc1;
+        }
+        else if (fourCC == 0x35545844u)   // DXT5
+        {
+            format = gpu::PixelFormat::Bc3;
+        }
+        else if (fourCC == 0x30315844u && size >= 148)   // DX10, and its format after the header
+        {
+            const u32 dxgi = readU32(data + 128);
+            start = 148;
+            if (dxgi == 70 || dxgi == 71 || dxgi == 72)
+            {
+                format = gpu::PixelFormat::Bc1;
+            }
+            else if (dxgi == 76 || dxgi == 77 || dxgi == 78)
+            {
+                format = gpu::PixelFormat::Bc3;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
+        out = {};
+        out.width = width;
+        out.height = height;
+        out.fullWidth = (width + 3) / 4 * 4;
+        out.fullHeight = (height + 3) / 4 * 4;
+        out.format = format;
+        out.pixels = data + start;
+        return gpu::validTexture(out) && size - start >= gpu::pixelBytes(out.format, out.fullWidth, out.fullHeight);
+    }
+
     // "NXA1", rate (u32), frames (u32), channels (u8), three zeros, blocks. IMA ADPCM: each block has a
     // 4-byte start (sample, step index) per channel, then 4 bits a sample, channels one after the other.
     constexpr u32 kAdpcmMagic = 0x3141584E;

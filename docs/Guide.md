@@ -270,8 +270,9 @@ void draw(Canvas@ c)
 }
 ```
 
-A minimap, a screen in a room, a mirror, or something drawn once and shown many times. One is drawn into at a time; effects,
-bloom and grading are for the screen. Up to 2048 pixels a side, and 1024 on the original Xbox; the Pictures demo has one.
+A minimap, a screen in a room, a mirror, or something drawn once and shown many times. Each has its own depth, so things
+in space hide one another in it as on the screen, and with `Window::antialias` as `AntialiasMsaa` their edges are smoothed
+in it too, on Windows, Linux and macOS. One is drawn into at a time; effects, bloom and grading are for the screen. Up to 2048 pixels a side, and 1024 on the original Xbox; the Pictures demo has one.
 
 ### Pixels
 
@@ -1082,7 +1083,7 @@ screen is instant, until the budget needs the room. A missing image draws as a c
 
 | What | Formats |
 |---|---|
-| Images | PNG, JPEG, TGA, BMP and GIF, up to 2048 pixels a side |
+| Images | PNG, JPEG, TGA, BMP and GIF, up to 2048 pixels a side; and DDS compressed as DXT1 or DXT5 (BC1 or BC3), as other tools make them, used as they are. On the original Xbox those are to be powers of two a side, which the cook tool makes them |
 | Sounds | WAV and Ogg Vorbis; the cook tool makes MP3 and FLAC into these, and short sounds into ADPCM |
 | Fonts | SSFN, BMFont (.fnt) and image fonts |
 | Models | glTF 2.0 (`.glb`, `.gltf`), FBX, OBJ, STL and PLY. Pictures in them up to 4096 pixels a side, made smaller if need be |

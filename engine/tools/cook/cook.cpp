@@ -433,6 +433,39 @@ namespace
         return false;
     }
 
+    // A DDS for the original Xbox, whose compressed pictures are powers of two a side: its blocks in the corner of one
+    // that is, the last row and column of them repeated, as a cooked picture. False if it can't be read.
+    bool cookDds(const Bytes& in, Bytes& out)
+    {
+        gpu::TextureData dds;
+        if (!readDdsTexture(in.data(), in.size(), dds))
+        {
+            return false;
+        }
+        const u32 fullWidth = powerOfTwo(dds.fullWidth), fullHeight = powerOfTwo(dds.fullHeight);
+        if (fullWidth == dds.fullWidth && fullHeight == dds.fullHeight)
+        {
+            return true;   // as it is
+        }
+        const size_t block = dds.format == gpu::PixelFormat::Bc1 ? 8 : 16;
+        const u32 across = dds.fullWidth / 4, down = dds.fullHeight / 4;
+        put32(out, kTextureMagic);
+        put16(out, dds.width);
+        put16(out, dds.height);
+        put16(out, fullWidth);
+        put16(out, fullHeight);
+        put32(out, static_cast<u32>(dds.format));
+        for (u32 y = 0; y < fullHeight / 4; y++)
+        {
+            for (u32 x = 0; x < fullWidth / 4; x++)
+            {
+                const u8* from = dds.pixels + (static_cast<size_t>(y < down ? y : down - 1) * across + (x < across ? x : across - 1)) * block;
+                out.insert(out.end(), from, from + block);
+            }
+        }
+        return true;
+    }
+
     // What to do with a file, and what comes of it. Nothing in `out`: it stays as it is.
     const char* cookOne(const fs::path& source, const Bytes& in, Bytes& out, std::string& why)
     {
@@ -442,6 +475,15 @@ namespace
             if (!cookImage(in, g_options.xbox, out))
             {
                 why = "the image can't be read, or is more than 2048 pixels a side";
+                return "failed";
+            }
+            return out.empty() ? "copied" : "image";
+        }
+        if (extension == ".dds" && g_options.xbox && g_options.images)
+        {
+            if (!cookDds(in, out))
+            {
+                why = "it isn't a DDS the engine can read: DXT1 or DXT5 (BC1 or BC3)";
                 return "failed";
             }
             return out.empty() ? "copied" : "image";

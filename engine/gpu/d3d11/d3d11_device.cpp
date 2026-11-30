@@ -94,6 +94,16 @@ namespace nx::gpu
             bool dynamic;    // changed by updateTexture
         };
 
+        // Many samples to a pixel, drawn into and then put back.
+        struct Smooth
+        {
+            ID3D11Texture2D* color;
+            ID3D11RenderTargetView* view;
+            ID3D11Texture2D* depth;
+            ID3D11DepthStencilView* depthView;
+            u32 width, height, samples;
+        };
+
         void releasePipeline(PipelineSlot& p)
         {
             release(p.blend);
@@ -497,6 +507,7 @@ namespace nx::gpu
                     return false;
                 }
                 m_screen = { m_colorView, m_depthView, m_width, m_height };
+                m_picture = handle;
                 m_colorView = t->target;
                 m_depthView = t->depthView;
                 m_width = t->info.width;
@@ -520,11 +531,13 @@ namespace nx::gpu
                 {
                     return;
                 }
+                endSmooth({});
                 m_colorView = m_screen.colorView;
                 m_depthView = m_screen.depthView;
                 m_width = m_screen.width;
                 m_height = m_screen.height;
                 m_screen = {};
+                m_picture = {};
                 m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
                 m_mode = Mode::None;
                 m_bound = {};
@@ -1136,11 +1149,19 @@ namespace nx::gpu
 
             bool beginSmooth(u32 samples) override
             {
-                if (m_screen.colorView || !m_inFrame || m_smoothing || !copyTargets())
+                // On the screen, over what it has so far; in a picture, over what that has, with buffers of its size.
+                const bool inPicture = m_screen.colorView != nullptr;
+                TextureSlot* picture = inPicture ? m_textures.get(m_picture) : nullptr;
+                if (!m_inFrame || m_smoothing || (inPicture ? picture == nullptr : !copyTargets()))
                 {
                     return false;
                 }
-                if (m_smoothColor == nullptr)
+                Smooth& m = m_smooths[inPicture ? 1 : 0];
+                if (m.color && (m.width != m_width || m.height != m_height || m.samples != samples))
+                {
+                    releaseSmooth(m);
+                }
+                if (m.color == nullptr)
                 {
                     UINT levels = 0;
                     if (FAILED(m_device->CheckMultisampleQualityLevels(DXGI_FORMAT_R8G8B8A8_UNORM, samples, &levels)) || levels == 0)
@@ -1157,23 +1178,37 @@ namespace nx::gpu
                     D3D11_TEXTURE2D_DESC depth = desc;
                     depth.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
                     depth.BindFlags = D3D11_BIND_DEPTH_STENCIL;
-                    if (!ok(m_device->CreateTexture2D(&desc, nullptr, &m_smoothColor), "smooth colour") || !ok(m_device->CreateRenderTargetView(m_smoothColor, nullptr, &m_smoothView), "smooth colour") ||
-                        !ok(m_device->CreateTexture2D(&depth, nullptr, &m_smoothDepth), "smooth depth") || !ok(m_device->CreateDepthStencilView(m_smoothDepth, nullptr, &m_smoothDepthView), "smooth depth"))
+                    if (!ok(m_device->CreateTexture2D(&desc, nullptr, &m.color), "smooth colour") || !ok(m_device->CreateRenderTargetView(m.color, nullptr, &m.view), "smooth colour") ||
+                        !ok(m_device->CreateTexture2D(&depth, nullptr, &m.depth), "smooth depth") || !ok(m_device->CreateDepthStencilView(m.depth, nullptr, &m.depthView), "smooth depth"))
                     {
-                        releaseSmooth();
+                        releaseSmooth(m);
                         return false;
                     }
+                    m.width = m_width;
+                    m.height = m_height;
+                    m.samples = samples;
                 }
-                // What the screen has so far, under what is drawn now.
-                m_context->CopyResource(m_copy, m_color);
-                pass(m_copyPs, m_copyView, m_smoothView, {}, m_width, m_height, false);
-                m_context->ClearDepthStencilView(m_smoothDepthView, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+                // What is there so far, under what is drawn now.
+                const u32 width = m_width, height = m_height;
+                if (inPicture)
+                {
+                    pass(m_copyPs, picture->view, m.view, {}, width, height, false);
+                }
+                else
+                {
+                    m_context->CopyResource(m_copy, m_color);
+                    pass(m_copyPs, m_copyView, m.view, {}, width, height, false);
+                }
+                m_context->ClearDepthStencilView(m.depthView, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
                 m_smoothWas = m_colorView;
                 m_smoothDepthWas = m_depthView;
-                m_colorView = m_smoothView;
-                m_depthView = m_smoothDepthView;
+                m_colorView = m.view;
+                m_depthView = m.depthView;
+                D3D11_VIEWPORT viewport = { 0, 0, static_cast<float>(width), static_cast<float>(height), 0, 1 };
+                m_context->RSSetViewports(1, &viewport);
                 m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
-                m_smoothing = true;
+                m_smoothing = &m;
+                m_smoothInto = inPicture ? picture->texture : m_color;
                 return true;
             }
 
@@ -1183,21 +1218,22 @@ namespace nx::gpu
                 {
                     return;
                 }
-                m_smoothing = false;
+                // Straight back where it came from: what is outside the area was copied in, and comes back the same.
+                (void)area;
+                m_context->ResolveSubresource(m_smoothInto, 0, m_smoothing->color, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+                m_smoothing = nullptr;
                 m_colorView = m_smoothWas;
                 m_depthView = m_smoothDepthWas;
-                // Straight onto the screen: what is outside the area was copied in from it, and comes back the same.
-                (void)area;
-                m_context->ResolveSubresource(m_color, 0, m_smoothColor, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
                 m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
             }
 
-            void releaseSmooth()
+            void releaseSmooth(Smooth& m)
             {
-                release(m_smoothDepthView);
-                release(m_smoothDepth);
-                release(m_smoothView);
-                release(m_smoothColor);
+                release(m.depthView);
+                release(m.depth);
+                release(m.view);
+                release(m.color);
+                m = {};
             }
 
             void endFrame() override
@@ -1637,7 +1673,8 @@ namespace nx::gpu
 
             void releaseTargets()
             {
-                releaseSmooth();
+                releaseSmooth(m_smooths[0]);
+                releaseSmooth(m_smooths[1]);
                 release(m_copyView);
                 release(m_copy);
                 for (Blur& b : m_blurs)
@@ -1754,13 +1791,13 @@ namespace nx::gpu
             ID3D11RasterizerState* m_clipRaster = nullptr;
             ID3D11Texture2D* m_copy = nullptr;
             // Many samples to a pixel, for smooth edges, and what they come to.
-            ID3D11Texture2D* m_smoothColor = nullptr;
-            ID3D11RenderTargetView* m_smoothView = nullptr;
-            ID3D11Texture2D* m_smoothDepth = nullptr;
-            ID3D11DepthStencilView* m_smoothDepthView = nullptr;
+            // Many samples to a pixel: the screen's, and a picture's.
+            Smooth m_smooths[2] = {};
+            Smooth* m_smoothing = nullptr;
+            ID3D11Texture2D* m_smoothInto = nullptr;
             ID3D11RenderTargetView* m_smoothWas = nullptr;
             ID3D11DepthStencilView* m_smoothDepthWas = nullptr;
-            bool m_smoothing = false;
+            Texture m_picture;   // drawn into now
             ID3D11ShaderResourceView* m_copyView = nullptr;
             Blur m_blurs[kBlurs] = {};
             float m_viewTime = 0;

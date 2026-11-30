@@ -421,6 +421,14 @@ namespace nx
                 load.model = loadModel(load.file.data, load.file.size, load.path, readBeside, &load);
                 load.file.clear();
             }
+            else if (isDdsTexture(load.file.data, load.file.size))
+            {
+                if (!readDdsTexture(load.file.data, load.file.size, load.texture))
+                {
+                    load.texture = {};
+                    NX_ERROR("%s isn't a DDS this engine can read: DXT1 or DXT5 (BC1 or BC3), up to %u pixels a side", load.path, static_cast<unsigned>(gpu::kMaxTextureSize));
+                }
+            }
             else if (isCookedTexture(load.file.data, load.file.size))
             {
                 if (!readCookedTexture(load.file.data, load.file.size, load.texture))

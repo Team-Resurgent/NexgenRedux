@@ -12,12 +12,19 @@
     <StackPanel Spacing="8">
       <WrapPanel Orientation="Horizontal">
         <TextBlock Text="Music" FontSize="22" FontWeight="SemiBold" Margin="0,0,18,0" VerticalAlignment="Center" />
-        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,20,0">
-          <Button x:Name="NewSong" Content="New" />
-          <Button x:Name="OpenSong" Content="Open…" ToolTip.Tip="An XM, a MOD or an S3M, which becomes an XM; or a MIDI file or a SID tune, made into one: its sounds, or which tune, chosen first" />
-          <Button x:Name="SaveSong" Content="Save" ToolTip.Tip="Ctrl+S" />
-          <Button x:Name="SaveSongAs" Content="Save as…" ToolTip.Tip="An XM; or as it sounds, a WAV or Ogg, from its start, once through; or as MIDI for a DAW, its instruments a SoundFont beside it" />
-        </StackPanel>
+        <!-- Each as wide as the widest. -->
+        <Grid Grid.IsSharedSizeScope="True" ColumnSpacing="6" Margin="0,0,20,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" SharedSizeGroup="File" />
+            <ColumnDefinition Width="Auto" SharedSizeGroup="File" />
+            <ColumnDefinition Width="Auto" SharedSizeGroup="File" />
+            <ColumnDefinition Width="Auto" SharedSizeGroup="File" />
+          </Grid.ColumnDefinitions>
+          <Button x:Name="NewSong" Content="New" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          <Button x:Name="OpenSong" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Open…" ToolTip.Tip="An XM, a MOD or an S3M, which becomes an XM; or a MIDI file or a SID tune, made into one: its sounds, or which tune, chosen first" />
+          <Button x:Name="SaveSong" Grid.Column="2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Save" ToolTip.Tip="Ctrl+S" />
+          <Button x:Name="SaveSongAs" Grid.Column="3" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Save as…" ToolTip.Tip="An XM; or as it sounds, a WAV or Ogg, from its start, once through; or as MIDI for a DAW, its instruments a SoundFont beside it" />
+        </Grid>
         <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,0">
           <TextBlock Classes="label" Text="Title" />
           <TextBox x:Name="SongTitle" Width="200" MaxLength="20" />
@@ -129,7 +136,19 @@
       </Border>
     </Grid>
 
-    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*" ColumnSpacing="8">
+    <Grid Grid.Row="2" Grid.IsSharedSizeScope="True" ColumnSpacing="8">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" SharedSizeGroup="Play" />
+        <ColumnDefinition Width="Auto" SharedSizeGroup="Play" />
+        <ColumnDefinition Width="Auto" SharedSizeGroup="Play" />
+        <ColumnDefinition Width="Auto" SharedSizeGroup="Play" />
+        <ColumnDefinition Width="Auto" SharedSizeGroup="Play" />
+        <ColumnDefinition Width="Auto" SharedSizeGroup="Play" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <Grid.Styles>
+        <Style Selector="Button, ToggleButton"><Setter Property="HorizontalAlignment" Value="Stretch" /><Setter Property="HorizontalContentAlignment" Value="Center" /></Style>
+      </Grid.Styles>
       <Button x:Name="PlaySong" Content="Play song" ToolTip.Tip="F5: from its start" />
       <Button x:Name="PlayPattern" Grid.Column="1" Content="Play pattern" ToolTip.Tip="F6: the order chosen's pattern, alone" />
       <Button x:Name="PlayHere" Grid.Column="2" Content="Play from here" ToolTip.Tip="F7: from the cursor's row, on into the song; looped, the pattern from there" />

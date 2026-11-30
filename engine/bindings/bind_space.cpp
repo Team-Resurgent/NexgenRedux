@@ -253,6 +253,51 @@ namespace nx
         bool getStreamed(const EntityRef* e) { const Spatial* s = someSpatial(e); return s && s->streamed; }
         Vec3 getColliderAt(const EntityRef* e) { const Collider3* c = e->world ? e->world->space().getCollider(e->id) : nullptr; return c ? c->middle : Vec3(); }
         void setShine(float v, EntityRef* e) { if (Appearance* a = lookOf(e)) a->shine = v; }
+
+        // Copies of its look, placed from it.
+        gpu::MeshCopy copyOf(const Vec3& place, const Quat& turn, const Vec3& size, const Color& tint)
+        {
+            gpu::MeshCopy c;
+            c.world = compose(place, turn, size);
+            c.tint = tint;
+            return c;
+        }
+        int entityAddCopy(const Vec3& place, const Quat& turn, const Vec3& size, const Color& tint, EntityRef* e)
+        {
+            Copies* c = e->world ? e->world->space().copies(e->id) : nullptr;
+            if (c == nullptr || c->each.count() >= Copies::kMost || !c->each.push(copyOf(place, turn, size, tint)))
+            {
+                scriptError("no room for another copy: there are at most 65536");
+                return -1;
+            }
+            c->stale = true;
+            return static_cast<int>(c->each.count() - 1);
+        }
+        void entitySetCopy(u32 index, const Vec3& place, const Quat& turn, const Vec3& size, const Color& tint, EntityRef* e)
+        {
+            const Appearance* a = someLook(e);
+            if (a == nullptr || a->copies == nullptr || index >= a->copies->each.count())
+            {
+                scriptError("there is no such copy");
+                return;
+            }
+            a->copies->each[index] = copyOf(place, turn, size, tint);
+            a->copies->stale = true;
+        }
+        void entityClearCopies(EntityRef* e)
+        {
+            const Appearance* a = someLook(e);
+            if (a && a->copies)
+            {
+                a->copies->each.clear();
+                a->copies->stale = true;
+            }
+        }
+        u32 entityCopyCount(const EntityRef* e)
+        {
+            const Appearance* a = someLook(e);
+            return a && a->copies ? a->copies->each.count() : 0;
+        }
         float getSway(const EntityRef* e) { const Appearance* a = someLook(e); return a ? a->sway : 0; }
         bool getImpostor(const EntityRef* e) { const Appearance* a = someLook(e); return a && a->impostor; }
         void setImpostor(bool v, EntityRef* e) { if (Appearance* a = lookOf(e)) a->impostor = v; }
@@ -611,6 +656,7 @@ namespace nx
             space().setExposureSpeed(speed);
         }
         bool spaceSeesDepth() { return space().seesDepth(); }
+        bool spaceCopiesAtOnce() { return space().copiesAtOnce(); }
         float spaceDoppler() { return space().m_doppler; }
         bool spaceShowShapes() { return space().m_showShapes; }
         gpu::Color debugColor(const Color& c) { return gpu::Color(c.r, c.g, c.b, 1); }
@@ -863,6 +909,11 @@ namespace nx
         b.method("void set_sway(float) property", NX_OBJ_LAST(setSway), "How far the wind leans it: for each metre of height, at the strongest gust. 0.03 suits a tree, 0.1 grass.");
         b.method("float get_shine() const property", NX_OBJ_LAST(getShine), "How much it shows a highlight from the sun.");
         b.method("void set_shine(float) property", NX_OBJ_LAST(setShine), "How much it shows a highlight from the sun, 0 to 1.");
+        b.method("int addCopy(const Vec3 &in place, const Quat &in turn = Quat(), const Vec3 &in size = Vec3(1, 1, 1), const Color &in tint = White)", NX_OBJ_LAST(entityAddCopy),
+                 "Shows its look again, placed, turned and sized from where it is, tinted: once it has a copy, it is drawn at each of its copies instead of once, many at once where the GPU can. Rocks, trees, crowds, debris: thousands, each cheaper than an entity of its own, all moving with it. Up to 65536; which one this is.");
+        b.method("void setCopy(uint index, const Vec3 &in place, const Quat &in turn = Quat(), const Vec3 &in size = Vec3(1, 1, 1), const Color &in tint = White)", NX_OBJ_LAST(entitySetCopy), "Moves, turns, sizes or tints one of its copies.");
+        b.method("void clearCopies()", NX_OBJ_LAST(entityClearCopies), "Takes away its copies: it is drawn once again, where it is.");
+        b.method("uint get_copies() const property", NX_OBJ_LAST(entityCopyCount), "How many copies of it there are.");
         b.method("float get_glowing() const property", NX_OBJ_LAST(getGlowing), "How bright it is by itself.");
         b.method("void set_glowing(float) property", NX_OBJ_LAST(setGlowing), "1 is as bright as its colour, even in the dark.");
         b.method("bool get_twoSided() const property", NX_OBJ_LAST(getTwoSided), "Whether the backs of its triangles are drawn.");
@@ -948,6 +999,7 @@ namespace nx
         b.function("void set_showNavigation(bool) property", NX_FN(spaceSetShowNavigation), "Draws the squares that navigate found can be walked on, in green.");
         b.function("float get_doppler() property", NX_FN(spaceDoppler), "How much sounds in space rise as they come closer and fall as they go, as a car or a siren passing does: 0, none, to begin with; 1 as they would.");
         b.function("void set_doppler(float) property", NX_FN(spaceSetDoppler), "How much sounds in space rise as they come closer and fall as they go: 1 as they would, more to make it plain.");
+        b.function("bool get_copiesAtOnce() property", NX_FN(spaceCopiesAtOnce), "Whether an entity's copies are drawn all at once here, as on Windows, Linux and macOS, or one after another, as on the Xboxes: the same either way, only slower.");
         b.function("bool get_depthEffects() property", NX_FN(spaceSeesDepth), "Whether this GPU can do occlusion, reflections, focus and autoExposure, and depthAt in picture effects: everywhere but the original Xbox.");
         b.function("void fog(const Color &in color, float start, float end)", NX_FN(spaceFog), "Hides what is far away.");
         b.function("void grass(Model@+ tuft, float perSquareMetre = 3, float distance = 30)", NX_FN(spaceGrass), "Grows tufts of a model over the land near the camera, where it is green, flat enough and dry, coloured as the land is there; they bend in the wind. null for none.");

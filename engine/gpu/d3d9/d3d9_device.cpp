@@ -100,8 +100,10 @@ namespace nx::gpu
             float tint[4], surface[4], unused[4], wind[4], volume[4];
             float lightPlace[kMeshLights][4], lightColor[kMeshLights][4];
             float shadowInfo[4];
+            float material[4], emissive[4], maps[4], skyInfo[4];   // c70 to c73: lit physically
         };
-        static_assert(sizeof(ViewUniforms) == 52 * 16, "the view is c0 to c51");
+        // The view is c0 to c51, its sky with each object's, at c73.
+        static_assert(sizeof(ViewUniforms) == 53 * 16, "the view is c0 to c51, and its sky");
 
         class D3D9Device final : public Device
         {
@@ -557,6 +559,16 @@ namespace nx::gpu
                         put(o.lightColor[i], l.color, 1);
                     }
                 }
+                // Lit physically: its material, and the sky it shows.
+                ObjectUniforms physical;
+                fillObject(physical, draw);
+                memcpy(o.material, physical.material, sizeof(o.material));
+                memcpy(o.emissive, physical.emissive, sizeof(o.emissive));
+                memcpy(o.maps, physical.maps, sizeof(o.maps));
+                const TextureSlot* sky = m_view.skyPicture ? m_textures.get(m_view.skyPicture) : nullptr;
+                o.skyInfo[0] = sky ? 1.0f : 0.0f;
+                o.skyInfo[1] = sky ? mipsOf(sky->info.width, sky->info.height) : 0.0f;
+                o.skyInfo[2] = m_view.skyDrawn ? 1.0f : 0.0f;
                 m_device->SetVertexShaderConstantF(52, o.world.m, sizeof(o) / 16);
                 m_device->SetPixelShaderConstantF(52, o.world.m, sizeof(o) / 16);
                 setBlend(draw.blend);
@@ -573,6 +585,24 @@ namespace nx::gpu
                 {
                     m_device->SetTexture(2, volume->volume);
                     setSampler(2, D3DTEXF_LINEAR, D3DTADDRESS_WRAP, false);
+                }
+                // Its material's maps on 3, 4, 7 and 8, as its picture is read; the sky's on 9, repeated round.
+                if (draw.physical)
+                {
+                    const TextureSlot* white = m_textures.get(m_white);
+                    const Texture maps[4] = { draw.normalMap, draw.materialMap, draw.emissiveMap, draw.occlusionMap };
+                    const DWORD stages[4] = { 3, 4, 7, 8 };
+                    for (u32 k = 0; k < 4; k++)
+                    {
+                        const TextureSlot* t = maps[k] && maps[k] != m_drawing ? m_textures.get(maps[k]) : nullptr;
+                        m_device->SetTexture(stages[k], t ? t->texture : white ? white->texture : nullptr);
+                        setSampler(stages[k], D3DTEXF_LINEAR, address(*texture, draw.repeat), true, texture->anisotropy);
+                    }
+                    if (sky)
+                    {
+                        m_device->SetTexture(9, sky->texture);
+                        setSampler(9, D3DTEXF_LINEAR, D3DTADDRESS_WRAP, true);
+                    }
                 }
                 const EffectSlot* effect = draw.effect ? m_effects.get(draw.effect) : nullptr;
                 effect = effect && effect->kind == EffectKind::Surface ? effect : nullptr;

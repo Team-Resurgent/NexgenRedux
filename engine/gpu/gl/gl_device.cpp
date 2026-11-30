@@ -92,9 +92,11 @@ namespace nx::gpu
         F(void, DepthFunc, (GLenum)) \
         F(void, DepthMask, (GLboolean)) \
         F(void, Disable, (GLenum)) \
+        F(void, DisableVertexAttribArray, (GLuint)) \
         F(void, DrawArrays, (GLenum, GLint, GLsizei)) \
         F(void, DrawBuffer, (GLenum)) \
         F(void, DrawElements, (GLenum, GLsizei, GLenum, const void*)) \
+        F(void, DrawElementsInstanced, (GLenum, GLsizei, GLenum, const void*, GLsizei)) \
         F(void, Enable, (GLenum)) \
         F(void, EnableVertexAttribArray, (GLuint)) \
         F(void, FramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint)) \
@@ -136,6 +138,7 @@ namespace nx::gpu
         F(void, UniformBlockBinding, (GLuint, GLuint, GLuint)) \
         F(void, UniformMatrix4fv, (GLint, GLsizei, GLboolean, const GLfloat*)) \
         F(void, UseProgram, (GLuint)) \
+        F(void, VertexAttribDivisor, (GLuint, GLuint)) \
         F(void, VertexAttribPointer, (GLuint, GLint, GLenum, GLboolean, GLsizei, const void*)) \
         F(void, Viewport, (GLint, GLint, GLsizei, GLsizei))
 
@@ -276,6 +279,7 @@ void main()
                 m_textures.forEach([&](TextureSlot& t) { releaseTexture(t); });
                 releaseTargets();
                 releaseBuffer(m_stream);
+                gl.DeleteBuffers(1, &m_copyBuffer);
                 gl.DeleteSamplers(3, m_samplers);
                 gl.DeleteSamplers(static_cast<GLsizei>(sizeof(m_sampling) / sizeof(GLuint)), &m_sampling[0][0][0]);
                 gl.DeleteSamplers(1, &m_volumeSampler);
@@ -866,6 +870,17 @@ void main()
                 NX_ASSERT(m_inFrame && !m_shadowing);
                 ViewUniforms u;
                 fillView(u, view, true);
+                // The sky shown in what shines: its picture, on 14, repeated round, its smaller copies for the rough.
+                const TextureSlot* sky = view.skyPicture ? m_textures.get(view.skyPicture) : nullptr;
+                u.skyInfo[0] = sky ? 1.0f : 0.0f;
+                u.skyInfo[1] = sky ? mipsOf(sky->info.width, sky->info.height) : 0.0f;
+                if (sky)
+                {
+                    gl.ActiveTexture(GL_TEXTURE0 + 14);
+                    gl.BindTexture(GL_TEXTURE_2D, sky->texture);
+                    gl.BindSampler(14, m_samplers[2]);
+                    gl.ActiveTexture(GL_TEXTURE0);
+                }
                 upload(0, &u, sizeof(u));
                 m_viewTime = view.time;
                 sceneOf(view, m_scene);
@@ -913,6 +928,20 @@ void main()
                         gl.PolygonMode(GL_FRONT_AND_BACK, GL_LINE);
                     }
                     gl.BindSampler(0, sampling(*texture, draw.repeat ? 2 : 0, draw.repeat));
+                    // Its material's maps, lit physically: white where it hasn't one, though the shader doesn't look.
+                    if (draw.physical)
+                    {
+                        const Texture maps[4] = { draw.normalMap, draw.materialMap, draw.emissiveMap, draw.occlusionMap };
+                        for (u32 k = 0; k < 4; k++)
+                        {
+                            const TextureSlot* t = maps[k] && maps[k] != m_drawing ? m_textures.get(maps[k]) : nullptr;
+                            const TextureSlot* use = t ? t : m_textures.get(m_white);
+                            gl.ActiveTexture(GL_TEXTURE0 + 10 + k);
+                            gl.BindTexture(GL_TEXTURE_2D, use ? use->texture : 0);
+                            gl.BindSampler(10 + k, sampling(*texture, draw.repeat ? 2 : 0, draw.repeat));
+                        }
+                        gl.ActiveTexture(GL_TEXTURE0);
+                    }
                     if (m_boundTexture != handle)
                     {
                         gl.BindTexture(GL_TEXTURE_2D, texture->texture);
@@ -931,6 +960,32 @@ void main()
                     gl.BindVertexArray(m->array);
                     m_boundArray = m->array;
                 }
+                if (m_copies && !effect)
+                {
+                    // Many at once: each copy's world and tint from a buffer of their own, a step for each.
+                    gl.BindBuffer(GL_ARRAY_BUFFER, m_copyBuffer);
+                    gl.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(m_copyCount * sizeof(MeshCopy)), m_copies, GL_STREAM_DRAW);
+                    for (GLuint k = 0; k < 5; k++)
+                    {
+                        gl.EnableVertexAttribArray(4 + k);
+                        gl.VertexAttribPointer(4 + k, 4, GL_FLOAT_, 0, sizeof(MeshCopy), reinterpret_cast<const void*>(static_cast<size_t>(k) * 16));
+                        gl.VertexAttribDivisor(4 + k, 1);
+                    }
+                    gl.UseProgram(m_programs[m_shadowing ? kShadowCopies : kMeshCopies]);
+                    gl.DrawElementsInstanced(GL_TRIANGLES, static_cast<GLsizei>(count), GL_UNSIGNED_SHORT, reinterpret_cast<const void*>(static_cast<size_t>(draw.first) * sizeof(u16)), static_cast<GLsizei>(m_copyCount));
+                    for (GLuint k = 0; k < 5; k++)
+                    {
+                        gl.DisableVertexAttribArray(4 + k);
+                    }
+                    gl.UseProgram(m_programs[m_shadowing ? kShadow : kMesh]);
+                    if (draw.lines && !m_shadowing)
+                    {
+                        gl.PolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+                    }
+                    m_current.draws++;
+                    m_current.triangles += count / 3 * m_copyCount;
+                    return;
+                }
                 gl.DrawElements(GL_TRIANGLES, static_cast<GLsizei>(count), GL_UNSIGNED_SHORT, reinterpret_cast<const void*>(static_cast<size_t>(draw.first) * sizeof(u16)));
                 if (draw.lines && !m_shadowing)
                 {
@@ -943,6 +998,27 @@ void main()
                 m_current.draws++;
                 m_current.triangles += count / 3;
             }
+
+            void drawCopies(const MeshDraw& draw, const MeshCopy* copies, u32 count) override
+            {
+                const EffectSlot* effect = draw.effect ? m_effects.get(draw.effect) : nullptr;
+                if (count == 0)
+                {
+                    return;
+                }
+                if (effect || m_programs[kMeshCopies] == 0)
+                {
+                    Device::drawCopies(draw, copies, count);
+                    return;
+                }
+                m_copies = copies;
+                m_copyCount = count;
+                drawMesh(draw);
+                m_copies = nullptr;
+                m_copyCount = 0;
+            }
+
+            bool copiesAtOnce() const override { return m_programs[kMeshCopies] != 0; }
 
             bool drawSky() override
             {
@@ -1538,7 +1614,7 @@ void main()
             }
 
             enum class Mode : u8 { None, Flat, Mesh, Shadow, Screen };
-            enum { kMesh, kShadow, kSky, kField, kPrograms };
+            enum { kMesh, kShadow, kSky, kField, kMeshCopies, kShadowCopies, kPrograms };
 
             void upload(u32 block, const void* data, size_t size)
             {
@@ -1647,6 +1723,16 @@ void main()
                 const GLint image = gl.GetUniformLocation(program, "image");
                 const GLint shadow = gl.GetUniformLocation(program, "shadowMap");
                 const GLint volume = gl.GetUniformLocation(program, "volumeImage");
+                // A material's maps, and the sky shown in what shines: units 10 to 14.
+                const char* const materials[] = { "normalMap", "materialMap", "emissiveMap", "occlusionMap", "skyPicture" };
+                for (int k = 0; k < 5; k++)
+                {
+                    const GLint at = gl.GetUniformLocation(program, materials[k]);
+                    if (at >= 0)
+                    {
+                        gl.Uniform1i(at, 10 + k);
+                    }
+                }
                 // Effects' own pictures: how far away each pixel is, and one more.
                 const GLint depth = gl.GetUniformLocation(program, "depthImage") >= 0 ? gl.GetUniformLocation(program, "depthImage") : gl.GetUniformLocation(program, "effectDepth");
                 const GLint extra = gl.GetUniformLocation(program, "extraImage");
@@ -1859,6 +1945,16 @@ void main()
                 const GLint image = gl.GetUniformLocation(program, "image");
                 const GLint shadow = gl.GetUniformLocation(program, "shadowMap");
                 const GLint volume = gl.GetUniformLocation(program, "volumeImage");
+                // A material's maps, and the sky shown in what shines: units 10 to 14.
+                const char* const materials[] = { "normalMap", "materialMap", "emissiveMap", "occlusionMap", "skyPicture" };
+                for (int k = 0; k < 5; k++)
+                {
+                    const GLint at = gl.GetUniformLocation(program, materials[k]);
+                    if (at >= 0)
+                    {
+                        gl.Uniform1i(at, 10 + k);
+                    }
+                }
                 // Effects' own pictures: how far away each pixel is, and one more.
                 const GLint depth = gl.GetUniformLocation(program, "depthImage") >= 0 ? gl.GetUniformLocation(program, "depthImage") : gl.GetUniformLocation(program, "effectDepth");
                 const GLint extra = gl.GetUniformLocation(program, "extraImage");
@@ -1907,6 +2003,13 @@ void main()
                 m_programs[kShadow] = link(kShadowVertex, "", kShadowFragment);
                 m_programs[kSky] = link(kScreenVertex, kShade, kSkyFragment);
                 m_programs[kField] = link(kScreenVertex, kShade, kFieldFragment);
+                // Many copies at once: the same, each copy's world and tint read as the object's are.
+                const std::string copies = std::string(kCopies) + kMeshVertex;
+                const std::string copiesShadow = std::string(kCopies) + kShadowVertex;
+                const std::string shading = std::string(kShade) + kMeshFinish;
+                m_programs[kMeshCopies] = link(copies.c_str(), shading.c_str(), kMeshFragment);
+                m_programs[kShadowCopies] = link(copiesShadow.c_str(), "", kShadowFragment);
+                gl.GenBuffers(1, &m_copyBuffer);
                 for (const GLuint program : m_programs)
                 {
                     if (program == 0)
@@ -2149,6 +2252,10 @@ void main()
             float m_viewTime = 0;
             HandlePool<MeshSlot, MeshTag> m_meshes;
             GLuint m_programs[kPrograms] = {};
+            // Many copies of a mesh at once: a buffer of their worlds and tints, and those being drawn.
+            GLuint m_copyBuffer = 0;
+            const MeshCopy* m_copies = nullptr;
+            u32 m_copyCount = 0;
             GLuint m_blocks[4] = {};
             GLuint m_empty = 0;
             GLuint m_shadowMap = 0, m_shadowTarget = 0;

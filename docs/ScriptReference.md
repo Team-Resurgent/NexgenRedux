@@ -1070,6 +1070,10 @@ Entities that move, collide and are drawn by the engine. Each screen has its own
 | `void set_sway(float) property` | How far the wind leans it: for each metre of height, at the strongest gust. 0.03 suits a tree, 0.1 grass. |
 | `float get_shine() const property` | How much it shows a highlight from the sun. |
 | `void set_shine(float) property` | How much it shows a highlight from the sun, 0 to 1. |
+| `int addCopy(const Vec3 &in place, const Quat &in turn = Quat(), const Vec3 &in size = Vec3(1, 1, 1), const Color &in tint = White)` | Shows its look again, placed, turned and sized from where it is, tinted: once it has a copy, it is drawn at each of its copies instead of once, many at once where the GPU can. Rocks, trees, crowds, debris: thousands, each cheaper than an entity of its own, all moving with it. Up to 65536; which one this is. |
+| `void setCopy(uint index, const Vec3 &in place, const Quat &in turn = Quat(), const Vec3 &in size = Vec3(1, 1, 1), const Color &in tint = White)` | Moves, turns, sizes or tints one of its copies. |
+| `void clearCopies()` | Takes away its copies: it is drawn once again, where it is. |
+| `uint get_copies() const property` | How many copies of it there are. |
 | `float get_glowing() const property` | How bright it is by itself. |
 | `void set_glowing(float) property` | 1 is as bright as its colour, even in the dark. |
 | `bool get_twoSided() const property` | Whether the backs of its triangles are drawn. |
@@ -1168,6 +1172,7 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::set_showNavigation(bool) property` | Draws the squares that navigate found can be walked on, in green. |
 | `float Space::get_doppler() property` | How much sounds in space rise as they come closer and fall as they go, as a car or a siren passing does: 0, none, to begin with; 1 as they would. |
 | `void Space::set_doppler(float) property` | How much sounds in space rise as they come closer and fall as they go: 1 as they would, more to make it plain. |
+| `bool Space::get_copiesAtOnce() property` | Whether an entity's copies are drawn all at once here, as on Windows, Linux and macOS, or one after another, as on the Xboxes: the same either way, only slower. |
 | `bool Space::get_depthEffects() property` | Whether this GPU can do occlusion, reflections, focus and autoExposure, and depthAt in picture effects: everywhere but the original Xbox. |
 | `void Space::fog(const Color &in color, float start, float end)` | Hides what is far away. |
 | `void Space::grass(Model@+ tuft, float perSquareMetre = 3, float distance = 30)` | Grows tufts of a model over the land near the camera, where it is green, flat enough and dry, coloured as the land is there; they bend in the wind. null for none. |

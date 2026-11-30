@@ -425,3 +425,32 @@ NX_TEST(effectPicturesMoreAreOneOrTwo)
     NX_EXPECT(!saved(r, "three", "reached"));
 }
 
+
+NX_TEST(copiesOfAnEntity)
+{
+    Rig r;
+    NX_EXPECT(r.ok);
+    open(r, R"(
+        class A : Screen
+        {
+            void onEnter()
+            {
+                Entity@ rocks = Space::spawn(Vec3(0, 0, 0));
+                rocks.shape(SolidBox, White);
+                int first = rocks.addCopy(Vec3(1, 0, 0));
+                int second = rocks.addCopy(Vec3(5, 0, 0), Quat(Vec3(0, 1, 0), 90), Vec3(2, 2, 2), Red);
+                rocks.setCopy(0, Vec3(-3, 0, 0));
+                Save::set("copies", "" + first + " " + second + " " + rocks.copies + " " + Space::copiesAtOnce);
+                rocks.clearCopies();
+                Save::set("cleared", "" + rocks.copies);
+                rocks.setCopy(4, Vec3(0, 0, 0));   // there is none: a script error, and no further
+                Save::set("after", "reached");
+            }
+            void draw(Canvas@ c) { Space::draw(c); }
+        }
+    )");
+    r.step(2);
+    NX_EXPECT(saved(r, "copies", "0 1 2 false"));
+    NX_EXPECT(saved(r, "cleared", "0"));
+    NX_EXPECT(!saved(r, "after", "reached"));
+}

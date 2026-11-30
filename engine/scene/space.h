@@ -153,6 +153,19 @@ namespace nx
     struct Moves;
 
     // What it looks like.
+    // Copies of an entity's look, each placed from where it is: drawn at each of them instead of once, many at once
+    // where the GPU can. Rocks, trees, crowds, debris.
+    struct Copies
+    {
+        static constexpr u32 kMost = 65536;
+        GrowArray<gpu::MeshCopy, MemTag::General> each;   // its world from the entity's, and its tint
+        GrowArray<gpu::MeshCopy, MemTag::Frame> seen;     // those in view now, in the world
+        Vec3 middle;          // a ball round all of them, from the entity
+        float radius = 0;
+        float madeFor = -1;   // the radius of one, as it was when the ball was made
+        bool stale = true;
+    };
+
     struct Appearance
     {
         u32 owner;
@@ -183,6 +196,7 @@ namespace nx
         bool bentReady;
         float bentAt;
         struct Moves* moves;     // owned; what more it does, once it is asked for
+        Copies* copies;          // owned; drawn at each of these instead of once, if there are any
     };
 
     // Animation of a model beyond one animation at a time, made only for those that use it.
@@ -314,6 +328,8 @@ namespace nx
         const Spatial* getSpatial(u32 id) const { return const_cast<Space*>(this)->getSpatial(id); }
         Appearance* appearance(u32 id);
         Appearance* getAppearance(u32 id);
+        // Its copies, made the first time it is asked for. Null if there is no room.
+        Copies* copies(u32 id);
         Light3* light(u32 id);
         Collider3* collider(u32 id);
         Collider3* getCollider(u32 id);
@@ -351,6 +367,7 @@ namespace nx
         gpu::SpaceLook& look() { return m_look; }
         void setExposureSpeed(float speed) { m_exposureSpeed = speed > 0 ? speed : 0.01f; }
         bool seesDepth() const { return m_solids && m_solids->device() && m_solids->device()->seesDepth(); }
+        bool copiesAtOnce() const { return m_solids && m_solids->device() && m_solids->device()->copiesAtOnce(); }
         void setDecalLimit(u32 limit) { m_decalLimit = limit; }
         Moves* moves(u32 id);   // made if it isn't there
         void pendingAnimation(u32 id, const char* name);
@@ -755,7 +772,13 @@ namespace nx
         void advance(const Appearance& a, int animation, float& time, float dt, bool loop) const;
         void drawAppearance(const Appearance& a, u32 detail, const gpu::View& view, bool shadow, bool see);
         void pickLights(const gpu::View& view, const Vec3& middle, float radius, gpu::MeshDraw& draw) const;
+        // A ball round what it shows, all its copies if it has them, and round one alone.
         void boundsOf(const Appearance& a, const Mat4& world, Vec3& middle, float& radius) const;
+        void oneBounds(const Appearance& a, const Mat4& world, Vec3& middle, float& radius) const;
+        // A draw of it: once, or at each of its copies in view.
+        void drawEach(const Appearance& a, const gpu::MeshDraw& draw, bool shadow);
+        Frustum m_seeing = {};
+        bool m_seeingSet = false;
         void drawBlobs(const gpu::View& view, const Frustum& frustum);
         void emitParticles(float dt);
         void moveParticles(float dt);

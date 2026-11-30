@@ -34,6 +34,11 @@ namespace
         "        [--palette PICTURE] [--dither]                    palette picture; --dither mixes them\n"
         "  cook picture scale <in> <out.png> --times N            bigger by whole pixels, each a square of N\n"
         "  cook picture cut <sheet> <folder> --frame WxH          a sheet cut into its frames, frame_000.png on\n"
+        "  cook picture normals <in> <out.png> [--strength S]     a normal map, as glTF's, from how bright it is as\n"
+        "        [--invert]                                        how high (2); --invert: dark is high. Its edges\n"
+        "                                                          meet, for pictures that repeat\n"
+        "  cook picture occlusion <in> <out.png> [--strength S]   how much light reaches it, from how bright it is\n"
+        "        [--invert]                                        as how high: what is lower than around it darker\n"
         "\n"
         "Pictures are PNG, JPEG, TGA, BMP or GIF; what is written is PNG. A sheet is drawn with\n"
         "Canvas.sprite(sheet, columns, rows, frame, ...); an atlas with Atlas, from engine:atlas.as.\n"
@@ -645,6 +650,119 @@ namespace
         return 0;
     }
 
+    // How high each pixel is, 0 to 1, from how bright it is: read round its edges, as a picture that repeats.
+    struct Heights
+    {
+        u32 width = 0, height = 0;
+        std::vector<float> h;
+        float at(int x, int y) const
+        {
+            const int w = static_cast<int>(width), t = static_cast<int>(height);
+            return h[static_cast<size_t>(((y % t) + t) % t) * width + static_cast<size_t>(((x % w) + w) % w)];
+        }
+    };
+
+    Heights heightsOf(const Picture& p, bool invert)
+    {
+        Heights out;
+        out.width = p.width;
+        out.height = p.height;
+        out.h.resize(p.pixels.size());
+        for (size_t i = 0; i < p.pixels.size(); i++)
+        {
+            const u32 c = p.pixels[i];
+            const float v = (0.299f * (c & 0xff) + 0.587f * ((c >> 8) & 0xff) + 0.114f * ((c >> 16) & 0xff)) / 255.0f;
+            out.h[i] = invert ? 1 - v : v;
+        }
+        return out;
+    }
+
+    int normals(const std::string& from, const std::string& to, float strength, bool invert)
+    {
+        Picture p;
+        if (!read(pathOf(from), p))
+        {
+            return failed("can't read " + from);
+        }
+        const Heights h = heightsOf(p, invert);
+        Picture out;
+        out.width = p.width;
+        out.height = p.height;
+        out.pixels.resize(p.pixels.size());
+        for (int y = 0; y < static_cast<int>(p.height); y++)
+        {
+            for (int x = 0; x < static_cast<int>(p.width); x++)
+            {
+                // How it slopes across and down, by Sobel; the normal leans away from what is higher. Up the picture
+                // is +y, as glTF has it.
+                const float dx = (h.at(x + 1, y - 1) + 2 * h.at(x + 1, y) + h.at(x + 1, y + 1)) - (h.at(x - 1, y - 1) + 2 * h.at(x - 1, y) + h.at(x - 1, y + 1));
+                const float dy = (h.at(x - 1, y + 1) + 2 * h.at(x, y + 1) + h.at(x + 1, y + 1)) - (h.at(x - 1, y - 1) + 2 * h.at(x, y - 1) + h.at(x + 1, y - 1));
+                float nx = -dx * strength * 0.25f, ny = dy * strength * 0.25f, nz = 1;
+                const float l = sqrtf(nx * nx + ny * ny + nz * nz);
+                nx /= l;
+                ny /= l;
+                nz /= l;
+                const auto byte = [](float v) { return static_cast<u32>(lroundf((v * 0.5f + 0.5f) * 255)); };
+                out.pixels[static_cast<size_t>(y) * p.width + static_cast<size_t>(x)] = byte(nx) | byte(ny) << 8 | byte(nz) << 16 | 0xff000000u;
+            }
+        }
+        if (!write(pathOf(to), out))
+        {
+            return failed("cannot write " + to);
+        }
+        printf("%s: %ux%u normals\n", to.c_str(), out.width, out.height);
+        return 0;
+    }
+
+    int occlusion(const std::string& from, const std::string& to, float strength, bool invert)
+    {
+        Picture p;
+        if (!read(pathOf(from), p))
+        {
+            return failed("can't read " + from);
+        }
+        const Heights h = heightsOf(p, invert);
+        // How high it is around each pixel: a box blur across, then down, a twenty-fifth of its size wide.
+        const int r = std::max(1, static_cast<int>(std::max(p.width, p.height) / 50));
+        const int w = static_cast<int>(p.width), t = static_cast<int>(p.height);
+        std::vector<float> across(h.h.size()), around(h.h.size());
+        for (int y = 0; y < t; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                float s = 0;
+                for (int k = -r; k <= r; k++) s += h.at(x + k, y);
+                across[static_cast<size_t>(y) * p.width + static_cast<size_t>(x)] = s / (2 * r + 1);
+            }
+        }
+        for (int y = 0; y < t; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                float s = 0;
+                for (int k = -r; k <= r; k++) s += across[static_cast<size_t>(((y + k) % t + t) % t) * p.width + static_cast<size_t>(x)];
+                around[static_cast<size_t>(y) * p.width + static_cast<size_t>(x)] = s / (2 * r + 1);
+            }
+        }
+        Picture out;
+        out.width = p.width;
+        out.height = p.height;
+        out.pixels.resize(p.pixels.size());
+        for (size_t i = 0; i < out.pixels.size(); i++)
+        {
+            const float lower = around[i] - h.h[i];
+            const float light = std::min(1.0f, std::max(0.0f, 1 - lower * strength * 2));
+            const u32 v = static_cast<u32>(lroundf(light * 255));
+            out.pixels[i] = v | v << 8 | v << 16 | 0xff000000u;
+        }
+        if (!write(pathOf(to), out))
+        {
+            return failed("cannot write " + to);
+        }
+        printf("%s: %ux%u occlusion\n", to.c_str(), out.width, out.height);
+        return 0;
+    }
+
     int cut(const std::string& from, const std::string& folder, u32 fw, u32 fh)
     {
         Picture p;
@@ -700,7 +818,8 @@ int cookPicture(int argc, char** argv)
     const std::string what = argv[0];
     std::vector<std::string> names;
     u32 columns = 0, gap = what == "atlas" ? 2 : 0, most = 2048, colourCount = 16, times = 0, fw = 0, fh = 0;
-    bool trim = false, dither = false;
+    bool trim = false, dither = false, invert = false;
+    float strength = what == "occlusion" ? 1.0f : 2.0f;
     std::string palette;
     for (int i = 1; i < argc; i++)
     {
@@ -713,6 +832,11 @@ int cookPicture(int argc, char** argv)
         else if (a == "--times") { if (!value(times)) return wrong("--times wants a number"); }
         else if (a == "--trim") trim = true;
         else if (a == "--dither") dither = true;
+        else if (a == "--invert") invert = true;
+        else if (a == "--strength")
+        {
+            if (i + 1 >= argc || (strength = static_cast<float>(atof(argv[++i]))) <= 0 || strength > 100) return wrong("--strength wants more than 0, up to 100");
+        }
         else if (a == "--palette") { if (i + 1 >= argc) return wrong("--palette wants a picture"); palette = argv[++i]; }
         else if (a == "--frame")
         {
@@ -741,5 +865,7 @@ int cookPicture(int argc, char** argv)
     if (what == "colours" || what == "colors") return colours(names[0], names[1], colourCount, palette, dither);
     if (what == "scale") return times ? scale(names[0], names[1], times) : wrong("scale wants --times N");
     if (what == "cut") return cut(names[0], names[1], fw, fh);
+    if (what == "normals") return normals(names[0], names[1], strength, invert);
+    if (what == "occlusion") return occlusion(names[0], names[1], strength, invert);
     return wrong("\"" + what + "\" isn't something cook picture does");
 }

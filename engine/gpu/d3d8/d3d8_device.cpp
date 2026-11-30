@@ -1267,7 +1267,10 @@ namespace nx::gpu
                 m_device->SetTextureStageState(0, D3DTSS_MINFILTER, D3DTEXF_LINEAR);
                 sampled(*texture, draw.repeat, false);
                 // The tint multiplies everything, after the lights.
-                const bool lit = draw.lit && draw.glow < 1;
+                // Lit physically elsewhere: here a part with light of its own glows, as it did before.
+                const float ownLight = draw.physical ? draw.emissive.r + draw.emissive.g + draw.emissive.b : 0.0f;
+                const float glow = ownLight > 0.1f && draw.glow < 1 ? 1.0f : draw.glow;
+                const bool lit = draw.lit && glow < 1;
                 // What is solid has no use for its alpha, so that says how dark a shadow is.
                 const bool shaded = m_shadowed && lit && !draw.indoors && draw.blend == Blend::None && !draw.effect && draw.cutout <= 0;
                 m_device->SetRenderState(D3DRS_TEXTUREFACTOR, packed(draw.color));
@@ -1276,7 +1279,7 @@ namespace nx::gpu
                 m_device->SetPixelShader(shaded ? m_shadowShader : 0);
                 if (shaded)
                 {
-                    const float shade = m_shade * (1 - draw.glow);
+                    const float shade = m_shade * (1 - glow);
                     const float constants[2][4] = { { draw.color.r, draw.color.g, draw.color.b, draw.color.a }, { shade, shade, shade, 1 } };
                     m_device->SetPixelShaderConstant(0, constants, 2);
                 }
@@ -1285,7 +1288,7 @@ namespace nx::gpu
                 {
                     D3DMATERIAL8 material = {};
                     material.Diffuse.a = 1;
-                    material.Emissive = colorValue({ draw.glow, draw.glow, draw.glow, 1 });
+                    material.Emissive = colorValue({ glow, glow, glow, 1 });
                     m_device->SetMaterial(&material);
                     for (u32 i = 0; i < kMeshLights; i++)
                     {

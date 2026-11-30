@@ -351,6 +351,10 @@ own pixels, for those who keep their own lists.
 game's own; `scale --times 3` makes it bigger by whole pixels, sharp; `cut --frame 32x32` cuts a sheet back into frames.
 Nexgen Cook's Pictures window does all of it, and draws on pictures pixel by pixel.
 
+For a model's materials, `cook picture normals stones.png stones-normals.png --strength 3` makes a normal map, as glTF's, from
+how bright a picture is as how high (`--invert` if dark is high), and `cook picture occlusion` a map of how much light
+reaches it, darker where it is lower than around it. Both read round the picture's edges, so ones that repeat still meet.
+
 ## Scenes
 
 `Canvas` draws whatever you tell it to each frame. For things that move, collide and come and go, let the engine keep them:
@@ -579,6 +583,36 @@ and draws those when it is small on the screen. What can't be seen isn't drawn.
 
 `Space::sun`, `ambient`, `sky`, `fog` and `shadows` set the scene. Shadows are the shape of what casts them, on the original Xbox too,
 where the land casts none.
+
+### Materials
+
+A model is lit as its glTF materials say, physically: its colour, how metal and how rough it is, and its maps of normals, of
+metal and roughness, of light of its own, and of how much light reaches it. A polished metal shows the sky, its picture
+(`Space::skyPicture`) or its colours, blurred the rougher it is; a plastic shows a little of it at a slant. The sun and the
+lights near it make highlights that spread as it roughens. Shapes and meshes of your own are lit as `shine` and `glowing` say.
+
+It is on Windows, Linux, macOS and the Xbox 360. The original Xbox has no shaders for it, nor room for the maps: its models
+are lit as before, and a part with light of its own glows. The **Materials** showcase has plastics and metals from polished
+to rough, and each of the maps.
+
+### Copies
+
+One entity can be drawn at thousands of places, each placed, turned, sized and tinted from where it is:
+
+```cpp
+Entity@ rocks = Space::spawn(Vec3(0, 0, 0));
+rocks.model(Assets::model("shared:model/rock.glb"));
+for (int i = 0; i < 2000; i++)
+{
+    rocks.addCopy(Vec3(random(-100, 100), 0, random(-100, 100)), Quat(Vec3(0, 1, 0), random(0, 360)), Vec3(1, 1, 1) * random(0.5f, 1.5f));
+}
+rocks.setCopy(0, Vec3(0, 0, 4));   // moved; clearCopies() for none, and it is drawn once again where it is
+```
+
+Once it has a copy, it is drawn at each of its copies instead of once, with everything else of its look: its model, its
+picture, its effect, its shadow. Those out of view are left out. They are far cheaper than an entity each, and on Windows, Linux and macOS each
+entity's copies are drawn all at once (`Space::copiesAtOnce`); on the Xboxes one after another. They don't collide: give a
+few entities of their own colliders where things must stop. The **Copies** showcase is a wood of them.
 
 ### Mixing animations
 

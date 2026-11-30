@@ -184,6 +184,10 @@ namespace nx::gpu
                 release(m_objectUniforms);
                 release(m_fieldUniforms);
                 release(m_meshLayout);
+                release(m_copiesLayout);
+                release(m_meshCopiesVs);
+                release(m_shadowCopiesVs);
+                release(m_copyBuffer);
                 release(m_effectUniforms);
                 release(m_clipRaster);
                 release(m_noDepth);
@@ -749,6 +753,15 @@ namespace nx::gpu
                 NX_ASSERT(m_inFrame && !m_shadowing);
                 ViewUniforms u;
                 fillView(u, view, false);
+                // The sky shown in what shines: its picture, on 9, repeated round.
+                const TextureSlot* sky = view.skyPicture ? m_textures.get(view.skyPicture) : nullptr;
+                u.skyInfo[0] = sky ? 1.0f : 0.0f;
+                u.skyInfo[1] = sky ? mipsOf(sky->info.width, sky->info.height) : 0.0f;
+                if (sky)
+                {
+                    m_context->PSSetShaderResources(9, 1, &sky->view);
+                    m_context->PSSetSamplers(6, 1, &m_wrap);
+                }
                 upload(m_viewUniforms, &u, sizeof(u));
                 m_viewTime = view.time;
                 sceneOf(view, m_scene);
@@ -802,11 +815,48 @@ namespace nx::gpu
                         m_context->PSSetShaderResources(2, 1, &volume->view);
                         m_context->PSSetSamplers(2, 1, &m_wrap);
                     }
+                    // Its material's maps, lit physically: normals on 3, metal and roughness on 4, its own light on
+                    // 7 and occlusion on 8; white where it hasn't one, though the shader doesn't look.
+                    if (draw.physical)
+                    {
+                        const TextureSlot* white = m_textures.get(m_white);
+                        auto view = [&](Texture t)
+                        {
+                            const TextureSlot* s = t && t != m_picture ? m_textures.get(t) : nullptr;
+                            return s ? s->view : white->view;
+                        };
+                        ID3D11ShaderResourceView* maps[2] = { view(draw.normalMap), view(draw.materialMap) };
+                        ID3D11ShaderResourceView* more[2] = { view(draw.emissiveMap), view(draw.occlusionMap) };
+                        m_context->PSSetShaderResources(3, 2, maps);
+                        m_context->PSSetShaderResources(7, 2, more);
+                    }
                 }
                 const UINT stride = sizeof(MeshVertex);
                 const UINT offset = 0;
-                m_context->IASetVertexBuffers(0, 1, &m->vertices, &stride, &offset);
                 m_context->IASetIndexBuffer(m->indices, DXGI_FORMAT_R16_UINT, 0);
+                if (m_copies && !effect && copyRoom(m_copyCount))
+                {
+                    // Many at once: each copy's world and tint from a buffer of their own, a step for each.
+                    D3D11_MAPPED_SUBRESOURCE mapped;
+                    if (SUCCEEDED(m_context->Map(m_copyBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                    {
+                        memcpy(mapped.pData, m_copies, m_copyCount * sizeof(MeshCopy));
+                        m_context->Unmap(m_copyBuffer, 0);
+                        ID3D11Buffer* buffers[2] = { m->vertices, m_copyBuffer };
+                        const UINT strides[2] = { sizeof(MeshVertex), sizeof(MeshCopy) };
+                        const UINT offsets[2] = { 0, 0 };
+                        m_context->IASetVertexBuffers(0, 2, buffers, strides, offsets);
+                        m_context->IASetInputLayout(m_copiesLayout);
+                        m_context->VSSetShader(m_shadowing ? m_shadowCopiesVs : m_meshCopiesVs, nullptr, 0);
+                        m_context->DrawIndexedInstanced(count, m_copyCount, draw.first, 0, 0);
+                        m_context->IASetInputLayout(m_meshLayout);
+                        m_context->VSSetShader(m_shadowing ? m_shadowVs : m_meshVs, nullptr, 0);
+                        m_current.draws++;
+                        m_current.triangles += count / 3 * m_copyCount;
+                    }
+                    return;
+                }
+                m_context->IASetVertexBuffers(0, 1, &m->vertices, &stride, &offset);
                 m_context->DrawIndexed(count, draw.first, 0);
                 if (effect)
                 {
@@ -815,6 +865,55 @@ namespace nx::gpu
                 }
                 m_current.draws++;
                 m_current.triangles += count / 3;
+            }
+
+            void drawCopies(const MeshDraw& draw, const MeshCopy* copies, u32 count) override
+            {
+                const EffectSlot* effect = draw.effect ? m_effects.get(draw.effect) : nullptr;
+                if (count == 0)
+                {
+                    return;
+                }
+                if (effect || m_meshCopiesVs == nullptr || m_copiesLayout == nullptr)
+                {
+                    Device::drawCopies(draw, copies, count);
+                    return;
+                }
+                m_copies = copies;
+                m_copyCount = count;
+                drawMesh(draw);
+                m_copies = nullptr;
+                m_copyCount = 0;
+            }
+
+            bool copiesAtOnce() const override { return m_meshCopiesVs != nullptr && m_copiesLayout != nullptr; }
+
+            // Room in the copies' buffer for so many, made larger if it must be.
+            bool copyRoom(u32 count)
+            {
+                if (count <= m_copyCapacity && m_copyBuffer)
+                {
+                    return true;
+                }
+                release(m_copyBuffer);
+                m_copyCapacity = 0;
+                u32 room = 256;
+                while (room < count)
+                {
+                    room *= 2;
+                }
+                D3D11_BUFFER_DESC desc = {};
+                desc.ByteWidth = room * static_cast<UINT>(sizeof(MeshCopy));
+                desc.Usage = D3D11_USAGE_DYNAMIC;
+                desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+                desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+                if (!ok(m_device->CreateBuffer(&desc, nullptr, &m_copyBuffer), "copies"))
+                {
+                    m_copyBuffer = nullptr;
+                    return false;
+                }
+                m_copyCapacity = room;
+                return true;
             }
 
             bool drawSky() override
@@ -1607,6 +1706,24 @@ namespace nx::gpu
                             ok(m_device->CreatePixelShader(skyPs, sizeof(skyPs), nullptr, &m_skyPs), "sky shader") &&
                             ok(m_device->CreatePixelShader(fieldPs, sizeof(fieldPs), nullptr, &m_fieldPs), "field shader") &&
                             ok(m_device->CreateInputLayout(layout, ARRAYSIZE(layout), meshVs, sizeof(meshVs), &m_meshLayout), "mesh layout");
+                // Copies: the same, and each one's world, as four columns, and tint, a step for each copy. Without
+                // them, each is drawn on its own.
+                const D3D11_INPUT_ELEMENT_DESC copies[] = {
+                    layout[0], layout[1], layout[2], layout[3],
+                    { "WORLD", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+                    { "WORLD", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 16, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+                    { "WORLD", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 32, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+                    { "WORLD", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 48, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+                    { "TINT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 64, D3D11_INPUT_PER_INSTANCE_DATA, 1 },
+                };
+                if (fine && !(ok(m_device->CreateVertexShader(meshCopiesVs, sizeof(meshCopiesVs), nullptr, &m_meshCopiesVs), "copies shader") &&
+                              ok(m_device->CreateVertexShader(shadowCopiesVs, sizeof(shadowCopiesVs), nullptr, &m_shadowCopiesVs), "copies shader") &&
+                              ok(m_device->CreateInputLayout(copies, ARRAYSIZE(copies), meshCopiesVs, sizeof(meshCopiesVs), &m_copiesLayout), "copies layout")))
+                {
+                    release(m_meshCopiesVs);
+                    release(m_shadowCopiesVs);
+                    release(m_copiesLayout);
+                }
                 const auto uniforms = [&](UINT size, ID3D11Buffer** buffer)
                 {
                     D3D11_BUFFER_DESC desc = {};
@@ -1928,6 +2045,14 @@ namespace nx::gpu
             ID3D11PixelShader* m_skyPs = nullptr;
             ID3D11PixelShader* m_fieldPs = nullptr;
             ID3D11InputLayout* m_meshLayout = nullptr;
+            // Many copies of a mesh at once: their shaders, what they read, and a buffer of their worlds and tints.
+            ID3D11InputLayout* m_copiesLayout = nullptr;
+            ID3D11VertexShader* m_meshCopiesVs = nullptr;
+            ID3D11VertexShader* m_shadowCopiesVs = nullptr;
+            ID3D11Buffer* m_copyBuffer = nullptr;
+            u32 m_copyCapacity = 0;
+            const MeshCopy* m_copies = nullptr;
+            u32 m_copyCount = 0;
             ID3D11Buffer* m_viewUniforms = nullptr;
             ID3D11Buffer* m_objectUniforms = nullptr;
             ID3D11Buffer* m_fieldUniforms = nullptr;

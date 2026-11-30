@@ -179,6 +179,9 @@ namespace nx
             ModelPart part = {};
             part.color = { 1, 1, 1, 1 };
             part.texture = -1;
+            part.rough = 1;
+            part.normalStrength = part.occlusionStrength = 1;
+            part.normalMap = part.materialMap = part.emissiveMap = part.occlusionMap = -1;
             if (const cgltf_material* m = primitive.material)
             {
                 if (m->has_pbr_metallic_roughness)
@@ -186,7 +189,27 @@ namespace nx
                     const float* c = m->pbr_metallic_roughness.base_color_factor;
                     part.color = { c[0], c[1], c[2], c[3] };
                     part.texture = readTexture(model, m->pbr_metallic_roughness.base_color_texture, images, imageCount, name);
+                    part.metal = m->pbr_metallic_roughness.metallic_factor;
+                    part.rough = m->pbr_metallic_roughness.roughness_factor;
+#if !defined(NX_GPU_D3D8)
+                    // The original Xbox has no shaders to use them, nor room for them.
+                    part.materialMap = readTexture(model, m->pbr_metallic_roughness.metallic_roughness_texture, images, imageCount, name);
+#endif
                 }
+                part.emissive = { m->emissive_factor[0], m->emissive_factor[1], m->emissive_factor[2], 1 };
+                if (m->has_emissive_strength)
+                {
+                    part.emissive.r *= m->emissive_strength.emissive_strength;
+                    part.emissive.g *= m->emissive_strength.emissive_strength;
+                    part.emissive.b *= m->emissive_strength.emissive_strength;
+                }
+#if !defined(NX_GPU_D3D8)
+                part.normalMap = readTexture(model, m->normal_texture, images, imageCount, name);
+                part.normalStrength = m->normal_texture.texture ? m->normal_texture.scale : 1;
+                part.emissiveMap = readTexture(model, m->emissive_texture, images, imageCount, name);
+                part.occlusionMap = readTexture(model, m->occlusion_texture, images, imageCount, name);
+                part.occlusionStrength = m->occlusion_texture.texture ? m->occlusion_texture.scale : 1;
+#endif
                 part.twoSided = m->double_sided;
                 part.indoors = m->name && strncmp(m->name, "indoors", 7) == 0;
                 part.see = m->alpha_mode == cgltf_alpha_mode_blend;

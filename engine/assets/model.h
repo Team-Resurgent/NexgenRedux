@@ -18,6 +18,11 @@ namespace nx
         bool indoors;       // of a material whose name begins so: the sun doesn't reach it
         bool see;           // through: drawn after everything solid
         float glow;
+        // As glTF's metal and roughness: lit physically where the GPU can. Maps in the model, or -1.
+        float metal, rough;
+        float normalStrength, occlusionStrength;
+        gpu::Color emissive;
+        int normalMap, materialMap, emissiveMap, occlusionMap;
     };
 
     struct ModelBone

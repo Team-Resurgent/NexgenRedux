@@ -22,6 +22,7 @@ cbuffer View : register(b0)
     float4 skyHorizon;
     float4 lightPlace[kLights];  // w: 1 / range
     float4 lightColor[kLights];
+    float4 skyInfo;              // a sky picture, its mips, the sky's colours drawn
 };
 
 cbuffer Object : register(b1)
@@ -32,6 +33,9 @@ cbuffer Object : register(b1)
     int4 lights;                 // indices, -1 for none
     float4 wind;                 // bend along x and z for each metre of v; cutout
     float4 volume;               // offset of the volume, and its scale; 0 for none
+    float4 material;             // metal, rough, normal strength, physical
+    float4 emissive;             // its own light; w: occlusion strength
+    float4 maps;                 // a normal map, metal and roughness, emissive, occlusion: 1 for each it has
 };
 
 cbuffer Field : register(b2)
@@ -68,10 +72,25 @@ struct MeshOut
     float4 position : SV_Position;
 };
 
-MeshOut meshVs(MeshIn input)
+// One of many copies drawn at once: where it is, as the columns of its world, and its tint.
+struct CopyIn
+{
+    float4 column0 : WORLD0;
+    float4 column1 : WORLD1;
+    float4 column2 : WORLD2;
+    float4 column3 : WORLD3;
+    float4 tint : TINT;
+};
+
+float4x4 worldOf(CopyIn copy)
+{
+    return transpose(float4x4(copy.column0, copy.column1, copy.column2, copy.column3));
+}
+
+MeshOut meshVsAt(MeshIn input, float4x4 at, float4 tinted)
 {
     MeshOut output;
-    float4 place = mul(world, float4(input.position, 1.0));
+    float4 place = mul(at, float4(input.position, 1.0));
     // Bent by the wind, more the higher the vertex is: v says how high, in metres. Gusts roll along the way it blows.
     if (wind.x != 0.0 || wind.y != 0.0)
     {
@@ -81,15 +100,30 @@ MeshOut meshVs(MeshIn input)
     }
     output.position = mul(viewProjection, place);
     output.place = place.xyz;
-    output.normal = mul((float3x3)world, input.normal);
-    output.color = input.color * tint;
+    output.normal = mul((float3x3)at, input.normal);
+    output.color = input.color * tinted;
     output.uv = input.uv;
     return output;
+}
+
+MeshOut meshVs(MeshIn input)
+{
+    return meshVsAt(input, world, tint);
+}
+
+MeshOut meshCopiesVs(MeshIn input, CopyIn copy)
+{
+    return meshVsAt(input, worldOf(copy), tint * copy.tint);
 }
 
 float4 shadowVs(MeshIn input) : SV_Position
 {
     return mul(viewProjection, mul(world, float4(input.position, 1.0)));
+}
+
+float4 shadowCopiesVs(MeshIn input, CopyIn copy) : SV_Position
+{
+    return mul(viewProjection, mul(worldOf(copy), float4(input.position, 1.0)));
 }
 
 float shadowAt(float3 place, float facing)
@@ -142,10 +176,170 @@ float3 sky(float3 direction)
     return color;
 }
 
+Texture2D normalMap : register(t3);
+Texture2D materialMap : register(t4);
+Texture2D emissiveMap : register(t7);
+Texture2D occlusionMap : register(t8);
+Texture2D skyPicture : register(t9);
+SamplerState skySampler : register(s6);
+float4 readNormal(float2 uv) { return normalMap.Sample(imageSampler, uv); }
+float4 readMaterial(float2 uv) { return materialMap.Sample(imageSampler, uv); }
+float4 readEmissive(float2 uv) { return emissiveMap.Sample(imageSampler, uv); }
+float4 readOcclusion(float2 uv) { return occlusionMap.Sample(imageSampler, uv); }
+float3 readSky(float2 at, float lod) { return skyPicture.SampleLevel(skySampler, at, lod).rgb; }
+
+// --- Lit physically, as glTF's metal and roughness: the sun and lights by GGX, the sky shown in what shines. ---
+static const float kPi = 3.14159265;
+
+// A normal map's, as glTF's: across its picture and up it, found from how place and uv change from pixel to pixel.
+float3 mapped(float3 normal, float3 place, float2 uv)
+{
+    float3 dx = ddx(place);
+    float3 dy = ddy(place);
+    float2 tx = ddx(uv);
+    float2 ty = ddy(uv);
+    float3 px = cross(dy, normal);
+    float3 py = cross(normal, dx);
+    // Which way round the screen's rows go, as the GPU draws: the frame turned to match.
+    float side = dot(dx, px) < 0.0 ? -1.0 : 1.0;
+    float3 across = (px * tx.x + py * ty.x) * side;
+    float3 along = (px * tx.y + py * ty.y) * side;
+    float most = max(dot(across, across), dot(along, along));
+    float scale = most > 1e-20 ? rsqrt(most) : 0.0;
+    float3 m = readNormal(uv).xyz * 2.0 - 1.0;
+    m.xy *= material.z * step(1e-20, most);
+    return normalize(across * (m.x * scale) - along * (m.y * scale) + normal * m.z);
+}
+
+// Where a way is in a sky picture: round it across, top to bottom down it.
+float2 skyPlace(float3 way)
+{
+    return float2(frac(atan2(-way.z, -way.x) / (2.0 * kPi)), acos(clamp(way.y, -1.0, 1.0)) / kPi);
+}
+
+// What is seen of the sky a way: its picture, blurred the rougher; its colours; or else the light around.
+float3 skyAt(float3 way, float rough)
+{
+    float3 around = lerp(ambientGround.rgb, ambientSky.rgb, way.y * 0.5 + 0.5);
+    float3 seen = around;
+    if (skyInfo.x > 0.5)
+    {
+        seen = readSky(skyPlace(way), rough * skyInfo.y);
+        // A picture without smaller copies: the rougher, the wider a ring of ways round it, all together.
+        if (skyInfo.y < 1.0 && rough > 0.1)
+        {
+            float3 side = normalize(cross(way, abs(way.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0)));
+            float3 other = cross(way, side);
+            float spread = rough * rough * 0.9;
+            for (int i = 0; i < 8; i++)
+            {
+                float turn = float(i) * 0.785398;
+                float3 near = normalize(way + (side * cos(turn) + other * sin(turn)) * spread);
+                seen += readSky(skyPlace(near), 0.0);
+            }
+            seen /= 9.0;
+        }
+    }
+    else if (skyInfo.z > 0.5)
+    {
+        float up = max(way.y + 0.08, 0.0);
+        float3 clear = lerp(skyHorizon.rgb, skyTop.rgb, 1.0 - exp(-3.6 * up * up / (up + 0.2)));
+        clear = way.y < -0.05 ? around : clear;
+        seen = lerp(clear, around, rough);
+    }
+    return seen;
+}
+
+// One light, from a way: what it gives, spread and caught as a surface so rough and so metal does.
+float3 litBy(float3 albedo, float3 f0, float metal, float a2, float k, float3 normal, float3 toEye, float nv, float3 way, float3 light)
+{
+    float nl = saturate(dot(normal, way));
+    float3 h = normalize(way + toEye);
+    float nh = saturate(dot(normal, h));
+    float vh = saturate(dot(toEye, h));
+    float d = nh * nh * (a2 - 1.0) + 1.0;
+    float spread = a2 / (kPi * d * d);
+    float seen = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    float3 specular = fresnel * (spread * seen / max(4.0 * nv * nl, 0.0001));
+    return ((1.0 - fresnel) * (1.0 - metal) * albedo + specular * kPi) * light * nl;
+}
+
+// How much of the sky a surface shows, all ways at once: Karis's fit.
+float3 shown(float3 f0, float rough, float nv)
+{
+    float4 r = rough * float4(-1.0, -0.0275, -0.572, 0.022) + float4(1.0, 0.0425, 1.04, -0.04);
+    float most = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    float2 ab = float2(-1.04, 1.04) * most + r.zw;
+    return f0 * ab.x + ab.y;
+}
+
+
+float3 pointLit(float3 albedo, float3 f0, float metal, float a2, float k, float3 normal, float3 toEye, float nv, float3 place)
+{
+    float3 color = float3(0.0, 0.0, 0.0);
+    [unroll] for (int i = 0; i < 4; i++)
+    {
+        int index = lights[i];
+        if (index >= 0)
+        {
+            float3 way = lightPlace[index].xyz - place;
+            float far = length(way);
+            float reach = saturate(1.0 - far * lightPlace[index].w);
+            color += litBy(albedo, f0, metal, a2, k, normal, toEye, nv, way / max(far, 0.0001), lightColor[index].rgb * (reach * reach));
+        }
+    }
+    return color;
+}
+
+float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
+{
+    if (maps.x > 0.5)
+    {
+        normal = mapped(normal, place, uv);
+    }
+    float metal = material.x;
+    float rough = material.y;
+    if (maps.y > 0.5)
+    {
+        float4 m = readMaterial(uv);
+        metal *= m.b;
+        rough *= m.g;
+    }
+    rough = clamp(rough, 0.045, 1.0);
+    float a = rough * rough;
+    float a2 = a * a;
+    float k = (rough + 1.0) * (rough + 1.0) / 8.0;
+    float3 toEye = normalize(eye.xyz - place);
+    float nv = max(dot(normal, toEye), 0.0001);
+    float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metal);
+    float shadow = shadowAt(place, saturate(dot(normal, sunDirection.xyz)));
+    shadow = surface.z > 1.5 ? 0.0 : shadow;
+    float3 color = litBy(albedo, f0, metal, a2, k, normal, toEye, nv, sunDirection.xyz, sunColor.rgb * shadow);
+    color += pointLit(albedo, f0, metal, a2, k, normal, toEye, nv, place);
+    float occluded = 1.0;
+    if (maps.w > 0.5)
+    {
+        occluded = lerp(1.0, readOcclusion(uv).r, emissive.w);
+    }
+    float3 around = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
+    color += (albedo * (1.0 - metal) * around + skyAt(reflect(-toEye, normal), rough) * shown(f0, rough, nv)) * occluded;
+    float3 own = emissive.rgb;
+    if (maps.z > 0.5)
+    {
+        own *= readEmissive(uv).rgb;
+    }
+    return color + own;
+}
+
 float4 finish(MeshOut input, float4 base, float glow)
 {
     float3 color = base.rgb;
-    if (surface.z > 0.5)
+    if (surface.z > 0.5 && material.w > 0.5)
+    {
+        color = physical(base.rgb, normalize(input.normal), input.place, input.uv);
+    }
+    else if (surface.z > 0.5)
     {
         float3 normal = normalize(input.normal);
         float shadow = shadowAt(input.place, saturate(dot(normal, sunDirection.xyz)));

@@ -22,6 +22,7 @@ layout(std140) uniform View
     vec4 skyHorizon;
     vec4 lightPlace[16];
     vec4 lightColor[16];
+    vec4 skyInfo;
 };
 layout(std140) uniform Object
 {
@@ -31,6 +32,9 @@ layout(std140) uniform Object
     ivec4 lights;
     vec4 wind;
     vec4 volume;
+    vec4 material;
+    vec4 emissive;
+    vec4 maps;
 };
 )";
 
@@ -62,6 +66,18 @@ void main()
 }
 )";
 
+    // Before a vertex shader, for many copies at once: each one's world and tint, a step for each copy, read where
+    // the shader reads the object's.
+    inline const char kCopies[] = R"(
+layout(location = 4) in vec4 copyColumn0;
+layout(location = 5) in vec4 copyColumn1;
+layout(location = 6) in vec4 copyColumn2;
+layout(location = 7) in vec4 copyColumn3;
+layout(location = 8) in vec4 copyTint;
+#define world mat4(copyColumn0, copyColumn1, copyColumn2, copyColumn3)
+#define tint (tint * copyTint)
+)";
+
     inline const char kShadowVertex[] = R"(
 layout(location = 0) in vec3 position;
 void main()
@@ -88,6 +104,11 @@ void main()
 uniform sampler2D image;
 uniform sampler2DShadow shadowMap;
 uniform sampler3D volumeImage;
+uniform sampler2D normalMap;
+uniform sampler2D materialMap;
+uniform sampler2D emissiveMap;
+uniform sampler2D occlusionMap;
+uniform sampler2D skyPicture;
 layout(location = 0) out vec4 result;
 
 float shadowAt(vec3 place, float facing)
@@ -150,10 +171,151 @@ in vec4 vertexColor;
 in vec3 vertexNormal;
 in vec3 vertexPlace;
 in vec2 vertexUv;
+
+// --- Lit physically, as glTF's metal and roughness: the sun and lights by GGX, the sky shown in what shines. ---
+const float kPi = 3.14159265;
+
+// A normal map's, as glTF's: across its picture and up it, found from how place and uv change from pixel to pixel.
+vec3 mapped(vec3 normal, vec3 place, vec2 uv)
+{
+    vec3 dx = dFdx(place);
+    vec3 dy = dFdy(place);
+    vec2 tx = dFdx(uv);
+    vec2 ty = dFdy(uv);
+    vec3 px = cross(dy, normal);
+    vec3 py = cross(normal, dx);
+    // Which way round the screen's rows go, as the GPU draws: the frame turned to match.
+    float side = dot(dx, px) < 0.0 ? -1.0 : 1.0;
+    vec3 across = (px * tx.x + py * ty.x) * side;
+    vec3 along = (px * tx.y + py * ty.y) * side;
+    float most = max(dot(across, across), dot(along, along));
+    float scale = most > 1e-20 ? inversesqrt(most) : 0.0;
+    vec3 m = texture(normalMap, uv).xyz * 2.0 - 1.0;
+    m.xy *= material.z * step(1e-20, most);
+    return normalize(across * (m.x * scale) - along * (m.y * scale) + normal * m.z);
+}
+
+// Where a way is in a sky picture: round it across, top to bottom down it.
+vec2 skyPlace(vec3 way)
+{
+    return vec2(fract(atan(-way.z, -way.x) / (2.0 * kPi)), acos(clamp(way.y, -1.0, 1.0)) / kPi);
+}
+
+// What is seen of the sky a way: its picture, blurred the rougher; its colours; or else the light around.
+vec3 skyAt(vec3 way, float rough)
+{
+    vec3 around = mix(ambientGround.rgb, ambientSky.rgb, way.y * 0.5 + 0.5);
+    vec3 seen = around;
+    if (skyInfo.x > 0.5)
+    {
+        seen = textureLod(skyPicture, skyPlace(way), rough * skyInfo.y).rgb;
+        // A picture without smaller copies: the rougher, the wider a ring of ways round it, all together.
+        if (skyInfo.y < 1.0 && rough > 0.1)
+        {
+            vec3 side = normalize(cross(way, abs(way.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+            vec3 other = cross(way, side);
+            float spread = rough * rough * 0.9;
+            for (int i = 0; i < 8; i++)
+            {
+                float turn = float(i) * 0.785398;
+                vec3 near = normalize(way + (side * cos(turn) + other * sin(turn)) * spread);
+                seen += textureLod(skyPicture, skyPlace(near), 0.0).rgb;
+            }
+            seen /= 9.0;
+        }
+    }
+    else if (skyInfo.z > 0.5)
+    {
+        float up = max(way.y + 0.08, 0.0);
+        vec3 clear = mix(skyHorizon.rgb, skyTop.rgb, 1.0 - exp(-3.6 * up * up / (up + 0.2)));
+        clear = way.y < -0.05 ? around : clear;
+        seen = mix(clear, around, rough);
+    }
+    return seen;
+}
+
+// One light, from a way: what it gives, spread and caught as a surface so rough and so metal does.
+vec3 litBy(vec3 albedo, vec3 f0, float metal, float a2, float k, vec3 normal, vec3 toEye, float nv, vec3 way, vec3 light)
+{
+    float nl = clamp(dot(normal, way), 0.0, 1.0);
+    vec3 h = normalize(way + toEye);
+    float nh = clamp(dot(normal, h), 0.0, 1.0);
+    float vh = clamp(dot(toEye, h), 0.0, 1.0);
+    float d = nh * nh * (a2 - 1.0) + 1.0;
+    float spread = a2 / (kPi * d * d);
+    float seen = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    vec3 specular = fresnel * (spread * seen / max(4.0 * nv * nl, 0.0001));
+    return ((1.0 - fresnel) * (1.0 - metal) * albedo + specular * kPi) * light * nl;
+}
+
+// How much of the sky a surface shows, all ways at once: Karis's fit.
+vec3 shown(vec3 f0, float rough, float nv)
+{
+    vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    float most = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    vec2 ab = vec2(-1.04, 1.04) * most + r.zw;
+    return f0 * ab.x + ab.y;
+}
+
+vec3 physical(vec3 albedo, vec3 normal, vec3 place, vec2 uv)
+{
+    if (maps.x > 0.5)
+    {
+        normal = mapped(normal, place, uv);
+    }
+    float metal = material.x;
+    float rough = material.y;
+    if (maps.y > 0.5)
+    {
+        vec4 m = texture(materialMap, uv);
+        metal *= m.b;
+        rough *= m.g;
+    }
+    rough = clamp(rough, 0.045, 1.0);
+    float a = rough * rough;
+    float a2 = a * a;
+    float k = (rough + 1.0) * (rough + 1.0) / 8.0;
+    vec3 toEye = normalize(eye.xyz - place);
+    float nv = max(dot(normal, toEye), 0.0001);
+    vec3 f0 = mix(vec3(0.04), albedo, metal);
+    float shadow = shadowAt(place, clamp(dot(normal, sunDirection.xyz), 0.0, 1.0));
+    shadow = surface.z > 1.5 ? 0.0 : shadow;
+    vec3 color = litBy(albedo, f0, metal, a2, k, normal, toEye, nv, sunDirection.xyz, sunColor.rgb * shadow);
+    for (int i = 0; i < 4; i++)
+    {
+        int index = lights[i];
+        if (index >= 0)
+        {
+            vec3 way = lightPlace[index].xyz - place;
+            float far = length(way);
+            float reach = clamp(1.0 - far * lightPlace[index].w, 0.0, 1.0);
+            color += litBy(albedo, f0, metal, a2, k, normal, toEye, nv, way / max(far, 0.0001), lightColor[index].rgb * (reach * reach));
+        }
+    }
+    float occluded = 1.0;
+    if (maps.w > 0.5)
+    {
+        occluded = mix(1.0, texture(occlusionMap, uv).r, emissive.w);
+    }
+    vec3 around = mix(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
+    color += (albedo * (1.0 - metal) * around + skyAt(reflect(-toEye, normal), rough) * shown(f0, rough, nv)) * occluded;
+    vec3 own = emissive.rgb;
+    if (maps.z > 0.5)
+    {
+        own *= texture(emissiveMap, uv).rgb;
+    }
+    return color + own;
+}
+
 vec4 finish(vec4 base, float glow)
 {
     vec3 color = base.rgb;
-    if (surface.z > 0.5)
+    if (surface.z > 0.5 && material.w > 0.5)
+    {
+        color = physical(base.rgb, normalize(vertexNormal), vertexPlace, vertexUv);
+    }
+    else if (surface.z > 0.5)
     {
         vec3 normal = normalize(vertexNormal);
         float shadow = shadowAt(vertexPlace, clamp(dot(normal, sunDirection.xyz), 0.0, 1.0));

@@ -192,7 +192,19 @@ namespace nx::gpu
         Mat4 shadows;            // world to the clip space that shadows were drawn in
         float shadowStrength = 0;  // 0: none
         Scissor area;            // where on the screen; not enabled: all of it
+        // What shiny things lit physically show of the sky: a picture all round, twice as wide as high; or the sky's
+        // colours, where they are drawn; or else the ambient light.
+        Texture skyPicture;
+        bool skyDrawn = false;
     };
+
+    // One of many copies of a mesh drawn at once: where it is, and its tint, times the draw's.
+    struct MeshCopy
+    {
+        Mat4 world;
+        Color tint = { 1, 1, 1, 1 };
+    };
+    static_assert(sizeof(MeshCopy) == 80);
 
     struct MeshDraw
     {
@@ -224,6 +236,14 @@ namespace nx::gpu
         u8 lightCount = 0;
         Effect effect;             // how it is coloured, and moved; none: as it is
         const float* values = nullptr;  // sixteen, for the effect
+        // Lit physically, as glTF's metal and roughness have it, the sky shown in what shines, where the GPU has
+        // shaders; elsewhere as glow and shine say. Maps as glTF's: its normals, metal in blue and roughness in
+        // green, light of its own, and how much light reaches it in red; none for those it hasn't.
+        bool physical = false;
+        float metal = 0, rough = 1;
+        float normalStrength = 1, occlusionStrength = 1;
+        Color emissive = { 0, 0, 0, 0 };
+        Texture normalMap, materialMap, emissiveMap, occlusionMap;
     };
 
     enum class FieldKind : u8 { Sphere, Box, Torus, Capsule, Plane, Cylinder };
@@ -346,6 +366,20 @@ namespace nx::gpu
         // Starts a picture, over what has been drawn but nearer than all of it.
         virtual void beginView(const View& view) = 0;
         virtual void drawMesh(const MeshDraw& draw) = 0;
+        // Many copies of one, each its own world and tint, with what else the draw says: at once where the GPU can,
+        // one after another where it can't.
+        // Whether drawCopies draws them at once.
+        virtual bool copiesAtOnce() const { return false; }
+        virtual void drawCopies(const MeshDraw& draw, const MeshCopy* copies, u32 count)
+        {
+            MeshDraw one = draw;
+            for (u32 i = 0; i < count; i++)
+            {
+                one.world = copies[i].world;
+                one.color = { draw.color.r * copies[i].tint.r, draw.color.g * copies[i].tint.g, draw.color.b * copies[i].tint.b, draw.color.a * copies[i].tint.a };
+                drawMesh(one);
+            }
+        }
         // Behind everything else. False if this GPU can't: draw a dome instead.
         virtual bool drawSky() = 0;
         // Shapes by their distance, mixing with meshes. False if this GPU can't: make a mesh instead.

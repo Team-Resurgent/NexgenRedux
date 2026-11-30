@@ -343,6 +343,16 @@ float4 effect(float2 uv, float4 color)
 
     Appearance* Space::getAppearance(u32 id) { return get(m_appearances, 1, id); }
 
+    Copies* Space::copies(u32 id)
+    {
+        Appearance* a = appearance(id);
+        if (a && a->copies == nullptr)
+        {
+            a->copies = create<Copies>(MemTag::General);
+        }
+        return a ? a->copies : nullptr;
+    }
+
     Light3* Space::light(u32 id)
     {
         Light3 fresh = {};
@@ -419,6 +429,8 @@ float4 effect(float2 uv, float4 color)
         }
         memFree(a.moves);
         a.moves = nullptr;
+        destroy(a.copies);
+        a.copies = nullptr;
         a.model = a.texture = nullptr;
         a.custom = nullptr;
         a.effect = nullptr;
@@ -1467,6 +1479,68 @@ float4 effect(float2 uv, float4 color)
 
     void Space::boundsOf(const Appearance& a, const Mat4& world, Vec3& middle, float& radius) const
     {
+        Copies* c = a.copies;
+        if (c == nullptr || c->each.count() == 0)
+        {
+            oneBounds(a, world, middle, radius);
+            return;
+        }
+        // Round all of them, made again when they change, or what one is has come.
+        Vec3 m;
+        float r;
+        oneBounds(a, Mat4(), m, r);
+        if (c->stale || c->madeFor != r)
+        {
+            Vec3 low(1e30f, 1e30f, 1e30f), high(-1e30f, -1e30f, -1e30f);
+            for (const gpu::MeshCopy& one : c->each)
+            {
+                const Vec3 at = one.world.transformPoint(m);
+                const float reach = r * enlarges(one.world);
+                low = Vec3(fminf(low.x, at.x - reach), fminf(low.y, at.y - reach), fminf(low.z, at.z - reach));
+                high = Vec3(fmaxf(high.x, at.x + reach), fmaxf(high.y, at.y + reach), fmaxf(high.z, at.z + reach));
+            }
+            c->middle = (low + high) * 0.5f;
+            c->radius = (high - low).length() * 0.5f;
+            c->madeFor = r;
+            c->stale = false;
+        }
+        middle = world.transformPoint(c->middle);
+        radius = c->radius * enlarges(world);
+    }
+
+    void Space::drawEach(const Appearance& a, const gpu::MeshDraw& draw, bool shadow)
+    {
+        gpu::Device& device = *m_solids->device();
+        if (a.copies == nullptr || a.copies->each.count() == 0)
+        {
+            device.drawMesh(draw);
+            return;
+        }
+        // Each copy where it is in the world; those out of view left out, but for shadows, which come from beyond.
+        Copies& c = *a.copies;
+        Vec3 m;
+        float r;
+        oneBounds(a, Mat4(), m, r);
+        c.seen.clear();
+        for (const gpu::MeshCopy& one : c.each)
+        {
+            gpu::MeshCopy placed;
+            placed.world = draw.world * one.world;
+            placed.tint = one.tint;
+            if (!shadow && m_seeingSet && !m_seeing.sees(placed.world.transformPoint(m), r * enlarges(placed.world)))
+            {
+                continue;
+            }
+            c.seen.push(placed);
+        }
+        if (c.seen.count())
+        {
+            device.drawCopies(draw, c.seen.begin(), c.seen.count());
+        }
+    }
+
+    void Space::oneBounds(const Appearance& a, const Mat4& world, Vec3& middle, float& radius) const
+    {
         Vec3 local;
         radius = 0.87f;
         if (a.model)
@@ -1619,7 +1693,7 @@ float4 effect(float2 uv, float4 color)
                 d.first = part.first[detail];
                 d.count = part.count[detail];
                 d.color = { a.color.r * part.color.r, a.color.g * part.color.g, a.color.b * part.color.b, a.color.a * part.color.a };
-                d.glow = part.glow > a.glow ? part.glow : a.glow;
+                d.glow = a.glow;   // its own light is in its emissive, lit physically
                 d.indoors = part.indoors;
                 d.cull = part.twoSided ? gpu::Cull::None : draw.cull;
                 if (part.see)
@@ -1632,7 +1706,20 @@ float4 effect(float2 uv, float4 color)
                     d.texture = model->textures[static_cast<u32>(part.texture)].texture;
                     d.repeat = true;
                 }
-                device.drawMesh(d);
+                // Its own material, lit physically; its maps repeated, as glTF's are unless it says.
+                d.physical = true;
+                d.repeat = true;
+                d.metal = part.metal;
+                d.rough = part.rough;
+                d.normalStrength = part.normalStrength;
+                d.occlusionStrength = part.occlusionStrength;
+                d.emissive = part.emissive;
+                auto map = [&](int which) { return which >= 0 ? model->textures[static_cast<u32>(which)].texture : gpu::Texture(); };
+                d.normalMap = map(part.normalMap);
+                d.materialMap = map(part.materialMap);
+                d.emissiveMap = map(part.emissiveMap);
+                d.occlusionMap = map(part.occlusionMap);
+                drawEach(a, d, shadow);
             }
             return;
         }
@@ -1643,7 +1730,7 @@ float4 effect(float2 uv, float4 color)
         draw.mesh = a.custom ? a.custom->mesh : a.solid != Solid::None ? m_solids->get(a.solid, detail) : gpu::Mesh();
         if (draw.mesh)
         {
-            device.drawMesh(draw);
+            drawEach(a, draw, shadow);
         }
     }
 
@@ -1713,6 +1800,8 @@ float4 effect(float2 uv, float4 color)
         view.fogEnd = m_fogEnd;
         view.skyTop = m_skyTop;
         view.skyHorizon = m_skyHorizon;
+        view.skyDrawn = m_hasSky;
+        view.skyPicture = m_skyPicture && m_skyPicture->ready && !m_skyPicture->failed ? m_skyPicture->texture : gpu::Texture();
         view.time = m_time;
 
         // The nearest lights, if there are too many.
@@ -1756,6 +1845,8 @@ float4 effect(float2 uv, float4 color)
                 p[c] /= length;
             }
         }
+        m_seeing = frustum;   // for copies, each seen or not
+        m_seeingSet = true;
 
         // What can be seen, at what level of detail. Custom meshes go to the GPU here.
         m_stats.drawn = m_stats.hidden = 0;

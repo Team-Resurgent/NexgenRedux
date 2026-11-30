@@ -28,8 +28,8 @@
       <Button x:Name="MakeIt" Grid.Column="8" Content="Make the XM" Classes="accent" />
       <StackPanel Grid.Row="1" Grid.ColumnSpan="7" Orientation="Horizontal" Spacing="8">
         <Button x:Name="ChooseFont" Content="SoundFont…" ToolTip.Tip="A SoundFont (.sf2): its recorded instruments for each MIDI program, its drum kit for the drums" />
-        <Button x:Name="FontAll" Content="All from it" IsEnabled="False" ToolTip.Tip="Every channel and drum from the SoundFont" />
-        <Button x:Name="NoFont" Content="None" IsEnabled="False" ToolTip.Tip="No SoundFont: those from it made here again" />
+        <Button x:Name="FontAll" Content="All from it" IsEnabled="False" ToolTip.Tip="Every channel and drum from the SoundFont, each its own preset" />
+        <Button x:Name="NoFont" Content="Remove" IsEnabled="False" ToolTip.Tip="Takes the SoundFont away: every part from it goes back to its instrument. To keep it, and only change some, choose for each" />
         <TextBlock x:Name="FontName" Classes="label" Text="No SoundFont" />
       </StackPanel>
     </Grid>

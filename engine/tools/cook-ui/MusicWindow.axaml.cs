@@ -141,6 +141,8 @@ public partial class MusicWindow : Window
         SongChannels.ValueChanged += async (_, _) => { if (!_setting && SongChannels.Value is { } v) await SetChannels((int)v); };
         EffectsKey.Click += (_, _) => ShowEffects();
         SampleWaveEdit.Click += (_, _) => EditWave();
+        SampleRemake.Click += async (_, _) => await Remake([_sample]);
+        SampleRemakeAll.Click += async (_, _) => await Remake(Enumerable.Range(1, _song.Samples.Length).ToList());
         // The channels across, when there are more than fit.
         Grid.ChannelsShown += () =>
         {
@@ -444,6 +446,83 @@ public partial class MusicWindow : Window
         key.Children.Add(heading);
         key.Children.Add(scroll);
         return key;
+    }
+
+    // --- Samples re-made by the cook: one, or all, as one change ---
+
+    private bool _remaking;
+
+    private async Task Remake(List<int> which)
+    {
+        if (_remaking) return;
+        which = which.Where(i => i >= 1 && i <= _song.Samples.Length && _song.Samples[i - 1].Data.Length >= 64).ToList();
+        if (which.Count == 0)
+        {
+            Status.Text = "Nothing to re-make: no sample with sound in it";
+            return;
+        }
+        _remaking = true;
+        SampleRemake.IsEnabled = SampleRemakeAll.IsEnabled = false;
+        Status.Progress.IsVisible = true;
+        Status.Progress.IsIndeterminate = false;
+        Status.Progress.Maximum = which.Count;
+        Status.Progress.Value = 0;
+        Song song = _song;
+        try
+        {
+            // Made a few at a time, then put in together: one change, undone at once.
+            var made = new Remaker.Made?[which.Count];
+            var why = new string[which.Count];
+            int done = 0;
+            using var gate = new SemaphoreSlim(Math.Max(1, Environment.ProcessorCount / 2));
+            await Task.WhenAll(which.Select(async (n, k) =>
+            {
+                await gate.WaitAsync();
+                try
+                {
+                    (made[k], why[k]) = await Remaker.Make(song.Samples[n - 1], _temp, 4_000_000);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+                Status.Progress.Value = ++done;
+                Status.Text = $"Re-making: {done} of {which.Count}";
+            }));
+            if (!ReferenceEquals(song, _song))
+            {
+                Status.Text = "Not re-made: the song changed meanwhile";
+                return;
+            }
+            if (made.All(m => m is null))
+            {
+                Status.Text = "It couldn't be re-made: " + why.FirstOrDefault(w => w.Length > 0);
+                return;
+            }
+            Remember();
+            for (int k = 0; k < which.Count; k++)
+                if (made[k] is { } m) Remaker.Apply(_song.Samples[which[k] - 1], m);
+            ShowSample();
+            ShowSampleNames();
+            _sampleWindow?.Refresh();
+            if (which.Count == 1)
+            {
+                Status.Text = made[0] is { } one ? $"Sample {which[0]:X2}: " + Remaker.Says(one) : "It couldn't be re-made: " + why[0];
+            }
+            else
+            {
+                int notes = made.Count(m => m?.Kind == "pitched"), smoother = made.Count(m => m is not null && m.Kind != "pitched"), failed = made.Count(m => m is null);
+                Status.Text = $"Re-made {notes} as notes from their harmonics, {smoother} only made smoother (drums, noises, voices, chords)" +
+                              (failed > 0 ? $"; {failed} couldn't be" : "") + "; Ctrl+Z undoes them all";
+            }
+            await Again();
+        }
+        finally
+        {
+            _remaking = false;
+            SampleRemake.IsEnabled = SampleRemakeAll.IsEnabled = true;
+            Status.Progress.IsVisible = false;
+        }
     }
 
     // --- Undo: the whole song before each change ---

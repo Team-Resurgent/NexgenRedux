@@ -204,11 +204,12 @@ public sealed class SampleWindow : Window
     const int Rate = 8363;   // a sample's own speed with no tuning: how it sounds at C-4
 
     // How fast it is played at C-4: 8363 a second, moved by its tuning.
-    static double RateOf(SongSample m) => Rate * Math.Pow(2, (m.Relative + m.FineTune / 128.0) / 12);
+    static double RateOf(SongSample m) => Remaker.RateOf(m);
     private double SampleRate => RateOf(_sample());
 
     // As it was before it was last re-made, to hear it beside what it is now.
-    private (short[] Data, int LoopStart, int LoopLength, double Rate)? _old;
+    private (short[] Data, int LoopStart, int LoopLength, double Rate, int Relative, int FineTune)? _old;
+    private int _tweaks;   // each change to how it is re-made: only the last is made
     private bool _remaking;
 
     // The sample as it was when it came to be edited here: what Cancel puts back.
@@ -270,6 +271,37 @@ public sealed class SampleWindow : Window
         Group("Re-make");
         Add("Re-make", "Made again, cleaner, at a higher rate: a note held is heard for its pitch and harmonics and played again from them, its noise and graininess gone; a drum, a noise or a voice is only made smoother. Ctrl+Z undoes", () => _ = Remake());
         Add("Hear before", "As it was before it was re-made, to compare", () => { if (_old is { } o && WavOf(o.Data, o.LoopStart, o.LoopLength, o.Rate, false) is { } p) Player.Play(p); else Say("Nothing re-made yet to compare with"); });
+        // How it is re-made: changed after a Re-make here, it is made again from what it was, to be heard as it is.
+        Group("Re-make as");
+        void Labelled(string label, Control control, string tip)
+        {
+            ToolTip.SetTip(control, tip);
+            row!.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(Color.Parse("#A8B2CB")) }, control } });
+        }
+        ComboBox Choices(string[] names, int chosen, Action<int> chose)
+        {
+            var c = new ComboBox { ItemsSource = names, SelectedIndex = chosen, MinWidth = 0 };
+            c.SelectionChanged += (_, _) => { if (c.SelectedIndex >= 0) { chose(c.SelectedIndex); Tweaked(); } };
+            return c;
+        }
+        string[] asIs = ["auto", "note", "smooth"];
+        Labelled("As", Choices(["it seems", "a note", "only smoother"], Array.IndexOf(asIs, Remaker.As), i => Remaker.As = asIs[i]),
+                 "A note made again from its harmonics, or only made smoother; as it seems, unless it was taken wrongly");
+        var bright = new Slider { Minimum = 0, Maximum = 1, Value = Remaker.Bright, Width = 80, Margin = new Thickness(0, -8) };
+        bright.ValueChanged += (_, _) => { Remaker.Bright = bright.Value; Tweaked(); };
+        Labelled("Bright", bright, "A note's harmonics above what its old rate could hold, falling away: none to the most");
+        int[] times = [2, 4, 0];
+        Labelled("Rate", Choices(["×2", "×4", "44,100"], Math.Max(0, Array.IndexOf(times, Remaker.Times)), i => Remaker.Times = times[i]),
+                 "How much faster it is made: more holds higher harmonics, and takes more memory");
+        var attack = new NumericUpDown { Minimum = 0, Maximum = 500, Increment = 5, Value = (decimal)Remaker.AttackMs, FormatString = "0", Width = 110 };
+        attack.ValueChanged += (_, _) => { Remaker.AttackMs = (double)(attack.Value ?? 0); Tweaked(); };
+        Labelled("Attack ms", attack, "Its start faded in over so long, softening a hard or clicking start; 0 as it is");
+        double[] decays = [0.5, 0.75, 1, 1.5, 2, 3, 4];
+        Labelled("Decay", Choices(["½ as fast", "¾ as fast", "as it is", "1½ times as fast", "twice as fast", "3 times as fast", "4 times as fast"], Math.Max(0, Array.IndexOf(decays, Remaker.Decay)), i => Remaker.Decay = decays[i]),
+                 "How fast it dies away after its loudest; where it loops, only up to the loop");
+        string[] ends = ["keep", "fade", "trim"];
+        Labelled("End", Choices(["as it is", "faded out", "trimmed where quiet"], Array.IndexOf(ends, Remaker.End), i => Remaker.End = ends[i]),
+                 "Its end, where it doesn't loop: faded out, or cut where it is all but silent, its noisy tail gone");
         Group("Loop");
         Add("Loop this", "The loop made the part chosen", LoopChosen);
         Add("No loop", "Plays once", () => SetLoop(0, 2, "No loop"));
@@ -323,6 +355,7 @@ public sealed class SampleWindow : Window
         if (another)
         {
             _came = (m.Data, m.LoopStart, m.LoopLength, m.PingPong, m.Relative, m.FineTune);
+            _old = null;
         }
         bool longer = m.Data.Length != _view.Data.Length;
         _view.Data = m.Data;
@@ -496,8 +529,7 @@ public sealed class SampleWindow : Window
         return path;
     }
 
-    // Made again by the cook: a note from its harmonics, anything else only smoother, at a higher rate, its tuning
-    // moved to match so it plays at the same pitch.
+    // Made again by the cook, and put in it.
     private async Task Remake()
     {
         SongSample m = _sample();
@@ -507,70 +539,55 @@ public sealed class SampleWindow : Window
         try
         {
             double rate = RateOf(m);
-            string from = _temp.Next(".wav"), to = _temp.Next(".wav");
-            using (var w = new BinaryWriter(File.Create(from)))
+            (Remaker.Made? made, string why) = await Remaker.Make(m, _temp, Longest);
+            if (made is null)
             {
-                int r = (int)Math.Round(rate), n = m.Data.Length;
-                w.Write("RIFF"u8); w.Write(36 + n * 2); w.Write("WAVEfmt "u8); w.Write(16); w.Write((short)1); w.Write((short)1);
-                w.Write(r); w.Write(r * 2); w.Write((short)2); w.Write((short)16); w.Write("data"u8); w.Write(n * 2);
-                foreach (short v in m.Data) w.Write(v);
-            }
-            List<string> args = ["music", "remake", from, to];
-            if (m.Loops) args.AddRange(["--loop", $"{m.LoopStart},{m.LoopLength}"]);
-            (int code, string output, string error) = await FontTool.Run(args);
-            if (code != 0)
-            {
-                Say("It couldn't be re-made: " + (error.Length > 0 ? error : $"the cook ended with {code}"));
+                Say("It couldn't be re-made: " + why);
                 return;
             }
-            using JsonDocument j = JsonDocument.Parse(output.Trim().Split('\n')[^1]);
-            JsonElement o = j.RootElement;
-            string kind = o.GetProperty("kind").GetString() ?? "";
-            int made = o.GetProperty("rate").GetInt32();
-            short[] data;
-            byte[] wav = File.ReadAllBytes(to);
-            int at = 12;
-            while (at + 8 <= wav.Length && Encoding.ASCII.GetString(wav, at, 4) != "data") at += 8 + BitConverter.ToInt32(wav, at + 4);
-            if (at + 8 > wav.Length)
-            {
-                Say("It couldn't be re-made: what the cook made can't be read");
-                return;
-            }
-            int bytes = Math.Min(BitConverter.ToInt32(wav, at + 4), wav.Length - at - 8);
-            data = new short[bytes / 2];
-            Buffer.BlockCopy(wav, at + 8, data, 0, data.Length * 2);
-            if (data.Length > Longest)
-            {
-                Say("Re-made, it would be too long to keep");
-                return;
-            }
-            _old = (m.Data, m.LoopStart, m.LoopLength, rate);
+            _old = (m.Data, m.LoopStart, m.LoopLength, rate, m.Relative, m.FineTune);
             _before();
-            m.Data = data;
-            m.LoopStart = o.GetProperty("loopStart").GetInt32();
-            m.LoopLength = o.GetProperty("loopLength").GetInt32();
-            double semitones = 12 * Math.Log2(made / (double)Rate);
-            m.Relative = (int)Math.Floor(semitones);
-            m.FineTune = (int)Math.Round((semitones - m.Relative) * 128);
-            if (m.FineTune > 127) { m.Relative++; m.FineTune -= 128; }
+            Remaker.Apply(m, made);
             _view.From = _view.To = -1;
             _after();
             Refresh();
-            int harmonic = (int)Math.Round(o.GetProperty("harmonic").GetDouble() * 100);
-            Say(kind switch
-            {
-                "pitched" => $"Re-made as a note of {o.GetProperty("hz").GetDouble():0.#} Hz, {harmonic}% of it its harmonics, at {made:N0} a second; Hear before to compare",
-                "changing" => $"Its pitch moves, as a voice's or a slide's does, so it was only made smoother, at {made:N0} a second",
-                _ => $"It isn't a note held (a drum, a noise, a voice, a chord), so it was only made smoother, at {made:N0} a second",
-            });
-        }
-        catch (Exception e) when (e is IOException or JsonException or KeyNotFoundException or InvalidOperationException)
-        {
-            Say("It couldn't be re-made: " + e.Message);
+            Say(Remaker.Says(made) + "; Hear before to compare");
         }
         finally
         {
             _remaking = false;
+        }
+    }
+
+    // How it is re-made changed: after a Re-make here, made again from what it was, a moment after the last change.
+    private async void Tweaked()
+    {
+        if (_old is not { } o) return;
+        int tweak = ++_tweaks;
+        await Task.Delay(300);
+        if (tweak != _tweaks || _remaking) return;
+        _remaking = true;
+        Say("Re-making it");
+        try
+        {
+            var from = new SongSample { Data = o.Data, LoopStart = o.LoopStart, LoopLength = o.LoopLength, Relative = o.Relative, FineTune = o.FineTune };
+            (Remaker.Made? made, string why) = await Remaker.Make(from, _temp, Longest);
+            if (made is null)
+            {
+                Say("It couldn't be re-made: " + why);
+                return;
+            }
+            _before();
+            Remaker.Apply(_sample(), made);
+            _view.From = _view.To = -1;
+            _after();
+            Refresh();
+            Say(Remaker.Says(made) + "; Hear before to compare");
+        }
+        finally
+        {
+            _remaking = false;
+            if (tweak != _tweaks) Tweaked();
         }
     }
 

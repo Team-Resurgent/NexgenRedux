@@ -122,6 +122,10 @@
               <Button x:Name="SampleWaveEdit" Content="Edit wave…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="The sample large: trim, cut, fade, normalise, reverse, and its loop dragged" />
               <Button x:Name="SampleEdit" Grid.Column="1" Content="Edit sound…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="The line this sample was made from, in the Sounds window, heard as it changes; Use in the song makes it again" />
             </Grid>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+              <Button x:Name="SampleRemake" Content="Re-make" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="This sample made again, cleaner, at a higher rate: a note held from its pitch and harmonics, its noise and graininess gone; a drum, a noise or a voice only made smoother. Ctrl+Z undoes" />
+              <Button x:Name="SampleRemakeAll" Grid.Column="1" Content="Re-make all" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Every sample in the song re-made, as Re-make does one; Ctrl+Z undoes them all at once" />
+            </Grid>
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
               <TextBox x:Name="SoundLine" FontFamily="Consolas,Menlo,monospace" PlaceholderText="square 262 0.5s vol 0.5 fade 0" ToolTip.Tip="A sound as the Sounds window makes them, as this sample: its pitch is heard at C-2" />
               <Button x:Name="SampleFromLine" Grid.Column="1" Content="Make" />

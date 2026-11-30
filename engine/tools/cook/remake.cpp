@@ -260,6 +260,85 @@ namespace
         }
     }
 
+    // Its shape: how it begins (faded in over so long), how fast it dies away after its loudest (as it does, times
+    // decay), and how it ends (as it is, faded out, or cut where it is all but silent, and faded). Where it loops,
+    // only up to the loop: the loop goes round as it is.
+    void shape(std::vector<double>& y, int rate, long loopStart, long loopLength, double attackMs, double decay, const std::string& end)
+    {
+        const long n = static_cast<long>(y.size());
+        if (n == 0) return;
+        const long hold = loopLength > 0 ? loopStart : n;
+        const long win = std::max(1L, static_cast<long>(rate / 100));
+        auto envelope = [&]()
+        {
+            std::vector<double> e(static_cast<size_t>(n / win + 1), 0.0);
+            for (long i = 0; i < n; i++) e[static_cast<size_t>(i / win)] += y[static_cast<size_t>(i)] * y[static_cast<size_t>(i)];
+            for (double& v : e) v = sqrt(v / win);
+            return e;
+        };
+        std::vector<double> env = envelope();
+        const long holdWin = std::max(1L, hold / win);
+        long top = 0;
+        for (long w = 0; w < std::min(holdWin, static_cast<long>(env.size())); w++)
+            if (env[static_cast<size_t>(w)] > env[static_cast<size_t>(top)]) top = w;
+        const double loudest = env[static_cast<size_t>(top)];
+        if (loudest <= 0) return;
+
+        if (decay != 1 && hold > (top + 1) * win)
+        {
+            // How fast it dies away now, in decibels a second: a line through its loudness after its loudest.
+            double sx = 0, sy = 0, sxx = 0, sxy = 0, k = 0;
+            for (long w = top; w < holdWin && w < static_cast<long>(env.size()); w++)
+            {
+                const double v = env[static_cast<size_t>(w)];
+                if (v < loudest * 0.01) break;
+                const double t = (w - top) * win / static_cast<double>(rate), db = 20 * log10(v / loudest);
+                sx += t; sy += db; sxx += t * t; sxy += t * db; k++;
+            }
+            double slope = k >= 3 && k * sxx - sx * sx > 1e-12 ? (k * sxy - sx * sy) / (k * sxx - sx * sx) : 0;
+            if (slope > -6) slope = -20;   // one that holds: as if it died away gently
+            const long from = top * win;
+            double held = 1;
+            for (long i = from; i < n; i++)
+            {
+                if (i < hold)
+                {
+                    const double db = std::clamp((decay - 1) * slope * (i - from) / rate, -120.0, 24.0);
+                    held = pow(10, db / 20);
+                }
+                y[static_cast<size_t>(i)] *= held;
+            }
+        }
+        if (attackMs > 0 && hold > 0)
+        {
+            const long rise = std::min(hold, static_cast<long>(rate * attackMs / 1000));
+            for (long i = 0; i < rise; i++)
+            {
+                const double s = sin(0.5 * kPi * i / rise);
+                y[static_cast<size_t>(i)] *= s * s;
+            }
+        }
+        if (loopLength == 0 && end != "keep")
+        {
+            long last = n;
+            if (end == "trim")
+            {
+                // Where it is all but silent from: 48 dB under its loudest, after its loudest, a little left after.
+                env = envelope();
+                long w = static_cast<long>(env.size()) - 1;
+                while (w > top && env[static_cast<size_t>(w)] < loudest * 0.004) w--;
+                last = std::min(n, (w + 1) * win + rate / 50);
+                y.resize(static_cast<size_t>(last));
+            }
+            const long fade = end == "trim" ? std::min(last, static_cast<long>(rate / 50)) : std::min(last / 4, static_cast<long>(rate / 2));
+            for (long i = 0; i < fade; i++)
+            {
+                const double c = cos(0.5 * kPi * (i + 1) / fade);
+                y[static_cast<size_t>(last - fade + i)] *= c * c;
+            }
+        }
+    }
+
     // Brought to another rate, smoothly: a windowed sinc, nothing above what the lower of the two rates can hold.
     std::vector<double> resample(const std::vector<double>& x, int from, int to)
     {
@@ -295,6 +374,9 @@ int musicRemake(int argc, char** argv)
     int newRate = 0;
     long loopStart = 0, loopLength = 0;
     double bright = 0.3;
+    std::string as = "auto";   // or note, or smooth: what it is made as, whatever it seems
+    double attackMs = 0, decay = 1;
+    std::string end = "keep";
     for (int i = 0; i < argc; i++)
     {
         const std::string a = argv[i];
@@ -306,6 +388,26 @@ int musicRemake(int argc, char** argv)
         else if (a == "--loop" && i + 1 < argc)
         {
             if (sscanf(argv[++i], "%ld,%ld", &loopStart, &loopLength) != 2 || loopStart < 0 || loopLength < 0) return wrong("--loop wants START,LENGTH");
+        }
+        else if (a == "--attack" && i + 1 < argc)
+        {
+            attackMs = atof(argv[++i]);
+            if (attackMs < 0 || attackMs > 2000) return wrong("--attack wants 0 to 2000 milliseconds");
+        }
+        else if (a == "--decay" && i + 1 < argc)
+        {
+            decay = atof(argv[++i]);
+            if (decay < 0.25 || decay > 4) return wrong("--decay wants 0.25 to 4");
+        }
+        else if (a == "--end" && i + 1 < argc)
+        {
+            end = argv[++i];
+            if (end != "keep" && end != "fade" && end != "trim") return wrong("--end wants keep, fade or trim");
+        }
+        else if (a == "--as" && i + 1 < argc)
+        {
+            as = argv[++i];
+            if (as != "auto" && as != "note" && as != "smooth") return wrong("--as wants auto, note or smooth");
         }
         else if (a == "--bright" && i + 1 < argc)
         {
@@ -419,15 +521,19 @@ int musicRemake(int argc, char** argv)
         for (double v : a) held += v * v / 2;
         explained = all > 0 ? held / (all / w) : 0;
     }
-    const bool pitched = clarity > 0.8 && steadyPitch && explained > 0.75;
+    const bool found = f0 > 20 && f0 < rate / 4.0;
+    const bool pitched = as == "note" ? found : as == "smooth" ? false : found && clarity > 0.8 && steadyPitch && explained > 0.75;
     const double times = static_cast<double>(newRate) / rate;
 
     if (!pitched)
     {
         // Brought to the higher rate, and that is all.
         std::vector<double> y = resample(x, rate, newRate);
-        const long ls = lround(loopStart * times), ll = lround(loopLength * times);
-        if (!writeWav(to, y, newRate, 1.0))
+        const long ls = lround(loopStart * times), ll = std::min(lround(loopLength * times), static_cast<long>(y.size()) - std::min(lround(loopStart * times), static_cast<long>(y.size())));
+        shape(y, newRate, ll ? ls : 0, ll, attackMs, decay, end);
+        double most = 0;
+        for (double v : y) most = std::max(most, fabs(v));
+        if (!writeWav(to, y, newRate, most > 1 ? 1 / most : 1.0))
         {
             fprintf(stderr, "cannot write %s\n", to.c_str());
             return 1;
@@ -601,6 +707,7 @@ int musicRemake(int argc, char** argv)
             if ((t & 1023) == 1023) at.steady();
         }
     }
+    shape(y, newRate, newLoopStart, newLoopLength, attackMs, decay, end);
     double made = 0;
     for (double v : y) made = std::max(made, fabs(v));
     if (!writeWav(to, y, newRate, made > 0 ? std::min(1.0, peak) / made : 1.0))
@@ -608,6 +715,6 @@ int musicRemake(int argc, char** argv)
         fprintf(stderr, "cannot write %s\n", to.c_str());
         return 1;
     }
-    printf("{\"kind\":\"pitched\",\"harmonic\":%.2f,\"hz\":%.3f,\"rate\":%d,\"length\":%ld,\"loopStart\":%ld,\"loopLength\":%ld,\"harmonics\":%d,\"added\":%d}\n", std::min(1.0, explained), f, newRate, length, newLoopStart, newLoopLength, measured, added);
+    printf("{\"kind\":\"pitched\",\"harmonic\":%.2f,\"hz\":%.3f,\"rate\":%d,\"length\":%ld,\"loopStart\":%ld,\"loopLength\":%ld,\"harmonics\":%d,\"added\":%d}\n", std::min(1.0, explained), f, newRate, static_cast<long>(y.size()), newLoopStart, newLoopLength, measured, added);
     return 0;
 }

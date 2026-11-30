@@ -911,6 +911,7 @@ Effect@ flag = Assets::effect("asset:flag.fx");
 
 cloth.effect(flag);                // on a thing in space
 flag.set(0, 1);                    // values[0].x
+Effect@ sheen = Assets::effect("shared:effect/shimmer.fx");
 
 void draw(Canvas@ c)
 {
@@ -918,10 +919,13 @@ void draw(Canvas@ c)
     c.bloom(0.7f, 0.7f);           // light spills from what is brighter than 0.7
     c.effect(tube);                // over all that has been drawn so far
     c.text(font, "Not through it", 40, 40);
+    c.useEffect(sheen);            // what is drawn next goes through it: pictures, shapes, text
+    c.roundRect(20, 600, 400, 80, 12, Color(0, 0, 0, 0.5f));
+    c.useEffect(null);             // plainly again; push() and pop() keep it too
 }
 ```
 
-An effect is one file, for every GPU that has shaders: Direct3D 11 and OpenGL now. The original Xbox has bloom but no such shaders;
+An effect is one file, for every GPU that has shaders: Direct3D 11, OpenGL and the Xbox 360. The original Xbox has bloom but no such shaders;
 there, a line `// xbox: lava` in the file names something close that it can do: `lava`, `dissolve`, `hologram` or `flag` on a thing, and
 `tube`, `pixels`, `ripple`, `glitch`, `grade` or `ink` over the picture. Without one, `effect` gives false and things are drawn as they are. A mistake in one is in the
 log with its line, and it is left out.
@@ -951,6 +955,22 @@ float4 paint(float4 color, float2 uv, float3 place, float3 normal, inout float g
     return color;                                 // before it is lit
 }
 ```
+
+On what is drawn, as LÖVE's shaders are (the Shaders screen's panels go through `shared:effect/shimmer.fx`):
+
+```hlsl
+float4 shade(float4 tint, float2 uv)
+{
+    float4 color = picture(uv) * tint;            // as it would be drawn
+    float stripe = step(0.5, frac(place.y / 4.0));
+    return float4(color.rgb * (0.7 + stripe * 0.3), color.a);   // scanlines
+}
+```
+
+There, `picture(uv)` is the image being drawn (white for shapes, a font's sheet for text), `tint` its colour with alpha,
+and `place` the pixel being coloured, from the top left. A file with `shade` in it is one of these, one with `paint` is
+for things, and the rest are over the picture. They work on Direct3D 11, OpenGL and the Xbox 360; elsewhere `useEffect`
+gives false and things are drawn as they are.
 
 | There is | Which is |
 |---|---|

@@ -74,7 +74,7 @@ Shapes that are always there, 1 metre across.
 
 ## Effect
 
-A shader of your own, over the whole picture or on a thing in space. See the guide.
+A shader of your own: over the whole picture, on a thing in space, or on what the canvas draws. See the guide.
 
 | | |
 |---|---|
@@ -317,6 +317,7 @@ Moving, turning, scaling and shearing, kept to use again, as Canvas has them: fo
 | `void masked(bool inside = true)` | Then what is drawn is seen only inside the mask, or only outside it: a spotlight, a torn edge, a window into another scene. A mask doesn't last into or out of a picture, or into the next frame. |
 | `void unmask()` | Everything is seen again. |
 | `bool effect(Effect@+ effect)` | Puts all that has been drawn so far through a shader. False where there are none. |
+| `bool useEffect(Effect@+ effect)` | Draws what comes next (pictures, shapes, text) through a drawing effect, one with shade(); null draws plainly again. push() and pop() keep it. False, and drawn plainly, where the GPU has none. |
 | `bool blur(float pixels = 8)` | Blurs all that has been drawn so far, about so many pixels across on a screen 720 high: only inside the clip, if there is one, for frosted glass behind a panel. Draw the panel after. On every GPU; false where it can't be done. |
 | `bool bloom(float strength = 0.8, float threshold = 0.7, float spread = 1)` | Lets light spill from what is bright, of all that has been drawn so far. False where it can't be done. |
 | `bool grade(Look@+ look, float strength = 1)` | Turns each colour of all that has been drawn so far into what a look makes of it, mixed with what it was by strength (0 to 1). Only inside the clip, if there is one, so a part can be shown before and after. One pass over the screen, on every GPU; the look is worked out again only when it changes. Usually last, before text that should stay as it is. False where it can't be done. |

@@ -639,8 +639,14 @@ namespace nx::gpu
                 const UINT stride = sizeof(Vertex);
                 const UINT offset = 0;
                 m_context->IASetVertexBuffers(0, 1, &source, &stride, &offset);
+                const EffectSlot* shading = draw.effect && draw.stencil != Stencil::Write ? m_effects.get(draw.effect) : nullptr;
+                if (shading && shading->kind == EffectKind::Drawing)
+                {
+                    setValues(draw.values, draw.time, {});
+                    m_context->PSSetShader(shading->pixel, nullptr, 0);
+                }
                 m_context->Draw(draw.count, draw.first);
-                if (draw.stencil == Stencil::Write)
+                if (draw.stencil == Stencil::Write || (shading && shading->kind == EffectKind::Drawing))
                 {
                     m_context->PSSetShader(m_pixelShader, nullptr, 0);
                 }
@@ -845,6 +851,14 @@ namespace nx::gpu
                             "return d > 0.99995 ? farthest : min(effectScene.w / (d + effectScene.z), farthest); }\n#line 1\n" +
                             source +
                             "\nfloat4 effectMain(float2 at : TEXCOORD0) : SV_Target { float2 uv = float2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5); return float4(effect(uv, picture(uv)).rgb, 1.0); }\n";
+                }
+                else if (kind == EffectKind::Drawing)
+                {
+                    pixel = std::string(kEffectHlslWords) +
+                            "Texture2D image : register(t0);\nSamplerState imageSampler : register(s0);\n"
+                            "struct VertexOut { float4 color : COLOR; float2 uv : TEXCOORD; float4 position : SV_Position; };\n"
+                            "static float2 place;\nfloat4 picture(float2 uv) { return image.Sample(imageSampler, uv); }\n#line 1\n" +
+                            source + "\nfloat4 effectMain(VertexOut input) : SV_Target { place = input.position.xy; return shade(input.color, input.uv); }\n";
                 }
                 else
                 {

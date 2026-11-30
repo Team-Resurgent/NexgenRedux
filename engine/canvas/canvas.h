@@ -60,6 +60,14 @@ namespace nx
         gpu::Blend blend() const { return m_state.blend; }
         gpu::Filter filter() const { return m_state.filter; }
         void setBlend(gpu::Blend blend) { m_state.blend = blend; }
+        // What is drawn next goes through a drawing effect's shade(); none for plainly. The values must last the frame.
+        void setEffect(gpu::Effect effect, const float* values, float time)
+        {
+            m_state.effect = effect;
+            m_state.values = values;
+            m_time = time;
+        }
+        gpu::Effect drawingEffect() const { return m_state.effect; }
         void setFilter(gpu::Filter filter) { m_state.filter = filter; }
         // Nothing outside is drawn. Within another clip, only the overlap. Ignores rotation.
         void clip(float x, float y, float width, float height);
@@ -164,6 +172,8 @@ namespace nx
             gpu::Blend blend = gpu::Blend::Alpha;
             gpu::Filter filter = gpu::Filter::Linear;
             gpu::Scissor scissor;
+            gpu::Effect effect;               // a drawing effect, or none
+            const float* values = nullptr;    // its sixteen, as they are when it draws
         };
 
         struct Point
@@ -205,6 +215,9 @@ namespace nx
         // What the collected vertices will be drawn with.
         gpu::Texture m_texture;
         gpu::Blend m_batchBlend = gpu::Blend::Alpha;
+        gpu::Effect m_batchEffect;
+        float m_batchValues[16] = {};
+        float m_time = 0;
         gpu::Filter m_batchFilter = gpu::Filter::Linear;
         gpu::Scissor m_batchScissor;
         gpu::Stencil m_stencil = gpu::Stencil::None, m_batchStencil = gpu::Stencil::None;

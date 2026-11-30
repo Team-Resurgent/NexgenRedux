@@ -383,6 +383,16 @@ namespace nx::gpu
                 const bool lines = p.topology == Topology::Lines;
                 const D3DPRIMITIVETYPE type = lines ? D3DPT_LINELIST : D3DPT_TRIANGLELIST;
                 const u32 primitives = lines ? draw.count / 2 : draw.count / 3;
+                const EffectSlot* shading = draw.effect && draw.stencil != Stencil::Write ? m_effects.get(draw.effect) : nullptr;
+                shading = shading && shading->kind == EffectKind::Drawing && shading->pixel ? shading : nullptr;
+                if (shading)
+                {
+                    static const float kNone[16] = {};
+                    float values[16];
+                    memcpy(values, draw.values ? draw.values : kNone, sizeof(values));
+                    setEffectValues(values, draw.time, {}, false);
+                    m_device->SetPixelShader(shading->pixel);
+                }
                 if (primitives)
                 {
                     if (buffer)
@@ -394,6 +404,10 @@ namespace nx::gpu
                     {
                         m_device->DrawPrimitiveUP(type, primitives, m_stream + draw.first, sizeof(Vertex));
                     }
+                }
+                if (shading)
+                {
+                    m_device->SetPixelShader(m_flatPs);
                 }
                 stencil(Stencil::None, 0);
                 m_current.draws++;
@@ -817,7 +831,16 @@ namespace nx::gpu
                 EffectSlot slot = {};
                 slot.kind = kind;
                 bool fine;
-                if (kind == EffectKind::Picture)
+                if (kind == EffectKind::Drawing)
+                {
+                    // Its corners as the plain drawing's; only how each pixel is coloured its own.
+                    const std::string text = std::string(kEffectWords) +
+                                             "sampler2D image : register(s0);\nstruct FlatPixel { float4 color : COLOR0; float2 uv : TEXCOORD0; float2 at : VPOS; };\n"
+                                             "static float2 place;\nfloat4 picture(float2 uv) { return tex2D(image, uv); }\n#line 1\n" +
+                                             source + "\nfloat4 effectPs(FlatPixel input) : COLOR0 { place = input.at; return shade(input.color, input.uv); }\n";
+                    fine = pixelFrom(text, "effectPs", slot.pixel, error, errorSize);
+                }
+                else if (kind == EffectKind::Picture)
                 {
                     const std::string text = std::string(kEffectWords) + kPictureStart + "#line 1\n" + source + kPictureMain;
                     fine = vertexFrom(text, "effectVs", slot.vertex, error, errorSize) && pixelFrom(text, "effectPs", slot.pixel, error, errorSize);

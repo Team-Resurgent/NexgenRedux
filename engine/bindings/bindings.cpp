@@ -165,6 +165,41 @@ namespace nx
 
         bool canvasEffect(const EffectUse* effect, Canvas* c) { return effect && c->effect(*effect->asset, effect->values, static_cast<float>(services().time)); }
 
+        // Drawing effects in use: each held until a later frame, as the canvas reads its values when it draws, and
+        // forgets it at the start of each frame.
+        std::vector<EffectUse*> g_drawingHeld;
+        double g_drawingHeldAt = -1;
+        void releaseDrawingEffects()
+        {
+            for (EffectUse* e : g_drawingHeld)
+            {
+                e->release();
+            }
+            g_drawingHeld.clear();
+        }
+        bool canvasUseEffect(EffectUse* effect, Canvas* c)
+        {
+            const double now = services().time;
+            if (now != g_drawingHeldAt)
+            {
+                // A new frame: those held before it are no longer in the canvas's state.
+                if (g_drawingHeldAt >= 0 && now > g_drawingHeldAt + 0.0001)
+                {
+                    releaseDrawingEffects();
+                }
+                g_drawingHeldAt = now;
+            }
+            if (effect == nullptr || !effect->asset->effect)
+            {
+                c->setEffect({}, nullptr, 0);
+                return effect == nullptr;
+            }
+            effect->addRef();
+            g_drawingHeld.push_back(effect);
+            c->setEffect(effect->asset->effect, effect->values, static_cast<float>(now));
+            return true;
+        }
+
         // A script's look: its settings are fields, so that they can be changed as numbers are.
         struct LookRef
         {
@@ -1609,6 +1644,7 @@ namespace nx
             b.method("void masked(bool inside = true)", NX_METHOD(Canvas, masked), "Then what is drawn is seen only inside the mask, or only outside it: a spotlight, a torn edge, a window into another scene. A mask doesn't last into or out of a picture, or into the next frame.");
             b.method("void unmask()", NX_METHOD(Canvas, unmask), "Everything is seen again.");
             b.method("bool effect(Effect@+ effect)", NX_OBJ_LAST(canvasEffect), "Puts all that has been drawn so far through a shader. False where there are none.");
+            b.method("bool useEffect(Effect@+ effect)", NX_OBJ_LAST(canvasUseEffect), "Draws what comes next (pictures, shapes, text) through a drawing effect, one with shade(); null draws plainly again. push() and pop() keep it. False, and drawn plainly, where the GPU has none.");
             b.method("bool blur(float pixels = 8)", NX_METHOD(Canvas, blur), "Blurs all that has been drawn so far, about so many pixels across on a screen 720 high: only inside the clip, if there is one, for frosted glass behind a panel. Draw the panel after. On every GPU; false where it can't be done.");
             b.method("bool bloom(float strength = 0.8, float threshold = 0.7, float spread = 1)", NX_METHOD(Canvas, bloom), "Lets light spill from what is bright, of all that has been drawn so far. False where it can't be done.");
             b.method("bool grade(Look@+ look, float strength = 1)", NX_OBJ_LAST(canvasGrade), "Turns each colour of all that has been drawn so far into what a look makes of it, mixed with what it was by strength (0 to 1). Only inside the clip, if there is one, so a part can be shown before and after. One pass over the screen, on every GPU; the look is worked out again only when it changes. Usually last, before text that should stay as it is. False where it can't be done.");
@@ -1964,6 +2000,12 @@ namespace nx
     }
 
     void bindColorType(Binder& binder) { bindColor(binder); }
+
+    void forgetDrawingEffects()
+    {
+        releaseDrawingEffects();
+        g_drawingHeldAt = -1;
+    }
 
     bool bindEngine(Binder& binder, Services& s)
     {

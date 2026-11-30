@@ -64,6 +64,8 @@ namespace nx
     const Asset* drawnPointer(i32& hotX, i32& hotY);
     // Back to the shapes, and the picture let go: before the assets are.
     void forgetPointerPicture();
+    // Lets go of the drawing effects a canvas was given: when a screen closes.
+    void forgetDrawingEffects();
     // A script array<string> of these, for passing to a script; let go of it with releaseArray.
     void* makeStringArray(asIScriptEngine* engine, const char** items, u32 count);
     void releaseArray(void* array);

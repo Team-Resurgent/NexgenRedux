@@ -110,6 +110,10 @@ namespace nx::gpu
         Stencil stencil = Stencil::None;
         u8 stencilRef = 0;
         bool clearStencil = false;  // the stencil of what is drawn into to 0 first, all of it
+        // A drawing effect's shade() instead of the plain image times colour; none, or one this GPU hasn't, as it is.
+        Effect effect;
+        const float* values = nullptr;   // its sixteen
+        float time = 0;
     };
 
     enum class PixelFormat : u8
@@ -246,7 +250,7 @@ namespace nx::gpu
     };
 
     // A shader that someone else has written: over a picture, or on a mesh.
-    enum class EffectKind : u8 { Picture, Surface };
+    enum class EffectKind : u8 { Picture, Surface, Drawing };
 
     // Light that spills from what is bright.
     struct Bloom

@@ -203,7 +203,25 @@ void main()
         {
             EffectKind kind;
             GLuint program;
+            GLint transform;   // a drawing effect's
         };
+
+        // A drawing effect: the image being drawn, its colour, and shade() of the two.
+        const char kDrawingStart[] = R"(
+uniform sampler2D image;
+in vec4 vertexColor;
+in vec2 vertexUv;
+layout(location = 0) out vec4 result;
+vec4 picture(vec2 uv) { return texture(image, uv); }
+vec2 place;
+)";
+        const char kDrawingMain[] = R"(
+void main()
+{
+    place = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
+    result = shade(vertexColor, vertexUv);
+}
+)";
 
         // Half the size each time.
         constexpr u32 kBlurs = 5;
@@ -704,7 +722,19 @@ void main()
                     gl.BindVertexArray(array);
                     m_boundArray = array;
                 }
+                const EffectSlot* shading = draw.effect && draw.stencil != Stencil::Write ? m_effects.get(draw.effect) : nullptr;
+                shading = shading && shading->kind == EffectKind::Drawing ? shading : nullptr;
+                if (shading)
+                {
+                    setValues(draw.values, draw.time, {});
+                    gl.UseProgram(shading->program);
+                    gl.UniformMatrix4fv(shading->transform, 1, 0, draw.transform.m);
+                }
                 gl.DrawArrays(pipeline->topology == Topology::Lines ? GL_LINES : GL_TRIANGLES, static_cast<GLint>(draw.first), static_cast<GLsizei>(draw.count));
+                if (shading)
+                {
+                    gl.UseProgram(m_program);
+                }
                 if (draw.stencil != Stencil::None)
                 {
                     set(GL_STENCIL_TEST, false);
@@ -906,7 +936,14 @@ void main()
                 using namespace shaders;
                 EffectSlot slot = {};
                 slot.kind = kind;
-                if (kind == EffectKind::Picture)
+                if (kind == EffectKind::Drawing)
+                {
+                    const char* vertex[1] = { kVertexShader };
+                    const char* fragment[6] = { "#version 330 core\n", kEffectGlslWords, kDrawingStart, "\n#line 1\n", source, kDrawingMain };
+                    slot.program = effectProgram(vertex, 1, fragment, 6, error, errorSize);
+                    slot.transform = slot.program ? gl.GetUniformLocation(slot.program, "transform") : -1;
+                }
+                else if (kind == EffectKind::Picture)
                 {
                     const char* vertex[2] = { kMeshCommon, kScreenVertex };
                     const char* fragment[6] = { "#version 330 core\n", kEffectGlslWords, kEffectPictureStart, "\n#line 1\n", source, kEffectPictureMain };

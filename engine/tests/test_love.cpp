@@ -267,3 +267,34 @@ NX_TEST(scriptsAskAboutDisplays)
     // Where there is one screen and nothing else known: what is drawn.
     NX_EXPECT(saved(r, "displays", "1 0 1280x720 0 1"));
 }
+
+NX_TEST(drawingEffectsAreAskedFor)
+{
+    Rig r;
+    NX_EXPECT(r.ok);
+    r.platform.files["showcase/shapes/asset/sheen.fx"] = "float4 shade(float4 tint, float2 uv) { return picture(uv) * tint; }";
+    open(r, R"(
+        class A : Screen
+        {
+            Effect@ fx = Assets::effect("asset:sheen.fx");
+            int frames = 0;
+            void draw(Canvas@ c)
+            {
+                // The null GPU has no shaders: drawn plainly, and said so.
+                fx.set(0, float(frames));
+                c.push();
+                bool works = c.useEffect(fx);
+                c.rect(0, 0, 10, 10, White);
+                c.pop();
+                Save::set("drawn", "" + works + " " + c.useEffect(null) + " " + fx.failed + " " + (++frames > 2));
+            }
+        }
+    )");
+    r.step(3);
+    NX_EXPECT(!r.screens.failed());
+    NX_EXPECT(saved(r, "drawn", "false true false true"));
+    // Closing the screen lets go of what the canvas was given.
+    r.screens.home();
+    r.step(2);
+    NX_EXPECT(r.screens.depth() == 1);
+}

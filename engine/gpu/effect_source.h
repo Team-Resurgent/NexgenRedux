@@ -10,6 +10,11 @@
 // (farthest for the sky), sunPlace where the sun is (0 to 1 across), sunInFront 1 if it is ahead, and upward which
 // way is up as the camera sees it: enough for god rays, fog by distance and the like. Elsewhere depthAt is farthest.
 //
+// A drawing effect, for what the canvas draws next (pictures, shapes, text), has:
+//     float4 shade(float4 tint, float2 uv)
+// and picture(uv) is the image being drawn (white for shapes); tint is its colour, with alpha; place is the pixel
+// it colours, from the top left of what is drawn on (size across). Plainly, return picture(uv) * tint.
+//
 // A surface effect has:
 //     float4 paint(float4 color, float2 uv, float3 place, float3 normal, inout float glow)
 // which is lit afterwards; glow 1 is as bright as its colour. picture(uv) is its image. With

@@ -723,7 +723,7 @@ namespace nx
         b.enumValue("SolidCapsule", static_cast<int>(Solid::Capsule), "A round-ended cylinder, 2 metres tall.");
         b.enumValue("SolidPlane", static_cast<int>(Solid::Plane), "Flat, facing up.");
 
-        b.refType("Effect", 0, "A shader of your own, over the whole picture or on a thing in space. See the guide.");
+        b.refType("Effect", 0, "A shader of your own: over the whole picture, on a thing in space, or on what the canvas draws. See the guide.");
         b.behaviour(asBEHAVE_ADDREF, "void f()", NX_METHOD(EffectUse, addRef));
         b.behaviour(asBEHAVE_RELEASE, "void f()", NX_METHOD(EffectUse, release));
         b.method("bool get_failed() const property", NX_METHOD(EffectUse, failed), "Whether it could not be loaded, or has a mistake in it, which is in the log.");

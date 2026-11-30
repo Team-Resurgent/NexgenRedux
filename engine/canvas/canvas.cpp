@@ -412,9 +412,15 @@ namespace nx
 
     void Canvas::use(gpu::Texture texture, float uMax, float vMax)
     {
-        if (m_count && (texture != m_texture || m_state.blend != m_batchBlend || m_state.filter != m_batchFilter || !same(m_state.scissor, m_batchScissor) || m_stencil != m_batchStencil))
+        const bool otherEffect = m_state.effect != m_batchEffect || (m_state.effect && m_state.values && memcmp(m_state.values, m_batchValues, sizeof(m_batchValues)) != 0);
+        if (m_count && (texture != m_texture || m_state.blend != m_batchBlend || m_state.filter != m_batchFilter || !same(m_state.scissor, m_batchScissor) || m_stencil != m_batchStencil || otherEffect))
         {
             flush();
+        }
+        m_batchEffect = m_state.effect;
+        if (m_state.effect && m_state.values)
+        {
+            memcpy(m_batchValues, m_state.values, sizeof(m_batchValues));
         }
         m_batchStencil = m_stencil;
         m_texture = texture;
@@ -452,6 +458,9 @@ namespace nx
         draw.stencilRef = m_stencilRef;
         draw.clearStencil = m_clearStencil;
         m_clearStencil = false;
+        draw.effect = m_batchEffect;
+        draw.values = m_batchValues;
+        draw.time = m_time;
         draw.transform = Mat4::ortho(0, m_pixelWidth, m_pixelHeight, 0, 0, 1);
         m_device->draw(draw);
         m_draws++;

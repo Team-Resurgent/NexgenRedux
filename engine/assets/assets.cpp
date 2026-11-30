@@ -537,7 +537,9 @@ namespace nx
                 return;
             }
             const std::string source(reinterpret_cast<const char*>(load.file.data), load.file.size);
-            const gpu::EffectKind kind = source.find("paint(") != std::string::npos ? gpu::EffectKind::Surface : gpu::EffectKind::Picture;
+            const gpu::EffectKind kind = source.find("paint(") != std::string::npos   ? gpu::EffectKind::Surface
+                                         : source.find("shade(") != std::string::npos ? gpu::EffectKind::Drawing
+                                                                                      : gpu::EffectKind::Picture;
             char error[512] = "";
             const gpu::Effect made = m_device->createEffect(kind, source.c_str(), error, sizeof(error));
             if (!made && error[0])

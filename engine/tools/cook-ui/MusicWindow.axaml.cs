@@ -77,6 +77,12 @@ public partial class MusicWindow : Window
                 _live.Play(_order, Math.Max(0, Grid.PlayRow));
                 ShowPlaying();
             }
+            // The song playing: on from the start of the order chosen.
+            else if (IsPlaying)
+            {
+                _live.Play(_order, 0);
+                ShowPlaying();
+            }
         };
         OrderPattern.ValueChanged += (_, _) =>
         {

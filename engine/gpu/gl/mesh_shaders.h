@@ -22,7 +22,11 @@ layout(std140) uniform View
     vec4 skyHorizon;
     vec4 lightPlace[16];
     vec4 lightColor[16];
+    vec4 lightAim[16];
     vec4 skyInfo;
+    mat4 shadowNear;
+    mat4 spotShadow;
+    vec4 shadowMore;
 };
 layout(std140) uniform Object
 {
@@ -30,6 +34,7 @@ layout(std140) uniform Object
     vec4 tint;
     vec4 surface;
     ivec4 lights;
+    ivec4 moreLights;
     vec4 wind;
     vec4 volume;
     vec4 material;
@@ -102,7 +107,7 @@ void main()
 
     inline const char kShade[] = R"(
 uniform sampler2D image;
-uniform sampler2DShadow shadowMap;
+uniform sampler2DArrayShadow shadowMap;   // the sun far, the sun near, a spotlight
 uniform sampler3D volumeImage;
 uniform sampler2D normalMap;
 uniform sampler2D materialMap;
@@ -111,29 +116,84 @@ uniform sampler2D occlusionMap;
 uniform sampler2D skyPicture;
 layout(location = 0) out vec4 result;
 
+// How much of a layer of the shadow maps sees a place, from 0 to 1, softened over the pixels around it.
+float shadowIn(vec3 at, float layer, float bias)
+{
+    float sum = 0.0;
+    for (int y = -1; y <= 1; y++)
+    {
+        for (int x = -1; x <= 1; x++)
+        {
+            sum += texture(shadowMap, vec4(at.xy + vec2(x, y) / 2048.0, layer, at.z - bias));
+        }
+    }
+    return sum / 9.0;
+}
+
+// The sun's shadow: from the map near the camera where there is one and it reaches, else from the one further out.
 float shadowAt(vec3 place, float facing)
 {
     if (sunDirection.w <= 0.0)
     {
         return 1.0;
     }
+    float bias = 0.0006 + 0.0016 * (1.0 - facing);
+    if (shadowMore.x > 0.5)
+    {
+        vec3 near = (shadowNear * vec4(place, 1.0)).xyz;
+        vec2 inside = abs(near.xy * 2.0 - 1.0);
+        if (max(inside.x, inside.y) < 0.92 && near.z > 0.0 && near.z < 1.0)
+        {
+            return mix(1.0 - sunDirection.w, 1.0, shadowIn(near, 1.0, bias * 0.6));
+        }
+    }
     vec3 at = (shadowMatrix * vec4(place, 1.0)).xyz;
     if (any(lessThan(at, vec3(0.0))) || any(greaterThan(at, vec3(1.0))))
     {
         return 1.0;
     }
-    float sum = 0.0;
-    float bias = 0.0006 + 0.0016 * (1.0 - facing);
-    for (int y = -1; y <= 1; y++)
-    {
-        for (int x = -1; x <= 1; x++)
-        {
-            sum += texture(shadowMap, vec3(at.xy + vec2(x, y) / 2048.0, at.z - bias));
-        }
-    }
     vec2 edge = abs(at.xy * 2.0 - 1.0);
     float fade = clamp((max(edge.x, edge.y) - 0.85) / 0.15, 0.0, 1.0);
-    return mix(1.0 - sunDirection.w, 1.0, max(sum / 9.0, fade));
+    return mix(1.0 - sunDirection.w, 1.0, max(shadowIn(at, 0.0, bias), fade));
+}
+
+// The shadow of the spotlight that casts them, seen from it.
+float spotShadowAt(vec3 place)
+{
+    vec4 seen = spotShadow * vec4(place, 1.0);
+    vec3 at = seen.xyz / max(seen.w, 0.0001);
+    if (seen.w <= 0.0 || any(lessThan(at, vec3(0.0))) || any(greaterThan(at, vec3(1.0))))
+    {
+        return 1.0;
+    }
+    return shadowIn(at, 2.0, 0.00012);
+}
+
+// The light at a mesh's place in its list, -1 for none.
+int lightAt(int i)
+{
+    return i < 4 ? lights[i] : moreLights[i - 4];
+}
+
+// How much of a light reaches a place, and the way to it: less the further it is, and, from a spotlight, nothing
+// outside its cone, fading in to where it is full.
+float reachOf(int index, vec3 place, out vec3 way)
+{
+    vec3 to = lightPlace[index].xyz - place;
+    float far = length(to);
+    way = to / max(far, 0.0001);
+    float reach = clamp(1.0 - far * lightPlace[index].w, 0.0, 1.0);
+    reach *= reach;
+    vec4 aim = lightAim[index];
+    if (aim.w > -1.5)
+    {
+        reach *= smoothstep(aim.w, lightColor[index].w, dot(-way, aim.xyz));
+    }
+    if (index == int(shadowMore.y) && reach > 0.0)
+    {
+        reach *= spotShadowAt(place);
+    }
+    return reach;
 }
 
 vec3 shade(vec3 albedo, vec3 normal, vec3 place, float shine, float shadow)
@@ -282,15 +342,14 @@ vec3 physical(vec3 albedo, vec3 normal, vec3 place, vec2 uv)
     float shadow = shadowAt(place, clamp(dot(normal, sunDirection.xyz), 0.0, 1.0));
     shadow = surface.z > 1.5 ? 0.0 : shadow;
     vec3 color = litBy(albedo, f0, metal, a2, k, normal, toEye, nv, sunDirection.xyz, sunColor.rgb * shadow);
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 8; i++)
     {
-        int index = lights[i];
+        int index = lightAt(i);
         if (index >= 0)
         {
-            vec3 way = lightPlace[index].xyz - place;
-            float far = length(way);
-            float reach = clamp(1.0 - far * lightPlace[index].w, 0.0, 1.0);
-            color += litBy(albedo, f0, metal, a2, k, normal, toEye, nv, way / max(far, 0.0001), lightColor[index].rgb * (reach * reach));
+            vec3 way;
+            float reach = reachOf(index, place, way);
+            color += litBy(albedo, f0, metal, a2, k, normal, toEye, nv, way, lightColor[index].rgb * reach);
         }
     }
     float occluded = 1.0;
@@ -321,15 +380,14 @@ vec4 finish(vec4 base, float glow)
         float shadow = shadowAt(vertexPlace, clamp(dot(normal, sunDirection.xyz), 0.0, 1.0));
         shadow = surface.z > 1.5 ? 0.0 : shadow;
         color = shade(base.rgb, normal, vertexPlace, surface.y, shadow);
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 8; i++)
         {
-            int index = lights[i];
+            int index = lightAt(i);
             if (index >= 0)
             {
-                vec3 way = lightPlace[index].xyz - vertexPlace;
-                float far = length(way);
-                float reach = clamp(1.0 - far * lightPlace[index].w, 0.0, 1.0);
-                color += base.rgb * lightColor[index].rgb * (clamp(dot(normal, way / max(far, 0.0001)), 0.0, 1.0) * reach * reach);
+                vec3 way;
+                float reach = reachOf(index, vertexPlace, way);
+                color += base.rgb * lightColor[index].rgb * (clamp(dot(normal, way), 0.0, 1.0) * reach);
             }
         }
     }

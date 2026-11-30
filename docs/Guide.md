@@ -574,7 +574,7 @@ Angles are easier to say; turns put together are better as quats.
 | A model | `model`, and `animate("walk")` to play one of its animations, changing smoothly from the last |
 | A simple shape | `shape(SolidBox, Red)`: a box, ball, cylinder, cone, ring, capsule or sheet |
 | A mesh of your own | `mesh`, with a `Mesh` built from boxes, balls and triangles |
-| A soft light | `glow`. `light` is what lights other things: the four strongest reach each thing |
+| A soft light | `glow`. `light` is what lights other things all round, `spotlight` what is ahead of it: the eight strongest reach each thing, four on the Xboxes |
 
 A model is a glTF (`.glb` or `.gltf`), FBX, OBJ, STL or PLY file, with up to 128 bones and 65536 vertices, and the files it names in its
 own folder. Anything but a `.glb` is turned into one as it loads; the cook tool does it beforehand, and has to for an FBX on the
@@ -594,6 +594,24 @@ lights near it make highlights that spread as it roughens. Shapes and meshes of 
 It is on Windows, Linux, macOS and the Xbox 360. The original Xbox has no shaders for it, nor room for the maps: its models
 are lit as before, and a part with light of its own glows. The **Materials** showcase has plastics and metals from polished
 to rough, and each of the maps.
+
+### Lights and shadows
+
+`light(color, range)` lights all round, out to so many metres; `spotlight(color, range, angle, softness)` lights a cone
+the way the entity faces, so many degrees across, its edge soft over so much of that: a torch, a stage light, a car's
+lamps. Turn it to aim it:
+
+```cpp
+Entity@ lamp = Space::spawn(Vec3(0, 9, 8));
+lamp.spotlight(White, 26, 32, 0.35f, true);           // with shadows
+lamp.orientation = lookRotation(target - lamp.place);
+```
+
+Each thing is lit by the eight strongest lights that reach it, four on the Xboxes. `Space::shadows(strength, distance)`
+gives the sun's shadows round what the camera is looking at; on Windows, Linux and macOS a second, sharper map covers
+what is nearest the camera, and the nearest spotlight asked for them casts shadows too. Spotlights are on every GPU, the
+original Xbox's own lights among them. The **Spotlights** showcase has them sweeping a stage, and by day the sun's
+shadows.
 
 ### Copies
 

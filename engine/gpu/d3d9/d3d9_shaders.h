@@ -73,6 +73,7 @@ float4 material : register(c70);        // metal, rough, normal strength, physic
 float4 emissive : register(c71);        // its own light; w: occlusion strength
 float4 maps : register(c72);            // a normal map, metal and roughness, emissive, occlusion: 1 for each it has
 float4 skyInfo : register(c73);         // a sky picture, its mips, the sky's colours drawn
+float4 objectLightAim[4] : register(c74);  // a spotlight's way, and its outer cosine; -2, all round. Color w: inner
 
 sampler2D image : register(s0);
 sampler2D shadowMap : register(s1);
@@ -278,10 +279,17 @@ float3 pointLit(float3 albedo, float3 f0, float metal, float a2, float k, float3
         float4 lightPlace = objectLightPlace[i];
         if (lightPlace.w > 0.0)
         {
-            float3 way = lightPlace.xyz - place;
-            float far = length(way);
+            float3 to = lightPlace.xyz - place;
+            float far = length(to);
+            float3 way = to / max(far, 0.0001);
             float reach = saturate(1.0 - far * lightPlace.w);
-            color += litBy(albedo, f0, metal, a2, k, normal, toEye, nv, way / max(far, 0.0001), objectLightColor[i].rgb * (reach * reach));
+            reach *= reach;
+            float4 aim = objectLightAim[i];
+            if (aim.w > -1.5)
+            {
+                reach *= smoothstep(aim.w, objectLightColor[i].w, dot(-way, aim.xyz));
+            }
+            color += litBy(albedo, f0, metal, a2, k, normal, toEye, nv, way, objectLightColor[i].rgb * reach);
         }
     }
     return color;
@@ -345,10 +353,17 @@ float4 finish(MeshPixel input, float4 base, float glow)
             float4 lightPlace = objectLightPlace[i];
             if (lightPlace.w > 0.0)
             {
-                float3 way = lightPlace.xyz - input.place;
-                float far = length(way);
+                float3 to = lightPlace.xyz - input.place;
+                float far = length(to);
+                float3 way = to / max(far, 0.0001);
                 float reach = saturate(1.0 - far * lightPlace.w);
-                color += base.rgb * objectLightColor[i].rgb * (saturate(dot(normal, way / max(far, 0.0001))) * reach * reach);
+                reach *= reach;
+                float4 aim = objectLightAim[i];
+                if (aim.w > -1.5)
+                {
+                    reach *= smoothstep(aim.w, objectLightColor[i].w, dot(-way, aim.xyz));
+                }
+                color += base.rgb * objectLightColor[i].rgb * (saturate(dot(normal, way)) * reach);
             }
         }
     }

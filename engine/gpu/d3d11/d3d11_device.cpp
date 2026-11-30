@@ -166,7 +166,10 @@ namespace nx::gpu
                 release(m_skyDepth);
                 release(m_shadowRaster);
                 release(m_shadowView);
-                release(m_shadowTarget);
+                for (ID3D11DepthStencilView*& target : m_shadowTargets)
+                {
+                    release(target);
+                }
                 release(m_shadowMap);
                 release(m_shadowSampler);
                 release(m_wrap);
@@ -887,6 +890,7 @@ namespace nx::gpu
             }
 
             bool copiesAtOnce() const override { return m_meshCopiesVs != nullptr && m_copiesLayout != nullptr; }
+            u32 lightsPerMesh() const override { return 8; }
 
             // Room in the copies' buffer for so many, made larger if it must be.
             bool copyRoom(u32 count)
@@ -942,9 +946,15 @@ namespace nx::gpu
                 return true;
             }
 
-            bool beginShadows(const Mat4& sunViewProjection) override
+            u32 shadowLayers() const override { return kShadowLayers; }
+
+            bool beginShadows(const Mat4& sunViewProjection, u32 layer) override
             {
                 NX_ASSERT(m_inFrame && !m_shadowing);
+                if (layer >= kShadowLayers)
+                {
+                    return false;
+                }
                 m_shadowing = true;
                 m_mode = Mode::None;
                 ViewUniforms u;
@@ -954,8 +964,8 @@ namespace nx::gpu
                 // It can't be read while it is being drawn.
                 ID3D11ShaderResourceView* none = nullptr;
                 m_context->PSSetShaderResources(1, 1, &none);
-                m_context->OMSetRenderTargets(0, nullptr, m_shadowTarget);
-                m_context->ClearDepthStencilView(m_shadowTarget, D3D11_CLEAR_DEPTH, 1.0f, 0);
+                m_context->OMSetRenderTargets(0, nullptr, m_shadowTargets[layer]);
+                m_context->ClearDepthStencilView(m_shadowTargets[layer], D3D11_CLEAR_DEPTH, 1.0f, 0);
                 return true;
             }
 
@@ -1790,29 +1800,38 @@ namespace nx::gpu
 
                 D3D11_TEXTURE2D_DESC map = {};
                 map.Width = map.Height = kShadowSize;
-                map.MipLevels = map.ArraySize = 1;
+                map.MipLevels = 1;
+                map.ArraySize = kShadowLayers;
                 map.Format = DXGI_FORMAT_R32_TYPELESS;
                 map.SampleDesc.Count = 1;
                 map.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
                 D3D11_DEPTH_STENCIL_VIEW_DESC target = {};
                 target.Format = DXGI_FORMAT_D32_FLOAT;
-                target.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+                target.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+                target.Texture2DArray.ArraySize = 1;
                 D3D11_SHADER_RESOURCE_VIEW_DESC view = {};
                 view.Format = DXGI_FORMAT_R32_FLOAT;
-                view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-                view.Texture2D.MipLevels = 1;
+                view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+                view.Texture2DArray.MipLevels = 1;
+                view.Texture2DArray.ArraySize = kShadowLayers;
+                // Read as it is, and compared in the shader.
                 D3D11_SAMPLER_DESC sampler = {};
-                sampler.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+                sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
                 sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-                sampler.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
+                sampler.ComparisonFunc = D3D11_COMPARISON_NEVER;
                 D3D11_SAMPLER_DESC wrap = {};
                 wrap.Filter = D3D11_FILTER_ANISOTROPIC;
                 wrap.MaxAnisotropy = 8;
                 wrap.AddressU = wrap.AddressV = wrap.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
                 wrap.ComparisonFunc = D3D11_COMPARISON_NEVER;
                 wrap.MaxLOD = D3D11_FLOAT32_MAX;
-                return fine && ok(m_device->CreateTexture2D(&map, nullptr, &m_shadowMap), "shadow map") &&
-                       ok(m_device->CreateDepthStencilView(m_shadowMap, &target, &m_shadowTarget), "shadow target") &&
+                fine = fine && ok(m_device->CreateTexture2D(&map, nullptr, &m_shadowMap), "shadow map");
+                for (u32 i = 0; i < kShadowLayers && fine; i++)
+                {
+                    target.Texture2DArray.FirstArraySlice = i;
+                    fine = ok(m_device->CreateDepthStencilView(m_shadowMap, &target, &m_shadowTargets[i]), "shadow target");
+                }
+                return fine &&
                        ok(m_device->CreateShaderResourceView(m_shadowMap, &view, &m_shadowView), "shadow view") &&
                        ok(m_device->CreateSamplerState(&sampler, &m_shadowSampler), "shadow sampler") &&
                        ok(m_device->CreateSamplerState(&wrap, &m_wrap), "sampler");
@@ -2090,7 +2109,8 @@ namespace nx::gpu
             ID3D11RasterizerState* m_meshRaster[3] = {};  // the last, of lines
             ID3D11RasterizerState* m_shadowRaster = nullptr;
             ID3D11Texture2D* m_shadowMap = nullptr;
-            ID3D11DepthStencilView* m_shadowTarget = nullptr;
+            static constexpr u32 kShadowLayers = 3;   // the sun far, the sun near, a spotlight
+            ID3D11DepthStencilView* m_shadowTargets[kShadowLayers] = {};
             ID3D11ShaderResourceView* m_shadowView = nullptr;
             ID3D11SamplerState* m_shadowSampler = nullptr;
             ID3D11SamplerState* m_wrap = nullptr;

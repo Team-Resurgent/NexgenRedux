@@ -165,7 +165,7 @@ namespace nx::gpu
     // --- Three dimensions: y up, right-handed, depth 0 near to 1 far, front faces counter-clockwise ---
 
     constexpr u32 kLights = 16;        // in a view
-    constexpr u32 kMeshLights = 4;     // on a mesh
+    constexpr u32 kMeshLights = 8;     // on a mesh, at most: Device::lightsPerMesh says how many
     constexpr u32 kFieldShapes = 24;
     constexpr u32 kShadowSize = 2048;
 
@@ -174,6 +174,11 @@ namespace nx::gpu
         Vec3 place;
         float range = 1;
         Color color;
+        // A spotlight's: the way it shines, and the cosines of the angles from it to its edge and to where it is full.
+        // -2 for both: all round.
+        Vec3 aim = { 0, 0, 1 };
+        float outer = -2, inner = -2;
+        bool shadows = false;    // a spotlight's, cast where the GPU can
     };
 
     // What everything in a picture has in common.
@@ -191,6 +196,11 @@ namespace nx::gpu
         u32 lightCount = 0;
         Mat4 shadows;            // world to the clip space that shadows were drawn in
         float shadowStrength = 0;  // 0: none
+        // Where the GPU has room for more of them: the sun's, more sharply, nearer the camera; and one spotlight's,
+        // the light in the view's list whose they are, or -1.
+        Mat4 shadowsNear, spotShadows;
+        bool cascaded = false;
+        int spotShadowLight = -1;
         Scissor area;            // where on the screen; not enabled: all of it
         // What shiny things lit physically show of the sky: a picture all round, twice as wide as high; or the sky's
         // colours, where they are drawn; or else the ambient light.
@@ -368,6 +378,8 @@ namespace nx::gpu
         virtual void drawMesh(const MeshDraw& draw) = 0;
         // Many copies of one, each its own world and tint, with what else the draw says: at once where the GPU can,
         // one after another where it can't.
+        // How many of the lights that reach a mesh light it.
+        virtual u32 lightsPerMesh() const { return 4; }
         // Whether drawCopies draws them at once.
         virtual bool copiesAtOnce() const { return false; }
         virtual void drawCopies(const MeshDraw& draw, const MeshCopy* copies, u32 count)
@@ -386,7 +398,10 @@ namespace nx::gpu
         virtual bool drawField(const Field& field) = 0;
 
         // Draws what casts shadows, seen from the sun, before beginView. False if this GPU can't.
-        virtual bool beginShadows(const Mat4& sunViewProjection) = 0;
+        // Shadows drawn into a layer: 0 the sun's, 1 the sun's nearer the camera, 2 a spotlight's, as far as
+        // shadowLayers goes.
+        virtual bool beginShadows(const Mat4& viewProjection, u32 layer) = 0;
+        virtual u32 shadowLayers() const { return 1; }
         virtual void endShadows() = 0;
         // How many pixels across they are.
         virtual u32 shadowSize() const { return kShadowSize; }

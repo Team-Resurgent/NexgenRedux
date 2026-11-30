@@ -261,9 +261,13 @@ namespace nx::gpu
             bool drawSky() override { return false; }
             bool drawField(const Field&) override { return false; }
 
-            bool beginShadows(const Mat4&) override
+            bool beginShadows(const Mat4&, u32 layer) override
             {
                 NX_ASSERT(m_inFrame && !m_shadows);
+                if (layer != 0)
+                {
+                    return false;
+                }
                 m_shadows = true;
                 return true;
             }

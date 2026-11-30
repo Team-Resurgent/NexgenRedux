@@ -38,7 +38,7 @@ namespace nx::gpu
             GL_LINK_STATUS = 0x8B82, GL_READ_FRAMEBUFFER = 0x8CA8, GL_DRAW_FRAMEBUFFER = 0x8CA9, GL_FRAMEBUFFER_COMPLETE = 0x8CD5,
             GL_COLOR_ATTACHMENT0 = 0x8CE0, GL_FRAMEBUFFER = 0x8D40, GL_RENDERBUFFER = 0x8D41, GL_DEPTH_STENCIL_ATTACHMENT = 0x821A, GL_RGBA16F = 0x881A, GL_DEPTH_STENCIL = 0x84F9, GL_UNSIGNED_INT_24_8 = 0x84FA,
             GL_CULL_NONE = 0, GL_UNSIGNED_SHORT = 0x1403, GL_REPEAT = 0x2901, GL_MIRRORED_REPEAT = 0x8370, GL_NO_ERROR = 0, GL_LINEAR_MIPMAP_LINEAR = 0x2703, GL_POLYGON_OFFSET_FILL = 0x8037,
-            GL_DEPTH_CLAMP = 0x864F, GL_TEXTURE1 = 0x84C1, GL_TEXTURE2 = 0x84C2, GL_TEXTURE_3D = 0x806F, GL_TEXTURE_WRAP_R = 0x8072, GL_DEPTH_COMPONENT = 0x1902, GL_DEPTH_COMPONENT32F = 0x8CAC, GL_DEPTH_ATTACHMENT = 0x8D00,
+            GL_DEPTH_CLAMP = 0x864F, GL_TEXTURE1 = 0x84C1, GL_TEXTURE2 = 0x84C2, GL_TEXTURE_3D = 0x806F, GL_TEXTURE_2D_ARRAY = 0x8C1A, GL_TEXTURE_WRAP_R = 0x8072, GL_DEPTH_COMPONENT = 0x1902, GL_DEPTH_COMPONENT32F = 0x8CAC, GL_DEPTH_ATTACHMENT = 0x8D00,
             GL_TEXTURE_COMPARE_MODE = 0x884C, GL_TEXTURE_COMPARE_FUNC = 0x884D, GL_COMPARE_REF_TO_TEXTURE = 0x884E, GL_ELEMENT_ARRAY_BUFFER = 0x8893,
             GL_UNIFORM_BUFFER = 0x8A11, GL_DYNAMIC_DRAW = 0x88E8,
             GL_STENCIL_TEST = 0x0B90, GL_EQUAL = 0x0202, GL_NOTEQUAL = 0x0205, GL_KEEP = 0x1E00, GL_REPLACE = 0x1E01,
@@ -101,6 +101,7 @@ namespace nx::gpu
         F(void, EnableVertexAttribArray, (GLuint)) \
         F(void, FramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint)) \
         F(void, FramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint)) \
+        F(void, FramebufferTextureLayer, (GLenum, GLenum, GLuint, GLint, GLint)) \
         F(void, FrontFace, (GLenum)) \
         F(void, GenBuffers, (GLsizei, GLuint*)) \
         F(void, GenFramebuffers, (GLsizei, GLuint*)) \
@@ -1019,6 +1020,7 @@ void main()
             }
 
             bool copiesAtOnce() const override { return m_programs[kMeshCopies] != 0; }
+            u32 lightsPerMesh() const override { return 8; }
 
             bool drawSky() override
             {
@@ -1035,9 +1037,15 @@ void main()
                 return true;
             }
 
-            bool beginShadows(const Mat4& sunViewProjection) override
+            u32 shadowLayers() const override { return kShadowLayers; }
+
+            bool beginShadows(const Mat4& sunViewProjection, u32 layer) override
             {
                 NX_ASSERT(m_inFrame && !m_shadowing);
+                if (layer >= kShadowLayers)
+                {
+                    return false;
+                }
                 m_shadowing = true;
                 m_mode = Mode::None;
                 ViewUniforms u;
@@ -1045,6 +1053,7 @@ void main()
                 u.viewProjection = sunViewProjection;
                 upload(0, &u, sizeof(u));
                 gl.BindFramebuffer(GL_FRAMEBUFFER, m_shadowTarget);
+                gl.FramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, m_shadowMap, 0, static_cast<GLint>(layer));
                 gl.Disable(GL_SCISSOR_TEST);
                 gl.DepthMask(1);
                 gl.Clear(GL_DEPTH_BUFFER_BIT);
@@ -1665,7 +1674,7 @@ void main()
                 gl.Enable(GL_DEPTH_TEST);
                 gl.DepthFunc(GL_LEQUAL);
                 gl.ActiveTexture(GL_TEXTURE1);
-                gl.BindTexture(GL_TEXTURE_2D, m_shadowMap);
+                gl.BindTexture(GL_TEXTURE_2D_ARRAY, m_shadowMap);
                 gl.BindSampler(1, 0);
                 gl.ActiveTexture(GL_TEXTURE0);
                 if (mode == Mode::Mesh)
@@ -2017,19 +2026,20 @@ void main()
                         return false;
                     }
                 }
+                // The sun far, the sun near, a spotlight: layers of one.
                 gl.GenTextures(1, &m_shadowMap);
-                gl.BindTexture(GL_TEXTURE_2D, m_shadowMap);
-                gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, kShadowSize, kShadowSize, 0, GL_DEPTH_COMPONENT, GL_FLOAT_, nullptr);
-                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+                gl.BindTexture(GL_TEXTURE_2D_ARRAY, m_shadowMap);
+                gl.TexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT32F, kShadowSize, kShadowSize, kShadowLayers, 0, GL_DEPTH_COMPONENT, GL_FLOAT_, nullptr);
+                gl.TexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, 0);
+                gl.TexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                gl.TexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                gl.TexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+                gl.TexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
                 gl.GenFramebuffers(1, &m_shadowTarget);
                 gl.BindFramebuffer(GL_FRAMEBUFFER, m_shadowTarget);
-                gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_shadowMap, 0);
+                gl.FramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, m_shadowMap, 0, 0);
                 gl.DrawBuffer(0);
                 gl.ReadBuffer(0);
                 if (gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
@@ -2258,6 +2268,7 @@ void main()
             u32 m_copyCount = 0;
             GLuint m_blocks[4] = {};
             GLuint m_empty = 0;
+            static constexpr u32 kShadowLayers = 3;
             GLuint m_shadowMap = 0, m_shadowTarget = 0;
             Scissor m_area;
             // The screen's, while a picture is drawn into.

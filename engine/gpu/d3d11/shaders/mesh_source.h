@@ -27,8 +27,12 @@ cbuffer View : register(b0)
     float4 skyTop;
     float4 skyHorizon;
     float4 lightPlace[kLights];  // w: 1 / range
-    float4 lightColor[kLights];
+    float4 lightColor[kLights];  // w: a spotlight's inner cosine
+    float4 lightAim[kLights];    // a spotlight's way, and its outer cosine; -2, all round
     float4 skyInfo;              // a sky picture, its mips, the sky's colours drawn
+    float4x4 shadowNear;         // world to the sun's map nearer the camera, its second layer
+    float4x4 spotShadow;         // world to a spotlight's, the third
+    float4 shadowMore;           // whether there is a map near the camera; the light whose shadow is the third; -1 none
 };
 
 cbuffer Object : register(b1)
@@ -37,6 +41,7 @@ cbuffer Object : register(b1)
     float4 tint;
     float4 surface;              // glow, shine, lit, fogged
     int4 lights;                 // indices, -1 for none
+    int4 moreLights;
     float4 wind;                 // bend along x and z for each metre of v; cutout
     float4 volume;               // offset of the volume, and its scale; 0 for none
     float4 material;             // metal, rough, normal strength, physical
@@ -55,11 +60,11 @@ cbuffer Field : register(b2)
 };
 
 Texture2D image : register(t0);
-Texture2D shadowMap : register(t1);
+Texture2DArray shadowMap : register(t1);   // the sun far, the sun near, a spotlight
 Texture3D volumeImage : register(t2);
 SamplerState volumeSampler : register(s2);
 SamplerState imageSampler : register(s0);
-SamplerComparisonState shadowSampler : register(s1);
+SamplerState shadowSampler : register(s1);       // the nearest pixel, its edges stretched
 
 struct MeshIn
 {
@@ -132,30 +137,88 @@ float4 shadowCopiesVs(MeshIn input, CopyIn copy) : SV_Position
     return mul(viewProjection, mul(worldOf(copy), float4(input.position, 1.0)));
 }
 
+// How much of a layer of the shadow maps sees a place, from 0 to 1, softened over the pixels around it.
+float shadowIn(float3 at, float layer, float bias)
+{
+    float sum = 0.0;
+    [unroll] for (int y = -1; y <= 1; y++)
+    {
+        [unroll] for (int x = -1; x <= 1; x++)
+        {
+            // Read and compared here: a layer can't be compared as it is read on the GPUs this runs on.
+            float depth = shadowMap.SampleLevel(shadowSampler, float3(at.xy + float2(x, y) / 2048.0, layer), 0.0).r;
+            sum += at.z - bias <= depth ? 1.0 : 0.0;
+        }
+    }
+    return sum / 9.0;
+}
+
+// The sun's shadow: from the map near the camera where there is one and it reaches, else from the one further out.
 float shadowAt(float3 place, float facing)
 {
     if (sunDirection.w <= 0.0)
     {
         return 1.0;
     }
+    float bias = 0.0006 + 0.0016 * (1.0 - facing);
+    if (shadowMore.x > 0.5)
+    {
+        float3 near = mul(shadowNear, float4(place, 1.0)).xyz;
+        float2 inside = abs(near.xy * 2.0 - 1.0);
+        if (max(inside.x, inside.y) < 0.92 && near.z > 0.0 && near.z < 1.0)
+        {
+            return lerp(1.0 - sunDirection.w, 1.0, shadowIn(near, 1.0, bias * 0.6));
+        }
+    }
     float3 at = mul(shadowMatrix, float4(place, 1.0)).xyz;
     if (any(at < 0.0) || any(at > 1.0))
     {
         return 1.0;
     }
-    float sum = 0.0;
-    float bias = 0.0006 + 0.0016 * (1.0 - facing);
-    [unroll] for (int y = -1; y <= 1; y++)
-    {
-        [unroll] for (int x = -1; x <= 1; x++)
-        {
-            sum += shadowMap.SampleCmpLevelZero(shadowSampler, at.xy + float2(x, y) / 2048.0, at.z - bias);
-        }
-    }
     // Fading out at the edge of the map, so its end isn't a line.
     float2 edge = abs(at.xy * 2.0 - 1.0);
     float fade = saturate((max(edge.x, edge.y) - 0.85) / 0.15);
-    return lerp(1.0 - sunDirection.w, 1.0, max(sum / 9.0, fade));
+    return lerp(1.0 - sunDirection.w, 1.0, max(shadowIn(at, 0.0, bias), fade));
+}
+
+// The shadow of the spotlight that casts them, seen from it.
+float spotShadowAt(float3 place)
+{
+    float4 seen = mul(spotShadow, float4(place, 1.0));
+    float3 at = seen.xyz / max(seen.w, 0.0001);
+    if (seen.w <= 0.0 || any(at < 0.0) || any(at > 1.0))
+    {
+        return 1.0;
+    }
+    return shadowIn(at, 2.0, 0.00012);
+}
+
+// The light at a mesh's place in its list, -1 for none.
+int lightAt(int i)
+{
+    int4 four = i < 4 ? lights : moreLights;
+    return four[i & 3];
+}
+
+// How much of a light reaches a place, and the way to it: less the further it is, and, from a spotlight, nothing
+// outside its cone, fading in to where it is full.
+float reachOf(int index, float3 place, out float3 way)
+{
+    float3 to = lightPlace[index].xyz - place;
+    float far = length(to);
+    way = to / max(far, 0.0001);
+    float reach = saturate(1.0 - far * lightPlace[index].w);
+    reach *= reach;
+    float4 aim = lightAim[index];
+    if (aim.w > -1.5)
+    {
+        reach *= smoothstep(aim.w, lightColor[index].w, dot(-way, aim.xyz));
+    }
+    if (index == int(shadowMore.y) && reach > 0.0)
+    {
+        reach *= spotShadowAt(place);
+    }
+    return reach;
 }
 
 float3 shade(float3 albedo, float3 normal, float3 place, float shine, float shadow)
@@ -284,15 +347,14 @@ float3 shown(float3 f0, float rough, float nv)
 float3 pointLit(float3 albedo, float3 f0, float metal, float a2, float k, float3 normal, float3 toEye, float nv, float3 place)
 {
     float3 color = float3(0.0, 0.0, 0.0);
-    [unroll] for (int i = 0; i < 4; i++)
+    [unroll] for (int i = 0; i < 8; i++)
     {
-        int index = lights[i];
+        int index = lightAt(i);
         if (index >= 0)
         {
-            float3 way = lightPlace[index].xyz - place;
-            float far = length(way);
-            float reach = saturate(1.0 - far * lightPlace[index].w);
-            color += litBy(albedo, f0, metal, a2, k, normal, toEye, nv, way / max(far, 0.0001), lightColor[index].rgb * (reach * reach));
+            float3 way;
+            float reach = reachOf(index, place, way);
+            color += litBy(albedo, f0, metal, a2, k, normal, toEye, nv, way, lightColor[index].rgb * reach);
         }
     }
     return color;
@@ -351,15 +413,14 @@ float4 finish(MeshOut input, float4 base, float glow)
         float shadow = shadowAt(input.place, saturate(dot(normal, sunDirection.xyz)));
         shadow = surface.z > 1.5 ? 0.0 : shadow;
         color = shade(base.rgb, normal, input.place, surface.y, shadow);
-        [unroll] for (int i = 0; i < 4; i++)
+        [unroll] for (int i = 0; i < 8; i++)
         {
-            int index = lights[i];
+            int index = lightAt(i);
             if (index >= 0)
             {
-                float3 way = lightPlace[index].xyz - input.place;
-                float far = length(way);
-                float reach = saturate(1.0 - far * lightPlace[index].w);
-                color += base.rgb * lightColor[index].rgb * (saturate(dot(normal, way / max(far, 0.0001))) * reach * reach);
+                float3 way;
+                float reach = reachOf(index, input.place, way);
+                color += base.rgb * lightColor[index].rgb * (saturate(dot(normal, way)) * reach);
             }
         }
     }

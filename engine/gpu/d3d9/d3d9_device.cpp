@@ -98,12 +98,13 @@ namespace nx::gpu
         {
             Mat4 world;
             float tint[4], surface[4], unused[4], wind[4], volume[4];
-            float lightPlace[kMeshLights][4], lightColor[kMeshLights][4];
+            float lightPlace[4][4], lightColor[4][4];   // c61 to c68: four lights, as many as it lights a mesh with
             float shadowInfo[4];
             float material[4], emissive[4], maps[4], skyInfo[4];   // c70 to c73: lit physically
+            float lightAim[4][4];    // c74 to c77: a spotlight's way, and its outer cosine
         };
-        // The view is c0 to c51, its sky with each object's, at c73.
-        static_assert(sizeof(ViewUniforms) == 53 * 16, "the view is c0 to c51, and its sky");
+        // The view is c0 to c51; its lights' aims and its sky go with each object's, from c73.
+        static_assert(sizeof(ViewUniforms) == 78 * 16, "the view is c0 to c51, then what only other GPUs read");
 
         class D3D9Device final : public Device
         {
@@ -549,14 +550,15 @@ namespace nx::gpu
                 o.wind[2] = draw.cutout;
                 const TextureSlot* volume = draw.volume ? m_textures.get(draw.volume) : nullptr;
                 put(o.volume, draw.volumeOffset, volume && volume->volume ? draw.volumeScale : 0.0f);
-                for (u32 i = 0; i < draw.lightCount; i++)
+                for (u32 i = 0; i < draw.lightCount && i < 4; i++)
                 {
                     const u32 index = draw.lights[i];
                     if (index < m_view.lightCount)
                     {
                         const PointLight& l = m_view.lights[index];
                         put(o.lightPlace[i], l.place, l.range > 0 ? 1 / l.range : 1);
-                        put(o.lightColor[i], l.color, 1);
+                        put(o.lightColor[i], l.color, l.inner);
+                        put(o.lightAim[i], l.aim, l.outer);
                     }
                 }
                 // Lit physically: its material, and the sky it shows.
@@ -1192,9 +1194,13 @@ namespace nx::gpu
             }
 
             // What the sun sees, as how far it is: into the GPU's memory after the screen, then copied out.
-            bool beginShadows(const Mat4& sunViewProjection) override
+            bool beginShadows(const Mat4& sunViewProjection, u32 layer) override
             {
                 NX_ASSERT(m_inFrame && !m_shadowing);
+                if (layer != 0)
+                {
+                    return false;
+                }
                 if (m_shadowColor == nullptr)
                 {
                     return false;

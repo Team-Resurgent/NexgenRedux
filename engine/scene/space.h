@@ -245,6 +245,10 @@ namespace nx
         u32 owner;
         gpu::Color color;
         float range;
+        // A spotlight's, shining the way the entity faces: the cosines of the angles from that way to its edge and to
+        // where it is full. -2 for both: all round.
+        float outer, inner;
+        bool shadows;            // a spotlight's, where the GPU can
     };
 
     struct Collider3

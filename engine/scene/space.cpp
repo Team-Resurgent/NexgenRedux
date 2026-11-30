@@ -357,6 +357,8 @@ float4 effect(float2 uv, float4 color)
     {
         Light3 fresh = {};
         fresh.range = 5;
+        fresh.outer = fresh.inner = -2;
+        fresh.shadows = false;
         spatial(id);
         return getOrAdd(m_lights, 2, id, fresh);
     }
@@ -1590,7 +1592,8 @@ float4 effect(float2 uv, float4 color)
 
     void Space::pickLights(const gpu::View& view, const Vec3& middle, float radius, gpu::MeshDraw& draw) const
     {
-        // The strongest few that reach it.
+        // The strongest few that reach it: as many as the GPU lights a mesh with.
+        const u32 most = m_solids && m_solids->device() ? std::min(m_solids->device()->lightsPerMesh(), gpu::kMeshLights) : 4;
         float strengths[gpu::kMeshLights] = {};
         for (u32 i = 0; i < view.lightCount; i++)
         {
@@ -1603,11 +1606,11 @@ float4 effect(float2 uv, float4 color)
             }
             const float strength = (1 - (far > 0 ? far : 0) / l.range) * (l.color.r + l.color.g + l.color.b);
             u32 slot = draw.lightCount;
-            if (slot == gpu::kMeshLights)
+            if (slot == most)
             {
-                for (u32 k = 0; k < gpu::kMeshLights; k++)
+                for (u32 k = 0; k < most; k++)
                 {
-                    slot = slot == gpu::kMeshLights || strengths[k] < strengths[slot] ? k : slot;
+                    slot = slot == most || strengths[k] < strengths[slot] ? k : slot;
                 }
                 if (strengths[slot] >= strength)
                 {
@@ -1825,6 +1828,12 @@ float4 effect(float2 uv, float4 color)
             out.place = { at.m[12], at.m[13], at.m[14] };
             out.range = l.range;
             out.color = l.color;
+            out.outer = l.outer;
+            out.inner = l.inner;
+            out.shadows = l.shadows;
+            const Vec3 ahead(at.m[8], at.m[9], at.m[10]);
+            const float length = ahead.length();
+            out.aim = length > 0 ? ahead * (1 / length) : Vec3(0, 0, 1);
         }
 
         const Mat4 both = view.projection * view.view;
@@ -1914,11 +1923,44 @@ float4 effect(float2 uv, float4 color)
         }
         std::sort(m_items.begin(), m_items.end(), [](const Item& a, const Item& b) { return a.key < b.key; });
 
-        // Shadows, around what the camera is looking at.
-        if (m_shadowStrength > 0)
+        // Shadows: the sun's, around what the camera is looking at, and, where the GPU has room, nearer the camera
+        // more sharply; and one spotlight's.
+        const bool dear = device.shadowSize() < gpu::kShadowSize;
+        // What casts them, within so far of a place, drawn into the layer begun.
+        const auto cast = [&](const Vec3& focus, float reach, bool land)
         {
-            const float reach = m_shadowDistance;
-            const Vec3 focus = m_from + view.forward * (reach * 0.8f);
+            // Where that is dear, only things cast them, as simply as they can be drawn.
+            if (land && !dear)
+            {
+                drawLand(view, frustum, true);
+                drawVoxels(view, frustum, true);
+            }
+            for (Appearance& a : m_appearances)
+            {
+                const World::Entity& e = m_world.m_entities[a.owner];
+                if (!a.casts || a.glowBall || a.sprite || !e.shown || e.dying || e.parts3[0] == kNone || a.blend != gpu::Blend::None)
+                {
+                    continue;
+                }
+                Vec3 middle;
+                float radius;
+                boundsOf(a, m_spatials[e.parts3[0]].world, middle, radius);
+                const Vec3 d = middle - focus;
+                const float within = reach * (dear ? 1.0f : 1.5f) + radius;
+                if (d.dot(d) < within * within && (!dear || radius > reach * 0.012f))
+                {
+                    if (a.model && a.model->model && a.model->model->weights.count())
+                    {
+                        bend(a);
+                    }
+                    drawAppearance(a, dear ? 2 : a.detail, view, true, false);
+                }
+            }
+            device.endShadows();
+        };
+        // The sun, looking down at a place, as far each way as reach.
+        const auto sunOver = [&](const Vec3& focus, float reach)
+        {
             Mat4 look = Mat4::lookAt(focus + m_sun * (reach * 3), focus, { 0, 1, 0 });
             // In whole steps of the map, so that edges don't swim as the camera moves.
             const float step = 2 * reach / static_cast<float>(device.shadowSize());
@@ -1929,40 +1971,45 @@ float4 effect(float2 uv, float4 color)
             flat.m[0] = 1 / reach;
             flat.m[5] = 1 / reach;
             flat.m[10] = -1 / (reach * 6);
-            view.shadows = flat * look;
-            if (device.beginShadows(view.shadows))
+            return flat * look;
+        };
+        if (m_shadowStrength > 0)
+        {
+            const float reach = m_shadowDistance;
+            const Vec3 focus = m_from + view.forward * (reach * 0.8f);
+            view.shadows = sunOver(focus, reach);
+            if (device.beginShadows(view.shadows, 0))
             {
                 view.shadowStrength = m_shadowStrength;
-                // Where that is dear, only things cast them, as simply as they can be drawn.
-                const bool dear = device.shadowSize() < gpu::kShadowSize;
-                if (!dear)
+                cast(focus, reach, true);
+                // And nearer, a quarter as far each way, four times as sharp.
+                const float near = reach * 0.25f;
+                const Vec3 close = m_from + view.forward * (near * 0.8f);
+                view.shadowsNear = sunOver(close, near);
+                if (device.shadowLayers() > 1 && device.beginShadows(view.shadowsNear, 1))
                 {
-                    drawLand(view, frustum, true);
-                    drawVoxels(view, frustum, true);
+                    view.cascaded = true;
+                    cast(close, near, true);
                 }
-                for (Appearance& a : m_appearances)
-                {
-                    const World::Entity& e = m_world.m_entities[a.owner];
-                    if (!a.casts || a.glowBall || a.sprite || !e.shown || e.dying || e.parts3[0] == kNone || a.blend != gpu::Blend::None)
-                    {
-                        continue;
-                    }
-                    Vec3 middle;
-                    float radius;
-                    boundsOf(a, m_spatials[e.parts3[0]].world, middle, radius);
-                    const Vec3 d = middle - focus;
-                    const float within = reach * (dear ? 1.0f : 1.5f) + radius;
-                    if (d.dot(d) < within * within && (!dear || radius > reach * 0.012f))
-                    {
-                        if (a.model && a.model->model && a.model->model->weights.count())
-                        {
-                            bend(a);
-                        }
-                        drawAppearance(a, dear ? 2 : a.detail, view, true, false);
-                    }
-                }
-                device.endShadows();
             }
+        }
+        // The nearest spotlight that casts them: what it sees, as far as it reaches.
+        for (u32 i = 0; i < view.lightCount && device.shadowLayers() > 2; i++)
+        {
+            const gpu::PointLight& l = view.lights[i];
+            if (!l.shadows || l.outer < -1.5f)
+            {
+                continue;
+            }
+            const Vec3 up = fabsf(l.aim.y) > 0.95f ? Vec3(1, 0, 0) : Vec3(0, 1, 0);
+            const float cone = 2 * acosf(l.outer) + 0.1f;
+            view.spotShadows = Mat4::perspective(cone < 3 ? cone : 3.0f, 1, 0.05f, l.range) * Mat4::lookAt(l.place, l.place + l.aim, up);
+            if (device.beginShadows(view.spotShadows, 2))
+            {
+                view.spotShadowLight = static_cast<int>(i);
+                cast(l.place, l.range, false);
+            }
+            break;
         }
 
         m_lastView = view;

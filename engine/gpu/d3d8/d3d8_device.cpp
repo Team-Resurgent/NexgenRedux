@@ -1290,7 +1290,7 @@ namespace nx::gpu
                     material.Diffuse.a = 1;
                     material.Emissive = colorValue({ glow, glow, glow, 1 });
                     m_device->SetMaterial(&material);
-                    for (u32 i = 0; i < kMeshLights; i++)
+                    for (u32 i = 0; i < 4; i++)   // with the sun and the sky, six of its eight
                     {
                         const bool on = i < draw.lightCount && draw.lights[i] < m_view.lightCount;
                         if (on)
@@ -1305,6 +1305,17 @@ namespace nx::gpu
                             light.Range = from.range;
                             light.Attenuation0 = 1;
                             light.Attenuation2 = 8 / (from.range * from.range);
+                            if (from.outer > -1.5f)
+                            {
+                                // A spotlight: its cone, whole angles, full within the inner one.
+                                light.Type = D3DLIGHT_SPOT;
+                                light.Direction.x = from.aim.x;
+                                light.Direction.y = from.aim.y;
+                                light.Direction.z = from.aim.z;
+                                light.Phi = 2 * acosf(from.outer);
+                                light.Theta = 2 * acosf(from.inner);
+                                light.Falloff = 1;
+                            }
                             m_device->SetLight(2 + i, &light);
                         }
                         m_device->LightEnable(2 + i, on);
@@ -1651,8 +1662,12 @@ namespace nx::gpu
             bool drawSky() override { return false; }
             bool drawField(const Field&) override { return false; }
             // From the sun, into a depth texture, which the GPU compares as it reads it.
-            bool beginShadows(const Mat4& sun) override
+            bool beginShadows(const Mat4& sun, u32 layer) override
             {
+                if (layer != 0)
+                {
+                    return false;
+                }
                 NX_ASSERT(m_inFrame);
                 if (!m_shadowsTried)
                 {

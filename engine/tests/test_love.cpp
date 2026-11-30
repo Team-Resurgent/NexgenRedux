@@ -454,3 +454,34 @@ NX_TEST(copiesOfAnEntity)
     NX_EXPECT(saved(r, "cleared", "0"));
     NX_EXPECT(!saved(r, "after", "reached"));
 }
+
+NX_TEST(spotlightsAndManyLights)
+{
+    Rig r;
+    NX_EXPECT(r.ok);
+    open(r, R"(
+        class A : Screen
+        {
+            void onEnter()
+            {
+                Space::shadows(0.6f, 20);
+                Entity@ floor = Space::spawn(Vec3(0, 0, 0));
+                floor.shape(SolidBox, White);
+                Entity@ spot = Space::spawn(Vec3(0, 5, 0));
+                spot.orientation = lookRotation(Vec3(0, -1, 0));
+                spot.spotlight(Red, 12, 40, 0.3f, true);
+                for (int i = 0; i < 10; i++)
+                {
+                    Space::spawn(Vec3(float(i) - 5, 1, 0)).light(White, 4);
+                }
+                spot.light(White, 6);   // all round again
+                spot.spotlight(Blue, 12);
+                Save::set("lit", "yes");
+            }
+            void draw(Canvas@ c) { Space::draw(c); }
+        }
+    )");
+    r.step(3);
+    NX_EXPECT(!r.screens.failed());
+    NX_EXPECT(saved(r, "lit", "yes"));
+}

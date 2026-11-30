@@ -14,15 +14,18 @@ namespace nx::gpu
         Mat4 viewProjection, shadowMatrix;
         float eye[4], sunDirection[4], sunColor[4], ambientSky[4], ambientGround[4], fogColor[4], fogRange[4];
         float cameraRight[4], cameraUp[4], cameraForward[4], skyTop[4], skyHorizon[4];
-        float lightPlace[kLights][4], lightColor[kLights][4];
+        float lightPlace[kLights][4], lightColor[kLights][4];   // color w: a spotlight's inner cosine
+        float lightAim[kLights][4];  // a spotlight's way, and its outer cosine; -2, all round
         float skyInfo[4];  // a sky picture, its mips, the sky's colours drawn
+        Mat4 shadowNear, spotShadow;
+        float shadowMore[4];  // a map nearer the camera; the light whose shadow is the third layer, -1 none
     };
 
     struct ObjectUniforms
     {
         Mat4 world;
         float tint[4], surface[4];
-        i32 lights[4];
+        i32 lights[kMeshLights];
         float wind[4];   // bend along x and z, cutout
         float volume[4]; // offset, and scale; 0 for none
         float material[4];  // metal, rough, normal strength, physical
@@ -79,8 +82,13 @@ namespace nx::gpu
         for (u32 i = 0; i < v.lightCount && i < kLights; i++)
         {
             put(u.lightPlace[i], v.lights[i].place, v.lights[i].range > 0 ? 1 / v.lights[i].range : 1);
-            put(u.lightColor[i], v.lights[i].color, 1);
+            put(u.lightColor[i], v.lights[i].color, v.lights[i].inner);
+            put(u.lightAim[i], v.lights[i].aim, v.lights[i].outer);
         }
+        u.shadowNear = half * v.shadowsNear;
+        u.spotShadow = half * v.spotShadows;
+        u.shadowMore[0] = v.cascaded ? 1.0f : 0.0f;
+        u.shadowMore[1] = static_cast<float>(v.spotShadowLight);
         u.skyInfo[0] = v.skyPicture ? 1.0f : 0.0f;
         u.skyInfo[2] = v.skyDrawn ? 1.0f : 0.0f;
     }
@@ -112,7 +120,7 @@ namespace nx::gpu
         u.volume[1] = d.volumeOffset.y;
         u.volume[2] = d.volumeOffset.z;
         u.volume[3] = d.volume ? d.volumeScale : 0.0f;
-        for (u32 i = 0; i < 4; i++)
+        for (u32 i = 0; i < kMeshLights; i++)
         {
             u.lights[i] = i < d.lightCount ? d.lights[i] : -1;
         }

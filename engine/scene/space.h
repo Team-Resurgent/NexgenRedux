@@ -66,7 +66,9 @@ namespace nx
         Vec3 middle;
         float radius = 0;
         int refs = 1;
-        bool changed = true;
+        bool changed = true;   // made again: vertices or triangles added or taken away
+        bool moved = false;    // only its vertices changed, as many as there were: written over in place
+        bool dynamic = false;  // made to be written over, once its vertices have been moved
 
         void addRef() { refs++; }
         void release();
@@ -496,6 +498,9 @@ namespace nx
 
         // Hills from a number: squares each way (a multiple of 32, up to 256), metres to a square. An island
         // goes down all round, to below 0.
+        // Land as a picture says, its brightness as how high, from nothing to so many metres: a pixel to each square,
+        // up to 256 each way, its middle at the middle. False if there is no room.
+        bool makeLandFrom(const u8* rgba, u32 width, u32 height, float spacing, float tall);
         bool makeLand(u32 seed, u32 squares, float spacing, float height, float roughness, bool island);
         // The same without end: regions of 32 squares are made as the camera comes near, and go as it
         // leaves. Reach is how many regions away.
@@ -1058,6 +1063,9 @@ namespace nx
     private:
         float m_exposureSpeed = 2;
         u32 m_landSquares = 0;       // 0: endless
+        GrowArray<float, MemTag::General> m_heightmap;   // from a picture, 0 to 1: how high each corner is
+        u32 m_heightsAcross = 0, m_heightsDown = 0;      // 0: from noise
+        float pictureHeight(int x, int z) const;
         u32 m_landSeed = 0, m_reach = 0, m_regionsWaiting = 0;
         float m_landSpacing = 1, m_landHeight = 0, m_landRough = 0;
         GrowArray<Chunk> m_chunks;

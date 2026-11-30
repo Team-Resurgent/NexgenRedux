@@ -79,14 +79,48 @@ namespace nx
                 m->data.plane(width * 0.5f, depth * 0.5f, squares, color);
             }
         }
+        // --- Its vertices, changed where they are ---
+        gpu::MeshVertex* vertexOf(u32 index, CustomMesh* m)
+        {
+            if (index >= m->data.vertices.count())
+            {
+                scriptError("there is no such vertex");
+                return nullptr;
+            }
+            m->moved = true;
+            return &m->data.vertices[index];
+        }
+        const gpu::MeshVertex* someVertex(u32 index, const CustomMesh* m) { return index < m->data.vertices.count() ? &m->data.vertices[index] : nullptr; }
+        Vec3 meshPlace(u32 i, const CustomMesh* m) { const gpu::MeshVertex* v = someVertex(i, m); return v ? Vec3(v->x, v->y, v->z) : Vec3(); }
+        Vec3 meshNormal(u32 i, const CustomMesh* m) { const gpu::MeshVertex* v = someVertex(i, m); return v ? Vec3(v->nx, v->ny, v->nz) : Vec3(); }
+        Color meshColor(u32 i, const CustomMesh* m)
+        {
+            const gpu::MeshVertex* v = someVertex(i, m);
+            return v ? Color(v->r / 255.0f, v->g / 255.0f, v->b / 255.0f, v->a / 255.0f) : Color();
+        }
+        void meshSetPlace(u32 i, const Vec3& p, CustomMesh* m) { if (gpu::MeshVertex* v = vertexOf(i, m)) { v->x = p.x; v->y = p.y; v->z = p.z; } }
+        void meshSetNormal(u32 i, const Vec3& n, CustomMesh* m) { if (gpu::MeshVertex* v = vertexOf(i, m)) { const Vec3 u = n.normalized(); v->nx = u.x; v->ny = u.y; v->nz = u.z; } }
+        void meshSetUv(u32 i, float u, float uv, CustomMesh* m) { if (gpu::MeshVertex* v = vertexOf(i, m)) { v->u = u; v->v = uv; } }
+        void meshSetColor(u32 i, const Color& c, CustomMesh* m)
+        {
+            if (gpu::MeshVertex* v = vertexOf(i, m))
+            {
+                const auto byte = [](float f) { return static_cast<u8>(f <= 0 ? 0 : f >= 1 ? 255 : f * 255.0f + 0.5f); };
+                v->r = byte(c.r);
+                v->g = byte(c.g);
+                v->b = byte(c.b);
+                v->a = byte(c.a);
+            }
+        }
+
         void meshMove(u32 first, const Vec3& place, const Vec3& angles, const Vec3& size, CustomMesh* m)
         {
-            m->changed = true;
+            m->moved = true;
             m->data.transform(first, compose(place, Quat::fromAngles(angles), size));
         }
         void meshSmooth(CustomMesh* m)
         {
-            m->changed = true;
+            m->moved = true;
             m->data.computeNormals();
         }
         void meshClear(CustomMesh* m)
@@ -112,6 +146,17 @@ namespace nx
         }
         u32 modelAnimations(const ModelRef* m) { return m->asset->model ? m->asset->model->animations.count() : 0; }
         std::string modelAnimation(u32 index, const ModelRef* m) { return index < modelAnimations(m) ? m->asset->model->animations[index].name : ""; }
+        float modelAnimationLength(const std::string& name, const ModelRef* m)
+        {
+            for (u32 i = 0; i < modelAnimations(m); i++)
+            {
+                if (name == m->asset->model->animations[i].name)
+                {
+                    return m->asset->model->animations[i].length;
+                }
+            }
+            return 0;
+        }
         u32 modelBones(const ModelRef* m) { return m->asset->model ? m->asset->model->bones.count() : 0; }
         std::string modelBone(u32 index, const ModelRef* m) { return index < modelBones(m) ? m->asset->model->bones[index].name : ""; }
 
@@ -451,6 +496,32 @@ namespace nx
             }
         }
         void setAnimationSpeed(float v, EntityRef* e) { if (Appearance* a = lookOf(e)) a->speed = v; }
+        // The one animation playing, if a model has come and plays one alone: not a blend.
+        const ModelAnimation* playing(const Appearance* a)
+        {
+            return a && a->model && a->model->model && a->animation >= 0 && static_cast<u32>(a->animation) < a->model->model->animations.count()
+                ? &a->model->model->animations[static_cast<u32>(a->animation)] : nullptr;
+        }
+        float getAnimationTime(const EntityRef* e) { const Appearance* a = someLook(e); return playing(a) ? a->time : 0; }
+        float getAnimationLength(const EntityRef* e) { const ModelAnimation* m = playing(someLook(e)); return m ? m->length : 0; }
+        void setAnimationTime(float v, EntityRef* e)
+        {
+            Appearance* a = lookOf(e);
+            const ModelAnimation* m = playing(a);
+            if (m == nullptr)
+            {
+                return;
+            }
+            // Wrapped round if it loops, else kept within it; bent again at once.
+            if (a->loop && m->length > 0)
+            {
+                v = fmodf(v, m->length);
+                v = v < 0 ? v + m->length : v;
+            }
+            a->time = v < 0 ? 0 : v > m->length ? m->length : v;
+            a->change = 0;
+            a->bentReady = false;
+        }
 
         void collide(EntityRef* e, Shape3 shape, const Vec3& half, u32 group, u32 hits)
         {
@@ -575,6 +646,20 @@ namespace nx
         void spaceLand(u32 seed, u32 squares, float spacing, float height, float roughness, bool island)
         {
             if (!space().makeLand(seed, squares, spacing, height, roughness, island))
+            {
+                scriptError("no room for the land");
+            }
+        }
+        void spaceLandFrom(const Pixels* heights, float spacing, float height)
+        {
+            const u8* rgba = nullptr;
+            u32 width = 0, down = 0;
+            if (!pixelsOf(heights, rgba, width, down))
+            {
+                scriptError("land needs a picture of heights");
+                return;
+            }
+            if (!space().makeLandFrom(rgba, width, down, spacing, height))
             {
                 scriptError("no room for the land");
             }
@@ -856,6 +941,7 @@ namespace nx
         b.method("uint get_triangles() const property", NX_OBJ_LAST(modelTriangles), "How many it has, close up.");
         b.method("uint get_animations() const property", NX_OBJ_LAST(modelAnimations), "How many it has.");
         b.method("string animation(uint index) const", NX_OBJ_LAST(modelAnimation), "The name of one.");
+        b.method("float animationLength(const string &in name) const", NX_OBJ_LAST(modelAnimationLength), "How many seconds one lasts; 0 if it isn't there.");
         b.method("uint get_bones() const property", NX_OBJ_LAST(modelBones), "How many bones it bends by, which things can be attached to.");
         b.method("string bone(uint index) const", NX_OBJ_LAST(modelBone), "The name of one, such as \"hand.r\".");
 
@@ -886,6 +972,13 @@ namespace nx
         b.method("uint get_triangles() const property", NX_OBJ_LAST(meshTriangles), "How many there are so far.");
         b.method("uint vertex(const Vec3 &in place, const Vec3 &in normal, const Color &in color = White, float u = 0, float v = 0)", NX_OBJ_LAST(meshAdd), "Adds one and returns its number.");
         b.method("void triangle(uint a, uint b, uint c)", NX_OBJ_LAST(meshTriangle), "Joins three vertices, counter-clockwise seen from the front.");
+        b.method("Vec3 place(uint vertex) const", NX_OBJ_LAST(meshPlace), "Where one is.");
+        b.method("Vec3 normal(uint vertex) const", NX_OBJ_LAST(meshNormal), "Which way one faces.");
+        b.method("Color color(uint vertex) const", NX_OBJ_LAST(meshColor), "One's colour.");
+        b.method("void setPlace(uint vertex, const Vec3 &in place)", NX_OBJ_LAST(meshSetPlace), "Moves one, where it is: a wave, a flag or a dent each frame, with no new mesh made. smooth() afterwards faces them again.");
+        b.method("void setNormal(uint vertex, const Vec3 &in normal)", NX_OBJ_LAST(meshSetNormal), "Faces one another way.");
+        b.method("void setColor(uint vertex, const Color &in color)", NX_OBJ_LAST(meshSetColor), "Colours one.");
+        b.method("void setUv(uint vertex, float u, float v)", NX_OBJ_LAST(meshSetUv), "Where on its picture one is.");
         b.method("void quad(const Vec3 &in a, const Vec3 &in b, const Vec3 &in c, const Vec3 &in d, const Color &in color = White)", NX_OBJ_LAST(meshQuad), "Four corners, counter-clockwise seen from the front.");
         b.method("void box(const Vec3 &in middle, const Vec3 &in size, const Color &in color = White)", NX_OBJ_LAST(meshBox), "Adds a box.");
         b.method("void sphere(const Vec3 &in middle, float radius, const Color &in color = White, uint around = 16)", NX_OBJ_LAST(meshSphere), "Adds a ball.");
@@ -950,6 +1043,9 @@ namespace nx
         b.method("bool get_animated() const property", NX_OBJ_LAST(getAnimated), "Whether an animation that doesn't loop has finished.");
         b.method("float get_animationSpeed() const property", NX_OBJ_LAST(getAnimationSpeed), "How fast its animation plays.");
         b.method("void set_animationSpeed(float) property", NX_OBJ_LAST(setAnimationSpeed), "1 is normal.");
+        b.method("float get_animationTime() const property", NX_OBJ_LAST(getAnimationTime), "How many seconds into its animation it is; 0 if none plays, or a blend does.");
+        b.method("void set_animationTime(float) property", NX_OBJ_LAST(setAnimationTime), "Goes to a moment of its animation, at once: wrapped round if it loops, else kept within it. With animationSpeed 0 it stays there, to scrub through one or pose it.");
+        b.method("float get_animationLength() const property", NX_OBJ_LAST(getAnimationLength), "How many seconds its animation lasts; 0 if none plays, or a blend does.");
         b.method("bool animateBlend(array<string>@+ names, array<float>@+ at, float change = 0.25)", NX_OBJ_LAST(entityBlend), "Plays several of its model's animations at once, mixed by `blendBy`: each is at a point along a line, as idle at 0, walk at 1.5 and run at 4 for its speed, and between two points it is some of each, their steps kept together. Changes to it over some seconds; asking again only changes the points. Up to 8. False if any isn't there, or the model hasn't arrived.");
         b.method("float get_blendBy() const property", NX_OBJ_LAST(getBlendBy), "Where along the line of `animateBlend` it is.");
         b.method("void set_blendBy(float) property", NX_OBJ_LAST(setBlendBy), "Where along the line of `animateBlend` it is: its speed, say.");
@@ -1063,6 +1159,7 @@ namespace nx
         b.function("void waterColors(const Color &in shallow, const Color &in deep)", NX_FN(spaceWaterColors), "Its colour where it is shallow and where it is deep; alpha is how much it hides.");
         b.function("void waterFoam(float shore = 1, float crests = 0)", NX_FN(spaceWaterFoam), "How much foam where it meets the land, and on the tops of waves.");
         b.function("void land(uint seed, uint squares, float spacing, float height, float roughness = 0.5, bool island = false)", NX_FN(spaceLand), "Makes hills: so many squares each way (a multiple of 32, up to 256), metres to a square, and about how high. An island goes down all round, to below 0.");
+        b.function("void landFrom(const Pixels@+ heights, float spacing = 1, float height = 20)", NX_FN(spaceLandFrom), "Makes land as a picture says: the brighter, the higher, from 0 to so many metres. A pixel to each square, up to 256 each way, its middle at 0, 0. Raise, flatten and paint it as any land.");
         b.function("void endlessLand(uint seed, float spacing, float height, float roughness = 0.5, uint reach = 5)", NX_FN(spaceEndless), "The same without end: regions of 32 squares are made in the background as the camera comes near, up to so many away, and go when it leaves.");
         b.function("bool nextRegion(int &out x, int &out z, bool &out arrived)", NX_FN(spaceNextRegion), "A region that has come or gone, or false when there is no more to tell. Ask each update, to put things in those that arrive; make them streamed and they go by themselves.");
         b.function("float get_regionSize() property", NX_FN(spaceRegionSize), "Metres along a side. Region x, z begins at that many times x and z.");

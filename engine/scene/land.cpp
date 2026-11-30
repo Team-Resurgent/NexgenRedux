@@ -58,6 +58,60 @@ namespace nx
         m_landSquares = 0;
         m_island = m_started = false;
         m_landOn = true;
+        m_heightmap.clear();
+        m_heightsAcross = m_heightsDown = 0;
+    }
+
+    bool Space::makeLandFrom(const u8* rgba, u32 width, u32 height, float spacing, float tall)
+    {
+        if (m_solids == nullptr || rgba == nullptr || width < 2 || height < 2)
+        {
+            return false;
+        }
+        startLand(0, spacing, tall, 0);
+        // How bright each pixel is, as how high, 0 to 1.
+        if (!m_heightmap.reserve(width * height))
+        {
+            m_landOn = false;
+            return false;
+        }
+        for (u32 i = 0; i < width * height; i++)
+        {
+            const u8* p = rgba + static_cast<size_t>(i) * 4;
+            m_heightmap.push((0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2]) / 255.0f);
+        }
+        m_heightsAcross = width;
+        m_heightsDown = height;
+        // A square for each pixel, as many whole chunks as cover it, up to 256 each way.
+        const u32 most = width > height ? width : height;
+        u32 squares = (most + kChunk - 1) / kChunk * kChunk;
+        m_landSquares = squares < kChunk ? kChunk : squares > 256 ? 256 : squares;
+        const int half = static_cast<int>(m_landSquares / kChunk) / 2, more = static_cast<int>(m_landSquares / kChunk) - half;
+        for (int z = -half; z < more; z++)
+        {
+            for (int x = -half; x < more; x++)
+            {
+                if (!addChunk(x, z))
+                {
+                    m_landOn = false;
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    // How high the picture says a corner is, 0 to 1: between its pixels, its edge on beyond it.
+    float Space::pictureHeight(int x, int z) const
+    {
+        const float fx = clampFloat(static_cast<float>(x) + static_cast<float>(m_heightsAcross) * 0.5f, 0, static_cast<float>(m_heightsAcross - 1));
+        const float fz = clampFloat(static_cast<float>(z) + static_cast<float>(m_heightsDown) * 0.5f, 0, static_cast<float>(m_heightsDown - 1));
+        const u32 ix = static_cast<u32>(fx), iz = static_cast<u32>(fz);
+        const u32 nx = ix + 1 < m_heightsAcross ? ix + 1 : ix, nz = iz + 1 < m_heightsDown ? iz + 1 : iz;
+        const float tx = fx - static_cast<float>(ix), tz = fz - static_cast<float>(iz);
+        const float a = m_heightmap[iz * m_heightsAcross + ix], b = m_heightmap[iz * m_heightsAcross + nx];
+        const float c = m_heightmap[nz * m_heightsAcross + ix], d = m_heightmap[nz * m_heightsAcross + nx];
+        return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * tz;
     }
 
     bool Space::makeLand(u32 seed, u32 squares, float spacing, float height, float roughness, bool island)
@@ -99,6 +153,23 @@ namespace nx
     // How high a corner of a square is, before anything is levelled. Squares are numbered from the middle.
     float Space::generate(int x, int z) const
     {
+        if (m_heightsAcross)
+        {
+            // From a picture: its brightness, from nothing to the height asked for, then flattened and sculpted.
+            float level = pictureHeight(x, z) * m_landHeight;
+            const float wx = static_cast<float>(x) * m_landSpacing, wz = static_cast<float>(z) * m_landSpacing;
+            for (const Flat& f : m_flats)
+            {
+                const float ox = wx - f.x, oz = wz - f.z;
+                const float far = sqrtf(ox * ox + oz * oz) / f.radius;
+                if (far < 1)
+                {
+                    const float t = clampFloat((1 - far) * 2, 0, 1);
+                    level += (f.level - level) * t * t * (3 - 2 * t);
+                }
+            }
+            return level + sculpted(x, z);
+        }
         const float px = static_cast<float>(x) * m_landSpacing * 0.011f, pz = static_cast<float>(z) * m_landSpacing * 0.011f;
         float sum = 0, size = 1, total = 0, across = 1;
         for (u32 octave = 0; octave < 6; octave++)

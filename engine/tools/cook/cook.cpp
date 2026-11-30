@@ -8,6 +8,7 @@
 #include "assets/import.h"
 #include "assets/model.h"
 #include "audio/decoder.h"
+#include "base/json_value.h"
 #include "base/log.h"
 #include "base/memory.h"
 #include "base/version.h"
@@ -90,14 +91,85 @@ namespace
         return extension == ".wav" || extension == ".ogg" || extension == ".mp3" || extension == ".flac";
     }
 
-    // False if the file is broken. Leaves out empty if it is better copied.
-    bool cookImage(const Bytes& in, bool powersOfTwo, Bytes& out)
+    // Made no more than so many pixels a side, its shape kept: each new pixel the average of those it covers.
+    u8* shrink(u8* pixels, u32& width, u32& height, u32 most)
+    {
+        const double scale = static_cast<double>(most) / static_cast<double>(width > height ? width : height);
+        const u32 w = static_cast<u32>(width * scale + 0.5) < 1 ? 1 : static_cast<u32>(width * scale + 0.5);
+        const u32 h = static_cast<u32>(height * scale + 0.5) < 1 ? 1 : static_cast<u32>(height * scale + 0.5);
+        u8* out = static_cast<u8*>(memAlloc(static_cast<size_t>(w) * h * 4, MemTag::General));
+        if (out == nullptr)
+        {
+            freeImage(pixels);
+            return nullptr;
+        }
+        for (u32 y = 0; y < h; y++)
+        {
+            const u32 y0 = static_cast<u32>(static_cast<u64>(y) * height / h), y1 = static_cast<u32>(static_cast<u64>(y + 1) * height / h);
+            for (u32 x = 0; x < w; x++)
+            {
+                const u32 x0 = static_cast<u32>(static_cast<u64>(x) * width / w), x1 = static_cast<u32>(static_cast<u64>(x + 1) * width / w);
+                u64 sum[4] = {}, count = 0;
+                for (u32 sy = y0; sy < (y1 > y0 ? y1 : y0 + 1); sy++)
+                {
+                    for (u32 sx = x0; sx < (x1 > x0 ? x1 : x0 + 1); sx++)
+                    {
+                        const u8* from = pixels + (static_cast<size_t>(sy) * width + sx) * 4;
+                        for (u32 c = 0; c < 4; c++) sum[c] += from[c];
+                        count++;
+                    }
+                }
+                for (u32 c = 0; c < 4; c++) out[(static_cast<size_t>(y) * w + x) * 4 + c] = static_cast<u8>((sum[c] + count / 2) / count);
+            }
+        }
+        freeImage(pixels);
+        width = w;
+        height = h;
+        return out;
+    }
+
+    // False if the file is broken. Leaves out empty if it is better copied. Made no more than `most` a side first, if
+    // it is more and that is said; kept as a PNG rather than compressed, if that is said.
+    bool cookImage(const Bytes& in, bool powersOfTwo, Bytes& out, u32 most = 0, bool compress = true)
     {
         u32 width = 0, height = 0;
-        u8* pixels = imageSize(in.data(), in.size(), width, height) && gpu::validTextureSize(width, height) ? decodeImage(in.data(), in.size(), width, height) : nullptr;
+        const bool known = imageSize(in.data(), in.size(), width, height);
+        const bool fits = known && (gpu::validTextureSize(width, height) || (most && width <= 16384 && height <= 16384));
+        u8* pixels = fits ? decodeImage(in.data(), in.size(), width, height) : nullptr;
         if (pixels == nullptr)
         {
             return false;
+        }
+        const bool smaller = most && (width > most || height > most);
+        Bytes shrunk;   // as a PNG, made smaller: what is written if it isn't compressed
+        if (smaller)
+        {
+            u8* made = shrink(pixels, width, height, most);
+            if (made == nullptr)
+            {
+                return false;
+            }
+            // Kept by the same freeing as a decoded picture's.
+            size_t size = 0;
+            u8* png = encodePng(made, width, height, size);
+            memFree(made);
+            if (png == nullptr)
+            {
+                return false;
+            }
+            pixels = decodeImage(png, size, width, height);
+            shrunk.assign(png, png + size);
+            freeImage(png);
+            if (pixels == nullptr)
+            {
+                return false;
+            }
+        }
+        if (!compress)
+        {
+            freeImage(pixels);
+            out = shrunk;
+            return true;
         }
         bool solid = true;
         for (size_t i = 0; i < static_cast<size_t>(width) * height; i++)
@@ -133,6 +205,10 @@ namespace
                     out.insert(out.end(), packed, packed + (solid ? 8 : 16));
                 }
             }
+        }
+        if (out.empty())
+        {
+            out = shrunk;   // too small to compress: made smaller, if it was, else as it is
         }
         freeImage(pixels);
         return true;
@@ -367,6 +443,14 @@ namespace
         "Models: glTF (.glb, .gltf), FBX, OBJ, STL, PLY. Images: PNG, JPEG, TGA, BMP, GIF. Sounds: WAV, Ogg, MP3, FLAC.\n"
         "The engine plays WAV, Ogg and ADPCM: MP3 and FLAC always become one of them. In a folder, names stay as they\n"
         "were; one file on its own is named for what it has become, as house.ogg from house.mp3.\n"
+        "\n"
+        "A cook.json beside the media says more about some of its files, the later rules winning; it isn't copied:\n"
+        "  { \"files\": [ { \"match\": \"notes/**\", \"skip\": true },\n"
+        "               { \"match\": \"*.png\", \"size\": 1024 },\n"
+        "               { \"match\": \"ui/**\", \"compress\": false },\n"
+        "               { \"match\": \"music/**\", \"sounds\": \"ogg\" } ] }\n"
+        "  * is anything but /, ** anything at all; a pattern without / is a name in any folder. size is the most\n"
+        "  pixels a side; compress false keeps pictures as they are; sounds is best, ogg, wav, adpcm or keep.\n"
         "0 if all went well, 1 if something failed, 2 if it was asked wrongly.\n";
 
     struct Options
@@ -378,6 +462,155 @@ namespace
     };
 
     Options g_options;
+
+    // What cook.json, beside the media, says about some of its files: each rule whose pattern a file's path matches,
+    // in order, so the later ones win.
+    struct FileSettings
+    {
+        bool skip = false;       // not in what is made at all
+        bool compress = true;    // pictures compressed as usual; false, they stay as they are
+        u32 size = 0;            // pictures made no more than so many pixels a side; 0, as they are
+        int sounds = -1;         // a SoundFormat, or 4 to leave it as it is; -1, as the command says
+    };
+    struct FileRule
+    {
+        std::string match;
+        int skip = -1, compress = -1, sounds = -1;
+        u32 size = 0;
+    };
+
+    // `*` is anything but a slash, `**` anything at all, `?` one letter; a pattern without a slash is a name in any folder.
+    bool matches(const char* pattern, const char* path)
+    {
+        if (*pattern == 0)
+        {
+            return *path == 0;
+        }
+        if (pattern[0] == '*' && pattern[1] == '*')
+        {
+            const char* rest = pattern + 2;
+            if (*rest == '/' && matches(rest + 1, path))
+            {
+                return true;   // no folders at all
+            }
+            for (const char* p = path;; p++)
+            {
+                if (matches(rest, p))
+                {
+                    return true;
+                }
+                if (*p == 0)
+                {
+                    return false;
+                }
+            }
+        }
+        if (*pattern == '*')
+        {
+            for (const char* p = path;; p++)
+            {
+                if (matches(pattern + 1, p))
+                {
+                    return true;
+                }
+                if (*p == 0 || *p == '/')
+                {
+                    return false;
+                }
+            }
+        }
+        if (*path == 0 || (*pattern != '?' && *pattern != *path) || (*pattern == '?' && *path == '/'))
+        {
+            return false;
+        }
+        return matches(pattern + 1, path + 1);
+    }
+
+    // Read from cook.json's text; false, and why, if it says something that can't be done.
+    bool readRules(const std::string& text, std::vector<FileRule>& rules, std::string& why)
+    {
+        JsonValue* json = create<JsonValue>(MemTag::General);
+        if (json == nullptr || !json->parse(text.data(), text.size(), why))
+        {
+            if (json) json->release();
+            why = "cook.json isn't JSON: " + why;
+            return false;
+        }
+        const JsonValue* files = json->find("files");
+        const char* const kinds[] = { "best", "ogg", "wav", "adpcm", "keep" };
+        for (u32 i = 0; files && i < files->count() && why.empty(); i++)
+        {
+            const JsonValue* rule = files->at(i);
+            const JsonValue* match = rule ? rule->find("match") : nullptr;
+            if (match == nullptr || match->type() != JsonValue::Type::String || match->text().empty())
+            {
+                why = "each of cook.json's files has a \"match\", as \"music/**\" or \"*.png\"";
+                break;
+            }
+            FileRule r;
+            r.match = lower(match->text());
+            if (r.match.find('/') == std::string::npos)
+            {
+                r.match = "**/" + r.match;
+            }
+            for (u32 k = 0; k < rule->count(); k++)
+            {
+                const std::string key = rule->key(k);
+                const JsonValue* v = rule->at(k);
+                if (key == "skip" || key == "compress")
+                {
+                    if (v->type() != JsonValue::Type::Bool)
+                    {
+                        why = "\"" + key + "\" is true or false";
+                    }
+                    (key == "skip" ? r.skip : r.compress) = v->flag() ? 1 : 0;
+                }
+                else if (key == "size")
+                {
+                    if (v->type() != JsonValue::Type::Number || v->number() < 4 || v->number() > 2048)
+                    {
+                        why = "\"size\" is the most pixels a side, 4 to 2048";
+                    }
+                    r.size = static_cast<u32>(v->number());
+                }
+                else if (key == "sounds")
+                {
+                    for (u32 n = 0; n < 5; n++)
+                    {
+                        r.sounds = v->text() == kinds[n] ? static_cast<int>(n) : r.sounds;
+                    }
+                    if (r.sounds < 0)
+                    {
+                        why = "\"sounds\" is best, ogg, wav, adpcm or keep";
+                    }
+                }
+                else if (key != "match")
+                {
+                    why = "cook.json's files can say match, skip, compress, size and sounds, not \"" + key + "\"";
+                }
+            }
+            rules.push_back(r);
+        }
+        json->release();
+        return why.empty();
+    }
+
+    FileSettings settingsFor(const std::vector<FileRule>& rules, const std::string& path)
+    {
+        FileSettings s;
+        const std::string name = lower(path);
+        for (const FileRule& r : rules)
+        {
+            if (matches(r.match.c_str(), name.c_str()))
+            {
+                s.skip = r.skip >= 0 ? r.skip == 1 : s.skip;
+                s.compress = r.compress >= 0 ? r.compress == 1 : s.compress;
+                s.size = r.size ? r.size : s.size;
+                s.sounds = r.sounds >= 0 ? r.sounds : s.sounds;
+            }
+        }
+        return s;
+    }
 
     std::string quoted(const std::string& text)
     {
@@ -467,12 +700,12 @@ namespace
     }
 
     // What to do with a file, and what comes of it. Nothing in `out`: it stays as it is.
-    const char* cookOne(const fs::path& source, const Bytes& in, Bytes& out, std::string& why)
+    const char* cookOne(const fs::path& source, const Bytes& in, Bytes& out, std::string& why, const FileSettings& settings = {})
     {
         const std::string extension = lower(utf8(source.extension()));
         if (isImage(extension) && g_options.images && !inFontFolder(source))
         {
-            if (!cookImage(in, g_options.xbox, out))
+            if (!cookImage(in, g_options.xbox, out, settings.size, settings.compress))
             {
                 why = "the image can't be read, or is more than 2048 pixels a side";
                 return "failed";
@@ -488,9 +721,9 @@ namespace
             }
             return out.empty() ? "copied" : "image";
         }
-        if (isSound(extension) && g_options.sounds)
+        if (isSound(extension) && g_options.sounds && !(settings.sounds == 4 && (extension == ".wav" || extension == ".ogg")))
         {
-            if (!cookSound(in, extension, g_options.soundsAs, out))
+            if (!cookSound(in, extension, settings.sounds >= 0 && settings.sounds < 4 ? static_cast<SoundFormat>(settings.sounds) : g_options.soundsAs, out))
             {
                 why = "the sound can't be read";
                 return "failed";
@@ -608,7 +841,19 @@ namespace
         static const char* const kKinds[] = { "", " ogg", " wav", " adpcm" };
         const std::string skips = std::string(g_options.images ? "" : " -images") + (g_options.sounds ? "" : " -sounds") + (g_options.models ? "" : " -models") +
                                   kKinds[static_cast<u32>(g_options.soundsAs)];
-        const std::string stampText = "nexgen cook " + std::to_string(kVersion) + (g_options.xbox ? " xboxog" : " desktop") + skips + "\n";
+        // What cook.json says for each file: when it changes, everything is done again.
+        Bytes said;
+        std::vector<FileRule> rules;
+        const fs::path settingsFile = from / "cook.json";
+        if (readAll(settingsFile, said))
+        {
+            std::string why;
+            if (!readRules(std::string(said.begin(), said.end()), rules, why))
+            {
+                return stop(utf8(settingsFile) + ": " + why);
+            }
+        }
+        const std::string stampText = "nexgen cook " + std::to_string(kVersion) + (g_options.xbox ? " xboxog" : " desktop") + skips + "\n" + std::string(said.begin(), said.end());
         bool again = true;
         Bytes old;
         if (readAll(stamp, old))
@@ -627,7 +872,7 @@ namespace
         std::vector<fs::path> sources;
         for (auto it = fs::recursive_directory_iterator(from, error); !error && it != fs::recursive_directory_iterator(); it.increment(error))
         {
-            if (it->is_regular_file(error))
+            if (it->is_regular_file(error) && it->path() != settingsFile && !settingsFor(rules, utf8(fs::relative(it->path(), from, error))).skip)
             {
                 sources.push_back(it->path());
             }
@@ -667,7 +912,7 @@ namespace
             const char* what = "failed";
             if (readAll(source, in))
             {
-                what = cookOne(source, in, out, why);
+                what = cookOne(source, in, out, why, settingsFor(rules, utf8(name)));
             }
             else
             {

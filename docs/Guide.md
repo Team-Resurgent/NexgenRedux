@@ -309,6 +309,19 @@ if (shot !is null) shot.save("saved:shot.png");    // a PNG with the saves; Asse
 `paste` puts one on another, `copy` makes another, and `png()` is the PNG file in a string, to send. Up to 2048 a side. The Life
 demo draws Conway's Life this way.
 
+They can be changed as a whole, and drawn on, smoothly and by each colour's alpha:
+
+```cpp
+Pixels@ icon = photo.resized(64, 64);              // another, bigger or smaller
+Pixels@ face = photo.part(40, 20, 128, 128);       // another, of a part of it
+Pixels@ side = photo.turned(1);                    // another, a quarter clockwise; -1 the other way
+photo.flip();                                      // left for right; flip(false), top for bottom
+photo.blur(4);                                     // softened, about so many pixels each way
+photo.rect(0, 0, 32, 8, Color(0, 0, 0, 0.5f));
+photo.circle(16, 16, 6, Red);
+photo.line(0, 0, 63, 63, Yellow, 2);
+```
+
 ### Past a picture's edges, and at a slant
 
 Where what is drawn asks for more of a picture than it has (`Canvas.mesh` with uvs past 0 to 1, a model, an effect), its
@@ -656,6 +669,10 @@ robot.lookAway();
 
 The Moves demo has one of each, and the robot's "stride" is a walk that goes forward, for root motion.
 
+`robot.animationTime` is how many seconds into its one animation it is, and setting it goes there at once: with
+`animationSpeed = 0` it stays, to scrub through an animation or pose it by hand. `robot.animationLength`, and the model's
+`animationLength("wave")`, say how long one lasts.
+
 `robot.reach("hand.r", place)` bends a limb's two bones, over whatever it plays, so that its end touches a place: a hand on a lever,
 a foot on a step. Up to four at once; amount 0 lets one go. In the Moves demo, Fire makes the robots reach for the drone.
 
@@ -828,7 +845,33 @@ Space::restoreLand(kept);                            // on land of as many squar
 like anything. Road pieces (`road-straight`, `road-bend`, `road-t`, `road-cross` and `road-end`) meet on a grid of 8 metres. The sun doesn't reach what has a material whose name begins with `indoors`. `Space::edges = true` puts walls that
 can't be seen at the sides of the land.
 
+Land can come from a picture, its brightness as how high: a pixel to each square, up to 256 each way, its middle at 0, 0.
+Drawn by the script as `Pixels`, or a heightmap made elsewhere:
+
+```cpp
+Space::landFrom(Assets::pixels("asset:island.png"), 2, 30);   // 2 metres to a square, black 0 and white 30 high
+```
+
+It is then raised, flattened and painted as any land.
+
 `Space::lines = true` draws only the edges of triangles, to see how things are made.
+
+### Meshes that move
+
+A `Mesh`'s vertices can be changed where they are, each frame, with no new mesh made: a flag, water, a dent.
+
+```cpp
+for (uint i = 0; i < cloth.vertices; i++)
+{
+    Vec3 p = rest[i];
+    cloth.setPlace(i, Vec3(p.x, p.y, sin(p.x * 2 - time * 5) * 0.2f * p.x));
+}
+cloth.smooth();                                    // faced again, as they now are
+```
+
+`place(i)`, `normal(i)` and `color(i)` read one; `setNormal`, `setColor` and `setUv` change one. Once its vertices have
+been moved, the GPU keeps the mesh where it can be written over; adding vertices or triangles still makes it again.
+The **Making Things** showcase has a flag, land from a picture the script draws, and a robot posed by hand.
 
 ### Those who move by themselves
 
@@ -1334,6 +1377,17 @@ for (uint i = 0; i < zap.frames; i++)
     zap.set(i, sin(p) * (1 - t));                    // and fading
 }
 zap.play();
+```
+
+### Keeping sounds
+
+`Samples` that a script made, changed or heard can be kept and sent as WAV files:
+
+```cpp
+string bytes = heard.wav();                        // a WAV file's bytes, 16 bits: for a Zip, the web, a save
+heard.save("saved:voice.wav");                     // kept with the saves
+Samples@ back = Assets::samples("saved:voice.wav");
+Samples@ sent = Assets::samplesFrom(bytes);        // from a WAV's or an Ogg's bytes
 ```
 
 ### The microphone

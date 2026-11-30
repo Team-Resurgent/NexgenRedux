@@ -254,18 +254,27 @@ float4 effect(float2 uv, float4 color)
 
     void CustomMesh::upload()
     {
-        if (!changed || device == nullptr)
+        if ((!changed && !moved) || device == nullptr)
         {
             return;
         }
-        changed = false;
+        data.bounds(middle, radius);
+        if (!changed && dynamic && mesh)
+        {
+            // The same vertices, moved: written over where they are, as a wave or a flag does each frame.
+            moved = false;
+            device->updateMesh(mesh, data.vertices.begin(), data.vertices.count());
+            return;
+        }
+        // Made again; to be written over from now on, once something has moved its vertices.
+        dynamic = dynamic || moved;
+        changed = moved = false;
         device->destroyMesh(mesh);
         mesh = {};
         if (data.indices.count() >= 3)
         {
-            mesh = device->createMesh(data.vertices.begin(), data.vertices.count(), data.indices.begin(), data.indices.count(), false);
+            mesh = device->createMesh(data.vertices.begin(), data.vertices.count(), data.indices.begin(), data.indices.count(), dynamic);
         }
-        data.bounds(middle, radius);
     }
 
     // --- Components ---

@@ -54,6 +54,7 @@ A 3D model. Loaded once and shared by everyone who asks for it.
 | `uint get_triangles() const property` | How many it has, close up. |
 | `uint get_animations() const property` | How many it has. |
 | `string animation(uint index) const` | The name of one. |
+| `float animationLength(const string &in name) const` | How many seconds one lasts; 0 if it isn't there. |
 | `uint get_bones() const property` | How many bones it bends by, which things can be attached to. |
 | `string bone(uint index) const` | The name of one, such as "hand.r". |
 
@@ -94,6 +95,13 @@ Triangles made by a script. Shared by every entity that shows it.
 | `uint get_triangles() const property` | How many there are so far. |
 | `uint vertex(const Vec3 &in place, const Vec3 &in normal, const Color &in color = White, float u = 0, float v = 0)` | Adds one and returns its number. |
 | `void triangle(uint a, uint b, uint c)` | Joins three vertices, counter-clockwise seen from the front. |
+| `Vec3 place(uint vertex) const` | Where one is. |
+| `Vec3 normal(uint vertex) const` | Which way one faces. |
+| `Color color(uint vertex) const` | One's colour. |
+| `void setPlace(uint vertex, const Vec3 &in place)` | Moves one, where it is: a wave, a flag or a dent each frame, with no new mesh made. smooth() afterwards faces them again. |
+| `void setNormal(uint vertex, const Vec3 &in normal)` | Faces one another way. |
+| `void setColor(uint vertex, const Color &in color)` | Colours one. |
+| `void setUv(uint vertex, float u, float v)` | Where on its picture one is. |
 | `void quad(const Vec3 &in a, const Vec3 &in b, const Vec3 &in c, const Vec3 &in d, const Color &in color = White)` | Four corners, counter-clockwise seen from the front. |
 | `void box(const Vec3 &in middle, const Vec3 &in size, const Color &in color = White)` | Adds a box. |
 | `void sphere(const Vec3 &in middle, float radius, const Color &in color = White, uint around = 16)` | Adds a ball. |
@@ -475,7 +483,10 @@ Sound as numbers, -1 to 1, that a script writes and reads one at a time: a laser
 | `void set(uint frame, float value)` | Every channel of one frame. |
 | `void set(uint frame, float left, float right)` | The left and right of one frame; their middle if there is only one channel. |
 | `Voice play(float volume = 1, float pan = 0, float pitch = 1, bool loop = false) const` | Plays them as an effect, as they are now. |
-| `Samples@ Assets::samples(const string &in name)` | A sound's samples, read now, to look at or change: `asset:`, `shared:`, `engine:` or `own:`. Null if there is none. |
+| `string wav() const` | As the bytes of a WAV file, 16 bits: to put in a Zip, send or keep. |
+| `bool save(const string &in name) const` | Kept as a WAV, as `saved:` then a short, plain name that ends in .wav, for Assets::samples to read again. False if it couldn't be. |
+| `Samples@ Assets::samples(const string &in name)` | A sound's samples, read now, to look at or change: `asset:`, `shared:`, `engine:` or `own:`, or `saved:` for one that Samples.save kept. Null if there is none. |
+| `Samples@ Assets::samplesFrom(const string &in file)` | A sound's samples from the bytes of a WAV or Ogg: from a Zip, the web or a save. |
 
 ## AudioStream
 
@@ -671,6 +682,14 @@ A picture held as its pixels, from the top left, up to 2048 a side.
 | `void fill(const Color &in color)` | Every one the same. |
 | `void paste(const Pixels@+ from, int x, int y)` | Another's pixels over these, its top left at x, y, as they are: what is see-through in it is see-through here. |
 | `Pixels@ copy() const` | Another the same, of its own. |
+| `Pixels@ resized(uint width, uint height) const` | Another, bigger or smaller, smoothly: up to 2048 a side. |
+| `Pixels@ part(int x, int y, uint width, uint height) const` | Another of a part of it, its top left at x, y; what is outside it clear. |
+| `Pixels@ turned(int quarters) const` | Another, turned a quarter clockwise so many times: -1 is a quarter the other way. |
+| `void flip(bool across = true)` | Mirrored, left for right; or top for bottom. |
+| `void blur(float radius)` | Softened, about so many pixels each way. |
+| `void rect(float x, float y, float width, float height, const Color &in color)` | A rectangle drawn over it, by the colour's alpha, its edges smooth. |
+| `void circle(float x, float y, float radius, const Color &in color)` | A filled circle drawn over it, its edge smooth. |
+| `void line(float x0, float y0, float x1, float y1, const Color &in color, float width = 1)` | A line drawn over it, so wide, its ends round. |
 | `Texture@ get_texture() property` | To draw them: the same texture each time, sent to the GPU again if a pixel has changed since it was last asked for. Change many, then draw. Null where the GPU can't. |
 | `string png() const` | As a PNG file, in a string: to send, or to keep in a save. |
 | `bool save(const string &in name)` | Keeps them as a PNG with the saves: `saved:` and a short, plain name that ends in .png. Assets::pixels reads it back. On a computer it is a file in the saves' folder. False if it couldn't be. |
@@ -1124,6 +1143,9 @@ Entities that move, collide and are drawn by the engine. Each screen has its own
 | `bool get_animated() const property` | Whether an animation that doesn't loop has finished. |
 | `float get_animationSpeed() const property` | How fast its animation plays. |
 | `void set_animationSpeed(float) property` | 1 is normal. |
+| `float get_animationTime() const property` | How many seconds into its animation it is; 0 if none plays, or a blend does. |
+| `void set_animationTime(float) property` | Goes to a moment of its animation, at once: wrapped round if it loops, else kept within it. With animationSpeed 0 it stays there, to scrub through one or pose it. |
+| `float get_animationLength() const property` | How many seconds its animation lasts; 0 if none plays, or a blend does. |
 | `bool animateBlend(array<string>@+ names, array<float>@+ at, float change = 0.25)` | Plays several of its model's animations at once, mixed by `blendBy`: each is at a point along a line, as idle at 0, walk at 1.5 and run at 4 for its speed, and between two points it is some of each, their steps kept together. Changes to it over some seconds; asking again only changes the points. Up to 8. False if any isn't there, or the model hasn't arrived. |
 | `float get_blendBy() const property` | Where along the line of `animateBlend` it is. |
 | `void set_blendBy(float) property` | Where along the line of `animateBlend` it is: its speed, say. |
@@ -1250,6 +1272,7 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::waterColors(const Color &in shallow, const Color &in deep)` | Its colour where it is shallow and where it is deep; alpha is how much it hides. |
 | `void Space::waterFoam(float shore = 1, float crests = 0)` | How much foam where it meets the land, and on the tops of waves. |
 | `void Space::land(uint seed, uint squares, float spacing, float height, float roughness = 0.5, bool island = false)` | Makes hills: so many squares each way (a multiple of 32, up to 256), metres to a square, and about how high. An island goes down all round, to below 0. |
+| `void Space::landFrom(const Pixels@+ heights, float spacing = 1, float height = 20)` | Makes land as a picture says: the brighter, the higher, from 0 to so many metres. A pixel to each square, up to 256 each way, its middle at 0, 0. Raise, flatten and paint it as any land. |
 | `void Space::endlessLand(uint seed, float spacing, float height, float roughness = 0.5, uint reach = 5)` | The same without end: regions of 32 squares are made in the background as the camera comes near, up to so many away, and go when it leaves. |
 | `bool Space::nextRegion(int &out x, int &out z, bool &out arrived)` | A region that has come or gone, or false when there is no more to tell. Ask each update, to put things in those that arrive; make them streamed and they go by themselves. |
 | `float Space::get_regionSize() property` | Metres along a side. Region x, z begins at that many times x and z. |

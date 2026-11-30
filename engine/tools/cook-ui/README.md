@@ -102,3 +102,19 @@ cook --help                                  everything else
 
 `--json` writes a line of JSON for each file, for other programs. It ends with 0 if all went well, 1 if something failed and 2 if it
 was asked wrongly.
+
+A `cook.json` in the media folder says more about some of its files. Each rule whose pattern matches a file's path counts,
+in order, so the later ones win; the file itself isn't copied, and when it changes everything is done again:
+
+```json
+{ "files": [
+  { "match": "notes/**", "skip": true },
+  { "match": "*.png", "size": 1024 },
+  { "match": "ui/**", "compress": false },
+  { "match": "music/**", "sounds": "ogg" }
+] }
+```
+
+`*` is anything but a `/`, `**` anything at all, and a pattern without a `/` is a name in any folder. `skip` leaves files out,
+`size` makes pictures no more than so many pixels a side, `compress: false` keeps pictures as they are (made smaller if
+`size` says so), and `sounds` is `best`, `ogg`, `wav`, `adpcm` or `keep`, as `--sounds-as` is for all of them.

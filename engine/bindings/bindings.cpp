@@ -802,15 +802,9 @@ namespace nx
             return adoptSamples(data, frames, rate, channels);
         }
 
-        SamplesRef* loadSamples(const std::string& name)
+        SamplesRef* samplesOf(const u8* bytes, size_t size, const std::string& name)
         {
-            Services& s = services();
-            FileData file;
-            if (!readOwn(s, name.c_str(), file))
-            {
-                return nullptr;
-            }
-            SoundData* sound = loadSound(file.data, file.size);
+            SoundData* sound = loadSound(bytes, size);
             if (sound == nullptr)
             {
                 scriptError(name + " isn't a sound that can be read: WAV, Ogg or cooked");
@@ -827,6 +821,70 @@ namespace nx
                 return nullptr;
             }
             return adoptSamples(data, frames, rate, channels);
+        }
+        SamplesRef* loadSamples(const std::string& name)
+        {
+            Services& s = services();
+            FileData file;
+            std::string kept;
+            const bool saved = name.compare(0, 6, "saved:") == 0;
+            if (saved && !savedFileName(name, ".wav", kept))
+            {
+                scriptError("saved sounds have short, plain names that end in .wav (" + name + ")");
+                return nullptr;
+            }
+            if (saved ? !s.platform->loadSave(kept.c_str(), file) : !readOwn(s, name.c_str(), file))
+            {
+                return nullptr;
+            }
+            return samplesOf(file.data, file.size, name);
+        }
+        SamplesRef* samplesFrom(const std::string& bytes)
+        {
+            return samplesOf(reinterpret_cast<const u8*>(bytes.data()), bytes.size(), "those bytes");
+        }
+
+        // As a WAV file's bytes: 16 bits, as many channels and as fast as they are.
+        std::string samplesWav(const SamplesRef* s)
+        {
+            const u32 data = s->frames * s->channels * 2;
+            std::string out(44 + data, '\0');
+            u8* w = reinterpret_cast<u8*>(&out[0]);
+            const auto put32 = [&](size_t at, u32 v) { for (u32 i = 0; i < 4; i++) w[at + i] = static_cast<u8>(v >> (i * 8)); };
+            const auto put16 = [&](size_t at, u32 v) { w[at] = static_cast<u8>(v); w[at + 1] = static_cast<u8>(v >> 8); };
+            memcpy(w, "RIFF", 4);
+            put32(4, 36 + data);
+            memcpy(w + 8, "WAVEfmt ", 8);
+            put32(16, 16);
+            put16(20, 1);
+            put16(22, s->channels);
+            put32(24, s->rate);
+            put32(28, s->rate * s->channels * 2);
+            put16(32, s->channels * 2);
+            put16(34, 16);
+            memcpy(w + 36, "data", 4);
+            put32(40, data);
+            for (size_t i = 0; i < static_cast<size_t>(s->frames) * s->channels; i++)
+            {
+                put16(44 + i * 2, static_cast<u16>(s->data[i]));
+            }
+            return out;
+        }
+        bool samplesSave(const std::string& name, const SamplesRef* s)
+        {
+            Services& sv = services();
+            std::string kept;
+            if (!savedFileName(name, ".wav", kept))
+            {
+                scriptError("sounds are saved as saved:, then a short, plain name that ends in .wav (" + name + ")");
+                return false;
+            }
+            if (sv.save->readOnly())
+            {
+                return true;
+            }
+            const std::string wav = samplesWav(s);
+            return sv.platform->writeSave(kept.c_str(), wav.data(), wav.size());
         }
 
         i16 toSample(float v) { return static_cast<i16>(v <= -1 ? -32767 : v >= 1 ? 32767 : v * 32767.0f); }
@@ -1970,8 +2028,11 @@ namespace nx
             b.method("void set(uint frame, float value)", NX_OBJ_LAST(samplesSet), "Every channel of one frame.");
             b.method("void set(uint frame, float left, float right)", NX_OBJ_LAST(samplesSetBoth), "The left and right of one frame; their middle if there is only one channel.");
             b.method("Voice play(float volume = 1, float pan = 0, float pitch = 1, bool loop = false) const", NX_OBJ_LAST(samplesPlay), "Plays them as an effect, as they are now.");
+            b.method("string wav() const", NX_OBJ_LAST(samplesWav), "As the bytes of a WAV file, 16 bits: to put in a Zip, send or keep.");
+            b.method("bool save(const string &in name) const", NX_OBJ_LAST(samplesSave), "Kept as a WAV, as `saved:` then a short, plain name that ends in .wav, for Assets::samples to read again. False if it couldn't be.");
             b.names("Assets");
-            b.function("Samples@ samples(const string &in name)", NX_FN(loadSamples), "A sound's samples, read now, to look at or change: `asset:`, `shared:`, `engine:` or `own:`. Null if there is none.");
+            b.function("Samples@ samples(const string &in name)", NX_FN(loadSamples), "A sound's samples, read now, to look at or change: `asset:`, `shared:`, `engine:` or `own:`, or `saved:` for one that Samples.save kept. Null if there is none.");
+            b.function("Samples@ samplesFrom(const string &in file)", NX_FN(samplesFrom), "A sound's samples from the bytes of a WAV or Ogg: from a Zip, the web or a save.");
             b.names("");
 
             b.refType("AudioStream", 0, "Sound written as it plays, by a synthesiser, a tracker or an emulator: write() as much as there is room for each frame, and it plays as it comes, quiet while there is none. It plays out what it has after it is let go.");

@@ -544,6 +544,28 @@ NX_TEST(thereIsSomethingUnderTheLand)
     NX_EXPECT(p.space.hole(0, 0, 6, false) && p.space.heightAt(0, 0) > 1.9f && p.space.landEdits().empty());
 }
 
+NX_TEST(landComesFromAPicture)
+{
+    // Dark on the left, bright on the right: low, then high.
+    u8 rgba[64 * 48 * 4];
+    for (u32 i = 0; i < 64 * 48; i++)
+    {
+        const u8 v = (i % 64) < 32 ? 0 : 255;
+        rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = v;
+        rgba[i * 4 + 3] = 255;
+    }
+    Place p;
+    NX_EXPECT(!p.space.makeLandFrom(rgba, 1, 1, 1, 10));
+    NX_EXPECT(p.space.makeLandFrom(rgba, 64, 48, 2, 10));
+    NX_EXPECT(fabsf(p.space.landSize() - 128) < 0.01f);
+    NX_EXPECT(fabsf(p.space.heightAt(-20, 0)) < 0.05f && fabsf(p.space.heightAt(20, 0) - 10) < 0.05f);
+    NX_EXPECT(fabsf(p.space.heightAt(-1, 0) - 5) < 0.5f);
+    // Flattened as any land, and made again from nothing as it was.
+    p.space.flatten(20, 0, 6, 3);
+    NX_EXPECT(fabsf(p.space.heightAt(20, 0) - 3) < 0.05f);
+    NX_EXPECT(p.space.makeLand(7, 32, 2, 4, 0.5f, false) && p.space.landSize() < 65);
+}
+
 NX_TEST(landHasWallsAtItsSides)
 {
     Place p;
@@ -930,6 +952,20 @@ NX_TEST(thingsAreHeldByBones)
                         hand = hand || robot.bone(i) == "hand.r";
                     check(hand);
                     check(robot.animate("wave"));
+                    // Its length, from it and from its model; and a moment of it, held there.
+                    float length = robot.animationLength;
+                    check(length > 0.1f && abs(Assets::model("shared:model/robot.glb").animationLength("wave") - length) < 0.001f);
+                    check(Assets::model("shared:model/robot.glb").animationLength("fly") == 0);
+                    robot.animationSpeed = 0;
+                    robot.animationTime = length * 0.5f;
+                    check(abs(robot.animationTime - length * 0.5f) < 0.001f);
+                    robot.animationTime = length * 1.25f;
+                    check(abs(robot.animationTime - length * 0.25f) < 0.001f);
+                }
+                if (frames == 7)
+                {
+                    check(abs(robot.animationTime - robot.animationLength * 0.25f) < 0.001f);
+                    robot.animationSpeed = 1;
                 }
                 if (frames > 10 && frames % 6 == 0)
                     seen.insertLast(held.worldPlace);
@@ -957,6 +993,7 @@ NX_TEST(thingsAreHeldByBones)
                     array<float> two = { 0, 1 };
                     check(!robot.animateBlend(wrong, two) && !robot.animateBlend(names, two));
                     robot.blendBy = 2;
+                    check(robot.animationLength == 0 && robot.animationTime == 0);
                     check(robot.blendBy == 2 && !robot.animated);
                     check(robot.animateLayer("wave", "chest") && !robot.layerPlayed);
                     check(!robot.animateLayer("wave", "tail") && !robot.animateLayer("fly", "chest"));
@@ -1402,6 +1439,34 @@ NX_TEST(lightsOnThePlane)
     r.step(3);
 }
 
+NX_TEST(meshVerticesMoveInPlace)
+{
+    gpu::Device* device = gpu::createNullDevice(64, 64);
+    CustomMesh* m = create<CustomMesh>(MemTag::Script);
+    m->device = device;
+    m->data.plane(1, 1, 4, { 1, 1, 1, 1 });
+    m->upload();
+    const gpu::Mesh first = m->mesh;
+    NX_EXPECT(first && !m->dynamic && !m->changed);
+    // Moved once: made again, to be written over; then written over where it is.
+    m->data.vertices[0].y = 2;
+    m->moved = true;
+    m->upload();
+    const gpu::Mesh second = m->mesh;
+    NX_EXPECT(second && m->dynamic && !m->moved && m->radius > 1);
+    m->data.vertices[0].y = 5;
+    m->moved = true;
+    m->upload();
+    NX_EXPECT(m->mesh == second && !m->moved && m->radius > 2.5f);
+    // Added to: made again, still to be written over.
+    m->data.vertex({ 0, 0, 0 }, { 0, 1, 0 }, { 1, 1, 1, 1 }, 0, 0);
+    m->changed = true;
+    m->upload();
+    NX_EXPECT(m->mesh && m->dynamic && !m->changed);
+    m->release();
+    destroy(device);
+}
+
 NX_TEST(scriptsUseSpace)
 {
     Rig r;
@@ -1431,6 +1496,12 @@ NX_TEST(scriptsUseSpace)
                 uint first = roof.vertices;
                 roof.cylinder(Vec3(), 1, 1, 0);
                 roof.move(first, Vec3(0, 1, 0), Vec3(0, 45, 0));
+                roof.setPlace(0, Vec3(0.5f, 3, 1));
+                roof.setColor(0, Green);
+                roof.setNormal(0, Vec3(0, 2, 0));
+                roof.setUv(0, 0.5f, 0.25f);
+                if ((roof.place(0) - Vec3(0.5f, 3, 1)).length() > 0.001f || abs(roof.color(0).g - 0.82f) > 0.01f || abs(roof.normal(0).y - 1) > 0.001f) { array<int> nope; nope[1] = 0; }
+                if (roof.place(99999).length() != 0) { array<int> nope; nope[1] = 0; }
                 @hero = Space::spawn(Vec3(0, 0, 0));
                 hero.name = "hero";
                 hero.mesh(roof, Blue);

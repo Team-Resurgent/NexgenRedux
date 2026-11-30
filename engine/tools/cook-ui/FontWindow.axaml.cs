@@ -730,6 +730,6 @@ public partial class FontWindow : Window
     private void Say(string text, bool wrong = false)
     {
         Status.Text = text;
-        Status.Foreground = SolidColorBrush.Parse(wrong ? "#F0625D" : "#E8ECF5");
+        Status.Wrong = wrong;
     }
 }

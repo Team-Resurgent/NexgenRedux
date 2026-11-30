@@ -98,7 +98,7 @@
       <Button x:Name="Cancel" Grid.Column="4" Content="Cancel" IsCancel="True" />
       <Button x:Name="Done" Grid.Column="5" Content="Done" Classes="accent" Width="90" HorizontalContentAlignment="Center" />
     </Grid>
-    <!-- What is going on, the width of the window. -->
-    <TextBlock x:Name="Status" Grid.Row="5" TextWrapping="Wrap" Foreground="#A8B2CB" MinHeight="20" />
+    <!-- What is going on, along the bottom, edge to edge. -->
+    <n:StatusBar x:Name="Status" Grid.Row="5" Margin="-16,0,-16,-16" />
   </Grid>
 </Window>

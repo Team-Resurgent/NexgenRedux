@@ -59,9 +59,29 @@ public partial class MidiImportWindow : Window
         : null;
 
     // A note of what a part would sound as: in the middle of what it plays, or its drum.
-    private async Task HearPart(Part p)
+    private Task HearPart(Part p) => HearPart(p, p.Choice.SelectedItem as string ?? "");
+
+    // What the pointer rests on, or the keys move to, in a part's list: heard a moment later, so passing over many
+    // plays only the one stopped at.
+    private CancellationTokenSource? _previewing;
+    private async Task Preview(Part p, string? choice)
     {
-        string choice = p.Choice.SelectedItem as string ?? "";
+        _previewing?.Cancel();
+        if (string.IsNullOrEmpty(choice) || choice == OwnLine) return;
+        CancellationTokenSource mine = _previewing = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(220, mine.Token);
+        }
+        catch (TaskCanceledException)
+        {
+            return;
+        }
+        await HearPart(p, choice);
+    }
+
+    private async Task HearPart(Part p, string choice)
+    {
         int shift = (int)(p.Shift.Value ?? 0);
         int key = p.Channel > 0 ? (p.Low + p.High) / 2 + shift : p.Drum;
         string? line = null;
@@ -231,6 +251,18 @@ public partial class MidiImportWindow : Window
         ToolTip.SetTip(part.Hear, "A note of it: in the middle of what it plays, or its drum");
         part.Hear.Click += async (_, _) => await HearPart(part);
         part.Choice.SelectionChanged += (_, _) => _ = Again();
+        // Each in the list heard as the pointer rests on it, or the keys move to it, while the song isn't playing.
+        part.Choice.ContainerPrepared += (_, e) =>
+        {
+            if (e.Container is ComboBoxItem item)
+                item.PointerEntered += (_, _) => { if (!_live.Playing) _ = Preview(part, item.Content as string); };
+        };
+        part.Choice.SelectionChanged += (_, _) =>
+        {
+            if (!_live.Playing && (part.Choice.IsDropDownOpen || part.Choice.IsKeyboardFocusWithin))
+                _ = Preview(part, part.Choice.SelectedItem as string);
+        };
+        part.Choice.DropDownClosed += (_, _) => _previewing?.Cancel();
         // Each change in the Sounds window heard at once, in the song as it plays.
         part.Edit.Click += (_, _) => new SoundWindow(part.Line.Text ?? "", line => { part.Line.Text = line; _ = Again(); }, line => { part.Line.Text = line; _ = Again(); }).Show(this);
         Grid.SetRow(label, row);

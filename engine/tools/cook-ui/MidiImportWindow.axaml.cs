@@ -70,6 +70,7 @@ public partial class MidiImportWindow : Window
     // What the pointer rests on, or the keys move to, in a part's list: heard a moment later, so passing over many
     // plays only the one stopped at.
     private CancellationTokenSource? _previewing;
+    private ComboBoxItem? _hovered;   // the item the pointer is on, heard once as it comes there
     private async Task Preview(Part p, string? choice)
     {
         _previewing?.Cancel();
@@ -260,9 +261,19 @@ public partial class MidiImportWindow : Window
         // Each in the list heard as the pointer rests on it, or the keys move to it, while the song isn't playing.
         part.Choice.ContainerPrepared += (_, e) =>
         {
-            if (e.Container is ComboBoxItem item)
-                item.PointerEntered += (_, _) => { if (!_live.Playing) _ = Preview(part, item.Content as string); };
+            if (e.Container is not ComboBoxItem item) return;
+            // Coming onto an item, the one chosen too: entering may not be told of it, but moving over it is.
+            void Over()
+            {
+                if (ReferenceEquals(_hovered, item)) return;
+                _hovered = item;
+                if (!_live.Playing) _ = Preview(part, item.Content as string);
+            }
+            item.PointerEntered += (_, _) => Over();
+            item.PointerMoved += (_, _) => Over();
+            item.PointerExited += (_, _) => { if (ReferenceEquals(_hovered, item)) _hovered = null; };
         };
+        part.Choice.DropDownOpened += (_, _) => _hovered = null;
         part.Choice.SelectionChanged += (_, _) =>
         {
             if (!_live.Playing && (part.Choice.IsDropDownOpen || part.Choice.IsKeyboardFocusWithin))

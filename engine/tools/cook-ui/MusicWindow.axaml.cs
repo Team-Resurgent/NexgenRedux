@@ -48,8 +48,10 @@ public partial class MusicWindow : Window
             _path = null;
             _clean = _song.Write();   // nothing in it to lose
             Shown();
+            Settled(blank: true);
         };
         _clean = _song.Write();
+        Settled(blank: true);
         // Changes not saved: asked about before the window goes.
         Closing += async (_, e) =>
         {
@@ -65,7 +67,14 @@ public partial class MusicWindow : Window
         SaveSong.Click += async (_, _) => await Save(false);
         SaveSongAs.Click += async (_, _) => await Save(true);
         // An edit, not the window showing it (which comes later, as text boxes tell): only then are the bytes changed.
-        SongTitle.TextChanged += (_, _) => { if (!_setting && SongTitle.Text != _song.ShownTitle) _song.Title = SongTitle.Text ?? ""; };
+        SongTitle.TextChanged += (_, _) =>
+        {
+            if (!_setting && SongTitle.Text != _song.ShownTitle)
+            {
+                _song.Title = SongTitle.Text ?? "";
+                Touched();
+            }
+        };
         Orders.SelectionChanged += (_, _) =>
         {
             if (_setting || Orders.SelectedIndex < 0) return;
@@ -109,11 +118,11 @@ public partial class MusicWindow : Window
                 await Preview(new SongCell { Note = Math.Clamp((int)(Octave.Value ?? 4) * 12 + 1, 1, 96), Instrument = _sample });
         };
         SampleName.TextChanged += (_, _) => { if (!_setting && SampleName.Text != Current.Shown) { Current.Title = SampleName.Text ?? ""; ShowSampleNames(); } };
-        SampleVolume.ValueChanged += (_, _) => { if (!_setting) { Current.Volume = (int)SampleVolume.Value; SampleVolumeText.Text = Current.Volume.ToString(); _changed = true; } };
-        LoopStart.ValueChanged += (_, _) => { if (!_setting) { Current.LoopStart = Math.Min(Current.Data.Length, (int)(LoopStart.Value ?? 0)); _changed = true; } };
-        LoopLength.ValueChanged += (_, _) => { if (!_setting) { Current.LoopLength = Math.Max(0, Math.Min(Current.Data.Length - Current.LoopStart, (int)(LoopLength.Value ?? 0))); _changed = true; } };
-        FineTune.ValueChanged += (_, _) => { if (!_setting) { Current.FineTune = Math.Clamp((int)(FineTune.Value ?? 0), -128, 127); _changed = true; } };
-        Relative.ValueChanged += (_, _) => { if (!_setting) { Current.Relative = Math.Clamp((int)(Relative.Value ?? 0), -96, 95); _changed = true; } };
+        SampleVolume.ValueChanged += (_, _) => { if (!_setting) { Current.Volume = (int)SampleVolume.Value; SampleVolumeText.Text = Current.Volume.ToString(); Touched(); } };
+        LoopStart.ValueChanged += (_, _) => { if (!_setting) { Current.LoopStart = Math.Min(Current.Data.Length, (int)(LoopStart.Value ?? 0)); Touched(); } };
+        LoopLength.ValueChanged += (_, _) => { if (!_setting) { Current.LoopLength = Math.Max(0, Math.Min(Current.Data.Length - Current.LoopStart, (int)(LoopLength.Value ?? 0))); Touched(); } };
+        FineTune.ValueChanged += (_, _) => { if (!_setting) { Current.FineTune = Math.Clamp((int)(FineTune.Value ?? 0), -128, 127); Touched(); } };
+        Relative.ValueChanged += (_, _) => { if (!_setting) { Current.Relative = Math.Clamp((int)(Relative.Value ?? 0), -96, 95); Touched(); } };
         SampleWav.Click += async (_, _) => await LoadWav();
         SampleClear.Click += (_, _) => { Remember(); _song.Samples[_sample - 1] = new SongSample(); ShowSample(); ShowSampleNames(); };
         SampleHear.Click += async (_, _) => await Preview(new SongCell { Note = Math.Clamp((int)(Octave.Value ?? 4) * 12 + 1, 1, 96), Instrument = _sample });
@@ -444,7 +453,7 @@ public partial class MusicWindow : Window
         _undo.Add(_song.Write());
         if (_undo.Count > 200) _undo.RemoveAt(0);
         _redo.Clear();
-        _changed = true;
+        Touched();
     }
 
     private void Step(List<byte[]> from, List<byte[]> to)
@@ -452,7 +461,7 @@ public partial class MusicWindow : Window
         if (from.Count == 0) return;
         to.Add(_song.Write());
         _song = Song.Read(from[^1]);
-        _changed = true;
+        Touched();
         from.RemoveAt(from.Count - 1);
         Shown();
     }
@@ -886,6 +895,32 @@ public partial class MusicWindow : Window
     // Whether the song has changes not saved.
     private bool Unsaved => _clean is null || !_song.Write().AsSpan().SequenceEqual(_clean);
 
+    // Whether the song is a new one with nothing done to it yet, and whether it has changed since it was saved or
+    // opened: New, Save and Save as only when they would do something.
+    private bool _blank = true, _dirty;
+
+    private void Touched()
+    {
+        _changed = true;
+        _dirty = true;
+        _blank = false;
+        ShowFileButtons();
+    }
+
+    private void Settled(bool blank)
+    {
+        _blank = blank;
+        _dirty = false;
+        ShowFileButtons();
+    }
+
+    private void ShowFileButtons()
+    {
+        NewSong.IsEnabled = !_blank;
+        SaveSong.IsEnabled = !_blank && (_dirty || _clean is null);
+        SaveSongAs.IsEnabled = !_blank;
+    }
+
     // Before the song is replaced: if it has changes not saved, whether to save them first, or not, or not go on.
     private async Task<bool> MayReplace(string doing)
     {
@@ -935,6 +970,7 @@ public partial class MusicWindow : Window
             bool xm = Path.GetExtension(path).Equals(".xm", StringComparison.OrdinalIgnoreCase);
             _path = xm ? path : null;
             _clean = xm ? _song.Write() : null;
+            Settled(blank: false);
             _order = 0;
             Shown();
         }
@@ -976,6 +1012,7 @@ public partial class MusicWindow : Window
         await File.WriteAllBytesAsync(path, _song.Write());
         _path = path;
         _clean = _song.Write();
+        Settled(blank: false);
         Status.Text = $"Saved {Path.GetFileName(path)}";
     }
 
@@ -1014,6 +1051,7 @@ public partial class MusicWindow : Window
         OpenPath(to);
         _path = null;   // saved where the user says, not the made one
         _clean = null;  // and not saved yet
+        Settled(blank: false);
         _lines.Clear();
         int fontAt = chosen.IndexOf("--soundfont");
         if (fontAt >= 0 && fontAt + 1 < chosen.Count)
@@ -1052,7 +1090,7 @@ public partial class MusicWindow : Window
         m.Volume = 64;
         m.LoopStart = 0;
         m.LoopLength = loop ? n : 0;
-        _changed = true;
+        Touched();
         ShowSample();
         ShowSampleNames();
         Status.Text = $"Instrument {_sample:X2}: {n} samples" + ((long)mono.Length * SampleRate / rate > MostSample ? ", cut to four million" : "");
@@ -1104,7 +1142,7 @@ public partial class MusicWindow : Window
             m.Pan = from.Pan;
             m.Header = from.Header;
             m.More = from.More;
-            _changed = true;
+            Touched();
             _lines[_sample] = line;
             ShowSample();
             ShowSampleNames();

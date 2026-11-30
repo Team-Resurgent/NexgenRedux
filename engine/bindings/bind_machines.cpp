@@ -270,6 +270,9 @@ namespace nx
         bool systemCharging() { return windows::available() ? windows::charging() : mac::available() ? mac::charging() : linux_::available() ? linux_::charging() : false; }
     }
 
+    bool windowWaits() { return windowVsync(); }
+    void setWindowWaits(bool on) { g_vsync = on; }
+
     void bindMachines(Binder& b)
     {
         b.enumType("Pointer", "How the mouse pointer looks over the window.");

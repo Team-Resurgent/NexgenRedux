@@ -442,6 +442,13 @@ namespace nx
                 return true;
             }
 
+            bool onScreen(int x, int y, u32 width, u32 height) const override
+            {
+                // Enough of its top to take hold of, on a monitor that is there.
+                const RECT top = { x, y, x + static_cast<LONG>(width), y + 40 };
+                return MonitorFromRect(&top, MONITOR_DEFAULTTONULL) != nullptr && height > 0;
+            }
+
             bool setWindowPlace(int x, int y) override
             {
                 if (m_window == nullptr || m_fullscreen)

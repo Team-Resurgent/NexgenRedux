@@ -2284,15 +2284,46 @@ namespace nx
         }
     }
 
-    void loadSettings(Services& s)
+    namespace
+    {
+        // The window is the engine's to remember, on a computer, as a program's is.
+        bool hasWindow(const Services& s)
+        {
+            const char* name = s.platform->name();
+            return strcmp(name, "Windows") == 0 || strcmp(name, "Linux") == 0 || strcmp(name, "macOS") == 0;
+        }
+    }
+
+    void loadSettings(Services& s, bool window)
     {
         s.input->loadBindings(s.save->get("bindings", ""));
         s.audio->setMasterVolume(static_cast<float>(atof(s.save->get("volume", "1"))));
         s.input->setStickPointer(strcmp(s.save->get("stickPointer", "0"), "1") == 0);
         s.input->setRumbleOn(strcmp(s.save->get("rumble", "1"), "1") == 0);
-        if (s.net)
+        if (window && hasWindow(s))
         {
-            s.net->setMeetingPlace(s.save->get("meeting", ""));
+            // As it was left: its size and place while it was neither maximised nor full-screen, then those.
+            unsigned w = 0, h = 0;
+            int x = 0, y = 0;
+            if (sscanf(s.save->get("window.size", ""), "%u %u", &w, &h) == 2 && w >= 160 && h >= 120 && w <= 16384 && h <= 16384)
+            {
+                s.platform->setWindowSize(w, h);
+            }
+            if (sscanf(s.save->get("window.place", ""), "%d %d", &x, &y) == 2 && s.platform->onScreen(x, y, w ? w : 640, h ? h : 480))
+            {
+                s.platform->setWindowPlace(x, y);
+            }
+            if (strcmp(s.save->get("window.maximised", "0"), "1") == 0)
+            {
+                s.platform->setMaximised(true);
+            }
+            if (strcmp(s.save->get("window.fullscreen", "0"), "1") == 0)
+            {
+                s.platform->setFullscreen(true);
+            }
+            const bool waits = strcmp(s.save->get("window.vsync", "1"), "1") == 0;
+            setWindowWaits(waits);
+            s.device->setWait(waits);
         }
         for (u32 i = 0; i < static_cast<u32>(Bus::Count); i++)
         {
@@ -2302,7 +2333,7 @@ namespace nx
         }
     }
 
-    void saveSettings(Services& s)
+    void saveSettings(Services& s, bool window)
     {
         const auto volume = [&](const char* key, float value)
         {
@@ -2313,9 +2344,23 @@ namespace nx
         s.save->set("bindings", s.input->saveBindings().c_str());
         s.save->set("stickPointer", s.input->stickPointer() ? "1" : "0");
         s.save->set("rumble", s.input->rumbleOn() ? "1" : "0");
-        if (s.net)
+        if (window && hasWindow(s))
         {
-            s.save->set("meeting", s.net->meetingPlace().c_str());
+            const bool full = s.platform->fullscreen(), big = s.platform->maximised();
+            int x = 0, y = 0;
+            u32 w = 0, h = 0;
+            s.device->size(w, h);
+            char text[48];
+            if (!full && !big && w && h && s.platform->windowPlace(x, y))
+            {
+                snprintf(text, sizeof(text), "%u %u", static_cast<unsigned>(w), static_cast<unsigned>(h));
+                s.save->set("window.size", text);
+                snprintf(text, sizeof(text), "%d %d", x, y);
+                s.save->set("window.place", text);
+            }
+            s.save->set("window.maximised", big ? "1" : "0");
+            s.save->set("window.fullscreen", full ? "1" : "0");
+            s.save->set("window.vsync", windowWaits() ? "1" : "0");
         }
         volume("volume", s.audio->masterVolume());
         for (u32 i = 0; i < static_cast<u32>(Bus::Count); i++)

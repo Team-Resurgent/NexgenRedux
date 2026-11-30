@@ -46,8 +46,10 @@ namespace nx
     };
 
     // Volumes and bindings, to and from the save.
-    void loadSettings(Services& services);
-    void saveSettings(Services& services);
+    // What the player chose that the engine keeps: volumes, bindings, rumble, the stick pointer, and with `window`, the
+    // window as it was left on a computer: its size, place, maximised, full-screen and vsync.
+    void loadSettings(Services& services, bool window = false);
+    void saveSettings(Services& services, bool window = false);
 
     // Registers everything. The services must outlive the script host.
     bool bindEngine(Binder& binder, Services& services);

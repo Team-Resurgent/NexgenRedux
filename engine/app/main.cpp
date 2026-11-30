@@ -59,6 +59,7 @@ namespace
         bool bench = false;
         size_t budget = 0;
         u32 width = 1280, height = 720;
+        bool sized = false;        // the size was given: not the one the window was left at
         bool hidden = false;
         bool clean = false;        // demos without their captions, for footage
         bool null = false;
@@ -607,7 +608,9 @@ namespace
             {
                 save.setReadOnly();
             }
-            loadSettings(services);
+            // The window as it was left, unless this is a run to repeat: a capture, a tour, a demo, a size given.
+            const bool ownWindow = !(options.frames || options.tour || options.demo > 0 || options.docs || options.hidden || options.null || options.sized);
+            loadSettings(services, ownWindow);
             services.development = options.dev;
             services.debugger = &debugger;
             // While scripts are stopped the window still answers, though nothing in it moves.
@@ -809,7 +812,7 @@ namespace
             coroutines.shutdown();
             host.shutdown();
             audio.shutdown();
-            saveSettings(services);
+            saveSettings(services, ownWindow);
             save.flush();
             assets.trim();
             if (ok && assets.stats().inUse)
@@ -901,7 +904,7 @@ int main(int argc, char** argv)
         else if (strcmp(a, "--tour") == 0) options.tour = atoi(value(i));
         else if (strcmp(a, "--demo") == 0) options.demo = static_cast<float>(atof(value(i)));
         else if (strcmp(a, "--budget") == 0) options.budget = static_cast<size_t>(atof(value(i)) * 1024 * 1024);
-        else if (strcmp(a, "--size") == 0) { options.width = static_cast<u32>(atoi(value(i))); options.height = static_cast<u32>(atoi(value(i))); }
+        else if (strcmp(a, "--size") == 0) { options.width = static_cast<u32>(atoi(value(i))); options.height = static_cast<u32>(atoi(value(i))); options.sized = true; }
         else if (strcmp(a, "--hidden") == 0) options.hidden = true;
         else if (strcmp(a, "--clean") == 0) options.clean = true;
         else if (strcmp(a, "--null") == 0) options.null = true;

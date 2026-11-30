@@ -249,6 +249,8 @@ namespace nx
         // Where the window's top left is on the desktop, and moving it there.
         virtual bool windowPlace(int&, int&) { return false; }
         virtual bool setWindowPlace(int, int) { return false; }
+        // Whether a window there, so big, would be seen: on a display that is still there. True where it can't be told.
+        virtual bool onScreen(int, int, u32, u32) const { return true; }
         // The smallest the player may make it, in pixels: 0 for no less than the system's own.
         virtual bool setMinimumSize(u32, u32) { return false; }
         virtual bool setMaximised(bool) { return false; }

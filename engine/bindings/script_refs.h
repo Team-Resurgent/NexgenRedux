@@ -101,6 +101,9 @@ namespace nx
     struct Pixels;
     // A picture's pixels, RGBA from the top left, for other parts of the bindings to read.
     bool pixelsOf(const Pixels* p, const u8*& rgba, u32& width, u32& height);
+    // Whether frames wait for the screen's refresh, as Window::vsync says; setting it only says so, and the device is told apart.
+    bool windowWaits();
+    void setWindowWaits(bool on);
     // A saved: name as the file it is kept in, if it is short and plain and ends as asked (".png", ".wav").
     bool savedFileName(const std::string& name, const char* ending, std::string& kept);
     // The last frame shown; nullptr where the GPU can't read it back, or in the middle of drawing.

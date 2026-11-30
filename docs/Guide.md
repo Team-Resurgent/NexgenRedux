@@ -1742,11 +1742,14 @@ room.meet("games.example.com");               // or "1.2.3.4:27300"
 room.host("my game", "Sam");                  // listed there, as well as on this network
 ```
 
+`Net::meetingPlace` sets one for every room made after it. It is the game's: the engine doesn't keep it between runs, so a
+game that lets the player choose a server saves it with `Save::set` and sets it again as it starts.
+
 A room that is hosted is listed there; `find` asks it as well as the local network, and `foundFar(i)` says which were found
 there. Joining one of those, the meeting place introduces the two players, so that each one's router lets the other's packets
 in, and they play directly; if a router won't have it, the meeting place passes their packets on, between those two only and
-only so much a second, and `relayed(player)` says so. The player can choose a meeting place once, in the settings, as
-`Net::meetingPlace`, kept between runs; every room meets there unless it is told otherwise. A room whose host has let its port
+only so much a second, and `relayed(player)` says so. A game can let the player choose a meeting place, as
+`Net::meetingPlace`, which it keeps itself; every room meets there unless it is told otherwise. A room whose host has let its port
 (27310) through the router can also be joined by address, as `room.join("my game", "games.example.com:27310", "Alex")`, with
 no meeting place at all.
 
@@ -1811,6 +1814,14 @@ float hz = Window::refreshRate;            // how often the display it is on ref
 pass over each view once it is drawn, cheap and on every GPU with effects; `AntialiasMsaa` with four samples to a pixel on
 Windows, Linux and macOS, the cleanest. A view whose look reads its depth (occlusion, reflections, focus, exposure) is smoothed
 as by FXAA instead, and so is every view where the GPU can't. Text and the interface stay sharp either way.
+
+The engine remembers the window as the player left it, as any program does: its size and place, whether it was maximised or
+full-screen, and vsync. It opens so next time; a game that sets them as it starts sets them over that. Runs that are to be
+repeated (`--frames`, `--demo`, `--tour`, `--hidden`, `--size`) open as they always do, and change nothing kept.
+
+Who keeps what the player chooses: the engine keeps the volumes, key and button bindings, rumble, the stick pointer and the
+window. The game keeps everything else it lets the player choose, with `Save::set`, and sets it again as it starts: the
+audio output and microphone, antialias, `Space::hdr` and `Space::exposure`, and the meeting place.
 
 A picture as the pointer is the system's own on Windows and macOS; elsewhere the engine hides the system's and draws the
 picture where it is, and on a console it is drawn instead of the arrow. Up to 256 pixels a side; null, or choosing a pointer,

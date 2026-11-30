@@ -1667,8 +1667,8 @@ The network: rooms for games on the same one or met on the internet, the web, an
 |---|---|
 | `bool Net::get_available() property` | Whether there is one. |
 | `string Net::get_address() property` | This machine's own, or empty while it has none. |
-| `string Net::get_meetingPlace() property` | The player's choice of meeting place on the internet, kept between runs: every room meets there, unless its own `meet` says otherwise. Empty for none. |
-| `void Net::set_meetingPlace(const string &in) property` | The player's choice of meeting place on the internet, `name` or `name:port`, kept between runs. Rooms made after it is set meet there. |
+| `string Net::get_meetingPlace() property` | Where every room meets on the internet, unless its own `meet` says otherwise. Empty for none. The game keeps it, if a player can choose it. |
+| `void Net::set_meetingPlace(const string &in) property` | Where rooms meet on the internet, `name` or `name:port`: rooms made after it is set meet there. Not kept between runs: a game that lets the player choose saves it with Save::set and sets it again as it starts. |
 | `Request@ Net::get(const string &in url)` | Asks for a web page, or anything else. |
 | `Request@ Net::post(const string &in url, const string &in body, const string &in type = "application/x-www-form-urlencoded")` | Sends something, and waits for the answer. |
 

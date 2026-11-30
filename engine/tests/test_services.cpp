@@ -1,5 +1,6 @@
 #include "test.h"
 #include "rig.h"
+#include "bindings/script_refs.h"
 
 #include "assets/formats.h"
 #include <vector>
@@ -620,4 +621,42 @@ NX_TEST(inputIsRecordedAndReplayed)
     input.update(idle, dt);
     NX_EXPECT(!input.replaying() && !input.held(Action::Right));
     NX_EXPECT(!input.replay("not one"));
+}
+
+NX_TEST(theEngineKeepsTheWindowAndTheGameTheRest)
+{
+    Rig r;
+    r.platform.platformName = "Windows";
+    r.net.setMeetingPlace("games.example.com");
+    saveSettings(r.services, true);
+    NX_EXPECT(strcmp(r.save.get("window.size", ""), "1280 720") == 0 && strcmp(r.save.get("window.place", ""), "100 80") == 0);
+    NX_EXPECT(strcmp(r.save.get("window.fullscreen", ""), "0") == 0 && strcmp(r.save.get("window.vsync", ""), "1") == 0);
+    NX_EXPECT(strcmp(r.save.get("meeting", ""), "") == 0);   // the game's to keep
+    // Maximised: its size and place as they were before.
+    r.platform.big = true;
+    r.platform.x = 0;
+    saveSettings(r.services, true);
+    NX_EXPECT(strcmp(r.save.get("window.place", ""), "100 80") == 0 && strcmp(r.save.get("window.maximised", ""), "1") == 0);
+    // Opened again as it was left.
+    r.save.set("window.size", "800 600");
+    r.save.set("window.place", "50 60");
+    r.save.set("window.fullscreen", "1");
+    r.save.set("window.vsync", "0");
+    r.platform.big = false;
+    loadSettings(r.services, true);
+    NX_EXPECT(r.platform.width == 800 && r.platform.height == 600 && r.platform.x == 50 && r.platform.y == 60);
+    NX_EXPECT(r.platform.big && r.platform.isFull && !windowWaits());
+    // Not where no display is any more; nor in a run to repeat, nor on a console.
+    r.platform.x = r.platform.y = 0;
+    r.platform.seen = false;
+    loadSettings(r.services, true);
+    NX_EXPECT(r.platform.x == 0 && r.platform.y == 0);
+    r.platform.seen = true;
+    r.platform.isFull = false;
+    loadSettings(r.services, false);
+    NX_EXPECT(!r.platform.isFull);
+    r.platform.platformName = "Xbox";
+    loadSettings(r.services, true);
+    NX_EXPECT(!r.platform.isFull);
+    setWindowWaits(true);
 }

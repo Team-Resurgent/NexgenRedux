@@ -340,8 +340,8 @@ namespace nx
         b.names("Net");
         b.function("bool get_available() property", NX_FN(netAvailable), "Whether there is one.");
         b.function("string get_address() property", NX_FN(netAddress), "This machine's own, or empty while it has none.");
-        b.function("string get_meetingPlace() property", NX_FN(netMeetingPlace), "The player's choice of meeting place on the internet, kept between runs: every room meets there, unless its own `meet` says otherwise. Empty for none.");
-        b.function("void set_meetingPlace(const string &in) property", NX_FN(netSetMeetingPlace), "The player's choice of meeting place on the internet, `name` or `name:port`, kept between runs. Rooms made after it is set meet there.");
+        b.function("string get_meetingPlace() property", NX_FN(netMeetingPlace), "Where every room meets on the internet, unless its own `meet` says otherwise. Empty for none. The game keeps it, if a player can choose it.");
+        b.function("void set_meetingPlace(const string &in) property", NX_FN(netSetMeetingPlace), "Where rooms meet on the internet, `name` or `name:port`: rooms made after it is set meet there. Not kept between runs: a game that lets the player choose saves it with Save::set and sets it again as it starts.");
         b.function("Request@ get(const string &in url)", NX_FN(webGet), "Asks for a web page, or anything else.");
         b.function("Request@ post(const string &in url, const string &in body, const string &in type = \"application/x-www-form-urlencoded\")", NX_FN(webPost), "Sends something, and waits for the answer.");
         b.names("");

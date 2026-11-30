@@ -152,7 +152,22 @@ namespace nx::test
 
         u64 totalMemory() override { return 0; }
         u64 freeMemory() override { return 0; }
-        const char* name() const override { return "test"; }
+        const char* name() const override { return platformName; }
+
+        // A window, for tests that act as a computer: what was asked of it.
+        const char* platformName = "test";
+        bool isFull = false, big = false, seen = true;
+        int x = 100, y = 80;
+        u32 width = 0, height = 0;
+        bool desk() const { return strcmp(platformName, "test") != 0; }   // otherwise only the screen, as a console
+        bool setFullscreen(bool on) override { isFull = on && desk(); return desk(); }
+        bool fullscreen() const override { return isFull; }
+        bool setMaximised(bool on) override { big = on && desk(); return desk(); }
+        bool maximised() const override { return big; }
+        bool windowPlace(int& outX, int& outY) override { outX = x; outY = y; return desk(); }
+        bool setWindowPlace(int toX, int toY) override { if (desk()) { x = toX; y = toY; } return desk(); }
+        bool setWindowSize(u32 w, u32 h) override { if (desk()) { width = w; height = h; } return desk(); }
+        bool onScreen(int, int, u32, u32) const override { return seen; }
     };
 
     inline const char kShip[] = "showcase/parallax/asset/ship.png";

@@ -773,6 +773,16 @@ namespace nx
                 return m_display && XTranslateCoordinates(m_display, m_window, DefaultRootWindow(m_display), 0, 0, &x, &y, &child);
             }
 
+            bool onScreen(int x, int y, u32 width, u32 height) const override
+            {
+                if (m_display == nullptr)
+                {
+                    return true;
+                }
+                const int w = DisplayWidth(m_display, DefaultScreen(m_display)), h = DisplayHeight(m_display, DefaultScreen(m_display));
+                return height > 0 && x + static_cast<int>(width) > 40 && x < w - 40 && y >= 0 && y < h - 40;
+            }
+
             bool setWindowPlace(int x, int y) override
             {
                 if (m_display == nullptr || m_fullscreen)

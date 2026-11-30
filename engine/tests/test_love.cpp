@@ -298,3 +298,59 @@ NX_TEST(drawingEffectsAreAskedFor)
     r.step(2);
     NX_EXPECT(r.screens.depth() == 1);
 }
+
+NX_TEST(mathsAndCamerasFromOtherEngines)
+{
+    Rig r;
+    NX_EXPECT(r.ok);
+    open(r, R"(
+        #include "engine:camera.as"
+        float near(float v) { return int(v * 100 + (v < 0 ? -0.5f : 0.5f)) / 100.0f; }
+        string at(Vec3 p) { return "" + near(p.x) + "," + near(p.y) + "," + near(p.z); }
+        class A : Screen
+        {
+            CameraRig orbit(CameraOrbit);
+            Entity@ hero;
+            void onEnter()
+            {
+                // Vectors, turns and the plane's tests.
+                Save::set("vec", at(Vec3(0, 0, 0).moveTowards(Vec3(10, 0, 0), 3)) + " " + at(Vec3(1, -1, 0).reflect(Vec3(0, 1, 0))) + " " + near(Vec3(1, 0, 0).angleTo(Vec3(0, 1, 0))) + " " +
+                    near(Vec2(0, 0).lerp(Vec2(4, 8), 0.25f).y) + " " + near(wrap(370, -180, 180)) + " " + near(deltaAngle(350, 10)) + " " + near(remap(5, 0, 10, 100, 200)));
+                Quat q(Vec3(0, 1, 0), 90);
+                Quat half = Quat().slerp(q, 0.5f);
+                Quat facing = lookRotation(Vec3(1, 0, 0));
+                Save::set("quat", at(q * Vec3(0, 0, 1)) + " " + near(half.angleTo(q)) + " " + at(facing.forward()) + " " + at((q * q.inverse()) * Vec3(1, 2, 3)) + " " + at(Quat(Vec3(0, 45, 0)).angles()));
+                Rect a(0, 0, 10, 10), b(5, 5, 10, 10);
+                Vec2 cross;
+                bool crossed = linesCross(Vec2(0, 0), Vec2(10, 10), Vec2(0, 10), Vec2(10, 0), cross);
+                array<Vec2> tri = { Vec2(0, 0), Vec2(10, 0), Vec2(0, 10) };
+                Vec2 shot;
+                Save::set("rect", "" + a.overlaps(b) + " " + a.intersection(b).width + " " + a.contains(Vec2(10, 5)) + " " + a.touchesCircle(Vec2(12, 5), 2.5f) + " " + crossed + " " + cross.x + " " +
+                    insidePolygon(Vec2(2, 2), tri) + insidePolygon(Vec2(8, 8), tri) + " " + lineHitsCircle(Vec2(-10, 0), Vec2(10, 0), Vec2(0, 0), 2, shot) + " " + shot.x);
+
+                // Cameras: round a place, and behind an entity.
+                orbit.target = Vec3(0, 1, 0);
+                orbit.pitch = 0;
+                orbit.distance = 5;
+                @hero = Space::spawn(Vec3(3, 0, 0));
+                hero.orientation = Quat(Vec3(0, 1, 0), 30);
+                Save::set("turned", at(hero.orientation.forward()));
+            }
+            void update(float dt)
+            {
+                orbit.update(dt);
+                Save::set("orbit", at(Space::eye) + " " + at(orbit.flatRight()));
+                Space::orthographic = 10;
+                Space::roll = 5;
+                Space::debugLine(Vec3(0, 0, 0), Vec3(1, 1, 1));
+                Space::debugSphere(Vec3(0, 0, 0), 1);
+            }
+        }
+    )");
+    NX_EXPECT(!r.screens.failed());
+    NX_EXPECT(saved(r, "vec", "3,0,0 1,1,0 90 2 10 20 150"));
+    NX_EXPECT(saved(r, "quat", "1,0,0 45 1,0,0 1,2,3 0,45,0"));
+    NX_EXPECT(saved(r, "rect", "true 5 false true true 5 truefalse true -2"));
+    NX_EXPECT(saved(r, "turned", "0.5,0,0.87"));
+    NX_EXPECT(saved(r, "orbit", "0,1,5 1,0,0"));
+}

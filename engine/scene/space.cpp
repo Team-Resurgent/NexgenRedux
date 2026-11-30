@@ -469,6 +469,12 @@ float4 effect(float2 uv, float4 color)
             m_solids->device()->destroyMesh(m_navMesh);
             m_navMesh = {};
         }
+        if (m_debugMesh && m_solids)
+        {
+            m_solids->device()->destroyMesh(m_debugMesh);
+            m_debugMesh = {};
+        }
+        m_debug.clear();
         freeCards();
         clearMists();
         clearVoxels();
@@ -750,6 +756,11 @@ float4 effect(float2 uv, float4 color)
     {
         m_look.exposureAdapt = 1 - expf(-dt * m_exposureSpeed);
         m_time += dt;
+        if (m_debugOld)
+        {
+            m_debug.clear();
+        }
+        m_debugOld = true;
         listen(dt);
         stream();
         animate(dt);
@@ -1436,7 +1447,22 @@ float4 effect(float2 uv, float4 color)
     {
         const float x = m_lastSize.x > 0 ? (screen.x - m_lastAt.x) / m_lastSize.x * 2 - 1 : 0;
         const float y = m_lastSize.y > 0 ? 1 - (screen.y - m_lastAt.y) / m_lastSize.y * 2 : 0;
+        if (m_lastOrtho)
+        {
+            return m_lastView.forward;   // all alike
+        }
         return (m_lastView.forward + m_lastView.right * x + m_lastView.up * y).normalized();
+    }
+
+    Vec3 Space::rayStart(const Vec2& screen) const
+    {
+        if (!m_lastOrtho)
+        {
+            return m_lastView.eye;
+        }
+        const float x = m_lastSize.x > 0 ? (screen.x - m_lastAt.x) / m_lastSize.x * 2 - 1 : 0;
+        const float y = m_lastSize.y > 0 ? 1 - (screen.y - m_lastAt.y) / m_lastSize.y * 2 : 0;
+        return m_lastView.eye + m_lastView.right * x + m_lastView.up * y - m_lastView.forward * m_far;
     }
 
     void Space::boundsOf(const Appearance& a, const Mat4& world, Vec3& middle, float& radius) const
@@ -1644,10 +1670,36 @@ float4 effect(float2 uv, float4 color)
         }
         const float aspect = static_cast<float>(view.area.width) / static_cast<float>(view.area.height);
         const float angle = m_angle * kDegrees;
-        view.view = Mat4::lookAt(m_from, m_to, { 0, 1, 0 });
-        view.projection = Mat4::perspective(angle, aspect, 0.1f, m_far);
+        // Up, rolled about the way it looks.
+        Vec3 skyward(0, 1, 0);
+        if (m_roll != 0)
+        {
+            const Vec3 ahead = (m_to - m_from).normalized();
+            if (ahead.dot(ahead) > 0.5f)
+            {
+                skyward = Quat::axisAngle(ahead, -m_roll * kDegrees).rotate(skyward);
+            }
+        }
+        view.view = Mat4::lookAt(m_from, m_to, skyward);
+        if (m_ortho > 0)
+        {
+            // Depth from the eye to as far as it sees, 0 to 1 as the GPUs here have it.
+            const float halfH = m_ortho * 0.5f, halfW = halfH * aspect, nearest = -m_far, farthest = m_far;
+            Mat4 o;
+            o.m[0] = 1.0f / halfW;
+            o.m[5] = 1.0f / halfH;
+            o.m[10] = 1.0f / (nearest - farthest);
+            o.m[14] = nearest / (nearest - farthest);
+            view.projection = o;
+        }
+        else
+        {
+            view.projection = Mat4::perspective(angle, aspect, 0.1f, m_far);
+        }
+        m_lastOrtho = m_ortho > 0;
         view.eye = m_from;
-        const float tall = tanf(angle * 0.5f);
+        // In orthographic, everything as big as it is a metre away at the angle that sees so much.
+        const float tall = m_ortho > 0 ? m_ortho * 0.5f : tanf(angle * 0.5f);
         view.right = Vec3(view.view.m[0], view.view.m[4], view.view.m[8]) * (tall * aspect);
         view.up = Vec3(view.view.m[1], view.view.m[5], view.view.m[9]) * tall;
         view.forward = Vec3(-view.view.m[2], -view.view.m[6], -view.view.m[10]);
@@ -1736,8 +1788,8 @@ float4 effect(float2 uv, float4 color)
             float radius;
             boundsOf(a, placed, middle, radius);
             const Vec3 d = middle - m_from;
-            const float far = sqrtf(d.dot(d));
-            const float size = radius / (fmaxf(far - radius, 0.1f) * tall);  // of half the picture
+            const float far = m_ortho > 0 ? 1.0f : sqrtf(d.dot(d));
+            const float size = radius / (m_ortho > 0 ? tall : fmaxf(far - radius, 0.1f) * tall);  // of half the picture
             const bool seen = frustum.sees(middle, radius) && size > 0.004f;
             // With some give, so that it doesn't change its mind every frame.
             static const float enough[2] = { 0.16f, 0.05f };
@@ -2007,7 +2059,7 @@ float4 effect(float2 uv, float4 color)
         {
             device.spaceLook(m_look, view.area);
         }
-        if (m_showShapes || m_showNavigation)
+        if (m_showShapes || m_showNavigation || m_debug.vertices.count())
         {
             drawOverlays();
         }

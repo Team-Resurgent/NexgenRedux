@@ -817,6 +817,35 @@ A Bezier curve on the plane: it starts at its first control point and ends at it
 | `float fractalNoise(float x, float y, float z = 0, uint octaves = 4, float roughness = 0.5f)` | Layers of it, each twice as fine and roughness as strong as the last, still -1 to 1: land, clouds, fire. |
 | `void noiseSeed(uint seed)` | Another pattern, the same every time for the same seed. |
 
+## Rect
+
+A rectangle on the plane, from its top left: for hit tests on the canvas and in menus, without colliders. With the tests after it for circles, lines and polygons.
+
+| | |
+|---|---|
+| `Rect()` | Nothing, at 0, 0. |
+| `Rect(float x, float y, float width, float height)` | From its top left and size. |
+| `Rect(const Vec2 &in place, const Vec2 &in size)` | The same, as two Vec2s. |
+| `float x` | Its left. |
+| `float y` | Its top. |
+| `float width` | Across. |
+| `float height` | Down. |
+| `float get_right() const property` | x + width. |
+| `float get_bottom() const property` | y + height. |
+| `bool contains(const Vec2 &in point) const` | Whether a point is inside: the mouse over a button. |
+| `bool overlaps(const Rect &in other) const` | Whether two overlap. |
+| `Rect intersection(const Rect &in other) const` | Where they overlap; nothing if they don't. |
+| `Rect merged(const Rect &in other) const` | The smallest that holds both. |
+| `Vec2 get_center() const property` | Its middle. |
+| `Vec2 nearest(const Vec2 &in point) const` | The place in it nearest a point: the point itself if it is inside. |
+| `bool touchesCircle(const Vec2 &in center, float radius) const` | Whether a circle overlaps it: a ball and a brick. |
+| `Rect moved(const Vec2 &in by) const` | The same size, somewhere else. |
+| `Rect grown(float by) const` | Bigger by so much on every side; smaller if less than 0. |
+| `bool circlesTouch(const Vec2 &in a, float radiusA, const Vec2 &in b, float radiusB)` | Whether two circles overlap. |
+| `bool insidePolygon(const Vec2 &in point, const array<Vec2> &in corners)` | Whether a point is inside a polygon, either way round, concave too. |
+| `bool linesCross(const Vec2 &in from1, const Vec2 &in to1, const Vec2 &in from2, const Vec2 &in to2, Vec2 &out at)` | Whether two lines cross, and where. |
+| `bool lineHitsCircle(const Vec2 &in from, const Vec2 &in to, const Vec2 &in center, float radius, Vec2 &out at)` | Whether a line from one place to another meets a circle, and where it first does: a shot and a target. |
+
 ## Entity
 
 Something in the scene. A handle is always safe: once the entity has been destroyed, alive is false and nothing done to it has any effect.
@@ -996,6 +1025,8 @@ Entities that move, collide and are drawn by the engine. Each screen has its own
 | `Vec3 toSpace(const Vec3 &in place) const` | Where a place of its own is in space, as it is turned and sized: its hand, or the end of its gun. |
 | `Vec3 get_angles() const property` | Degrees it is tipped, turned and rolled: about x, y and z. |
 | `void set_angles(const Vec3 &in) property` | Turns it. |
+| `Quat get_orientation() const property` | How it is turned, as a Quat: to turn it smoothly with slerp, or put turns together. |
+| `void set_orientation(const Quat &in) property` | Turns it so. |
 | `Vec3 get_size() const property` | Its size along each axis; 1 is normal. |
 | `void set_size(const Vec3 &in) property` | Resizes it. |
 | `Vec3 get_forward() const property` | Which way it faces: z, turned as it is. |
@@ -1104,6 +1135,11 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::focus(float distance, float depth = 1, float blur = 10, float falloff = 6, float bokeh = 1)` | Depth of field: sharp at so many metres and depth either side, blurred further from it, most so falloff metres on, by blur pixels across (at 720 high); the brightest spread into round bokeh, by bokeh. A distance of 0 for none. Where `depthEffects`. |
 | `void Space::autoExposure(float brightness = 0.4, float range = 2.5, float speed = 2)` | Makes the view brighter or darker, gradually, toward an average brightness (0 to 1), by as much as range times either way, as eyes adjust going in and out of the dark. 0 for none. Where `depthEffects`. |
 | `bool Space::get_showShapes() property` | Whether colliders are drawn. |
+| `void Space::debugLine(const Vec3 &in from, const Vec3 &in to, const Color &in color = White)` | A line in space, drawn by Space::draw until the script asks for others in a later update: ask for them each update, as things move. For seeing what a script does: where it aims, what it sees. Up to 20000 lines. |
+| `void Space::debugRay(const Vec3 &in from, const Vec3 &in way, const Color &in color = White)` | An arrow from a place along a direction, as long as it is. |
+| `void Space::debugBox(const Vec3 &in middle, const Vec3 &in size, const Quat &in turn = Quat(), const Color &in color = White)` | The edges of a box: bounds, a trigger, an area. |
+| `void Space::debugSphere(const Vec3 &in middle, float radius, const Color &in color = White)` | Three rings of a ball: a reach, a range of hearing. |
+| `void Space::debugGrid(const Vec3 &in middle, float size = 10, float spacing = 1, const Color &in color = Color(0.5f, 0.5f, 0.5f))` | Lines across the ground, so far apart. |
 | `void Space::set_showShapes(bool) property` | Draws every collider as lines over the view, to see what touches what: grey walls, green bodies (darker asleep), blue walkers, orange ragdolls, yellow areas that only feel. |
 | `bool Space::get_showNavigation() property` | Whether where things can walk is drawn. |
 | `void Space::set_showNavigation(bool) property` | Draws the squares that navigate found can be walked on, in green. |
@@ -1195,6 +1231,11 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `bool Space::toScreen(const Vec3 &in place, Vec2 &out screen)` | Where a place was when last drawn. False if it is behind the camera. |
 | `Vec3 Space::ray(const Vec2 &in screen)` | The direction from the camera through a place on the screen. |
 | `Vec3 Space::get_eye() property` | Where the camera is. |
+| `Vec3 Space::rayFrom(const Vec2 &in screen)` | Where a ray through a place on the screen starts: the eye, or in orthographic, behind that place. With ray(), for picking whichever the camera is. |
+| `float Space::get_orthographic() property` | How many metres the camera sees from top to bottom when nothing is smaller for being farther away: isometric and strategy views, a map. 0, as at first, sees in perspective, as camera()'s angle says. |
+| `void Space::set_orthographic(float) property` | Sets it; 0 for perspective. Looks that read depth (occlusion, reflections, focus, exposure, depthAt) are for perspective. |
+| `float Space::get_roll() property` | Degrees the camera is rolled about the way it looks, clockwise as it sees: a plane banking, a car leaning into a bend. |
+| `void Space::set_roll(float) property` | Rolls it; 0, as at first, keeps it level. |
 | `uint Space::get_drawn() property` | How many entities were drawn last. |
 | `uint Space::drawnAt(uint level)` | How many at a level of detail: 0 is all of it, 2 the least. |
 | `uint Space::get_hidden() property` | How many were out of sight or too small. |
@@ -1901,6 +1942,12 @@ A place or a direction, across and down. Vec3 is the same with z.
 | `float angle() const` | Its direction in degrees: 0 is right, 90 down. |
 | `Vec2 rotated(float degrees) const` | Turned clockwise on the screen. |
 | `Vec2 perpendicular() const` | Turned a quarter clockwise on the screen: across a line, for its normal. |
+| `Vec2 lerp(const Vec2 &in to, float t) const` | From this to another as t goes from 0 to 1. |
+| `Vec2 moveTowards(const Vec2 &in to, float most) const` | Nearer another by at most so far, and no further than it: a step each update. |
+| `Vec2 reflect(const Vec2 &in normal) const` | Bounced off a surface facing along a normal, 1 long. |
+| `Vec2 min(const Vec2 &in other) const` | The smaller of each part; max the larger. |
+| `Vec2 max(const Vec2 &in other) const` | The larger of each part. |
+| `float lengthSquared() const` | Its length times itself: quicker, for comparing. |
 
 ## Vec3
 
@@ -1915,6 +1962,37 @@ A place or a direction in space: x right, y up, z towards you, in metres.
 | `Vec3 cross(const Vec3 &in other) const` | The direction across both. |
 | `float length() const` | How long it is. |
 | `Vec3 normalized() const` | The same direction, 1 long. |
+| `float distance(const Vec3 &in other) const` | How far apart two places are. |
+| `Vec3 lerp(const Vec3 &in to, float t) const` | From this to another as t goes from 0 to 1. |
+| `Vec3 moveTowards(const Vec3 &in to, float most) const` | Nearer another by at most so far, and no further than it. |
+| `Vec3 reflect(const Vec3 &in normal) const` | Bounced off a surface facing along a normal, 1 long. |
+| `Vec3 min(const Vec3 &in other) const` | The smaller of each part. |
+| `Vec3 max(const Vec3 &in other) const` | The larger of each part. |
+| `float lengthSquared() const` | Its length times itself. |
+| `float angleTo(const Vec3 &in other) const` | The angle between two directions, in degrees, 0 to 180. |
+| `Vec3 rotated(const Vec3 &in axis, float degrees) const` | Turned about an axis. |
+
+## Quat
+
+A turn in space, as an entity's orientation is: put together with *, and smoothly between two with slerp, without the troubles of angles. Its parts are best left alone.
+
+| | |
+|---|---|
+| `Quat()` | No turn at all. |
+| `Quat(const Vec3 &in axis, float degrees)` | A turn about an axis. |
+| `Quat(const Vec3 &in angles)` | From degrees tipped, turned and rolled, as Entity.angles. |
+| `Quat(float x, float y, float z, float w)` | From its parts. |
+| `float x, y, z, w` | Its parts. |
+| `Quat * Quat` | One turn and then the other within it: a * b turns by b first, as an entity's own axes see it. |
+| `Quat * Vec3` | A direction or a place, turned. |
+| `Quat inverse() const` | The turn that undoes it. |
+| `Quat normalized() const` | Made whole again, after much putting together. |
+| `Quat slerp(const Quat &in to, float t) const` | The turn between this and another, as t goes from 0 to 1, the short way round. |
+| `Vec3 angles() const` | As degrees tipped, turned and rolled. |
+| `Vec3 forward() const` | Which way z goes when turned: where an entity turned so faces. |
+| `Vec3 up() const` | Which way y goes. |
+| `Vec3 right() const` | Which way x goes. |
+| `float angleTo(const Quat &in other) const` | How far apart two turns are, in degrees. |
 
 ## Maths
 
@@ -1926,6 +2004,12 @@ As well as AngelScript's own `sin`, `cos`, `sqrt` and so on, in radians.
 | `float random(float low, float high)` | Between two numbers. |
 | `int randomInt(int low, int high)` | A whole number from low to high, including both. |
 | `float lerp(float a, float b, float t)` | From a to b as t goes from 0 to 1. |
+| `float inverseLerp(float a, float b, float value)` | How far along from a to b a value is: 0 at a, 1 at b. |
+| `float remap(float value, float fromLow, float fromHigh, float toLow, float toHigh)` | A value in one range, as it would be in another. |
+| `float wrap(float value, float low, float high)` | Kept within low and high by going round: an angle, or a place on a world that wraps. |
+| `float moveTowards(float from, float to, float most)` | Nearer to by at most so far, and no further. |
+| `float deltaAngle(float from, float to)` | The shortest turn from one angle to another, in degrees: -180 to 180. |
+| `Quat lookRotation(const Vec3 &in forward, const Vec3 &in up = Vec3(0, 1, 0))` | The turn that faces along a direction, its top towards up. |
 | `float clamp(float value, float low, float high)` | Kept within limits. |
 | `float min(float a, float b)` | The smaller of two. |
 | `float max(float a, float b)` | The larger of two. |

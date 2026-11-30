@@ -363,6 +363,14 @@ namespace nx
 
         // --- Surroundings ---
 
+        // Orthographic, so many metres seen from top to bottom with nothing smaller for being farther; 0 for perspective.
+        void setOrthographic(float height) { m_ortho = height > 0 ? height : 0; }
+        float orthographic() const { return m_ortho; }
+        // The camera rolled about the way it looks, in degrees, clockwise as it sees.
+        void setRoll(float degrees) { m_roll = degrees; }
+        float roll() const { return m_roll; }
+        // Where a ray through a place on the screen starts: the eye, or in orthographic, on the picture.
+        Vec3 rayStart(const Vec2& screen) const;
         void setCamera(const Vec3& from, const Vec3& to, float angle) { m_from = from; m_to = to; m_focusTo[m_focusCount < 3 ? m_focusCount : 3] = to; m_focus[m_focusCount < 3 ? m_focusCount++ : 3] = from; m_angle = angle < 5 ? 5 : angle > 150 ? 150 : angle; }
         void setSun(const Vec3& direction, const gpu::Color& color) { m_sun = direction.normalized(); m_sunColor = color; }
         void setAmbient(const gpu::Color& sky, const gpu::Color& ground) { m_ambientSky = sky; m_ambientGround = ground; }
@@ -907,6 +915,8 @@ namespace nx
 
         Vec3 m_from = { 0, 2, 6 }, m_to;
         float m_angle = 60, m_far = 400;
+        float m_ortho = 0, m_roll = 0;
+        bool m_lastOrtho = false;
         Vec3 m_sun = { 0.4f, 0.8f, 0.45f };
         gpu::Color m_sunColor = { 0.9f, 0.86f, 0.78f, 1 };
         gpu::Color m_ambientSky = { 0.38f, 0.44f, 0.55f, 1 }, m_ambientGround = { 0.2f, 0.19f, 0.17f, 1 };
@@ -958,6 +968,31 @@ namespace nx
         u32 m_decalLimit = 64;
         gpu::SpaceLook m_look;
         gpu::Mesh m_navMesh;
+        // Lines a script asked for: each a flat triangle, its edges drawn. Kept until it asks for more after an update,
+        // or an update goes by with none asked for.
+        MeshData m_debug;
+        gpu::Mesh m_debugMesh;
+        bool m_debugOld = false;
+    public:
+        static constexpr u32 kMostDebugLines = 20000;
+        void debugLine(const Vec3& a, const Vec3& b, const gpu::Color& color)
+        {
+            if (m_debugOld)
+            {
+                m_debug.clear();
+                m_debugOld = false;
+            }
+            if (m_debug.vertices.count() + 3 <= kMostDebugLines * 3)
+            {
+                const u32 at = m_debug.vertices.count();
+                m_debug.vertex(a, Vec3(0, 1, 0), color, 0, 0);
+                m_debug.vertex(b, Vec3(0, 1, 0), color, 0, 0);
+                m_debug.vertex(b, Vec3(0, 1, 0), color, 0, 0);
+                m_debug.triangle(at, at + 1, at + 2);
+            }
+        }
+        u32 debugLines() const { return m_debug.vertices.count() / 3; }
+    private:
         u32 m_navVersion = 0, m_navMeshVersion = 0;
     public:
         bool m_showShapes = false;      // colliders drawn as lines: grey walls, green bodies, blue walkers, orange ragdolls, yellow areas

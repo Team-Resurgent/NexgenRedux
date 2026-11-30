@@ -1198,6 +1198,16 @@ namespace nx
             return high <= low ? low : low + static_cast<int>(randomUnit() * static_cast<float>(high - low + 1));
         }
         float lerp(float a, float b, float t) { return a + (b - a) * t; }
+        float inverseLerp(float a, float b, float v) { return b == a ? 0 : (v - a) / (b - a); }
+        float remap(float v, float a1, float b1, float a2, float b2) { return a2 + (b2 - a2) * inverseLerp(a1, b1, v); }
+        float wrapValue(float v, float low, float high)
+        {
+            const float span = high - low;
+            return span <= 0 ? low : v - span * floorf((v - low) / span);
+        }
+        float towards(float from, float to, float most) { return fabsf(to - from) <= most ? to : from + (to > from ? most : -most); }
+        float deltaAngle(float from, float to) { return wrapValue(to - from, -180, 180); }
+        Quat scriptLookRotation(const Vec3& forward, const Vec3& up) { return lookRotation(forward, up); }
         float clampFloat(float v, float low, float high) { return v < low ? low : v > high ? high : v; }
         float leastOf(float a, float b) { return a < b ? a : b; }
         float mostOf(float a, float b) { return a > b ? a : b; }
@@ -1910,6 +1920,12 @@ namespace nx
             b.callback("float angle() const", "Its direction in degrees: 0 is right, 90 down.");
             b.callback("Vec2 rotated(float degrees) const", "Turned clockwise on the screen.");
             b.callback("Vec2 perpendicular() const", "Turned a quarter clockwise on the screen: across a line, for its normal.");
+            b.callback("Vec2 lerp(const Vec2 &in to, float t) const", "From this to another as t goes from 0 to 1.");
+            b.callback("Vec2 moveTowards(const Vec2 &in to, float most) const", "Nearer another by at most so far, and no further than it: a step each update.");
+            b.callback("Vec2 reflect(const Vec2 &in normal) const", "Bounced off a surface facing along a normal, 1 long.");
+            b.callback("Vec2 min(const Vec2 &in other) const", "The smaller of each part; max the larger.");
+            b.callback("Vec2 max(const Vec2 &in other) const", "The larger of each part.");
+            b.callback("float lengthSquared() const", "Its length times itself: quicker, for comparing.");
             b.section("Vec3", "A place or a direction in space: x right, y up, z towards you, in metres.");
             b.callback("Vec3()", "Zero.");
             b.callback("Vec3(float x, float y, float z)", "From its parts.");
@@ -1918,11 +1934,42 @@ namespace nx
             b.callback("Vec3 cross(const Vec3 &in other) const", "The direction across both.");
             b.callback("float length() const", "How long it is.");
             b.callback("Vec3 normalized() const", "The same direction, 1 long.");
+            b.callback("float distance(const Vec3 &in other) const", "How far apart two places are.");
+            b.callback("Vec3 lerp(const Vec3 &in to, float t) const", "From this to another as t goes from 0 to 1.");
+            b.callback("Vec3 moveTowards(const Vec3 &in to, float most) const", "Nearer another by at most so far, and no further than it.");
+            b.callback("Vec3 reflect(const Vec3 &in normal) const", "Bounced off a surface facing along a normal, 1 long.");
+            b.callback("Vec3 min(const Vec3 &in other) const", "The smaller of each part.");
+            b.callback("Vec3 max(const Vec3 &in other) const", "The larger of each part.");
+            b.callback("float lengthSquared() const", "Its length times itself.");
+            b.callback("float angleTo(const Vec3 &in other) const", "The angle between two directions, in degrees, 0 to 180.");
+            b.callback("Vec3 rotated(const Vec3 &in axis, float degrees) const", "Turned about an axis.");
+            b.section("Quat", "A turn in space, as an entity's orientation is: put together with *, and smoothly between two with slerp, without the troubles of angles. Its parts are best left alone.");
+            b.callback("Quat()", "No turn at all.");
+            b.callback("Quat(const Vec3 &in axis, float degrees)", "A turn about an axis.");
+            b.callback("Quat(const Vec3 &in angles)", "From degrees tipped, turned and rolled, as Entity.angles.");
+            b.callback("Quat(float x, float y, float z, float w)", "From its parts.");
+            b.callback("float x, y, z, w", "Its parts.");
+            b.callback("Quat * Quat", "One turn and then the other within it: a * b turns by b first, as an entity's own axes see it.");
+            b.callback("Quat * Vec3", "A direction or a place, turned.");
+            b.callback("Quat inverse() const", "The turn that undoes it.");
+            b.callback("Quat normalized() const", "Made whole again, after much putting together.");
+            b.callback("Quat slerp(const Quat &in to, float t) const", "The turn between this and another, as t goes from 0 to 1, the short way round.");
+            b.callback("Vec3 angles() const", "As degrees tipped, turned and rolled.");
+            b.callback("Vec3 forward() const", "Which way z goes when turned: where an entity turned so faces.");
+            b.callback("Vec3 up() const", "Which way y goes.");
+            b.callback("Vec3 right() const", "Which way x goes.");
+            b.callback("float angleTo(const Quat &in other) const", "How far apart two turns are, in degrees.");
             b.section("Maths", "As well as AngelScript's own `sin`, `cos`, `sqrt` and so on, in radians.");
             b.function("float random()", NX_FN(randomUnit), "From 0 up to 1.");
             b.function("float random(float low, float high)", NX_FN(randomRange), "Between two numbers.");
             b.function("int randomInt(int low, int high)", NX_FN(randomInt), "A whole number from low to high, including both.");
             b.function("float lerp(float a, float b, float t)", NX_FN(lerp), "From a to b as t goes from 0 to 1.");
+            b.function("float inverseLerp(float a, float b, float value)", NX_FN(inverseLerp), "How far along from a to b a value is: 0 at a, 1 at b.");
+            b.function("float remap(float value, float fromLow, float fromHigh, float toLow, float toHigh)", NX_FN(remap), "A value in one range, as it would be in another.");
+            b.function("float wrap(float value, float low, float high)", NX_FN(wrapValue), "Kept within low and high by going round: an angle, or a place on a world that wraps.");
+            b.function("float moveTowards(float from, float to, float most)", NX_FN(towards), "Nearer to by at most so far, and no further.");
+            b.function("float deltaAngle(float from, float to)", NX_FN(deltaAngle), "The shortest turn from one angle to another, in degrees: -180 to 180.");
+            b.function("Quat lookRotation(const Vec3 &in forward, const Vec3 &in up = Vec3(0, 1, 0))", NX_FN(scriptLookRotation), "The turn that faces along a direction, its top towards up.");
             b.function("float clamp(float value, float low, float high)", NX_FN(clampFloat), "Kept within limits.");
             b.function("float min(float a, float b)", NX_FN(leastOf), "The smaller of two.");
             b.function("float max(float a, float b)", NX_FN(mostOf), "The larger of two.");

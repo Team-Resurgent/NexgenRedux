@@ -507,6 +507,30 @@ void draw(Canvas@ c)
 }
 ```
 
+`Space::orthographic = 18` sees 18 metres from top to bottom with nothing smaller for being farther: isometric and strategy
+views, maps. `Space::roll` banks the camera, for a plane or a car leaning into a bend. `Space::rayFrom` and `Space::ray`
+together pick, whichever the camera is.
+
+`#include "engine:camera.as"` brings in `CameraRig`, a camera that moves itself as most 3D games need: round a place
+(`CameraOrbit`), behind an entity and out of walls (`CameraThirdPerson`), at its eyes (`CameraFirstPerson`) or flying
+(`CameraFree`). It turns with the mouse and the right stick, and `flatForward` and `flatRight` say which way to move what walks.
+The Cameras demo has each.
+
+```cpp
+CameraRig cam(CameraThirdPerson);
+@cam.follow = hero;
+...
+cam.update(dt);                                          // each update: Space's camera goes where it says
+hero.place += cam.flatRight() * Input::move.x * dt * 4;
+```
+
+To see what a script is doing, `Space::debugLine`, `debugRay`, `debugBox`, `debugSphere` and `debugGrid` draw lines in space
+until it asks for others in a later update: where something aims, what it can reach, what it hit.
+
+A `Quat` is a turn in space, as `Entity.orientation` is: `Quat(axis, degrees)`, `a * b` for one turn within another,
+`slerp` to turn smoothly from one to another, `lookRotation(direction)` to face along one, and `q * v` to turn a direction.
+Angles are easier to say; turns put together are better as quats.
+
 | To look like | Use |
 |---|---|
 | A model | `model`, and `animate("walk")` to play one of its animations, changing smoothly from the last |
@@ -1311,6 +1335,11 @@ units, in the order they came, `Input::touchId(i)` a number that stays with a fi
 `Input::touchStarted(i)` whether it has just come down. The first finger is a mouse too, so menus and buttons work by touch.
 
 ## Paths and noise
+
+`Rect` and the tests beside it say whether things on the plane meet, without colliders: `contains` for the mouse over a button,
+`overlaps`, `intersection` and `touchesCircle`, then `circlesTouch`, `insidePolygon`, `linesCross` and `lineHitsCircle` with
+where they meet. `Vec2` and `Vec3` have `lerp`, `moveTowards`, `reflect`, `min` and `max`, and Vec3 `distance`, `angleTo` and
+`rotated`; `inverseLerp`, `remap`, `wrap`, `moveTowards` and `deltaAngle` work on numbers.
 
 A `Path` is a smooth way through points, passing through every one, for things to follow at a steady speed:
 

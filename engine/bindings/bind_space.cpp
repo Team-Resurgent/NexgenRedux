@@ -127,6 +127,8 @@ namespace nx
         }
         Vec3 getAngles(const EntityRef* e) { const Spatial* s = someSpatial(e); return s ? s->turn.angles() : Vec3(); }
         void setAngles(const Vec3& v, EntityRef* e) { if (Spatial* s = spatialOf(e)) s->turn = Quat::fromAngles(v); }
+        Quat getOrientation(const EntityRef* e) { const Spatial* s = someSpatial(e); return s ? s->turn : Quat(); }
+        void setOrientation(const Quat& q, EntityRef* e) { if (Spatial* s = spatialOf(e)) s->turn = q.normalized(); }
         Vec3 getSize(const EntityRef* e) { const Spatial* s = someSpatial(e); return s ? s->size : Vec3(1, 1, 1); }
         void setSize(const Vec3& v, EntityRef* e) { if (Spatial* s = spatialOf(e)) s->size = v; }
         Vec3 getForward(const EntityRef* e) { const Spatial* s = someSpatial(e); return s ? s->turn.rotate({ 0, 0, 1 }) : Vec3(0, 0, 1); }
@@ -602,6 +604,71 @@ namespace nx
         bool spaceSeesDepth() { return space().seesDepth(); }
         float spaceDoppler() { return space().m_doppler; }
         bool spaceShowShapes() { return space().m_showShapes; }
+        gpu::Color debugColor(const Color& c) { return gpu::Color(c.r, c.g, c.b, 1); }
+        void spaceDebugLine(const Vec3& a, const Vec3& b, const Color& c) { space().debugLine(a, b, debugColor(c)); }
+        void spaceDebugRay(const Vec3& from, const Vec3& way, const Color& c)
+        {
+            const gpu::Color g = debugColor(c);
+            const Vec3 to = from + way;
+            space().debugLine(from, to, g);
+            // A small head, across the way it goes.
+            const float far = way.length();
+            if (far > 1e-6f)
+            {
+                const Vec3 d = way * (1.0f / far);
+                Vec3 side = d.cross(fabsf(d.y) < 0.9f ? Vec3(0, 1, 0) : Vec3(1, 0, 0)).normalized() * (far * 0.08f);
+                space().debugLine(to, to - d * (far * 0.15f) + side, g);
+                space().debugLine(to, to - d * (far * 0.15f) - side, g);
+            }
+        }
+        void spaceDebugBox(const Vec3& middle, const Vec3& size, const Quat& turn, const Color& c)
+        {
+            const gpu::Color g = debugColor(c);
+            Vec3 corner[8];
+            for (int i = 0; i < 8; i++)
+            {
+                const Vec3 local((i & 1 ? 0.5f : -0.5f) * size.x, (i & 2 ? 0.5f : -0.5f) * size.y, (i & 4 ? 0.5f : -0.5f) * size.z);
+                corner[i] = middle + turn.rotate(local);
+            }
+            static const int kEdges[12][2] = { { 0, 1 }, { 2, 3 }, { 4, 5 }, { 6, 7 }, { 0, 2 }, { 1, 3 }, { 4, 6 }, { 5, 7 }, { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 } };
+            for (const auto& e : kEdges)
+            {
+                space().debugLine(corner[e[0]], corner[e[1]], g);
+            }
+        }
+        void spaceDebugSphere(const Vec3& middle, float radius, const Color& c)
+        {
+            const gpu::Color g = debugColor(c);
+            constexpr int kAround = 24;
+            for (int ring = 0; ring < 3; ring++)
+            {
+                for (int i = 0; i < kAround; i++)
+                {
+                    const float a0 = 6.2831853f * static_cast<float>(i) / kAround, a1 = 6.2831853f * static_cast<float>(i + 1) / kAround;
+                    const auto at = [&](float a) {
+                        const float s = sinf(a) * radius, k = cosf(a) * radius;
+                        return middle + (ring == 0 ? Vec3(k, s, 0) : ring == 1 ? Vec3(k, 0, s) : Vec3(0, k, s));
+                    };
+                    space().debugLine(at(a0), at(a1), g);
+                }
+            }
+        }
+        void spaceDebugGrid(const Vec3& middle, float size, float spacing, const Color& c)
+        {
+            const gpu::Color g = debugColor(c);
+            if (spacing <= 0 || size <= 0)
+            {
+                return;
+            }
+            const int lines = static_cast<int>(size / spacing);
+            const float half = static_cast<float>(lines) * spacing * 0.5f;
+            for (int i = 0; i <= lines && i <= 500; i++)
+            {
+                const float k = -half + static_cast<float>(i) * spacing;
+                space().debugLine(middle + Vec3(k, 0, -half), middle + Vec3(k, 0, half), g);
+                space().debugLine(middle + Vec3(-half, 0, k), middle + Vec3(half, 0, k), g);
+            }
+        }
         void spaceSetShowShapes(bool v) { space().m_showShapes = v; }
         bool spaceShowNavigation() { return space().m_showNavigation; }
         void spaceSetShowNavigation(bool v) { space().m_showNavigation = v; }
@@ -689,6 +756,11 @@ namespace nx
         bool spaceToScreen(const Vec3& place, Vec2& screen) { return space().toScreen(place, screen); }
         Vec3 spaceRay(const Vec2& screen) { return space().rayThrough(screen); }
         Vec3 spaceEye() { return space().cameraPlace(); }
+        void spaceOrthographic(float height) { space().setOrthographic(height); }
+        float spaceGetOrthographic() { return space().orthographic(); }
+        void spaceRoll(float degrees) { space().setRoll(degrees); }
+        float spaceGetRoll() { return space().roll(); }
+        Vec3 spaceRayStart(const Vec2& screen) { return space().rayStart(screen); }
         u32 spaceDrawn() { return space().stats().drawn; }
         u32 spaceHidden() { return space().stats().hidden; }
         u32 spaceDrawnAt(u32 level) { return level < 3 ? space().stats().details[level] : 0; }
@@ -759,6 +831,8 @@ namespace nx
         b.method("Vec3 toSpace(const Vec3 &in place) const", NX_OBJ_LAST(entityOutward), "Where a place of its own is in space, as it is turned and sized: its hand, or the end of its gun.");
         b.method("Vec3 get_angles() const property", NX_OBJ_LAST(getAngles), "Degrees it is tipped, turned and rolled: about x, y and z.");
         b.method("void set_angles(const Vec3 &in) property", NX_OBJ_LAST(setAngles), "Turns it.");
+        b.method("Quat get_orientation() const property", NX_OBJ_LAST(getOrientation), "How it is turned, as a Quat: to turn it smoothly with slerp, or put turns together.");
+        b.method("void set_orientation(const Quat &in) property", NX_OBJ_LAST(setOrientation), "Turns it so.");
         b.method("Vec3 get_size() const property", NX_OBJ_LAST(getSize), "Its size along each axis; 1 is normal.");
         b.method("void set_size(const Vec3 &in) property", NX_OBJ_LAST(setSize), "Resizes it.");
         b.method("Vec3 get_forward() const property", NX_OBJ_LAST(getForward), "Which way it faces: z, turned as it is.");
@@ -854,6 +928,11 @@ namespace nx
         b.function("void focus(float distance, float depth = 1, float blur = 10, float falloff = 6, float bokeh = 1)", NX_FN(spaceFocus), "Depth of field: sharp at so many metres and depth either side, blurred further from it, most so falloff metres on, by blur pixels across (at 720 high); the brightest spread into round bokeh, by bokeh. A distance of 0 for none. Where `depthEffects`.");
         b.function("void autoExposure(float brightness = 0.4, float range = 2.5, float speed = 2)", NX_FN(spaceExposure), "Makes the view brighter or darker, gradually, toward an average brightness (0 to 1), by as much as range times either way, as eyes adjust going in and out of the dark. 0 for none. Where `depthEffects`.");
         b.function("bool get_showShapes() property", NX_FN(spaceShowShapes), "Whether colliders are drawn.");
+        b.function("void debugLine(const Vec3 &in from, const Vec3 &in to, const Color &in color = White)", NX_FN(spaceDebugLine), "A line in space, drawn by Space::draw until the script asks for others in a later update: ask for them each update, as things move. For seeing what a script does: where it aims, what it sees. Up to 20000 lines.");
+        b.function("void debugRay(const Vec3 &in from, const Vec3 &in way, const Color &in color = White)", NX_FN(spaceDebugRay), "An arrow from a place along a direction, as long as it is.");
+        b.function("void debugBox(const Vec3 &in middle, const Vec3 &in size, const Quat &in turn = Quat(), const Color &in color = White)", NX_FN(spaceDebugBox), "The edges of a box: bounds, a trigger, an area.");
+        b.function("void debugSphere(const Vec3 &in middle, float radius, const Color &in color = White)", NX_FN(spaceDebugSphere), "Three rings of a ball: a reach, a range of hearing.");
+        b.function("void debugGrid(const Vec3 &in middle, float size = 10, float spacing = 1, const Color &in color = Color(0.5f, 0.5f, 0.5f))", NX_FN(spaceDebugGrid), "Lines across the ground, so far apart.");
         b.function("void set_showShapes(bool) property", NX_FN(spaceSetShowShapes), "Draws every collider as lines over the view, to see what touches what: grey walls, green bodies (darker asleep), blue walkers, orange ragdolls, yellow areas that only feel.");
         b.function("bool get_showNavigation() property", NX_FN(spaceShowNavigation), "Whether where things can walk is drawn.");
         b.function("void set_showNavigation(bool) property", NX_FN(spaceSetShowNavigation), "Draws the squares that navigate found can be walked on, in green.");
@@ -945,6 +1024,11 @@ namespace nx
         b.function("bool toScreen(const Vec3 &in place, Vec2 &out screen)", NX_FN(spaceToScreen), "Where a place was when last drawn. False if it is behind the camera.");
         b.function("Vec3 ray(const Vec2 &in screen)", NX_FN(spaceRay), "The direction from the camera through a place on the screen.");
         b.function("Vec3 get_eye() property", NX_FN(spaceEye), "Where the camera is.");
+        b.function("Vec3 rayFrom(const Vec2 &in screen)", NX_FN(spaceRayStart), "Where a ray through a place on the screen starts: the eye, or in orthographic, behind that place. With ray(), for picking whichever the camera is.");
+        b.function("float get_orthographic() property", NX_FN(spaceGetOrthographic), "How many metres the camera sees from top to bottom when nothing is smaller for being farther away: isometric and strategy views, a map. 0, as at first, sees in perspective, as camera()'s angle says.");
+        b.function("void set_orthographic(float) property", NX_FN(spaceOrthographic), "Sets it; 0 for perspective. Looks that read depth (occlusion, reflections, focus, exposure, depthAt) are for perspective.");
+        b.function("float get_roll() property", NX_FN(spaceGetRoll), "Degrees the camera is rolled about the way it looks, clockwise as it sees: a plane banking, a car leaning into a bend.");
+        b.function("void set_roll(float) property", NX_FN(spaceRoll), "Rolls it; 0, as at first, keeps it level.");
         b.function("uint get_drawn() property", NX_FN(spaceDrawn), "How many entities were drawn last.");
         b.function("uint drawnAt(uint level)", NX_FN(spaceDrawnAt), "How many at a level of detail: 0 is all of it, 2 the least.");
         b.function("uint get_hidden() property", NX_FN(spaceHidden), "How many were out of sight or too small.");

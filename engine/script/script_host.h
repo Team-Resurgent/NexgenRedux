@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/math.h"
 #include "base/types.h"
 
 class asIScriptEngine;
@@ -148,6 +149,8 @@ namespace nx
 
     // Vec2 and Vec3, with every operator. Called by ScriptHost::init.
     bool bindMath(ScriptHost& host);
+    // Facing along a direction, its top towards up: z along forward, as an entity's is.
+    Quat lookRotation(const Vec3& forward, const Vec3& up);
 
     // Calls native functions of many shapes from script and checks what comes back. This is how a
     // platform's calling convention is proved. Returns the number of failures, or -1 if it can't run.

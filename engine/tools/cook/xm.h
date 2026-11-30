@@ -1,0 +1,49 @@
+// FastTracker 2's XM, as cook writes songs: what MIDI files and SID tunes are made into. Each instrument one sample of
+// 16 bits; the Amiga's table of pitches (as a MOD's, so that slides and vibratos go as they do in one), notes C-0 to B-7.
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace xm
+{
+    struct Cell
+    {
+        int note = 0;         // 1 to 96, C-0 to B-7 (49 is C-4, what a MOD calls C-2); 97 lets a note go; 0 none
+        int instrument = 0;   // 1 to 128, 0 none
+        int volume = 0;       // the volume column: 0x10 to 0x50 a loudness, others its effects; 0 none
+        int effect = 0, param = 0;
+    };
+
+    struct Sample
+    {
+        std::string name;
+        std::vector<short> data;
+        size_t loopStart = 0, loopLength = 0;   // in samples; a length of 0, no loop
+        int volume = 64;
+        int finetune = 0;     // -128 to 127, an eighth of a semitone a 16
+        int relative = 0;     // semitones: the note its C-4 is heard as, from C-4
+        int pan = 128;
+    };
+
+    struct Song
+    {
+        std::string name;
+        int channels = 4;
+        int speed = 6, tempo = 125;
+        int restart = 0;
+        std::vector<int> orders;
+        std::vector<std::vector<Cell>> patterns;   // each rows * channels, row by row
+        std::vector<int> rows;                     // each pattern's, 1 to 256
+        std::vector<Sample> instruments;           // 128 at most
+    };
+
+    // The XM's bytes.
+    std::string write(const Song& song);
+
+    // The note an Amiga period is nearest, 1 to 96 (428 is C-4, 49); 0 for none.
+    int noteOfPeriod(int period);
+
+    // A MOD's sample's finetune (0 to 15, 8 and up below) as an XM's.
+    inline int finetuneOfMod(int nibble) { return ((nibble & 15) < 8 ? (nibble & 15) : (nibble & 15) - 16) * 16; }
+}

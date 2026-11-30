@@ -42,6 +42,7 @@ namespace nx
             u8 map[96] = {};
             Envelope volume, pan;
             u16 fadeout = 0;
+            u8 vibratoType = 0, vibratoSweep = 0, vibratoDepth = 0, vibratoRate = 0;   // its own vibrato, every note
         };
 
         struct Cell
@@ -82,6 +83,8 @@ namespace nx
             bool keyOn = false;
             u32 volumeTick = 0, panTick = 0;
             int fade = 65536;
+            u8 autoAt = 0;                 // the instrument's own vibrato: where in its wave
+            int autoAmount = 0, autoSweep = 0;
         };
     }
 
@@ -104,6 +107,7 @@ namespace nx
         int global = 64;
         u32 left = 0;   // samples until the next tick
         int breakRow = -1, jumpOrder = -1, patternDelay = 0, delayed = 0;
+        bool loopJump = false;   // the jump is a pattern loop's (E6x), not the song coming round
         bool ended = false;
         u8 played[256] = {};   // the orders played, to know it has come round
         TrackerLoop loop = TrackerLoop::Off;
@@ -374,6 +378,10 @@ namespace nx
                     instrument.volume.flags = h[233];
                     instrument.pan.flags = h[234];
                     instrument.fadeout = le16(h + 239);
+                    instrument.vibratoType = h[235];
+                    instrument.vibratoSweep = h[236];
+                    instrument.vibratoDepth = h[237];
+                    instrument.vibratoRate = h[238];
                 }
                 at += length;
                 instrument.sampleCount = count;
@@ -612,6 +620,10 @@ namespace nx
         void startCell(TrackerSong& s, Channel& c, const Cell& cell)
         {
             const bool slide = cell.effect == 3 || cell.effect == 5 || (cell.volume >> 4) == 0xF;
+            // Each row from the note's own pitch and loudness, as OpenMPT plays it: what the row before's arpeggio,
+            // vibrato or tremolo left on its last tick is gone.
+            c.period = c.base;
+            c.tremolo = 0;
             if (cell.instrument && cell.instrument <= s.instrumentCount)
             {
                 c.instrument = &s.instruments[cell.instrument - 1];
@@ -661,6 +673,10 @@ namespace nx
                     c.fade = 65536;
                     c.vibratoAt = (c.vibratoWave & 4) ? c.vibratoAt : 0;
                     c.tremoloAt = (c.tremoloWave & 4) ? c.tremoloAt : 0;
+                    c.autoAt = 0;
+                    const Instrument* in = c.instrument;
+                    c.autoSweep = in && in->vibratoSweep ? (in->vibratoDepth << 8) / in->vibratoSweep : 0;
+                    c.autoAmount = in && !in->vibratoSweep ? in->vibratoDepth << 8 : 0;
                 }
             }
             // The volume column.
@@ -757,15 +773,18 @@ namespace nx
                         c.loopCount = y;
                         s.breakRow = c.loopRow;
                         s.jumpOrder = static_cast<int>(s.order);
+                        s.loopJump = true;
                     }
                     else if (--c.loopCount > 0)
                     {
                         s.breakRow = c.loopRow;
                         s.jumpOrder = static_cast<int>(s.order);
+                        s.loopJump = true;
                     }
                     break;
                 case 0xA: c.volume += y; clampVolume(c.volume); break;
                 case 0xB: c.volume -= y; clampVolume(c.volume); break;
+                case 0xC: if (y == 0) c.volume = 0; break;   // EC0: silent at once
                 case 0xE: s.patternDelay = y; break;
                 default: break;
                 }
@@ -801,7 +820,9 @@ namespace nx
             case 0x0:
                 if (p)
                 {
-                    const int n = tick % 3 == 1 ? x : tick % 3 == 2 ? y : 0;
+                    // A MOD's in turn from the row's first tick; an XM's as FastTracker 2 counts, from its last.
+                    const u32 at = s.mod ? tick % 3 : (s.speed - tick % s.speed) % 3;
+                    const int n = at == 1 ? x : at == 2 ? y : 0;
                     c.period = s.linear ? c.base - n * 64 : static_cast<int>(lrint(c.base * pow(2.0, -n / 12.0)));
                 }
                 break;
@@ -874,14 +895,22 @@ namespace nx
             }
         }
 
-        void tickVolumeColumn(Channel& c, const Cell& cell)
+        void tickVolumeColumn(const TrackerSong& s, Channel& c, const Cell& cell)
         {
             const u8 v = cell.volume;
             switch (v >> 4)
             {
             case 0x6: c.volume -= v & 15; break;
             case 0x7: c.volume += v & 15; break;
-            case 0xB: if (v & 15) c.vibratoDepth = v & 15; break;
+            case 0xB:
+                // Vibrato, at this depth (and the speed it has), unless the effect column has one going already.
+                if (v & 15) c.vibratoDepth = v & 15;
+                if (c.effect != 0x4 && c.effect != 0x6) vibrato(s, c);
+                break;
+            case 0xF:
+                // A slide to the note, unless the effect column slides already.
+                if (c.effect != 0x3 && c.effect != 0x5) slideToNote(s, c);
+                break;
             case 0xD: c.pan -= v & 15; break;
             case 0xE: c.pan += v & 15; break;
             default: break;
@@ -938,8 +967,9 @@ namespace nx
                 const u32 to = static_cast<u32>(s.jumpOrder);
                 const u32 row = static_cast<u32>(s.breakRow < 0 ? 0 : s.breakRow);
                 const bool same = to == s.order;   // a loop within the pattern
-                const bool back = same && row <= s.row;   // to its own start, or before where it is: round again
+                const bool back = same && row <= s.row && !s.loopJump;   // to its own start, or before: round again (a pattern loop isn't)
                 s.jumpOrder = s.breakRow = -1;
+                s.loopJump = false;
                 if (!same && staysInOrder(s))
                 {
                     return;
@@ -1007,13 +1037,17 @@ namespace nx
                     {
                         c.delay = cell.param & 15;
                         c.held = cell;
+                        c.effect = cell.effect;
+                        c.param = cell.param;
+                        c.period = c.base;
+                        c.tremolo = 0;
                     }
                     else if (s.delayed == 0)
                     {
                         startCell(s, c, cell);
-                        // A vibrato going on holds where it is on a row's first tick, not back to the note and on again
-                        // (as OpenMPT plays them, and FastTracker; only a strict ProTracker drops it there).
-                        if (cell.effect == 0x4 || cell.effect == 0x6)
+                        // An XM's vibrato going on holds where it is on a row's first tick, as FastTracker 2 plays it; a
+                        // MOD's goes back to the note there, as ProTracker's (as OpenMPT plays a MOD).
+                        if (!s.mod && (cell.effect == 0x4 || cell.effect == 0x6))
                         {
                             const int delta = wave(c.vibratoAt, c.vibratoWave) * c.vibratoDepth;
                             c.period = c.base + (s.linear ? delta >> 5 : delta >> 7);
@@ -1030,7 +1064,7 @@ namespace nx
                         c.delay = -1;
                     }
                     tickCell(s, c, s.tick);
-                    tickVolumeColumn(c, cell);
+                    tickVolumeColumn(s, c, cell);
                 }
                 // Envelopes and fading, each tick.
                 if (c.instrument && !s.mod)
@@ -1039,8 +1073,32 @@ namespace nx
                     envelopeStep(c.instrument->pan, c.panTick, c.keyOn);
                     if (!c.keyOn)
                     {
-                        c.fade -= c.instrument->fadeout;
+                        c.fade -= c.instrument->fadeout * 2;   // as FastTracker 2 fades
                         c.fade = c.fade < 0 ? 0 : c.fade;
+                    }
+                    // The instrument's own vibrato, every tick, as FastTracker 2's: sweeping in while the key is held.
+                    const Instrument& in = *c.instrument;
+                    if (in.vibratoDepth && c.sample)
+                    {
+                        if (c.autoSweep && c.keyOn)
+                        {
+                            c.autoAmount += c.autoSweep;
+                            if ((c.autoAmount >> 8) >= in.vibratoDepth)
+                            {
+                                c.autoAmount = in.vibratoDepth << 8;
+                                c.autoSweep = 0;
+                            }
+                        }
+                        c.autoAt = static_cast<u8>(c.autoAt + in.vibratoRate);
+                        int w = 0;
+                        switch (in.vibratoType & 3)
+                        {
+                        case 1: w = c.autoAt > 127 ? 64 : -64; break;                                   // square
+                        case 2: w = (((c.autoAt >> 1) + 64) & 127) - 64; break;                         // a ramp up
+                        case 3: w = (((0 - (c.autoAt >> 1)) + 64) & 127) - 64; break;                   // a ramp down
+                        default: w = wave(static_cast<u8>(c.autoAt >> 2)) / 4; break;                   // sine
+                        }
+                        c.period += w * c.autoAmount >> 14;
                     }
                 }
             }

@@ -1055,8 +1055,8 @@ music.stop(1.5f);                // fading out
 A `Voice` is safe to use after the sound has ended. A screen's sounds pause while it is covered and stop when it closes.
 
 `cook music render song.mod out.wav` plays a MOD or XM as the engine does, into a WAV: `--from 3,16` from that order and
-row, `--pattern 2` only that pattern, `--timeline` when each row is heard. `cook music import song.mid out.mod` makes a MIDI file
-into a MOD: its notes on rows, four to a beat (`--rows-per-beat`), over eight channels (`--channels`, up to 32). Each
+row, `--pattern 2` only that pattern, `--timeline` when each row is heard. `cook music import song.mid out.xm` makes a MIDI file
+into an XM: its notes on rows, four to a beat (`--rows-per-beat`), over eight channels (`--channels`, up to 32). Each
 instrument has channels of its own, side by side, as many as it plays notes at once, in the order they first play; if there
 aren't enough, those with the biggest chords give some up and the lowest notes of a chord are left out, which it says. Each MIDI
 channel is a sample of its own, named for the channel and what it is; the drums share channels, but each drum key is a sample of
@@ -1069,17 +1069,20 @@ are looped a second long and move as they are held, strings and pads with a chor
 width swinging as the SID's did, organs with a tremolo, reeds and flutes with vibrato, each moving a whole number of times in the
 loop so that it joins without a click; the struck ones are sound lines, the electric piano and marimba by FM, the SID bass by its
 filter sweeping. Each is that unless it is given another: `--sound 2=bass` for a channel, `--drum 42=open hat` for a
-drum key, and either can be `wav:FILE`, `line:LINE` (as cook sound reads it), or `mod:SONG.mod:3`, a MOD's own sample with its
+drum key, and either can be `wav:FILE`, `line:LINE` (as cook sound reads it), or `mod:SONG.xm:3`, an XM's own instrument (or a MOD's sample) with its
 loop and finetune, so that a MIDI file can be played by a song's instruments. `--transpose 2=-12` moves a channel's notes, and
-`--transpose d42=5` a drum key's, for a sample tuned to another note than C. Its tempo, and its changes, are the MOD's.
-`cook music import tune.sid out.mod` makes a Commodore 64 SID tune (PSID or RSID) a MOD: its 6502 code is run, as a C64 would,
+`--transpose d42=5` a drum key's, for a sample tuned to another note than C. Its tempo, and its changes, are the XM's.
+`cook music import tune.sid out.xm` makes a Commodore 64 SID tune (PSID or RSID) an XM: its 6502 code is run, as a C64 would,
 and what it writes to the SID's three voices each frame becomes notes on three channels. `--info` says its name, author and
 tunes (a SID can hold several), `--tune 3` makes that one (the file's main tune if not said), `--seconds 60` how much of it
 at most (a tune that neither comes round nor ends, 180 if not said). Its plain notes are each a wave, held; its drums, and sounds made with noise,
 sync or ring, are sampled from what they do frame by frame. A tune tuned a little off a piano's notes, as many are, is brought
 to the nearest ones, which it says. Notes through the SID's filter are sampled through one like it, its cutoff as the chip the
 tune was written for has it (a 6581's as reSID's curve, an 8580's evenly), a sweep in the sample; a glide is slid to row
-by row, a pulse with a triangle is narrow peaks of the triangle ringed, as reSID mixes them; a vibrato is the MOD's, 4xy. It is made as far as the tune comes round, with a jump back to where
+by row, a pulse with a triangle is narrow peaks of the triangle ringed, as reSID mixes them; a vibrato is the XM's, 4xy; up to 128 instruments, each made at up to eight times the rate (its relative note
+playing it at its pitch), its own tuning as each sample's finetune; instruments that sound near enough the same merged,
+and those whose waves read alike named by what else they do (the steps of a chord, `0,+7,+4`, a glide's range, the
+interval a ring follows, `r-5`), or numbered. It is made as far as the tune comes round, with a jump back to where
 it does (B), or to its end; `--info --lengths` says each tune's length, and where it comes round. Nexgen
 Cook's Music window is a tracker for MODs: patterns typed as trackers have them (the letter keys a piano, hex for the samples
 and effects), the order they play in, samples from WAVs or from sound lines, MIDI and SID imported, and all of it heard as the engine

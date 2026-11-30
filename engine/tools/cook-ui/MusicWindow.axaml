@@ -14,11 +14,11 @@
         <TextBlock Text="Music" FontSize="22" FontWeight="SemiBold" Margin="0,0,18,0" VerticalAlignment="Center" />
         <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,20,0">
           <Button x:Name="NewSong" Content="New" />
-          <Button x:Name="OpenSong" Content="Open…" ToolTip.Tip="A MOD" />
+          <Button x:Name="OpenSong" Content="Open…" ToolTip.Tip="An XM, a MOD or an S3M: a MOD or S3M becomes an XM, saved beside it" />
           <Button x:Name="SaveSong" Content="Save" ToolTip.Tip="Ctrl+S" />
-          <Button x:Name="SaveSongAs" Content="Save as…" ToolTip.Tip="A MOD; or as it sounds, a WAV or Ogg, from its start, once through" />
-          <Button x:Name="ImportMidi" Content="Import MIDI…" ToolTip.Tip="A MIDI file made into a MOD: its notes on rows, an instrument for each, its drums as drums" />
-          <Button x:Name="ImportSid" Content="Import SID…" ToolTip.Tip="A Commodore 64 SID tune made into a MOD: the tune of its several you pick, heard first" />
+          <Button x:Name="SaveSongAs" Content="Save as…" ToolTip.Tip="An XM; or as it sounds, a WAV or Ogg, from its start, once through" />
+          <Button x:Name="ImportMidi" Content="Import MIDI…" ToolTip.Tip="A MIDI file made into an XM: its notes on rows, an instrument for each, its drums as drums" />
+          <Button x:Name="ImportSid" Content="Import SID…" ToolTip.Tip="A Commodore 64 SID tune made into an XM: the tune of its several you pick, heard first" />
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,0">
           <TextBlock Classes="label" Text="Title" />
@@ -43,13 +43,13 @@
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,20,0">
           <TextBlock Classes="label" Text="Rows" />
-          <NumericUpDown x:Name="PatternRows" Minimum="1" Maximum="64" Value="64" Width="116" FormatString="0"
-                         ToolTip.Tip="Of this pattern: a MOD's are 64, made fewer by a pattern break (D00) on the last row, as trackers do; the rows after it are dimmed" />
+          <NumericUpDown x:Name="PatternRows" Minimum="1" Maximum="256" Value="64" Width="116" FormatString="0"
+                         ToolTip.Tip="Of this pattern: 1 to 256; fewer takes rows from its end, asked first if they have anything in them" />
         </StackPanel>
         <Border Width="1" Height="26" Background="#2A3550" Margin="4,0,24,0" VerticalAlignment="Center" />
         <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,20,0">
           <TextBlock Classes="label" Text="Octave" />
-          <NumericUpDown x:Name="Octave" Minimum="0" Maximum="3" Value="2" Width="108" FormatString="0" ToolTip.Tip="Of the lower row of keys, Z to M; Q to U is the one above" />
+          <NumericUpDown x:Name="Octave" Minimum="0" Maximum="7" Value="4" Width="108" FormatString="0" ToolTip.Tip="Of the lower row of keys, Z to M; Q to U is the one above" />
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,0">
           <TextBlock Classes="label" Text="Step" />
@@ -70,7 +70,7 @@
           </StackPanel>
           <Grid Grid.Row="3" ColumnDefinitions="Auto,*" ColumnSpacing="6">
             <TextBlock Classes="label" Text="Plays" />
-            <NumericUpDown x:Name="OrderPattern" Grid.Column="1" Minimum="0" Maximum="63" FormatString="0" HorizontalAlignment="Stretch" ToolTip.Tip="Which pattern this order plays" />
+            <NumericUpDown x:Name="OrderPattern" Grid.Column="1" Minimum="0" Maximum="255" FormatString="0" HorizontalAlignment="Stretch" ToolTip.Tip="Which pattern this order plays" />
           </Grid>
         </Grid>
       </Border>
@@ -99,18 +99,22 @@
             </Grid>
             <Grid ColumnDefinitions="Auto,*,Auto,*" ColumnSpacing="6">
               <TextBlock Classes="label" Text="Loop" />
-              <NumericUpDown x:Name="LoopStart" Grid.Column="1" Minimum="0" Increment="2" FormatString="0" ToolTip.Tip="Where the loop begins, in samples" />
+              <NumericUpDown x:Name="LoopStart" Grid.Column="1" Minimum="0" Increment="1" FormatString="0" ToolTip.Tip="Where the loop begins, in samples" />
               <TextBlock Grid.Column="2" Classes="label" Text="for" />
-              <NumericUpDown x:Name="LoopLength" Grid.Column="3" Minimum="0" Increment="2" FormatString="0" ToolTip.Tip="How long it is; 0 or 2 for none" />
+              <NumericUpDown x:Name="LoopLength" Grid.Column="3" Minimum="0" Increment="1" FormatString="0" ToolTip.Tip="How long it is, in samples; 0 for none" />
             </Grid>
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
               <TextBlock Classes="label" Text="Finetune" />
-              <NumericUpDown x:Name="FineTune" Grid.Column="1" Minimum="-8" Maximum="7" FormatString="0" ToolTip.Tip="Eighths of a semitone, up or down" />
+              <NumericUpDown x:Name="FineTune" Grid.Column="1" Minimum="-128" Maximum="127" FormatString="0" ToolTip.Tip="128ths of a semitone, up or down" />
+            </Grid>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+              <TextBlock Classes="label" Text="Relative" />
+              <NumericUpDown x:Name="Relative" Grid.Column="1" Minimum="-96" Maximum="95" FormatString="0" ToolTip.Tip="Semitones: the note its C-4 is heard as, up or down; a sample made at twice the rate wants 12" />
             </Grid>
             <!-- Hearing and replacing it, then its two editors: even rows. -->
             <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
               <Button x:Name="SampleHear" Content="Hear" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="At the octave's C" />
-              <Button x:Name="SampleWav" Grid.Column="1" Content="WAV…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="A recording, made 8-bit, as a MOD has them" />
+              <Button x:Name="SampleWav" Grid.Column="1" Content="WAV…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="A recording, 16-bit" />
               <Button x:Name="SampleClear" Grid.Column="2" Content="Clear" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="This sample emptied" />
             </Grid>
             <Grid ColumnDefinitions="*,*" ColumnSpacing="6">

@@ -1,4 +1,4 @@
-// cook music import: a MIDI file made into a ProTracker MOD, to change in a tracker. Its notes are put on rows (four to a
+// cook music import: a MIDI file made into an XM, to change in a tracker. Its notes are put on rows (four to a
 // beat unless asked), spread over as many channels as are asked, each instrument a sample made by script as cook sound
 // makes them, its drums (channel 10) a kick, a snare, a hat and a tom. Its tempo is the MOD's, and changes as it does.
 #include <math.h>
@@ -11,6 +11,8 @@
 #include <fstream>
 #include <string>
 #include <vector>
+
+#include "xm.h"
 
 bool makeSoundLine(const std::string& line, std::vector<float>& out, std::string& why);
 
@@ -219,6 +221,7 @@ namespace
         int volume = 52;
         // A MOD's own sample keeps its loop and finetune as they were.
         int loopStart = 0, loopLength = 0, finetune = 0;
+        int relative = 0;   // an XM's: the semitones its C-4 is heard as
         bool fromMod = false;
     };
 
@@ -490,7 +493,72 @@ namespace
         return false;
     }
 
-    // Sample n (1 to 31) of a MOD: its bytes, volume, finetune and loop, as they are.
+    // Instrument n (1 to 128) of an XM: its first sample, made 8-bit, its volume, finetune (to a MOD's sixteenths),
+    // relative note and loop.
+    bool readXmSample(const Bytes& b, const std::string& path, int n, Instrument& out, std::string& why)
+    {
+        const auto le16 = [&](size_t at) { return at + 2 <= b.size() ? static_cast<size_t>(b[at] | b[at + 1] << 8) : 0; };
+        const auto le32 = [&](size_t at) { return at + 4 <= b.size() ? static_cast<size_t>(b[at] | b[at + 1] << 8 | b[at + 2] << 16 | static_cast<size_t>(b[at + 3]) << 24) : 0; };
+        const size_t patterns = le16(70), instruments = le16(72);
+        if (n < 1 || static_cast<size_t>(n) > instruments)
+        {
+            why = path + " has no instrument " + std::to_string(n);
+            return false;
+        }
+        size_t at = 60 + le32(60);
+        for (size_t p = 0; p < patterns && at < b.size(); p++) at += le32(at) + le16(at + 7);
+        for (int k = 1; k <= n && at + 29 <= b.size(); k++)
+        {
+            const size_t size = le32(at), count = le16(at + 27);
+            const size_t sampleHeader = count ? le32(at + 29) : 40;
+            std::string name(reinterpret_cast<const char*>(b.data() + at + 4), 22);
+            at += size;
+            size_t data = at + count * sampleHeader;
+            if (k < n)
+            {
+                for (size_t s = 0; s < count; s++) data += le32(at + s * sampleHeader);
+                at = data;
+                continue;
+            }
+            if (count == 0 || at + 18 > b.size())
+            {
+                why = path + " has no sample in instrument " + std::to_string(n);
+                return false;
+            }
+            const size_t bytes = le32(at), type = b[at + 14];
+            const bool wide = type & 0x10;
+            const size_t unit = wide ? 2 : 1, length = std::min(bytes, b.size() > data ? b.size() - data : 0) / unit;
+            out.data.resize(length);
+            int v = 0;
+            for (size_t i = 0; i < length; i++)
+            {
+                if (wide)
+                {
+                    v = static_cast<short>(v + static_cast<short>(le16(data + i * 2)));
+                    out.data[i] = static_cast<signed char>(v >> 8);
+                }
+                else
+                {
+                    v = static_cast<signed char>(v + static_cast<signed char>(b[data + i]));
+                    out.data[i] = static_cast<signed char>(v);
+                }
+            }
+            out.volume = std::min<int>(64, b[at + 12]);
+            out.finetune = (static_cast<signed char>(b[at + 13]) / 16) & 15;
+            out.relative = static_cast<signed char>(b[at + 16]);
+            out.loopStart = (type & 3) ? static_cast<int>(le32(at + 4) / unit) : 0;
+            out.loopLength = (type & 3) ? static_cast<int>(le32(at + 8) / unit) : 0;
+            out.fromMod = true;
+            name = name.substr(0, name.find('\0'));
+            for (char& c : name) c = static_cast<unsigned char>(c) < 32 ? ' ' : c;
+            out.name = name;
+            return true;
+        }
+        why = path + " has no instrument " + std::to_string(n);
+        return false;
+    }
+
+    // Sample n (1 to 31) of a MOD: its bytes, volume, finetune and loop, as they are; or instrument n of an XM.
     bool readModSample(const std::string& path, int n, Instrument& out, std::string& why)
     {
         std::ifstream in(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary | std::ios::ate);
@@ -502,6 +570,7 @@ namespace
         Bytes b(static_cast<size_t>(in.tellg()));
         in.seekg(0);
         in.read(reinterpret_cast<char*>(b.data()), static_cast<std::streamsize>(b.size()));
+        if (b.size() >= 80 && !memcmp(b.data(), "Extended Module: ", 17)) return readXmSample(b, path, n, out, why);
         if (b.size() < 1084 || n < 1 || n > 31)
         {
             why = path + " isn't a MOD with a sample " + std::to_string(n);
@@ -810,7 +879,7 @@ int musicImport(int argc, char** argv)
         {
             if (keyOf[i] == key) return static_cast<int>(i) + 1;
         }
-        if (instruments.size() >= 31) return 0;
+        if (instruments.size() >= 128) return 0;
         std::string choice = n.channel == 9 ? soundForDrum(n.key) : soundForProgram(n.program);
         if (n.channel != 9 && !channelSound[n.channel].empty()) choice = channelSound[n.channel];
         for (const auto& d : drumSound)
@@ -844,7 +913,7 @@ int musicImport(int argc, char** argv)
     {
         lastRow = std::max(lastRow, std::max(rowOf(n.end), rowOf(n.start) + 1));   // the row after its last
     }
-    const long most = 64L * 64;   // 64 patterns
+    const long most = 256L * 64;   // 256 patterns, an XM's most
     const bool cut = lastRow > most;
     lastRow = std::min(lastRow, most);
     const long patterns = (lastRow + 63) / 64;
@@ -980,58 +1049,51 @@ int musicImport(int argc, char** argv)
     {
         return 1;   // a sound asked for that can't be had: nothing written
     }
-    // Written: the header, the samples' lengths, the orders, the patterns and the samples.
-    std::string out;
-    std::string title = m.name.empty() ? std::filesystem::path(std::u8string(from.begin(), from.end())).stem().string() : m.name;
-    title.resize(20, '\0');
-    out += title;
-    for (int s = 0; s < 31; s++)
+    // Written as an XM: each pattern 64 rows, a note's loudness in the volume column, each instrument its one sample.
+    xm::Song song;
+    song.name = m.name.empty() ? std::filesystem::path(std::u8string(from.begin(), from.end())).stem().string() : m.name;
+    song.channels = channels;
+    for (long p = 0; p < patterns; p++)
     {
-        std::string name(22, '\0');
-        int words = 0, volume = 0, loopStart = 0, loopWords = 1, finetune = 0;
-        if (s < static_cast<int>(instruments.size()))
+        song.orders.push_back(static_cast<int>(p));
+        song.rows.push_back(64);
+        std::vector<xm::Cell> laid(static_cast<size_t>(64 * channels));
+        for (size_t i = 0; i < laid.size(); i++)
         {
-            const Instrument& inst = instruments[static_cast<size_t>(s)];
-            name.replace(0, std::min<size_t>(22, inst.name.size()), inst.name.substr(0, 22));
-            words = static_cast<int>(inst.data.size() / 2);
-            volume = inst.volume;
-            finetune = inst.finetune;
-            if (inst.fromMod)
+            const Cell& c = cells[static_cast<size_t>(p * 64 * channels) + i];
+            xm::Cell& x = laid[i];
+            x.note = xm::noteOfPeriod(c.period);
+            x.instrument = c.sample;
+            x.effect = c.effect;
+            x.param = c.param;
+            if (c.effect == 0xC)
             {
-                loopStart = inst.loopStart / 2;
-                loopWords = std::max(1, inst.loopLength / 2);
-            }
-            else if (inst.loops)
-            {
-                loopWords = words;
+                x.volume = 0x10 + std::min(64, c.param);
+                x.effect = x.param = 0;
             }
         }
-        out += name;
-        const unsigned char h[8] = { static_cast<unsigned char>(words >> 8), static_cast<unsigned char>(words), static_cast<unsigned char>(finetune), static_cast<unsigned char>(volume),
-                                     static_cast<unsigned char>(loopStart >> 8), static_cast<unsigned char>(loopStart), static_cast<unsigned char>(loopWords >> 8), static_cast<unsigned char>(loopWords) };
-        out.append(reinterpret_cast<const char*>(h), 8);
-    }
-    out += static_cast<char>(patterns);
-    out += static_cast<char>(127);
-    for (int o = 0; o < 128; o++)
-    {
-        out += static_cast<char>(o < patterns ? o : 0);
-    }
-    char tag[8];
-    if (channels == 4) snprintf(tag, sizeof(tag), "M.K.");
-    else if (channels < 10) snprintf(tag, sizeof(tag), "%dCHN", channels);
-    else snprintf(tag, sizeof(tag), "%dCH", channels);
-    out.append(tag, 4);
-    for (const Cell& c : cells)
-    {
-        const unsigned char b[4] = { static_cast<unsigned char>((c.sample & 0xF0) | ((c.period >> 8) & 0x0F)), static_cast<unsigned char>(c.period & 0xFF),
-                                     static_cast<unsigned char>(((c.sample & 0x0F) << 4) | (c.effect & 0x0F)), static_cast<unsigned char>(c.param) };
-        out.append(reinterpret_cast<const char*>(b), 4);
+        song.patterns.push_back(laid);
     }
     for (const Instrument& inst : instruments)
     {
-        out.append(reinterpret_cast<const char*>(inst.data.data()), inst.data.size() & ~static_cast<size_t>(1));
+        xm::Sample x;
+        x.name = inst.name;
+        for (signed char v : inst.data) x.data.push_back(static_cast<short>(v * 256));
+        x.volume = inst.volume;
+        x.finetune = xm::finetuneOfMod(inst.finetune);
+        x.relative = inst.relative;
+        if (inst.fromMod && inst.loopLength > 2)
+        {
+            x.loopStart = static_cast<size_t>(inst.loopStart);
+            x.loopLength = static_cast<size_t>(inst.loopLength);
+        }
+        else if (!inst.fromMod && inst.loops)
+        {
+            x.loopLength = x.data.size();
+        }
+        song.instruments.push_back(x);
     }
+    const std::string out = xm::write(song);
     std::ofstream o(std::filesystem::path(std::u8string(to.begin(), to.end())), std::ios::binary);
     if (!o.write(out.data(), static_cast<std::streamsize>(out.size())))
     {
@@ -1040,7 +1102,7 @@ int musicImport(int argc, char** argv)
     }
     printf("%s: %zu notes, %zu instruments, %d channels, %ld patterns", to.c_str(), notes.size() - static_cast<size_t>(dropped), instruments.size(), channels, patterns);
     if (dropped) printf(", %d notes left out where more played at once than there are channels", dropped);
-    if (cut) printf(", cut at 64 patterns");
+    if (cut) printf(", cut at 256 patterns");
     printf("\n");
     return 0;
 }

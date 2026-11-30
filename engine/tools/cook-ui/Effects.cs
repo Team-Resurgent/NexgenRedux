@@ -1,7 +1,7 @@
 namespace NexgenCook;
 
-// What a MOD's effects do, said plainly: the one in a cell, and all of them, for a key beside the pattern. Those the
-// engine's player leaves out say so.
+// What an XM's effects do, said plainly (a MOD's are the first sixteen of them): the one in a cell, its volume column,
+// and all of them, for a key beside the pattern. Those the engine's player leaves out say so.
 public static class Effects
 {
     // Each effect: how it is written, its name, and what it does.
@@ -37,6 +37,19 @@ public static class Effects
         ("EEx", "Pattern delay", "the row held for x rows' time, its notes not played again"),
         ("Fxx", "Speed or tempo", "01 to 1F: ticks a row (6 as most songs have it); 20 to FF: beats a minute (125)"),
         ("E0x, EFx", "Others", "the Amiga's filter and invert loop: not played by the engine, as by few players"),
+        ("Gxx", "Global volume", "every channel's loudness: 00 to 40 (64)"),
+        ("Hxy", "Global volume slide", "up by x each tick, or down by y"),
+        ("Kxx", "Key off", "the note let go after xx ticks, as === does"),
+        ("Lxx", "Envelope position", "the instrument's envelope from tick xx"),
+        ("Pxy", "Pan slide", "right by x each tick, or left by y"),
+        ("Rxy", "Retrigger, louder or softer", "the note again every y ticks, its volume changed by x (1 to 5 softer, 9 to D louder)"),
+        ("Txy", "Tremor", "on for x+1 ticks, off for y+1, over and over"),
+        ("X1x, X2x", "Extra fine slide", "the pitch up (X1) or down (X2) by a quarter of a fine slide, once"),
+        ("v00-v64", "Volume column: loudness", "the note's volume, 0 to 64"),
+        ("d, c / b, a", "Volume column: slides", "down or up by x each tick; b and a once, finely"),
+        ("u, h", "Volume column: vibrato", "its speed, its depth"),
+        ("p, l, r", "Volume column: pan", "set (0 left, F right), or slide left or right"),
+        ("g", "Volume column: slide to note", "as 3xx, x × 16 a tick"),
     ];
 
     // The effect in a cell, said; "" if there is none.
@@ -44,7 +57,6 @@ public static class Effects
     {
         if (effect == 0 && param == 0) return "";
         int x = param >> 4, y = param & 15;
-        string written = $"{effect:X}{param:X2}";
         string does = effect switch
         {
             0x0 => $"arpeggio: the note, {x} semitones up, {y} up, in turn",
@@ -80,9 +92,42 @@ public static class Effects
                 _ => "an Amiga effect the engine doesn't play",
             },
             0xF => param == 0 ? "speed 0: nothing, as ProTracker has it" : param < 0x20 ? $"speed: {param} ticks a row" : $"tempo: {param} beats a minute",
-            _ => "",
+            16 => $"global volume {Math.Min(param, 64)} of 64",
+            17 => x > 0 ? $"global volume up by {x} a tick" : $"global volume down by {y} a tick",
+            20 => $"the note let go after {param} ticks",
+            21 => $"the envelope from tick {param}",
+            25 => x > 0 ? $"pan right by {x} a tick" : $"pan left by {y} a tick",
+            27 => $"the note again every {y} ticks, its volume " + (x switch { 0 or 8 => "as it is", < 8 => "softer", _ => "louder" }),
+            29 => $"on {x + 1} ticks, off {y + 1}, over and over",
+            33 => x == 1 ? $"extra fine slide up by {y}" : x == 2 ? $"extra fine slide down by {y}" : "",
+            _ => "an effect the engine doesn't play",
         };
-        return $"{written}: {does}";
+        return $"{PatternView.EffectLetter(effect)}{param:X2}: {does}";
+    }
+
+    // The volume column, said; "" if it has nothing.
+    public static string SayVolume(int v)
+    {
+        int x = v & 15;
+        return v switch
+        {
+            0 => "",
+            >= 0x10 and <= 0x50 => $"volume {v - 0x10} of 64",
+            _ => (v >> 4) switch
+            {
+                0x6 => $"volume down by {x} a tick",
+                0x7 => $"volume up by {x} a tick",
+                0x8 => $"volume down by {x}, once",
+                0x9 => $"volume up by {x}, once",
+                0xA => $"vibrato speed {x}",
+                0xB => $"vibrato depth {x}",
+                0xC => $"pan {x} of 15",
+                0xD => $"pan left by {x} a tick",
+                0xE => $"pan right by {x} a tick",
+                0xF => $"slide to the note, {x * 16} a tick",
+                _ => "",
+            },
+        };
     }
 
     static string Shape(int y) => (y & 3) switch { 0 => "smooth", 1 => "a ramp down", 2 => "square", _ => "at random" } + ((y & 4) != 0 ? ", not started again by notes" : "");

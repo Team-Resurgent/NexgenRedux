@@ -50,7 +50,7 @@ public partial class MidiImportWindow : Window
 
     private const string OwnLine = "a line of my own";
     private readonly List<Part> _parts = [];
-    private readonly ModSong _song;
+    private readonly Song _song;
     private readonly string _songPath;
     private readonly string _midi;
     private readonly List<string> _choices = [];
@@ -59,9 +59,9 @@ public partial class MidiImportWindow : Window
     // What to ask cook for, once it is chosen; null if it wasn't.
     public List<string>? Arguments { get; private set; }
 
-    public MidiImportWindow() : this("", ModSong.New(), "") { }
+    public MidiImportWindow() : this("", Song.New(), "") { }
 
-    public MidiImportWindow(string midi, ModSong song, string songPath)
+    public MidiImportWindow(string midi, Song song, string songPath)
     {
         InitializeComponent();
         _midi = midi;
@@ -69,7 +69,7 @@ public partial class MidiImportWindow : Window
         _songPath = songPath;
         Heading.Text = "MIDI into a MOD: " + Path.GetFileName(midi);
         _choices.AddRange(MadeLines.Keys.Select(k => "made: " + k));
-        for (int i = 0; i < 31; i++)
+        for (int i = 0; i < Song.MostInstruments; i++)
         {
             if (song.Samples[i].Data.Length > 0)
                 _choices.Add($"song: {i + 1:X2} {song.Samples[i].Shown}");
@@ -198,7 +198,7 @@ public partial class MidiImportWindow : Window
         {
             string[] words = Names.FirstOrDefault(n => n.Made == p.Made).Words ?? [p.Made];
             // A word on its own in the name, so that "bd" isn't found in "abduct", nor "hat" in "chat".
-            int found = Enumerable.Range(0, 31).FirstOrDefault(i => _song.Samples[i].Data.Length > 0 && Says(_song.Samples[i].Shown, words), -1);
+            int found = Enumerable.Range(0, Song.MostInstruments).FirstOrDefault(i => _song.Samples[i].Data.Length > 0 && Says(_song.Samples[i].Shown, words), -1);
             if (found >= 0)
             {
                 p.Choice.SelectedItem = $"song: {found + 1:X2} {_song.Samples[found].Shown}";

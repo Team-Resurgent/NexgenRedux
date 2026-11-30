@@ -11,9 +11,9 @@ namespace NexgenCook;
 // and out, and with Shift, or tilted, along.
 public sealed class SampleEditView : Control
 {
-    public sbyte[] Data = [];
+    public short[] Data = [];
     public int From = -1, To = -1;           // chosen: [From, To), or -1
-    public int LoopStart, LoopLength = 2;    // as the sample has it; looping if longer than 2
+    public int LoopStart, LoopLength;    // as the sample has it, in samples; 0 long, no loop
     public double ViewFrom, ViewTo;          // the part shown, in samples
 
     public event Action? Chosen;
@@ -31,7 +31,7 @@ public sealed class SampleEditView : Control
         ClipToBounds = true;
     }
 
-    public bool Loops => LoopLength > 2;
+    public bool Loops => LoopLength > 0;
 
     public void Whole()
     {
@@ -77,8 +77,8 @@ public sealed class SampleEditView : Control
             float low = 0, high = 0;
             for (int i = Math.Max(0, from); i < to && i < Data.Length; i++)
             {
-                low = Math.Min(low, Data[i] / 128f);
-                high = Math.Max(high, Data[i] / 128f);
+                low = Math.Min(low, Data[i] / 32768f);
+                high = Math.Max(high, Data[i] / 32768f);
             }
             double top = middle - high * (middle - 6), bottom = middle - low * (middle - 6);
             context.FillRectangle(wave, new Rect(x, top, 1, Math.Max(1, bottom - top)));
@@ -190,7 +190,7 @@ public sealed class SampleEditView : Control
 public sealed class SampleWindow : Window
 {
     private readonly Func<int> _index;
-    private readonly Func<ModSample> _sample;
+    private readonly Func<SongSample> _sample;
     private readonly Action _before, _after;
     private readonly Action<bool> _undo;
     private readonly SampleEditView _view = new() { Height = 300 };
@@ -199,10 +199,10 @@ public sealed class SampleWindow : Window
     private readonly TempFiles _temp = new("sample");
     private int _shownIndex = -1;
 
-    const int Rate = 8363;   // a sample's own speed: how it sounds at C-2
-    const int Longest = 131070;
+    const int Rate = 8363;   // a sample's own speed: how it sounds at C-4
+    const int Longest = 4_000_000;
 
-    public SampleWindow(Func<int> index, Func<ModSample> sample, Action before, Action after, Action<bool> undo)
+    public SampleWindow(Func<int> index, Func<SongSample> sample, Action before, Action after, Action<bool> undo)
     {
         _index = index;
         _sample = sample;
@@ -247,7 +247,7 @@ public sealed class SampleWindow : Window
         Add("Keep only this", "The part chosen, the rest gone", () => Change("Kept the part chosen", d => d[Part.From..Part.To], need: true));
         Add("Cut", "Delete: the part chosen taken out", () => Change("Cut", d => [.. d[..Part.From], .. d[Part.To..]], need: true));
         Add("Silence", "The part chosen, or all of it, made silent", () => Change("Silenced", d => Each(d, (v, _) => 0)));
-        Add("Reverse", "Backwards", () => Change("Reversed", d => { sbyte[] p = d[Part.From..Part.To]; Array.Reverse(p); return [.. d[..Part.From], .. p, .. d[Part.To..]]; }));
+        Add("Reverse", "Backwards", () => Change("Reversed", d => { short[] p = d[Part.From..Part.To]; Array.Reverse(p); return [.. d[..Part.From], .. p, .. d[Part.To..]]; }));
         Group("Loudness");
         Add("Fade in", "From nothing to as it is", () => Change("Faded in", d => Each(d, (v, t) => v * t)));
         Add("Fade out", "From as it is to nothing", () => Change("Faded out", d => Each(d, (v, t) => v * (1 - t))));
@@ -292,7 +292,7 @@ public sealed class SampleWindow : Window
     // The sample as it is now: after an undo, or another chosen in the Music window.
     public void Refresh()
     {
-        ModSample m = _sample();
+        SongSample m = _sample();
         bool another = _index() != _shownIndex;
         _shownIndex = _index();
         bool longer = m.Data.Length != _view.Data.Length;
@@ -319,18 +319,18 @@ public sealed class SampleWindow : Window
 
     private void Say(string? done = null)
     {
-        sbyte[] d = _view.Data;
+        short[] d = _view.Data;
         if (d.Length == 0)
         {
             _says.Text = "No sound in it yet: WAV… or Make in the Music window, then shape it here.";
             return;
         }
         string chosen = _view.From >= 0 && _view.To > _view.From
-            ? $"Chosen {_view.From:N0} to {_view.To:N0}: {_view.To - _view.From:N0} bytes, {Time(_view.To - _view.From)}"
+            ? $"Chosen {_view.From:N0} to {_view.To:N0}: {_view.To - _view.From:N0} samples, {Time(_view.To - _view.From)}"
             : "Drag across it to choose a part (Shift to go on from it, a double click for all)";
         string loop = _view.Loops ? $"loop {_view.LoopStart:N0} for {_view.LoopLength:N0}, its ends dragged" : "no loop";
         double zoom = d.Length / Math.Max(1, _view.ViewTo - _view.ViewFrom);
-        _says.Text = (done is null ? "" : done + ". ") + $"{chosen}. {d.Length:N0} bytes, {Time(d.Length)} at C-2; {loop}; " +
+        _says.Text = (done is null ? "" : done + ". ") + $"{chosen}. {d.Length:N0} samples, {Time(d.Length)} at C-4; {loop}; " +
                      (zoom > 1.01 ? $"zoomed ×{zoom:0.#}, " : "") + "the wheel zooms, with Shift it goes along. Ctrl+Z undoes.";
     }
 
@@ -342,19 +342,19 @@ public sealed class SampleWindow : Window
         Say();
     }
 
-    // Each byte of the part, made anew from what it was and how far through the part it is (0 to 1).
-    private sbyte[] Each(sbyte[] d, Func<double, double, double> make)
+    // Each sample of the part, made anew from what it was and how far through the part it is (0 to 1).
+    private short[] Each(short[] d, Func<double, double, double> make)
     {
-        sbyte[] o = (sbyte[])d.Clone();
+        short[] o = (short[])d.Clone();
         (int from, int to) = Part;
         int n = Math.Max(1, to - from - 1);
         for (int i = from; i < to; i++)
-            o[i] = (sbyte)Math.Clamp(Math.Round(make(d[i], (i - from) / (double)n)), -128, 127);
+            o[i] = (short)Math.Clamp(Math.Round(make(d[i], (i - from) / (double)n)), -32768, 32767);
         return o;
     }
 
-    // A change to the bytes: remembered, made, the loop kept inside, and the sample even, as a MOD's are.
-    private void Change(string done, Func<sbyte[], sbyte[]> make, bool need = false)
+    // A change to the samples: remembered, made, the loop kept inside.
+    private void Change(string done, Func<short[], short[]> make, bool need = false)
     {
         if (_view.Data.Length == 0) return;
         if (need && !(_view.From >= 0 && _view.To > _view.From))
@@ -362,18 +362,17 @@ public sealed class SampleWindow : Window
             Say("Choose a part first, by dragging across the wave");
             return;
         }
-        sbyte[] made = make(_view.Data);
-        if (made.Length % 2 == 1) made = [.. made, 0];
+        short[] made = make(_view.Data);
         if (made.Length > Longest) made = made[..Longest];
         _before();
-        ModSample m = _sample();
+        SongSample m = _sample();
         bool shorter = made.Length != m.Data.Length;
         m.Data = made;
         if (m.Loops && m.LoopStart + m.LoopLength > made.Length)
         {
-            m.LoopStart = Math.Min(m.LoopStart, Math.Max(0, made.Length - 4)) & ~1;
-            m.LoopLength = Math.Max(2, (made.Length - m.LoopStart) & ~1);
-            if (m.LoopLength < 4) m.LoopLength = 2;
+            m.LoopStart = Math.Min(m.LoopStart, Math.Max(0, made.Length - 4));
+            m.LoopLength = Math.Max(0, made.Length - m.LoopStart);
+            if (m.LoopLength < 4) m.LoopLength = 0;
         }
         if (shorter) _view.From = _view.To = -1;
         _after();
@@ -387,7 +386,7 @@ public sealed class SampleWindow : Window
         int most = 0;
         for (int i = from; i < to; i++) most = Math.Max(most, Math.Abs((int)_view.Data[i]));
         if (most == 0) return;
-        double by = 127.0 / most;
+        double by = 32767.0 / most;
         Change($"Normalised, ×{by:0.00}", d => Each(d, (v, _) => v * by));
     }
 
@@ -404,16 +403,16 @@ public sealed class SampleWindow : Window
     private void SetLoop(int start, int length, string done)
     {
         _before();
-        ModSample m = _sample();
-        m.LoopStart = start & ~1;
-        m.LoopLength = length > 2 ? Math.Min(length & ~1, m.Data.Length - m.LoopStart) : 2;
-        if (m.LoopLength < 4) m.LoopLength = 2;
+        SongSample m = _sample();
+        m.LoopStart = start;
+        m.LoopLength = length >= 4 ? Math.Min(length, m.Data.Length - m.LoopStart) : 0;
+        if (m.LoopLength < 4) m.LoopLength = 0;
         _after();
         Refresh();
         Say(done);
     }
 
-    // As it sounds at C-2: a part chosen (not the loop), once; otherwise all of it, as a note plays it, through to its
+    // As it sounds at C-4: a part chosen (not the loop), once; otherwise all of it, as a note plays it, through to its
     // loop's end and round the loop for a while, dying away at the last.
     private void Hear()
     {
@@ -422,10 +421,10 @@ public sealed class SampleWindow : Window
 
     private string? HeardWav()
     {
-        sbyte[] d = _view.Data;
+        short[] d = _view.Data;
         if (d.Length == 0) return null;
         bool part = _view.From >= 0 && _view.To > _view.From && !(_view.Loops && _view.From == _view.LoopStart && _view.To == _view.LoopStart + _view.LoopLength);
-        List<sbyte> heard = [];
+        List<short> heard = [];
         if (part)
         {
             heard.AddRange(d[_view.From.._view.To]);
@@ -436,12 +435,12 @@ public sealed class SampleWindow : Window
             heard.AddRange(d[..end]);
             if (_view.Loops)
             {
-                sbyte[] loop = d[_view.LoopStart..end];
+                short[] loop = d[_view.LoopStart..end];
                 while (heard.Count < Rate * 3) heard.AddRange(loop);
                 // The last tenth of a second dying away, rather than stopping mid-wave.
                 int fade = Math.Min(heard.Count, Rate / 10);
                 for (int i = 0; i < fade; i++)
-                    heard[heard.Count - fade + i] = (sbyte)(heard[heard.Count - fade + i] * (fade - i) / fade);
+                    heard[heard.Count - fade + i] = (short)(heard[heard.Count - fade + i] * (fade - i) / fade);
             }
         }
         string path = _temp.Next(".wav");
@@ -449,18 +448,18 @@ public sealed class SampleWindow : Window
         using (var w = new BinaryWriter(File.Create(path)))
         {
             w.Write("RIFF"u8);
-            w.Write(36 + n);
+            w.Write(36 + n * 2);
             w.Write("WAVEfmt "u8);
             w.Write(16);
             w.Write((short)1);
             w.Write((short)1);
             w.Write(Rate);
-            w.Write(Rate);
-            w.Write((short)1);
-            w.Write((short)8);
+            w.Write(Rate * 2);
+            w.Write((short)2);
+            w.Write((short)16);
             w.Write("data"u8);
-            w.Write(n);
-            foreach (sbyte v in heard) w.Write((byte)(v + 128));   // 8-bit WAVs are unsigned
+            w.Write(n * 2);
+            foreach (short v in heard) w.Write(v);
         }
         return path;
     }

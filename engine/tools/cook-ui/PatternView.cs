@@ -6,17 +6,17 @@ using Avalonia.Media;
 
 namespace NexgenCook;
 
-// A pattern as a tracker shows it: a row a line, each channel's note, sample, effect and its value. A cursor on one
-// part of one cell, a box of cells chosen, and the row being heard.
+// A pattern as a tracker shows it, as OpenMPT does: a row a line, each channel's note, instrument, volume column, effect
+// and its value ("C-4 01 v64 A0F"). A cursor on one part of one cell, a box of cells chosen, and the row being heard.
 public sealed class PatternView : Control
 {
-    public ModSong? Song;
+    public Song? Song;
     public int PatternIndex;
     public int Row, Channel;
-    public int Part;              // 0 note, 1 and 2 the sample's digits, 3 the effect, 4 and 5 its value's digits
+    public int Part;              // 0 note, 1 and 2 the instrument's digits, 3 and 4 the volume's, 5 the effect, 6 and 7 its value's
+    public const int Parts = 8;
     public int PlayRow = -1;      // the row heard now, or -1
     public bool Editing;          // keys write notes; otherwise they only play them
-    public int Length = ModSong.Rows;   // rows the pattern plays, a break ending it sooner; those after, dimmed
     public (int Row, int Channel)? Anchor;   // where a box being chosen began
     public event Action<int, int>? Clicked;
     public event Action<int, bool>? HeaderClicked;   // a channel's name: muted or heard; alone, with Ctrl or the right button
@@ -25,7 +25,21 @@ public sealed class PatternView : Control
     static readonly Typeface Mono = new(new FontFamily("Consolas, Menlo, DejaVu Sans Mono, monospace"));
     const double FontSize = 15, LineHeight = 20, RowNumbers = 34;
     static double CharWidth => FontSize * 0.55;
-    static double CellWidth => CharWidth * 11 + 14;   // "C-2 01 C40" and room
+    static double CellWidth => CharWidth * 14 + 14;   // "C-4 01 v64 A0F" and room
+
+    // An effect's letter, as XM writes them: 0 to 9, A to Z.
+    public static char EffectLetter(int effect) => "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[Math.Clamp(effect, 0, 35)];
+
+    // The volume column, as OpenMPT shows it: v and a loudness, or a letter for its effect and its value.
+    public static string VolumeText(int v) => v switch
+    {
+        0 => "...",
+        >= 0x10 and <= 0x50 => "v" + (v - 0x10).ToString("D2"),
+        _ => (v >> 4) switch
+        {
+            0x6 => "d", 0x7 => "c", 0x8 => "b", 0x9 => "a", 0xA => "u", 0xB => "h", 0xC => "p", 0xD => "l", 0xE => "r", 0xF => "g", _ => "?",
+        } + (v & 15).ToString("D2"),
+    };
 
     public PatternView()
     {
@@ -42,8 +56,9 @@ public sealed class PatternView : Control
         int shown = Math.Max(1, (int)(Bounds.Height / LineHeight) - 1);
         int keep = PlayRow >= 0 ? PlayRow : Row;
         if (keep < Top + 3) Top = Math.Max(0, keep - 3);
-        if (keep > Top + shown - 4) Top = Math.Min(ModSong.Rows - shown, keep - shown + 4);
-        Top = Math.Clamp(Top, 0, Math.Max(0, ModSong.Rows - shown));
+        int rows = RowsShown;
+        if (keep > Top + shown - 4) Top = Math.Min(rows - shown, keep - shown + 4);
+        Top = Math.Clamp(Top, 0, Math.Max(0, rows - shown));
         // Channels across: as many as fit, the cursor's among them.
         int across = Math.Max(1, (int)((Bounds.Width - RowNumbers) / CellWidth));
         if (Channel < First) First = Channel;
@@ -72,9 +87,10 @@ public sealed class PatternView : Control
             _shown = (First, Across, Song.Channels);
             Avalonia.Threading.Dispatcher.UIThread.Post(() => ChannelsShown?.Invoke());
         }
-        ModCell[,] p = Song.Pattern(PatternIndex);
-        ModCell under = p[Math.Clamp(Row, 0, ModSong.Rows - 1), Math.Clamp(Channel, 0, Song.Channels - 1)];
-        var cursorNow = (PatternIndex, Row, Channel, Part, under.Period, under.Sample, under.Effect, under.Param);
+        SongCell[,] p = Song.Pattern(PatternIndex);
+        int rowCount = p.GetLength(0);
+        SongCell under = p[Math.Clamp(Row, 0, rowCount - 1), Math.Clamp(Channel, 0, Song.Channels - 1)];
+        var cursorNow = (PatternIndex, Row, Channel, Part, under.Note, under.Instrument, under.Volume << 16 | under.Effect << 8, under.Param);
         if (cursorNow != _cursorWas)
         {
             _cursorWas = cursorNow;
@@ -83,6 +99,7 @@ public sealed class PatternView : Control
         IBrush plain = new SolidColorBrush(Color.Parse("#C9D1E6")), dim = new SolidColorBrush(Color.Parse("#4A5672")),
                beat = new SolidColorBrush(Color.Parse("#141C2C")), note = new SolidColorBrush(Color.Parse("#F2D38A")),
                sample = new SolidColorBrush(Color.Parse("#8BD17C")), effect = new SolidColorBrush(Color.Parse("#7FB0FF")),
+               volume = new SolidColorBrush(Color.Parse("#6FD3C6")),
                cursorRow = new SolidColorBrush(Color.Parse("#22304D")), cursor = new SolidColorBrush(Color.Parse("#B8741F")),
                playing = new SolidColorBrush(Color.Parse("#3A2E18")), chosen = new SolidColorBrush(Color.Parse("#2A4A7A"));
         int shown = (int)(Bounds.Height / LineHeight);
@@ -91,40 +108,34 @@ public sealed class PatternView : Control
         for (int c = First; c < Song.Channels; c++)
             Text(context, Muted.Contains(c) ? $"Ch {c + 1} muted" : $"Channel {c + 1}", RowNumbers + (c - First) * CellWidth + 4, 2, Muted.Contains(c) ? muted : dim);
         var box = Box;
-        for (int i = 0; i < shown - 1 && Top + i < ModSong.Rows; i++)
+        for (int i = 0; i < shown - 1 && Top + i < rowCount; i++)
         {
             int r = Top + i;
             double y = LineHeight * (i + 1);
             if (r % 4 == 0) context.FillRectangle(beat, new Rect(0, y, Bounds.Width, LineHeight));
             if (r == Row) context.FillRectangle(cursorRow, new Rect(0, y, Bounds.Width, LineHeight));
             if (r == PlayRow) context.FillRectangle(playing, new Rect(0, y, Bounds.Width, LineHeight));
-            Text(context, r.ToString("D2"), 6, y, r % 4 == 0 ? plain : dim);
+            Text(context, rowCount > 100 ? r.ToString("D3") : r.ToString("D2"), 4, y, r % 4 == 0 ? plain : dim);
             for (int c = First; c < Song.Channels; c++)
             {
                 double x = RowNumbers + (c - First) * CellWidth;
                 if (box is { } b && r >= b.Row0 && r <= b.Row1 && c >= b.Ch0 && c <= b.Ch1)
                     context.FillRectangle(chosen, new Rect(x, y, CellWidth - 6, LineHeight));
-                ModCell cell = p[r, c];
-                string n = ModSong.NoteName(cell.Period), s = cell.Sample == 0 ? ".." : cell.Sample.ToString("X2"),
-                       e = cell.Effect == 0 && cell.Param == 0 ? "..." : cell.Effect.ToString("X") + cell.Param.ToString("X2");
+                SongCell cell = p[r, c];
+                string n = Song.NoteName(cell.Note), s = cell.Instrument == 0 ? ".." : cell.Instrument.ToString("X2"), v = VolumeText(cell.Volume),
+                       e = cell.Effect == 0 && cell.Param == 0 ? "..." : EffectLetter(cell.Effect) + cell.Param.ToString("X2");
                 if (r == Row && c == Channel && IsFocused)
                 {
                     // The part the cursor is on.
-                    (int at, int width) = Part switch { 0 => (0, 3), 1 => (4, 1), 2 => (5, 1), 3 => (7, 1), 4 => (8, 1), _ => (9, 1) };
+                    (int at, int width) = Part switch { 0 => (0, 3), 1 => (4, 1), 2 => (5, 1), 3 => (8, 1), 4 => (9, 1), 5 => (11, 1), 6 => (12, 1), _ => (13, 1) };
                     context.FillRectangle(cursor, new Rect(x + 4 + at * CharWidth, y + 1, width * CharWidth, LineHeight - 2));
                 }
-                Text(context, n, x + 4, y, cell.Period == 0 ? dim : note);
-                Text(context, s, x + 4 + 4 * CharWidth, y, cell.Sample == 0 ? dim : sample);
-                Text(context, e, x + 4 + 7 * CharWidth, y, e == "..." ? dim : effect);
+                Text(context, n, x + 4, y, cell.Note == 0 ? dim : note);
+                Text(context, s, x + 4 + 4 * CharWidth, y, cell.Instrument == 0 ? dim : sample);
+                Text(context, v, x + 4 + 7 * CharWidth, y, cell.Volume == 0 ? dim : volume);
+                Text(context, e, x + 4 + 11 * CharWidth, y, e == "..." ? dim : effect);
                 context.DrawLine(new Pen(beat, 1), new Point(x + CellWidth - 3, y), new Point(x + CellWidth - 3, y + LineHeight));
             }
-        }
-        // The rows after the pattern breaks, not played: dimmed.
-        if (Length < ModSong.Rows)
-        {
-            double from = LineHeight * (Math.Max(Length, Top) - Top + 1);
-            if (from < Bounds.Height)
-                context.FillRectangle(new SolidColorBrush(Color.Parse("#0C111B"), 0.7), new Rect(0, from, Bounds.Width, Bounds.Height - from));
         }
         // Editing: an edge round it all, over the rows.
         if (Editing)
@@ -150,10 +161,10 @@ public sealed class PatternView : Control
             HeaderClicked?.Invoke(c, alone);
             return;
         }
-        if (r < 0 || r >= ModSong.Rows || c < 0 || c >= Song.Channels)
+        if (r < 0 || r >= RowsShown || c < 0 || c >= Song.Channels)
             return;
         double inside = (at.X - RowNumbers - (c - First) * CellWidth - 4) / CharWidth;
-        int part = inside < 3.5 ? 0 : inside < 5 ? 1 : inside < 6.5 ? 2 : inside < 8 ? 3 : inside < 9 ? 4 : 5;
+        int part = inside < 3.5 ? 0 : inside < 5 ? 1 : inside < 6.5 ? 2 : inside < 9 ? 3 : inside < 10.5 ? 4 : inside < 12 ? 5 : inside < 13 ? 6 : 7;
         Anchor = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? Anchor ?? (Row, Channel) : null;
         Row = r;
         Channel = c;
@@ -173,9 +184,12 @@ public sealed class PatternView : Control
             e.Handled = true;
             return;
         }
-        Row = Math.Clamp(Row - (int)Math.Round(e.Delta.Y * 4), 0, ModSong.Rows - 1);
+        Row = Math.Clamp(Row - (int)Math.Round(e.Delta.Y * 4), 0, RowsShown - 1);
         InvalidateVisual();
     }
+
+    // The rows of the pattern shown.
+    public int RowsShown => Song is null ? NexgenCook.Song.Rows : Song.Pattern(PatternIndex).GetLength(0);
 
     // How many channels fit across.
     public int Across => Math.Max(1, (int)((Bounds.Width - RowNumbers) / CellWidth));

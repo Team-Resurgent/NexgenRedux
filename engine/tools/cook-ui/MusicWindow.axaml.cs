@@ -895,6 +895,8 @@ public partial class MusicWindow : Window
 
     private async Task Open()
     {
+        // Whether to save what there is first, before choosing what is to replace it.
+        if (!await MayReplace("opening another")) return;
         IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "A song", FileTypeFilter = [SongFiles, TrackerFiles, MidiFiles2, SidFiles] });
         if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
         // A MIDI file or a SID tune is made into an XM, its sounds or tune chosen first; the others are opened as they are.
@@ -909,7 +911,6 @@ public partial class MusicWindow : Window
             await ImportFromSid(path);
             return;
         }
-        if (!await MayReplace("opening another")) return;
         OpenPath(path);
     }
 
@@ -979,7 +980,6 @@ public partial class MusicWindow : Window
         var choose = new MidiImportWindow(midi, _song, mine);
         await choose.ShowDialog(this);
         if (choose.Arguments is not { } chosen) return;
-        if (!await MayReplace("the MIDI replaces it")) return;
         await Imported(midi, chosen);
     }
 
@@ -989,7 +989,6 @@ public partial class MusicWindow : Window
         var choose = new SidImportWindow(sid);
         await choose.ShowDialog(this);
         if (choose.Arguments is not { } chosen) return;
-        if (!await MayReplace("the SID tune replaces it")) return;
         await Imported(sid, chosen);
     }
 

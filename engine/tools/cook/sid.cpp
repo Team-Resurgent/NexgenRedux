@@ -1,8 +1,7 @@
 // cook music import, for a Commodore 64's SID tune (.sid, PSID or RSID): its 6502 code run, a tune of it chosen, and what
 // it has the SID chip play, frame by frame, made into a MOD to change in a tracker: each of the SID's three voices a
 // channel, its notes on rows, its pitch moving and its loudness as effects, its waves as samples. The tune as written,
-// not its sound exactly: an 8580's filter is a simple one, made into the samples of the notes that go through it (a
-// 6581's not at all), and a
+// not its sound exactly: its filter is a simple one, made into the samples of the notes that go through it, and a
 // held note's sound doesn't change as the SID's might.
 #include <math.h>
 #include <stdio.h>
@@ -485,9 +484,6 @@ namespace
             fr.kinds = (c.sid[0x18] >> 4) & 7;
             for (int v = 0; v < 3; v++)
                 fr.voice[v].muted = ((fr.route >> v) & 1) ? fr.kinds == 0 : v == 2 && (c.sid[0x18] & 0x80);
-            // The filter only for a tune written for the 8580: a 6581's differs from chip to chip, its cutoff far
-            // from evenly, and one made as an 8580's makes its tunes sound wrong.
-            if (!s.for8580) fr.route = 0;
         }
         return true;
     }
@@ -669,8 +665,28 @@ namespace
         }
     };
 
-    // The filter's cutoff in hertz, as an 8580's goes (a 6581's differs from chip to chip): 30 to 12,000, evenly.
-    double cutoffHz(unsigned cutoff) { return 30 + cutoff * 5.84; }
+    // The filter's cutoff in hertz. As an 8580's goes: 30 to 12,000, evenly.
+    // As a 6581's goes, as reSID has it (the first SID, most tunes' own): slowly up to half way, then fast, and a
+    // step back at 1024.
+    bool gFor8580 = false;
+    double cutoffHz(unsigned cutoff)
+    {
+        if (gFor8580) return 30 + cutoff * 5.84;
+        static const int points[][2] = { { 0, 220 }, { 128, 230 }, { 256, 250 }, { 384, 300 }, { 512, 420 }, { 640, 780 }, { 768, 1600 },
+                                         { 832, 2300 }, { 896, 3200 }, { 960, 4300 }, { 992, 5000 }, { 1008, 5400 }, { 1016, 5700 },
+                                         { 1023, 6000 }, { 1024, 4600 }, { 1032, 4800 }, { 1056, 5300 }, { 1088, 6000 }, { 1120, 6600 },
+                                         { 1152, 7200 }, { 1280, 9500 }, { 1408, 12000 }, { 1536, 14500 }, { 1664, 16000 }, { 1792, 17100 },
+                                         { 1920, 17700 }, { 2047, 18000 } };
+        const int c = static_cast<int>(std::min(2047u, cutoff));
+        for (size_t k = 1; k < sizeof(points) / sizeof(points[0]); k++)
+            if (c <= points[k][0])
+            {
+                const int x0 = points[k - 1][0], x1 = points[k][0];
+                const double t = x1 > x0 ? static_cast<double>(c - x0) / (x1 - x0) : 1;
+                return points[k - 1][1] + t * (points[k][1] - points[k - 1][1]);
+            }
+        return 18000;
+    }
 
     // A voice's filter, a frame, for telling sounds apart: its kinds, resonance (to a quarter), and cutoff in octaves
     // from the voice's pitch (what it does to a note is the same at any pitch); coarsely, so that a sweep doesn't make
@@ -682,7 +698,7 @@ namespace
         const double hz = std::max(1.0, vo.freq * 985248.0 / 16777216.0);
         const int from = std::max(-3, std::min(4, static_cast<int>(lround(log2(cutoffHz(fr.cutoff) / hz)))));
         if ((fr.kinds == 1 && from >= 4) || (fr.kinds == 4 && from <= -3)) return 0;
-        return fr.kinds << 12 | (fr.resonance >> 2) << 8 | (from + 16);
+        return fr.kinds << 12 | (fr.resonance >> 2) << 8 | static_cast<int>(fr.cutoff >> 8) << 4 | (from + 4);
     }
 
     struct Cell
@@ -811,6 +827,7 @@ int musicImportSid(int argc, char** argv)
         return 0;
     }
     if (tune == 0) tune = s.start;
+    gFor8580 = s.for8580;
     if (tune < 1 || tune > s.songs) return wrong("the tune is from 1 to " + std::to_string(s.songs));
 
     // Played, frame by frame.
@@ -978,6 +995,7 @@ int musicImportSid(int argc, char** argv)
     };
     std::vector<Played> played;
     const size_t most = 24;   // frames of a note looked at for its instrument: half a second
+    const size_t kSwept = 128;   // and of one through the filter as it sweeps: two and a half
     for (int v = 0; v < 3; v++)
     {
         bool was = false;
@@ -1005,7 +1023,27 @@ int musicImportSid(int argc, char** argv)
             n.pitch = best;
             // A plain note: a wave, held. A drum, or a sound like one: what its first frames do, as a sample.
             for (size_t f = noteFrom; f < std::min(to, noteFrom + 8); f++)
-                n.drum = n.drum || soundOf(frames[f].voice[v]) == 0 || (frames[f].voice[v].control & 6);
+                n.drum = n.drum || soundOf(frames[f].voice[v]) == 0 || (frames[f].voice[v].control & 2) ||
+                         ((frames[f].voice[v].control & 0x14) == 0x14 && soundOf(frames[f].voice[v]) > 0);   // a ringed triangle, or pulse with one
+            // Going where a MOD's notes can't (a dive far down, or up past its highest): sampled, the dive in it.
+            for (size_t f = noteFrom; f < std::min(to, noteFrom + most); f++)
+                if (frames[f].voice[v].freq && soundOf(frames[f].voice[v]) > 0)
+                {
+                    const double q = pitchOf(frames[f].voice[v]);
+                    n.drum = n.drum || q < -0.5 || q > 59.5;
+                }
+            // Through the filter as it sweeps: sampled too, all of it, so that its sweep is heard.
+            unsigned lowest = 2047, highest = 0;
+            bool through = false;
+            for (size_t f = noteFrom; f < std::min(to, noteFrom + kSwept); f++)
+                if (filterOf(frames[f], v, frames[f].voice[v]))
+                {
+                    through = true;
+                    lowest = std::min(lowest, frames[f].cutoff);
+                    highest = std::max(highest, frames[f].cutoff);
+                }
+            const bool swept = through && highest - lowest >= 96;
+            n.drum = n.drum || swept;
             if (!n.drum)
             {
                 for (size_t f = noteFrom; f < to && n.sound < 0; f++) n.sound = soundOf(frames[f].voice[v]);
@@ -1026,16 +1064,21 @@ int musicImportSid(int argc, char** argv)
             }
             // Its steps: each frame's sound and pitch noteFrom the note's.
             std::vector<Step> steps;
-            for (size_t f = noteFrom; f < std::min(to, noteFrom + most); f++)
+            for (size_t f = noteFrom; f < std::min(to, noteFrom + (swept ? kSwept : most)); f++)
             {
                 const Voice& vo = frames[f].voice[v];
                 // Noise's pitch is its own, not the note's; a tuned wave's, from the note's, to the semitone.
                 const int sound = soundOf(vo);
                 double offset = vo.freq && sound > 0 ? std::round(pitchOf(vo) - best) : 0;
-                // Synced or ringed: what it sounds is also the pitch of the voice before it, from its own.
+                // Synced, or a triangle ringed: what it sounds is also the pitch of the voice before it, from its own
+                // (a ring does nothing to another wave, so that note is the same at whatever the other plays).
                 const Voice& source = frames[f].voice[(v + 2) % 3];
-                if ((vo.control & 6) && source.freq && vo.freq) offset += 1000 * std::round(pitchOf(source) - pitchOf(vo));
-                steps.push_back({ sound, offset, filterOf(frames[f], v, vo) });
+                if (((vo.control & 2) || (vo.control & 0x14) == 0x14) && source.freq && vo.freq) offset += 1000 * std::round(pitchOf(source) - pitchOf(vo));
+                const bool withTriangle = sound > 0 && sound <= 5 && (vo.control & 0x10);   // told apart by its sound
+                // Swept: the filter's kinds only, its sweep going on from note to note as the tune's own does, so
+                // that the notes share a sample whatever part of the sweep they began at (it is heard in each).
+                const int filter = filterOf(frames[f], v, vo);
+                steps.push_back({ withTriangle ? sound + 8 : sound, offset, swept && filter ? filter >> 12 : filter });
             }
             // What it comes to: the fewest last frames that go over again before them.
             // What it comes to: the fewest last frames that go over again, a chord heard through sync or ring (the
@@ -1076,19 +1119,21 @@ int musicImportSid(int argc, char** argv)
     }
     std::sort(played.begin(), played.end(), [](const Played& x, const Played& y) { return x.from < y.from || (x.from == y.from && x.voice < y.voice); });
 
-    // The instruments: those most played first, 31 at most; a note whose instrument is left out, the one of them most
-    // like it, by the sound it settles to.
+    // The instruments: those heard most first (how long their notes sound, all told, up to half a second
+    // each), 31 at most; a note whose instrument is left out, the one of them most like it.
     std::vector<std::pair<std::string, long>> counts;
     for (const Played& n : played)
     {
+        const long heard = static_cast<long>(std::min<size_t>(n.to - n.from, most));
         auto it = std::find_if(counts.begin(), counts.end(), [&](const auto& c) { return c.first == n.signature; });
-        if (it == counts.end()) counts.push_back({ n.signature, 1 });
-        else it->second++;
+        if (it == counts.end()) counts.push_back({ n.signature, heard });
+        else it->second += heard;
     }
     std::stable_sort(counts.begin(), counts.end(), [](const auto& x, const auto& y) { return x.second > y.second; });
     found = counts.size();
     if (counts.size() > 31) counts.resize(31);
-    for (const auto& c : counts) exact += c.second;
+    for (const Played& n : played)
+        if (std::any_of(counts.begin(), counts.end(), [&](const auto& c) { return c.first == n.signature; })) exact++;
     playedCount = played.size();
     std::vector<const Played*> made;   // the first note of each instrument, to make it from
     for (Played& n : played)
@@ -1114,15 +1159,41 @@ int musicImportSid(int argc, char** argv)
             return out;
         };
         const std::vector<std::string> mine = parts(n.signature);
+        // A sampled one: a plain one of the wave it mostly is, if there is one, its pitch's moves then on the rows
+        // (a drum of other sounds would be further from it than that).
+        if (n.drum)
+        {
+            int heardOf[8] = {};
+            for (const std::string& part : mine)
+            {
+                const int sound = atoi(part.c_str()) % 8;
+                if (sound > 0) heardOf[sound]++;
+            }
+            const int mostly = static_cast<int>(std::max_element(heardOf + 1, heardOf + 8) - heardOf);
+            if (heardOf[mostly] * 2 >= static_cast<int>(mine.size()))
+            {
+                const std::string plain = "plain " + std::to_string(mostly);
+                const auto kept = std::find_if(counts.begin(), counts.end(), [&](const auto& c) { return c.first.compare(0, plain.size(), plain) == 0; });
+                if (kept != counts.end())
+                {
+                    n.instrument = static_cast<int>(kept - counts.begin()) + 1;
+                    n.drum = false;
+                    continue;
+                }
+            }
+        }
         double bestScore = -1;
         n.instrument = 1;
         for (size_t k = 0; k < counts.size(); k++)
         {
+            // Frame by frame: the same wave above all (a ringed or synced one, whatever the voice before plays),
+            // then the same pitch and filter too.
             const std::vector<std::string> theirs = parts(counts[k].first);
-            size_t same = 0;
-            for (size_t i = 0; i < std::min(mine.size(), theirs.size()); i++) same += mine[i] == theirs[i] ? 1 : 0;
-            const double score = static_cast<double>(same) / static_cast<double>(std::max(mine.size(), theirs.size()))
-                               + (!mine.empty() && !theirs.empty() && mine.back() == theirs.back() ? 0.5 : 0);
+            const auto wave = [](const std::string& part) { return part.substr(0, part.find(':')); };
+            double same = 0;
+            for (size_t i = 0; i < std::min(mine.size(), theirs.size()); i++) same += (wave(mine[i]) == wave(theirs[i]) ? 0.7 : 0) + (mine[i] == theirs[i] ? 0.3 : 0);
+            const double score = same / static_cast<double>(std::max(mine.size(), theirs.size()))
+                               + (!mine.empty() && !theirs.empty() && wave(mine.back()) == wave(theirs.back()) ? 0.5 : 0);
             if (score > bestScore)
             {
                 bestScore = score;
@@ -1185,6 +1256,9 @@ int musicImportSid(int argc, char** argv)
             const double damp = 1 / (0.707 * pow(2.0, fr.resonance / 8.0));
             const Voice& source = frames[f].voice[(n->voice + 2) % 3];
             const int sound = soundOf(vo);
+            // A pulse with a triangle: as the SID mixes them, narrow peaks where the triangle (ringed, if it is) is
+            // near its top, while the pulse is high; so a ring moves them half a wave as the voice before turns over.
+            const bool peaks = sound > 0 && sound <= 5 && (vo.control & 0x10);
             const double hz = hzFor > 0 ? hzFor : vo.freq ? base * pow(2.0, (pitchOf(vo) - n->pitch) / 12.0) : base;
             const double sourceHz = sourceFor > 0 ? sourceFor : source.freq ? base * pow(2.0, (pitchOf(source) - n->pitch) / 12.0) : 0;
             const bool sync = hzFor == 0 && (vo.control & 2), ring = hzFor == 0 && (vo.control & 4);
@@ -1205,6 +1279,12 @@ int musicImportSid(int argc, char** argv)
                 {
                     if (floor(phase * 8) != floor(was * 8)) noise = noise * 1103515245u + 12345u;
                     out = (static_cast<int>(noise >> 24 & 0xFF) - 128) / 128.0 * 0.6;
+                }
+                else if (peaks)
+                {
+                    double tri = ph < 0.5 ? 2 * ph : 2 - 2 * ph;
+                    if (ring && sourcePhase >= 0.5) tri = 1 - tri;
+                    out = ph >= vo.pulse / 4096.0 && tri > 0.85 ? -0.8 + 1.6 * (tri - 0.85) / 0.15 : -0.8;
                 }
                 else if (sound > 0 && sound <= 5) out = ph < widths[sound] ? 0.8 : -0.8;
                 else if (sound == 6) out = (2 * ph - 1) * 0.8;
@@ -1306,6 +1386,7 @@ int musicImportSid(int argc, char** argv)
             if (sound == lastSound || sound < 0) continue;
             if (!name.empty()) name += ">";
             name += shortNames[sound];
+            if (sound > 0 && sound <= 5 && (frames[n->from + k].voice[n->voice].control & 0x10)) name += "+tri";
             if (frames[n->from + k].voice[n->voice].control & 6) name += (frames[n->from + k].voice[n->voice].control & 4) ? " ring" : " sync";
             if (const int fk = filterOf(frames[n->from + k], n->voice, frames[n->from + k].voice[n->voice]) >> 12) name += fk & 1 ? " lp" : fk & 2 ? " bp" : " hp";
             lastSound = sound;
@@ -1419,10 +1500,12 @@ int musicImportSid(int argc, char** argv)
                     }
                     if (count && fabs(sum / count - pitch) > 0.6)
                     {
+                        // Slid to, over the row, as it glides: at such a speed as to be there by the row's end.
+                        const int was = periodOf(pitch);
                         pitch = static_cast<int>(lround(sum / count));
                         cr.period = periodOf(pitch);
                         cr.effect = 3;
-                        cr.param = 0xFF;
+                        cr.param = std::max(1, std::min(255, (abs(cr.period - was) + framesPerRow - 2) / std::max(1, framesPerRow - 1)));
                     }
                 }
                 const int level = static_cast<int>(lround(loud[static_cast<size_t>(v)][(f0 + f1 - 1) / 2] * 64));

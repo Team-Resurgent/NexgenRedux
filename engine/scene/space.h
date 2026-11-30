@@ -86,6 +86,10 @@ namespace nx
         {
             if (--refs == 0)
             {
+                for (Asset* extra : extras)
+                {
+                    if (extra) owner->release(extra);
+                }
                 owner->release(asset);
                 destroy(this);
             }
@@ -93,6 +97,32 @@ namespace nx
         bool failed() const { return asset->failed; }
         bool ready() const { return asset->ready; }
         bool works() const { return static_cast<bool>(asset->effect); }
+        // Two pictures more, held while it is: told to the GPU each time it is used, as they arrive.
+        Asset* extras[2];
+        void texture(u32 which, Asset* picture)
+        {
+            if (which < 1 || which > 2)
+            {
+                return;
+            }
+            Asset*& slot = extras[which - 1];
+            if (picture)
+            {
+                owner->addRef(picture);
+            }
+            if (slot)
+            {
+                owner->release(slot);
+            }
+            slot = picture;
+        }
+        void bind(gpu::Device& device) const
+        {
+            if (asset->effect && (extras[0] || extras[1]))
+            {
+                device.setEffectTextures(asset->effect, extras[0] ? extras[0]->texture : gpu::Texture(), extras[1] ? extras[1]->texture : gpu::Texture());
+            }
+        }
         void set(u32 index, float value)
         {
             if (index < 16)

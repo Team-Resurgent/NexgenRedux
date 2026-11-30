@@ -82,6 +82,7 @@ A shader of your own: over the whole picture, on a thing in space, or on what th
 | `bool get_ready() const property` | Whether it has arrived. |
 | `bool get_works() const property` | Whether this GPU can do it. The original Xbox can't. |
 | `void set(uint index, float value)` | Changes one of its sixteen values: 0 to 3 are values[0].x to values[0].w, and so on. |
+| `void texture(uint which, Texture@+ picture)` | One of two pictures more for it to read, 1 or 2, as extra1(uv) and extra2(uv) do, repeated: a noise, a palette, a map of flow, a picture drawn into. null for none, which reads white. |
 
 ## Mesh
 
@@ -193,6 +194,26 @@ How images are scaled.
 |---|---|
 | `FilterLinear` | Smoothly. |
 | `FilterNearest` | As sharp pixels. |
+
+## Wrap
+
+How a texture is read past its edges, where what is drawn asks for more than it has: Canvas.mesh with uvs past 0 to 1, a model, an effect.
+
+| | |
+|---|---|
+| `WrapUsual` | As each way of drawing has it: images stop at their edges, meshes asked to repeat repeat. |
+| `WrapClamp` | Its edge pixels, on and on. |
+| `WrapRepeat` | Again and again: for floors, walls, scrolling backgrounds. |
+| `WrapMirror` | Again, turned over each time, so its edges always meet: for pictures that don't tile. |
+
+### Texture
+
+| | |
+|---|---|
+| `Wrap get_wrap() const property` | How it is read past its edges. For everyone who draws it, as it is shared. On the original Xbox, pictures drawn into and ones changed often always stop at their edges. |
+| `void set_wrap(Wrap) property` | Chooses how it is read past its edges. |
+| `uint get_anisotropy() const property` | How sharp it stays seen far off at a slant, a floor or a road: 1 to 16, more costing more. 0 is as usual. |
+| `void set_anisotropy(uint) property` | Chooses how sharp it stays at a slant: 1 (not), 2, 4, 8 or 16; 0 as usual. |
 
 ## Align
 
@@ -321,6 +342,7 @@ Moving, turning, scaling and shearing, kept to use again, as Canvas has them: fo
 | `bool blur(float pixels = 8)` | Blurs all that has been drawn so far, about so many pixels across on a screen 720 high: only inside the clip, if there is one, for frosted glass behind a panel. Draw the panel after. On every GPU; false where it can't be done. |
 | `bool bloom(float strength = 0.8, float threshold = 0.7, float spread = 1)` | Lets light spill from what is bright, of all that has been drawn so far. False where it can't be done. |
 | `bool grade(Look@+ look, float strength = 1)` | Turns each colour of all that has been drawn so far into what a look makes of it, mixed with what it was by strength (0 to 1). Only inside the clip, if there is one, so a part can be shown before and after. One pass over the screen, on every GPU; the look is worked out again only when it changes. Usually last, before text that should stay as it is. False where it can't be done. |
+| `bool drawOnPicture(Texture@+ picture)` | As beginPicture, over what the picture has, not cleared: for trails, paint that builds up, a map uncovered as it is seen. A picture never drawn into is clear. |
 | `bool beginPicture(Texture@+ picture, const Color &in clear = Color(0, 0, 0, 0))` | Draws into a picture from Assets::picture instead of the screen, 2D and 3D alike, until endPicture: cleared to a colour first, and with a design of its own pixels until it is changed. One at a time; effects, bloom and grading are for the screen and do nothing in it. False if it can't be, and drawing goes on to the screen. |
 | `void endPicture()` | Back to the screen, as it was. |
 | `void image(const Texture@+ texture, float x, float y, const Color &in tint = White)` | An image at its own size. |
@@ -621,6 +643,7 @@ A picture held as its pixels, from the top left, up to 2048 a side.
 | `bool save(const string &in name)` | Keeps them as a PNG with the saves: `saved:` and a short, plain name that ends in .png. Assets::pixels reads it back. On a computer it is a file in the saves' folder. False if it couldn't be. |
 | `void Window::pointerPicture(Pixels@+ picture, int hotX = 0, int hotY = 0)` | A picture as the pointer, up to 256 pixels a side, the point it points with at hotX, hotY from its top left: the system's own pointer on Windows and macOS, drawn by the engine elsewhere and on a console. Null, or choosing a pointer, goes back to the shapes. |
 | `Pixels@ Assets::pixelsFrom(const string &in file)` | A picture's pixels from the bytes of a PNG, JPEG, TGA, BMP or GIF: from a Zip, the web or a save. Null if they aren't one, of up to 2048 pixels a side. |
+| `Pixels@ Assets::readPicture(Texture@+ picture)` | A picture drawn into, as pixels: to look at, change, draw elsewhere or save. Not while it is being drawn into. Null where the GPU can't read one back (the Xbox 360), or for a picture that isn't one to draw into. |
 | `Pixels@ Assets::pixels(const string &in name)` | A picture's pixels, read now: `asset:`, `shared:`, `engine:` or `own:`, or `saved:` for one that Pixels.save kept. Null if there is none. |
 
 ## Data

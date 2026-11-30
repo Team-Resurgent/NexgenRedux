@@ -61,6 +61,9 @@ namespace nx::gpu
     inline bool premultiplies(Blend b) { return b == Blend::Screen || b == Blend::Lighten || b == Blend::Premultiplied; }
     enum class Cull : u8 { None, Back };
     enum class Filter : u8 { Linear, Nearest };
+    // How a texture is read past its edges: Usual is as each way of drawing has it (meshes asked to repeat repeat,
+    // the rest stop at the edge).
+    enum class Wrap : u8 { Usual, Clamp, Repeat, Mirror };
     // A 2D draw and the stencil: Write marks where it covers with stencilRef and draws no colour; Inside and
     // Outside draw only where the stencil is (or isn't) stencilRef.
     enum class Stencil : u8 { None, Write, Inside, Outside };
@@ -318,7 +321,10 @@ namespace nx::gpu
         virtual Texture createTarget(u32 width, u32 height) { (void)width; (void)height; return {}; }
         // Within a frame: everything drawn until endTarget goes into it, cleared first, 2D and 3D alike, and size() is its
         // size meanwhile. Effects, bloom and grading are for the screen, and do nothing here. False if it can't be.
-        virtual bool beginTarget(Texture target, const Color& clear) { (void)target; (void)clear; return false; }
+        // keep: drawn over what it has, not cleared (a picture never drawn into is clear).
+        virtual bool beginTarget(Texture target, const Color& clear, bool keep) { (void)target; (void)clear; (void)keep; return false; }
+        // A picture's pixels, RGBA, top row first: not while it is drawn into. False where it can't be read back.
+        virtual bool readTarget(Texture target, u8* pixels, size_t size) { (void)target; (void)pixels; (void)size; return false; }
         virtual void endTarget() {}
         virtual TextureInfo textureInfo(Texture texture) = 0;
 
@@ -366,6 +372,12 @@ namespace nx::gpu
             return {};
         }
         virtual void destroyEffect(Effect effect) { (void)effect; }
+        // How a texture is read from now on: past its edges, and how sharply far away at a slant, 1 to 16 (0: as
+        // usual). Where a GPU can't, as it can.
+        virtual void setTextureSampling(Texture texture, Wrap wrap, u32 anisotropy) { (void)texture; (void)wrap; (void)anisotropy; }
+        // Two pictures more for an effect, as extra1(uv) and extra2(uv) read them, repeated: a noise, a palette, a map of
+        // flow. None reads white.
+        virtual void setEffectTextures(Effect effect, Texture first, Texture second) { (void)effect; (void)first; (void)second; }
         // Puts all that has been drawn so far through one. The area is none for all of it.
         virtual bool applyEffect(Effect effect, const float (&values)[16], float time, const Scissor& area)
         {

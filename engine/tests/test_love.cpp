@@ -354,3 +354,74 @@ NX_TEST(mathsAndCamerasFromOtherEngines)
     NX_EXPECT(saved(r, "turned", "0.5,0,0.87"));
     NX_EXPECT(saved(r, "orbit", "0,1,5 1,0,0"));
 }
+
+NX_TEST(picturesAndEffectsFromOtherEngines)
+{
+    Rig r;
+    NX_EXPECT(r.ok);
+    r.platform.files["showcase/shapes/asset/mixed.fx"] = "float4 shade(float4 tint, float2 uv) { return picture(uv) * extra1(uv) * extra2(uv * 2.0) * tint; }";
+    open(r, R"(
+        class A : Screen
+        {
+            Texture@ trail = Assets::picture(32, 16);
+            Texture@ noise = Assets::picture(8, 8);
+            Effect@ fx = Assets::effect("asset:mixed.fx");
+            int frames = 0;
+            void onEnter()
+            {
+                // How a picture is read past its edges, and at a slant: kept with it.
+                noise.wrap = WrapMirror;
+                noise.anisotropy = 40;
+                Save::set("sampling", "" + (noise.wrap == WrapMirror) + " " + noise.anisotropy + " " + (trail.wrap == WrapUsual) + " " + trail.anisotropy);
+                // An effect's pictures more: 1 and 2, null for none; another refused.
+                fx.texture(1, noise);
+                fx.texture(2, trail);
+                fx.texture(2, null);
+                fx.texture(2, noise);
+            }
+            void draw(Canvas@ c)
+            {
+                // Drawn on, over what it has; read back, which the null GPU gives as clear.
+                bool kept = c.drawOnPicture(trail);
+                if (kept)
+                {
+                    c.rect(0, 0, 4, 4, White);
+                    c.endPicture();
+                }
+                c.push();
+                c.useEffect(fx);
+                c.image(trail, 0, 0);
+                c.pop();
+                Pixels@ p = Assets::readPicture(trail);
+                Save::set("read", "" + kept + " " + (p is null ? "none" : "" + p.width + "x" + p.height + " " + p.get(0, 0).a) + " " + (Assets::readPicture(noise) is null ? "" : "") + (++frames > 1));
+            }
+        }
+    )");
+    r.step(3);
+    NX_EXPECT(!r.screens.failed());
+    NX_EXPECT(saved(r, "sampling", "true 16 true 0"));
+    NX_EXPECT(saved(r, "read", "true 32x16 0 true"));
+}
+
+NX_TEST(effectPicturesMoreAreOneOrTwo)
+{
+    Rig r;
+    NX_EXPECT(r.ok);
+    r.platform.files["showcase/shapes/asset/plain.fx"] = "float4 shade(float4 tint, float2 uv) { return picture(uv) * tint; }";
+    open(r, R"(
+        class A : Screen
+        {
+            void onEnter()
+            {
+                Effect@ fx = Assets::effect("asset:plain.fx");
+                fx.texture(2, null);
+                Save::set("two", "fine");
+                fx.texture(3, Assets::picture(4, 4));   // there are two: a script error, and no further
+                Save::set("three", "reached");
+            }
+        }
+    )");
+    NX_EXPECT(saved(r, "two", "fine"));
+    NX_EXPECT(!saved(r, "three", "reached"));
+}
+

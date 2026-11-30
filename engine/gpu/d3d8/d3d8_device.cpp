@@ -56,6 +56,9 @@ namespace nx::gpu
             // And a second, for lockTexture: what is written goes into the one not being drawn, and the two are swapped.
             IDirect3DTexture8* spare;
             u32 shown;   // the frame they were last swapped in
+            bool drawn;  // a picture drawn into: until it is, it holds whatever was there
+            Wrap wrap;       // as asked for, past its edges
+            u8 anisotropy;   // and at a slant; 0: as usual
         };
 
         // D3DCOLOR is b, g, r, a in memory.
@@ -427,7 +430,7 @@ namespace nx::gpu
                     info.uMax = static_cast<float>(data.width) / static_cast<float>(fullWidth);
                     info.vMax = static_cast<float>(data.height) / static_cast<float>(fullHeight);
                     info.bytes = levels > 1 ? bytes + bytes / 3 : bytes;
-                    handle = m_textures.add({ texture, nullptr, info, nullptr, false, nullptr, 0 });
+                    handle = m_textures.add({ texture, nullptr, info, nullptr, false, nullptr, 0, false, Wrap::Usual, 0 });
                 }
                 if (!handle && texture)
                 {
@@ -542,6 +545,30 @@ namespace nx::gpu
                 const Texture made = createVolume(moved, size);
                 memFree(moved);
                 return made;
+            }
+
+            void setTextureSampling(Texture handle, Wrap wrap, u32 anisotropy) override
+            {
+                if (TextureSlot* t = m_textures.get(handle))
+                {
+                    t->wrap = wrap;
+                    t->anisotropy = static_cast<u8>(anisotropy > 16 ? 16 : anisotropy);
+                }
+            }
+
+            // Stage 0 as a texture asks, past its edges and at a slant, after a draw has set it as usual. Linear ones
+            // only stop at the edge.
+            void sampled(const TextureSlot& t, bool repeat, bool nearest)
+            {
+                const Wrap wrap = t.linear || t.depth ? Wrap::Clamp : t.wrap != Wrap::Usual ? t.wrap : repeat ? Wrap::Repeat : Wrap::Clamp;
+                const DWORD address = wrap == Wrap::Repeat ? D3DTADDRESS_WRAP : wrap == Wrap::Mirror ? D3DTADDRESS_MIRROR : D3DTADDRESS_CLAMP;
+                m_device->SetTextureStageState(0, D3DTSS_ADDRESSU, address);
+                m_device->SetTextureStageState(0, D3DTSS_ADDRESSV, address);
+                if (t.anisotropy > 1 && !nearest)
+                {
+                    m_device->SetTextureStageState(0, D3DTSS_MAXANISOTROPY, t.anisotropy);
+                    m_device->SetTextureStageState(0, D3DTSS_MINFILTER, D3DTEXF_ANISOTROPIC);
+                }
             }
 
             void destroyTexture(Texture handle) override
@@ -665,9 +692,9 @@ namespace nx::gpu
                 return handle;
             }
 
-            bool beginTarget(Texture handle, const Color& clear) override
+            bool beginTarget(Texture handle, const Color& clear, bool keep) override
             {
-                const TextureSlot* t = m_textures.get(handle);
+                TextureSlot* t = m_textures.get(handle);
                 if (!m_inFrame || m_drawing || m_inShadows || t == nullptr || t->depth == nullptr)
                 {
                     return false;
@@ -701,7 +728,38 @@ namespace nx::gpu
                 const D3DVIEWPORT8 viewport = { 0, 0, m_width, m_height, 0.0f, 1.0f };
                 m_device->SetViewport(&viewport);
                 m_device->SetScissors(0, FALSE, nullptr);
-                m_device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, D3DCOLOR_COLORVALUE(clear.r, clear.g, clear.b, clear.a), 1.0f, 0);
+                const bool cleared = !keep || !t->drawn;
+                t->drawn = true;
+                m_device->Clear(0, nullptr, (cleared ? D3DCLEAR_TARGET : 0) | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, D3DCOLOR_COLORVALUE(keep ? 0 : clear.r, keep ? 0 : clear.g, keep ? 0 : clear.b, keep ? 0 : clear.a), 1.0f, 0);
+                return true;
+            }
+
+            bool readTarget(Texture handle, u8* pixels, size_t bytes) override
+            {
+                const TextureSlot* t = m_textures.get(handle);
+                if (t == nullptr || t->depth == nullptr || pixels == nullptr || handle == m_drawing || bytes < static_cast<size_t>(t->info.width) * t->info.height * 4)
+                {
+                    return false;
+                }
+                D3DLOCKED_RECT locked;
+                if (FAILED(t->texture->LockRect(0, &locked, nullptr, D3DLOCK_READONLY)))
+                {
+                    return false;
+                }
+                // B, G, R, A in memory: made R, G, B, A.
+                for (u32 y = 0; y < t->info.height; y++)
+                {
+                    const u8* from = static_cast<const u8*>(locked.pBits) + static_cast<size_t>(y) * locked.Pitch;
+                    u8* to = pixels + static_cast<size_t>(y) * t->info.width * 4;
+                    for (u32 x = 0; x < t->info.width; x++)
+                    {
+                        to[x * 4 + 0] = from[x * 4 + 2];
+                        to[x * 4 + 1] = from[x * 4 + 1];
+                        to[x * 4 + 2] = from[x * 4 + 0];
+                        to[x * 4 + 3] = from[x * 4 + 3];
+                    }
+                }
+                t->texture->UnlockRect(0);
                 return true;
             }
 
@@ -853,6 +911,7 @@ namespace nx::gpu
                 const DWORD filter = draw.filter == Filter::Nearest ? D3DTEXF_POINT : D3DTEXF_LINEAR;
                 m_device->SetTextureStageState(0, D3DTSS_MINFILTER, filter);
                 m_device->SetTextureStageState(0, D3DTSS_MAGFILTER, filter);
+                sampled(*texture, false, draw.filter == Filter::Nearest);
                 if (draw.clearStencil)
                 {
                     m_device->SetScissors(0, FALSE, nullptr);
@@ -1205,6 +1264,8 @@ namespace nx::gpu
                 m_device->SetTextureStageState(0, D3DTSS_ADDRESSU, address);
                 m_device->SetTextureStageState(0, D3DTSS_ADDRESSV, address);
                 m_device->SetTextureStageState(0, D3DTSS_MIPFILTER, draw.repeat ? D3DTEXF_LINEAR : D3DTEXF_NONE);
+                m_device->SetTextureStageState(0, D3DTSS_MINFILTER, D3DTEXF_LINEAR);
+                sampled(*texture, draw.repeat, false);
                 // The tint multiplies everything, after the lights.
                 const bool lit = draw.lit && draw.glow < 1;
                 // What is solid has no use for its alpha, so that says how dark a shadow is.

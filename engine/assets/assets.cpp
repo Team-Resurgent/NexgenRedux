@@ -604,6 +604,7 @@ namespace nx
             }
             unloadData(asset);
             asset.texture = texture;
+            m_device->setTextureSampling(texture, asset.wrap, asset.anisotropy);
             asset.width = load.texture.width;
             asset.height = load.texture.height;
             asset.bytes = m_device->textureInfo(texture).bytes;
@@ -710,6 +711,7 @@ namespace nx
                     return false;
                 }
                 asset.texture = texture;
+                m_device->setTextureSampling(texture, asset.wrap, asset.anisotropy);
                 asset.width = cooked.width;
                 asset.height = cooked.height;
                 asset.font = font;

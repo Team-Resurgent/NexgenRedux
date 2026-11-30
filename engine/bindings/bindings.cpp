@@ -163,7 +163,14 @@ namespace nx
             return use;
         }
 
-        bool canvasEffect(const EffectUse* effect, Canvas* c) { return effect && c->effect(*effect->asset, effect->values, static_cast<float>(services().time)); }
+        bool canvasEffect(const EffectUse* effect, Canvas* c)
+        {
+            if (effect)
+            {
+                effect->bind(*services().device);
+            }
+            return effect && c->effect(*effect->asset, effect->values, static_cast<float>(services().time));
+        }
 
         // Drawing effects in use: each held until a later frame, as the canvas reads its values when it draws, and
         // forgets it at the start of each frame.
@@ -194,6 +201,7 @@ namespace nx
                 c->setEffect({}, nullptr, 0);
                 return effect == nullptr;
             }
+            effect->bind(*services().device);
             effect->addRef();
             g_drawingHeld.push_back(effect);
             c->setEffect(effect->asset->effect, effect->values, static_cast<float>(now));
@@ -347,6 +355,7 @@ namespace nx
         }
 
         bool beginPicture(const TextureRef* t, const Color& clear, Canvas* c) { return t && t->asset && c->beginTarget(*t->asset, clear); }
+        bool drawOnPicture(const TextureRef* t, Canvas* c) { return t && t->asset && c->beginTarget(*t->asset, Color{ 0, 0, 0, 0 }, true); }
         void drawPolygon(const CScriptArray* points, const Color& color, Canvas* c)
         {
             Vec2 p[Canvas::kMostPoints];
@@ -392,6 +401,32 @@ namespace nx
         // Enums go to scripts as whole ints: a smaller one leaves the rest of the register as it was.
         int canvasBlend(const Canvas* c) { return static_cast<int>(c->blend()); }
         int canvasFilter(const Canvas* c) { return static_cast<int>(c->filter()); }
+
+        // How a texture is read: kept with the image, and told to each texture it gets as it arrives or is reloaded.
+        void textureSampling(TextureRef* t)
+        {
+            if (t->asset->texture)
+            {
+                services().device->setTextureSampling(t->asset->texture, t->asset->wrap, t->asset->anisotropy);
+            }
+        }
+        int textureWrap(const TextureRef* t) { return static_cast<int>(t->asset->wrap); }
+        void textureSetWrap(int wrap, TextureRef* t)
+        {
+            if (wrap < 0 || wrap > static_cast<int>(gpu::Wrap::Mirror))
+            {
+                scriptError("not a Wrap");
+                return;
+            }
+            t->asset->wrap = static_cast<gpu::Wrap>(wrap);
+            textureSampling(t);
+        }
+        u32 textureAnisotropy(const TextureRef* t) { return t->asset->anisotropy; }
+        void textureSetAnisotropy(u32 anisotropy, TextureRef* t)
+        {
+            t->asset->anisotropy = static_cast<u8>(anisotropy > 16 ? 16 : anisotropy);
+            textureSampling(t);
+        }
 
         // --- Batches: many sprites of one picture, kept, and drawn at once ---
 
@@ -1548,6 +1583,16 @@ namespace nx
             b.enumType("Filter", "How images are scaled.");
             b.enumValue("FilterLinear", static_cast<int>(gpu::Filter::Linear), "Smoothly.");
             b.enumValue("FilterNearest", static_cast<int>(gpu::Filter::Nearest), "As sharp pixels.");
+            b.enumType("Wrap", "How a texture is read past its edges, where what is drawn asks for more than it has: Canvas.mesh with uvs past 0 to 1, a model, an effect.");
+            b.enumValue("WrapUsual", static_cast<int>(gpu::Wrap::Usual), "As each way of drawing has it: images stop at their edges, meshes asked to repeat repeat.");
+            b.enumValue("WrapClamp", static_cast<int>(gpu::Wrap::Clamp), "Its edge pixels, on and on.");
+            b.enumValue("WrapRepeat", static_cast<int>(gpu::Wrap::Repeat), "Again and again: for floors, walls, scrolling backgrounds.");
+            b.enumValue("WrapMirror", static_cast<int>(gpu::Wrap::Mirror), "Again, turned over each time, so its edges always meet: for pictures that don't tile.");
+            b.reopen("Texture");
+            b.method("Wrap get_wrap() const property", NX_OBJ_LAST(textureWrap), "How it is read past its edges. For everyone who draws it, as it is shared. On the original Xbox, pictures drawn into and ones changed often always stop at their edges.");
+            b.method("void set_wrap(Wrap) property", NX_OBJ_LAST(textureSetWrap), "Chooses how it is read past its edges.");
+            b.method("uint get_anisotropy() const property", NX_OBJ_LAST(textureAnisotropy), "How sharp it stays seen far off at a slant, a floor or a road: 1 to 16, more costing more. 0 is as usual.");
+            b.method("void set_anisotropy(uint) property", NX_OBJ_LAST(textureSetAnisotropy), "Chooses how sharp it stays at a slant: 1 (not), 2, 4, 8 or 16; 0 as usual.");
             b.enumType("Align", "Which part of some text sits at its position.");
             b.enumValue("AlignLeft", static_cast<int>(Align::Left), "Its left edge.");
             b.enumValue("AlignCenter", static_cast<int>(Align::Center), "Its middle.");
@@ -1658,6 +1703,7 @@ namespace nx
             b.method("bool blur(float pixels = 8)", NX_METHOD(Canvas, blur), "Blurs all that has been drawn so far, about so many pixels across on a screen 720 high: only inside the clip, if there is one, for frosted glass behind a panel. Draw the panel after. On every GPU; false where it can't be done.");
             b.method("bool bloom(float strength = 0.8, float threshold = 0.7, float spread = 1)", NX_METHOD(Canvas, bloom), "Lets light spill from what is bright, of all that has been drawn so far. False where it can't be done.");
             b.method("bool grade(Look@+ look, float strength = 1)", NX_OBJ_LAST(canvasGrade), "Turns each colour of all that has been drawn so far into what a look makes of it, mixed with what it was by strength (0 to 1). Only inside the clip, if there is one, so a part can be shown before and after. One pass over the screen, on every GPU; the look is worked out again only when it changes. Usually last, before text that should stay as it is. False where it can't be done.");
+            b.method("bool drawOnPicture(Texture@+ picture)", NX_OBJ_LAST(drawOnPicture), "As beginPicture, over what the picture has, not cleared: for trails, paint that builds up, a map uncovered as it is seen. A picture never drawn into is clear.");
             b.method("bool beginPicture(Texture@+ picture, const Color &in clear = Color(0, 0, 0, 0))", NX_OBJ_LAST(beginPicture), "Draws into a picture from Assets::picture instead of the screen, 2D and 3D alike, until endPicture: cleared to a colour first, and with a design of its own pixels until it is changed. One at a time; effects, bloom and grading are for the screen and do nothing in it. False if it can't be, and drawing goes on to the screen.");
             b.method("void endPicture()", NX_OBJ_LAST(endPicture), "Back to the screen, as it was.");
             b.method("void image(const Texture@+ texture, float x, float y, const Color &in tint = White)", NX_OBJ_LAST(drawImage), "An image at its own size.");

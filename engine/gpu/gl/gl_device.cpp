@@ -37,7 +37,7 @@ namespace nx::gpu
             GL_STREAM_DRAW = 0x88E0, GL_STATIC_DRAW = 0x88E4, GL_FRAGMENT_SHADER = 0x8B30, GL_VERTEX_SHADER = 0x8B31, GL_COMPILE_STATUS = 0x8B81,
             GL_LINK_STATUS = 0x8B82, GL_READ_FRAMEBUFFER = 0x8CA8, GL_DRAW_FRAMEBUFFER = 0x8CA9, GL_FRAMEBUFFER_COMPLETE = 0x8CD5,
             GL_COLOR_ATTACHMENT0 = 0x8CE0, GL_FRAMEBUFFER = 0x8D40, GL_RENDERBUFFER = 0x8D41, GL_DEPTH_STENCIL_ATTACHMENT = 0x821A, GL_RGBA16F = 0x881A, GL_DEPTH_STENCIL = 0x84F9, GL_UNSIGNED_INT_24_8 = 0x84FA,
-            GL_CULL_NONE = 0, GL_UNSIGNED_SHORT = 0x1403, GL_REPEAT = 0x2901, GL_LINEAR_MIPMAP_LINEAR = 0x2703, GL_POLYGON_OFFSET_FILL = 0x8037,
+            GL_CULL_NONE = 0, GL_UNSIGNED_SHORT = 0x1403, GL_REPEAT = 0x2901, GL_MIRRORED_REPEAT = 0x8370, GL_NO_ERROR = 0, GL_LINEAR_MIPMAP_LINEAR = 0x2703, GL_POLYGON_OFFSET_FILL = 0x8037,
             GL_DEPTH_CLAMP = 0x864F, GL_TEXTURE1 = 0x84C1, GL_TEXTURE2 = 0x84C2, GL_TEXTURE_3D = 0x806F, GL_TEXTURE_WRAP_R = 0x8072, GL_DEPTH_COMPONENT = 0x1902, GL_DEPTH_COMPONENT32F = 0x8CAC, GL_DEPTH_ATTACHMENT = 0x8D00,
             GL_TEXTURE_COMPARE_MODE = 0x884C, GL_TEXTURE_COMPARE_FUNC = 0x884D, GL_COMPARE_REF_TO_TEXTURE = 0x884E, GL_ELEMENT_ARRAY_BUFFER = 0x8893,
             GL_UNIFORM_BUFFER = 0x8A11, GL_DYNAMIC_DRAW = 0x88E8,
@@ -108,6 +108,7 @@ namespace nx::gpu
         F(void, GenVertexArrays, (GLsizei, GLuint*)) \
         F(void, GenerateMipmap, (GLenum)) \
         F(GLenum, GetError, ()) \
+        F(void, GetFloatv, (GLenum, GLfloat*)) \
         F(void, GetProgramInfoLog, (GLuint, GLsizei, GLsizei*, char*)) \
         F(void, GetProgramiv, (GLuint, GLenum, GLint*)) \
         F(void, GetShaderInfoLog, (GLuint, GLsizei, GLsizei*, char*)) \
@@ -122,6 +123,7 @@ namespace nx::gpu
         F(void, ReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*)) \
         F(void, RenderbufferStorage, (GLenum, GLenum, GLsizei, GLsizei)) \
         F(void, RenderbufferStorageMultisample, (GLenum, GLsizei, GLenum, GLsizei, GLsizei)) \
+        F(void, SamplerParameterf, (GLuint, GLenum, GLfloat)) \
         F(void, SamplerParameteri, (GLuint, GLenum, GLint)) \
         F(void, Scissor, (GLint, GLint, GLsizei, GLsizei)) \
         F(void, ShaderSource, (GLuint, GLsizei, const char* const*, const GLint*)) \
@@ -204,6 +206,7 @@ void main()
             EffectKind kind;
             GLuint program;
             GLint transform;   // a drawing effect's
+            Texture extras[2];
         };
 
         // A drawing effect: the image being drawn, its colour, and shade() of the two.
@@ -246,6 +249,8 @@ void main()
             // framebuffer holds is bottom row first and pictures here are top row first.
             GLuint drawn, depth, drawTarget, finalTarget;
             bool dynamic;    // changed by updateTexture
+            Wrap wrap;       // as asked for, past its edges
+            u8 anisotropy;   // and at a slant; 0: as usual
         };
 
         // Many samples to a pixel, drawn into and then put back.
@@ -272,6 +277,7 @@ void main()
                 releaseTargets();
                 releaseBuffer(m_stream);
                 gl.DeleteSamplers(3, m_samplers);
+                gl.DeleteSamplers(static_cast<GLsizei>(sizeof(m_sampling) / sizeof(GLuint)), &m_sampling[0][0][0]);
                 gl.DeleteSamplers(1, &m_volumeSampler);
                 gl.DeleteProgram(m_program);
                 m_meshes.forEach([&](MeshSlot& m) { releaseMesh(m); });
@@ -309,6 +315,15 @@ void main()
                 if (!createProgram() || !createMeshState() || !resize())
                 {
                     return false;
+                }
+                // How sharp at a slant textures can be read, where the driver can at all.
+                while (gl.GetError() != GL_NO_ERROR)
+                {
+                }
+                gl.GetFloatv(0x84FF /* GL_MAX_TEXTURE_MAX_ANISOTROPY */, &m_slantMost);
+                if (gl.GetError() != GL_NO_ERROR || m_slantMost < 1)
+                {
+                    m_slantMost = 1;
                 }
                 gl.GenSamplers(3, m_samplers);
                 for (u32 i = 0; i < 3; i++)
@@ -541,7 +556,7 @@ void main()
                 return handle;
             }
 
-            bool beginTarget(Texture handle, const Color& clear) override
+            bool beginTarget(Texture handle, const Color& clear, bool keep) override
             {
                 TextureSlot* t = m_textures.get(handle);
                 if (!m_inFrame || m_screenTarget || t == nullptr || t->drawTarget == 0)
@@ -559,12 +574,40 @@ void main()
                 gl.Viewport(0, 0, static_cast<GLsizei>(m_width), static_cast<GLsizei>(m_height));
                 gl.Disable(GL_SCISSOR_TEST);
                 gl.DepthMask(1);
-                gl.ClearColor(clear.r, clear.g, clear.b, clear.a);
-                gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                if (keep)
+                {
+                    // What it has, back where it is drawn: the picture is kept the right way up, what is drawn upside down.
+                    gl.BindFramebuffer(GL_READ_FRAMEBUFFER, t->finalTarget);
+                    gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, m_target);
+                    const GLint w = static_cast<GLint>(m_width), h = static_cast<GLint>(m_height);
+                    gl.BlitFramebuffer(0, 0, w, h, 0, h, w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                    gl.BindFramebuffer(GL_FRAMEBUFFER, m_target);
+                    gl.Clear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+                }
+                else
+                {
+                    gl.ClearColor(clear.r, clear.g, clear.b, clear.a);
+                    gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                }
                 m_mode = Mode::None;
                 m_bound = {};
                 m_boundTexture = {};
                 return true;
+            }
+
+            bool readTarget(Texture handle, u8* pixels, size_t bytes) override
+            {
+                const TextureSlot* t = m_textures.get(handle);
+                if (t == nullptr || t->finalTarget == 0 || pixels == nullptr || handle == m_drawing || bytes < static_cast<size_t>(t->info.width) * t->info.height * 4)
+                {
+                    return false;
+                }
+                // The picture itself holds its top row first.
+                gl.BindFramebuffer(GL_READ_FRAMEBUFFER, t->finalTarget);
+                gl.PixelStorei(GL_PACK_ALIGNMENT, 4);
+                gl.ReadPixels(0, 0, static_cast<GLsizei>(t->info.width), static_cast<GLsizei>(t->info.height), GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                gl.BindFramebuffer(GL_FRAMEBUFFER, m_target);
+                return ok("picture read back");
             }
 
             void endTarget() override
@@ -701,7 +744,7 @@ void main()
                     gl.BindTexture(GL_TEXTURE_2D, texture->texture);
                     m_boundTexture = handle;
                 }
-                gl.BindSampler(0, m_samplers[static_cast<u32>(draw.filter)]);
+                gl.BindSampler(0, sampling(*texture, static_cast<u32>(draw.filter), false));
                 if (draw.clearStencil)
                 {
                     set(GL_SCISSOR_TEST, false);
@@ -736,6 +779,7 @@ void main()
                 if (shading)
                 {
                     setValues(draw.values, draw.time, {});
+                    bindExtras(*shading);
                     gl.UseProgram(shading->program);
                     gl.UniformMatrix4fv(shading->transform, 1, 0, draw.transform.m);
                 }
@@ -855,6 +899,7 @@ void main()
                 {
                     const Scissor all;
                     setValues(draw.values, m_viewTime, all);
+                    bindExtras(*effect);
                     gl.UseProgram(effect->program);
                 }
                 if (!m_shadowing)
@@ -867,7 +912,7 @@ void main()
                     {
                         gl.PolygonMode(GL_FRONT_AND_BACK, GL_LINE);
                     }
-                    gl.BindSampler(0, m_samplers[draw.repeat ? 2 : 0]);
+                    gl.BindSampler(0, sampling(*texture, draw.repeat ? 2 : 0, draw.repeat));
                     if (m_boundTexture != handle)
                     {
                         gl.BindTexture(GL_TEXTURE_2D, texture->texture);
@@ -973,6 +1018,77 @@ void main()
                 return effect;
             }
 
+            void setEffectTextures(Effect handle, Texture first, Texture second) override
+            {
+                if (EffectSlot* slot = m_effects.get(handle))
+                {
+                    slot->extras[0] = first;
+                    slot->extras[1] = second;
+                }
+            }
+
+            // An effect's two pictures more, on units 5 and 6, repeated; white where it has none.
+            void bindExtras(const EffectSlot& slot)
+            {
+                if (m_extraSampler == 0)
+                {
+                    gl.GenSamplers(1, &m_extraSampler);
+                    gl.SamplerParameteri(m_extraSampler, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                    gl.SamplerParameteri(m_extraSampler, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                    gl.SamplerParameteri(m_extraSampler, GL_TEXTURE_WRAP_S, GL_REPEAT);
+                    gl.SamplerParameteri(m_extraSampler, GL_TEXTURE_WRAP_T, GL_REPEAT);
+                }
+                for (u32 i = 0; i < 2; i++)
+                {
+                    const TextureSlot* t = m_textures.get(slot.extras[i]);
+                    const TextureSlot* white = m_textures.get(m_white);
+                    gl.ActiveTexture(GL_TEXTURE0 + 5 + i);
+                    gl.BindTexture(GL_TEXTURE_2D, t && slot.extras[i] != m_drawing ? t->texture : white ? white->texture : 0);
+                    gl.BindSampler(5 + i, m_extraSampler);
+                }
+                gl.ActiveTexture(GL_TEXTURE0);
+            }
+
+            void setTextureSampling(Texture handle, Wrap wrap, u32 anisotropy) override
+            {
+                if (TextureSlot* t = m_textures.get(handle))
+                {
+                    t->wrap = wrap;
+                    t->anisotropy = static_cast<u8>(anisotropy > 16 ? 16 : anisotropy);
+                }
+            }
+
+            // How a texture is read: as one of the usual three (2 is for meshes, with smaller copies further away),
+            // unless it has asked otherwise.
+            GLuint sampling(const TextureSlot& t, u32 kind, bool repeat)
+            {
+                if (t.wrap == Wrap::Usual && t.anisotropy == 0)
+                {
+                    return m_samplers[kind];
+                }
+                const Wrap wrap = t.wrap != Wrap::Usual ? t.wrap : repeat ? Wrap::Repeat : Wrap::Clamp;
+                const u32 slant = t.anisotropy ? t.anisotropy : 1;
+                const u32 level = kind == static_cast<u32>(Filter::Nearest) ? 0 : slant >= 16 ? 4 : slant >= 8 ? 3 : slant >= 4 ? 2 : slant >= 2 ? 1 : 0;
+                GLuint& made = m_sampling[kind][static_cast<u32>(wrap) - 1][level];
+                if (made == 0)
+                {
+                    gl.GenSamplers(1, &made);
+                    const GLint filter = kind == static_cast<u32>(Filter::Nearest) ? GL_NEAREST : GL_LINEAR;
+                    const GLint address = wrap == Wrap::Repeat ? GL_REPEAT : wrap == Wrap::Mirror ? GL_MIRRORED_REPEAT : GL_CLAMP_TO_EDGE;
+                    gl.SamplerParameteri(made, GL_TEXTURE_MIN_FILTER, kind == 2 ? static_cast<GLint>(GL_LINEAR_MIPMAP_LINEAR) : filter);
+                    gl.SamplerParameteri(made, GL_TEXTURE_MAG_FILTER, filter);
+                    gl.SamplerParameteri(made, GL_TEXTURE_WRAP_S, address);
+                    gl.SamplerParameteri(made, GL_TEXTURE_WRAP_T, address);
+                    gl.SamplerParameteri(made, GL_TEXTURE_WRAP_R, address);
+                    if (level && m_slantMost > 1)
+                    {
+                        const GLfloat most = static_cast<GLfloat>(1u << level);
+                        gl.SamplerParameterf(made, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY */, most < m_slantMost ? most : m_slantMost);
+                    }
+                }
+                return made;
+            }
+
             void destroyEffect(Effect handle) override
             {
                 if (EffectSlot* slot = m_effects.get(handle))
@@ -996,6 +1112,7 @@ void main()
                 copyPicture();
                 setValues(values, time, area);
                 seeDepth(0);
+                bindExtras(*slot);
                 pass(slot->program, m_copy, m_target, area, m_width, m_height, false);
                 return true;
             }
@@ -1533,6 +1650,14 @@ void main()
                 // Effects' own pictures: how far away each pixel is, and one more.
                 const GLint depth = gl.GetUniformLocation(program, "depthImage") >= 0 ? gl.GetUniformLocation(program, "depthImage") : gl.GetUniformLocation(program, "effectDepth");
                 const GLint extra = gl.GetUniformLocation(program, "extraImage");
+                for (int k = 0; k < 2; k++)
+                {
+                    const GLint more = gl.GetUniformLocation(program, k == 0 ? "effectExtra1" : "effectExtra2");
+                    if (more >= 0)
+                    {
+                        gl.Uniform1i(more, 5 + k);
+                    }
+                }
                 if (depth >= 0)
                 {
                     gl.Uniform1i(depth, 3);
@@ -1996,7 +2121,11 @@ void main()
             GLint m_transform = -1;
             GLint m_cut = -1;
             GLuint m_samplers[3] = {};
+            // Made as textures ask for them: as m_samplers' three, clamped, repeated or mirrored, 1 to 16 at a slant.
+            GLuint m_sampling[3][3][5] = {};
+            GLfloat m_slantMost = 1;
             GLuint m_volumeSampler = 0;
+            GLuint m_extraSampler = 0;   // an effect's pictures more: repeated
             BufferSlot m_stream = {};
             GLuint m_target = 0, m_color = 0, m_depth = 0;
             GLuint m_boundArray = 0;

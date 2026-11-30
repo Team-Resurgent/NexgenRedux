@@ -62,6 +62,9 @@ namespace nx::gpu
             IDirect3DSurface9* depth;
             bool dynamic;    // changed by updateTexture
             u32 rows;
+            bool drawn;      // a picture drawn into: until it is, it holds whatever was there
+            Wrap wrap;       // as asked for, past its edges
+            u8 anisotropy;   // and at a slant; 0: as usual
         };
 
         struct MeshSlot
@@ -77,6 +80,7 @@ namespace nx::gpu
             EffectKind kind;
             IDirect3DVertexShader9* vertex;
             IDirect3DPixelShader9* pixel;
+            Texture extras[2];
         };
 
         template <typename T>
@@ -371,7 +375,7 @@ namespace nx::gpu
                 m_device->SetRenderState(D3DRS_ZWRITEENABLE, p.depthWrite ? TRUE : FALSE);
                 m_device->SetRenderState(D3DRS_ZFUNC, p.depthTest ? D3DCMP_LESSEQUAL : D3DCMP_ALWAYS);
                 m_device->SetTexture(0, texture->texture);
-                setSampler(0, draw.filter == Filter::Nearest ? D3DTEXF_POINT : D3DTEXF_LINEAR, D3DTADDRESS_CLAMP, false);
+                setSampler(0, draw.filter == Filter::Nearest ? D3DTEXF_POINT : D3DTEXF_LINEAR, address(*texture, false), false, draw.filter == Filter::Nearest ? 0 : texture->anisotropy);
                 if (draw.clearStencil)
                 {
                     m_device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
@@ -391,6 +395,7 @@ namespace nx::gpu
                     float values[16];
                     memcpy(values, draw.values ? draw.values : kNone, sizeof(values));
                     setEffectValues(values, draw.time, {}, false);
+                    bindExtras(*shading);
                     m_device->SetPixelShader(shading->pixel);
                 }
                 if (primitives)
@@ -561,7 +566,7 @@ namespace nx::gpu
                 m_device->SetRenderState(D3DRS_ZWRITEENABLE, draw.depthWrite ? TRUE : FALSE);
                 m_device->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
                 m_device->SetTexture(0, texture->texture);
-                setSampler(0, D3DTEXF_LINEAR, draw.repeat ? D3DTADDRESS_WRAP : D3DTADDRESS_CLAMP, draw.repeat);
+                setSampler(0, D3DTEXF_LINEAR, address(*texture, draw.repeat), draw.repeat || texture->wrap != Wrap::Usual, texture->anisotropy);
                 m_device->SetTexture(1, m_shadowReady ? m_shadowTexture : nullptr);
                 setSampler(1, D3DTEXF_POINT, D3DTADDRESS_CLAMP, false);
                 if (volume && volume->volume)
@@ -575,6 +580,7 @@ namespace nx::gpu
                 {
                     static const float none[16] = {};
                     setEffectValues(draw.values ? reinterpret_cast<const float(&)[16]>(*draw.values) : none, m_view.time, {}, true);
+                    bindExtras(*effect);
                     m_device->SetVertexShader(effect->vertex);
                     m_device->SetPixelShader(effect->pixel);
                 }
@@ -688,9 +694,9 @@ namespace nx::gpu
                 return handle;
             }
 
-            bool beginTarget(Texture handle, const Color& clear) override
+            bool beginTarget(Texture handle, const Color& clear, bool keep) override
             {
-                const TextureSlot* t = m_textures.get(handle);
+                TextureSlot* t = m_textures.get(handle);
                 if (!m_inFrame || m_drawing || m_shadowing || t == nullptr || t->color == nullptr || !makePost())
                 {
                     return false;
@@ -709,9 +715,24 @@ namespace nx::gpu
                 m_width = t->info.width;
                 m_height = t->info.height;
                 m_mode = Mode::None;
-                wholeViewport();
-                m_device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
-                m_device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, D3DCOLOR_COLORVALUE(clear.r, clear.g, clear.b, clear.a), 1.0f, 0);
+                wholeViewport();                m_device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+                if (keep && t->drawn)
+                {
+                    // What it had, drawn back in: what is drawn here is in the GPU's own memory until it is put back.
+                    postState({});
+                    m_device->SetTexture(0, t->texture);
+                    setSampler(0, D3DTEXF_POINT, D3DTADDRESS_CLAMP, false);
+                    m_device->SetPixelShader(m_postPs[Post::Copy]);
+                    cover();
+                    endPost();
+                    wholeViewport();
+                    m_device->Clear(0, nullptr, D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1.0f, 0);
+                }
+                else
+                {
+                    m_device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, D3DCOLOR_COLORVALUE(clear.r, clear.g, clear.b, clear.a), 1.0f, 0);
+                }
+                t->drawn = true;
                 return true;
             }
 
@@ -836,7 +857,7 @@ namespace nx::gpu
                     // Its corners as the plain drawing's; only how each pixel is coloured its own.
                     const std::string text = std::string(kEffectWords) +
                                              "sampler2D image : register(s0);\nstruct FlatPixel { float4 color : COLOR0; float2 uv : TEXCOORD0; float2 at : VPOS; };\n"
-                                             "static float2 place;\nfloat4 picture(float2 uv) { return tex2D(image, uv); }\n#line 1\n" +
+                                             "static float2 place;\nfloat4 picture(float2 uv) { return tex2D(image, uv); }\n" + kExtras + "#line 1\n" +
                                              source + "\nfloat4 effectPs(FlatPixel input) : COLOR0 { place = input.at; return shade(input.color, input.uv); }\n";
                     fine = pixelFrom(text, "effectPs", slot.pixel, error, errorSize);
                 }
@@ -859,6 +880,27 @@ namespace nx::gpu
                     release(slot.pixel);
                 }
                 return effect;
+            }
+
+            void setEffectTextures(Effect handle, Texture first, Texture second) override
+            {
+                if (EffectSlot* slot = m_effects.get(handle))
+                {
+                    slot->extras[0] = first;
+                    slot->extras[1] = second;
+                }
+            }
+
+            // An effect's two pictures more, on samplers 5 and 6, repeated; white where it has none.
+            void bindExtras(const EffectSlot& slot)
+            {
+                for (u32 i = 0; i < 2; i++)
+                {
+                    const TextureSlot* t = m_textures.get(slot.extras[i]);
+                    const TextureSlot* white = m_textures.get(m_white);
+                    m_device->SetTexture(5 + i, t && slot.extras[i] != m_drawing ? t->texture : white ? white->texture : nullptr);
+                    setSampler(5 + i, D3DTEXF_LINEAR, D3DTADDRESS_WRAP, false);
+                }
             }
 
             void destroyEffect(Effect handle) override
@@ -893,6 +935,7 @@ namespace nx::gpu
                 m_device->SetTexture(0, m_screenCopy);
                 setSampler(0, D3DTEXF_LINEAR, D3DTADDRESS_CLAMP, false);
                 seeDepth(nullptr);
+                bindExtras(*e);
                 m_device->SetVertexShader(e->vertex);
                 m_device->SetPixelShader(e->pixel);
                 cover();
@@ -1288,9 +1331,26 @@ namespace nx::gpu
                 }
             }
 
-            void setSampler(DWORD stage, D3DTEXTUREFILTERTYPE filter, D3DTEXTUREADDRESS address, bool mips)
+            // How a texture is read past its edges: as usual, unless it has asked otherwise.
+            static D3DTEXTUREADDRESS address(const TextureSlot& t, bool repeat)
             {
-                m_device->SetSamplerState(stage, D3DSAMP_MINFILTER, filter);
+                const Wrap wrap = t.wrap != Wrap::Usual ? t.wrap : repeat ? Wrap::Repeat : Wrap::Clamp;
+                return wrap == Wrap::Repeat ? D3DTADDRESS_WRAP : wrap == Wrap::Mirror ? D3DTADDRESS_MIRROR : D3DTADDRESS_CLAMP;
+            }
+
+            void setTextureSampling(Texture handle, Wrap wrap, u32 anisotropy) override
+            {
+                if (TextureSlot* t = m_textures.get(handle))
+                {
+                    t->wrap = wrap;
+                    t->anisotropy = static_cast<u8>(anisotropy > 16 ? 16 : anisotropy);
+                }
+            }
+
+            void setSampler(DWORD stage, D3DTEXTUREFILTERTYPE filter, D3DTEXTUREADDRESS address, bool mips, u32 anisotropy = 0)
+            {
+                m_device->SetSamplerState(stage, D3DSAMP_MAXANISOTROPY, anisotropy > 1 ? anisotropy : 1);
+                m_device->SetSamplerState(stage, D3DSAMP_MINFILTER, anisotropy > 1 ? D3DTEXF_ANISOTROPIC : filter);
                 m_device->SetSamplerState(stage, D3DSAMP_MAGFILTER, filter);
                 m_device->SetSamplerState(stage, D3DSAMP_MIPFILTER, mips ? D3DTEXF_LINEAR : D3DTEXF_NONE);
                 m_device->SetSamplerState(stage, D3DSAMP_ADDRESSU, address);

@@ -608,6 +608,24 @@ namespace nx
     }
 
 
+    Pixels* readPicture(const TextureRef* picture)
+    {
+        gpu::Device& device = *services().device;
+        if (picture == nullptr || picture->asset == nullptr || !picture->asset->texture)
+        {
+            return nullptr;
+        }
+        const gpu::TextureInfo info = device.textureInfo(picture->asset->texture);
+        const size_t bytes = static_cast<size_t>(info.width) * info.height * 4;
+        u8* rgba = bytes ? static_cast<u8*>(memAlloc(bytes, MemTag::Script)) : nullptr;
+        if (rgba == nullptr || !device.readTarget(picture->asset->texture, rgba, bytes))
+        {
+            memFree(rgba);
+            return nullptr;
+        }
+        return adopt(rgba, info.width, info.height);
+    }
+
     void forgetPointerPicture()
     {
         if (g_pointerPixels)
@@ -658,6 +676,7 @@ namespace nx
         b.function("void pointerPicture(Pixels@+ picture, int hotX = 0, int hotY = 0)", NX_FN(windowPointerPicture), "A picture as the pointer, up to 256 pixels a side, the point it points with at hotX, hotY from its top left: the system's own pointer on Windows and macOS, drawn by the engine elsewhere and on a console. Null, or choosing a pointer, goes back to the shapes.");
         b.names("Assets");
         b.function("Pixels@ pixelsFrom(const string &in file)", NX_FN(decodePixels), "A picture's pixels from the bytes of a PNG, JPEG, TGA, BMP or GIF: from a Zip, the web or a save. Null if they aren't one, of up to 2048 pixels a side.");
+        b.function("Pixels@ readPicture(Texture@+ picture)", NX_FN(readPicture), "A picture drawn into, as pixels: to look at, change, draw elsewhere or save. Not while it is being drawn into. Null where the GPU can't read one back (the Xbox 360), or for a picture that isn't one to draw into.");
         b.function("Pixels@ pixels(const string &in name)", NX_FN(loadPixels), "A picture's pixels, read now: `asset:`, `shared:`, `engine:` or `own:`, or `saved:` for one that Pixels.save kept. Null if there is none.");
         b.names("");
 

@@ -132,7 +132,7 @@ namespace nx
         flush();
     }
 
-    bool Canvas::beginTarget(const Asset& target, const Color& clear)
+    bool Canvas::beginTarget(const Asset& target, const Color& clear, bool keep)
     {
         if (m_inTarget || !target.texture)
         {
@@ -143,7 +143,7 @@ namespace nx
         {
             return false;
         }
-        if (!m_device->beginTarget(target.texture, clear))
+        if (!m_device->beginTarget(target.texture, clear, keep))
         {
             return false;
         }

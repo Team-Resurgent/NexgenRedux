@@ -274,6 +274,22 @@ A minimap, a screen in a room, a mirror, or something drawn once and shown many 
 in space hide one another in it as on the screen, and with `Window::antialias` as `AntialiasMsaa` their edges are smoothed
 in it too, on Windows, Linux and macOS. One is drawn into at a time; effects, bloom and grading are for the screen. Up to 2048 pixels a side, and 1024 on the original Xbox; the Pictures demo has one.
 
+`c.drawOnPicture(picture)` is `beginPicture` over what the picture already has, not cleared: a trail, paint that builds up,
+a map uncovered as it is seen. `Assets::readPicture(picture)` gives what is in it as `Pixels`, to look at, change, draw
+elsewhere or save; not while it is being drawn into, and null on the Xbox 360, which can't read one back.
+
+```cpp
+if (c.drawOnPicture(trail))
+{
+    c.rect(0, 0, 320, 180, Color(0, 0, 0, 0.03f));  // what it had, a little darker each frame
+    c.circle(x, y, 6, White);                        // and where the comet is now
+    c.endPicture();
+}
+Pixels@ seen = Assets::readPicture(trail);           // now and then, not every frame: it waits for the GPU
+```
+
+The Surfaces demo paints a trail this way, reads back how much has been painted, and gives it to an effect.
+
 ### Pixels
 
 `Pixels` is a picture a script reads and writes one pixel at a time: made blank, read from a file with `Assets::pixels`, or the
@@ -292,6 +308,24 @@ if (shot !is null) shot.save("saved:shot.png");    // a PNG with the saves; Asse
 
 `paste` puts one on another, `copy` makes another, and `png()` is the PNG file in a string, to send. Up to 2048 a side. The Life
 demo draws Conway's Life this way.
+
+### Past a picture's edges, and at a slant
+
+Where what is drawn asks for more of a picture than it has (`Canvas.mesh` with uvs past 0 to 1, a model, an effect), its
+`wrap` says what is read there: `WrapRepeat` again and again, `WrapMirror` turned over each time so its edges always meet,
+`WrapClamp` its edge pixels on and on, or `WrapUsual`, as each way of drawing has it (pictures stop at their edges, meshes
+asked to repeat repeat). Its `anisotropy`, 1 to 16, keeps it sharp far off at a slant, a floor or a road, costing a little
+more; 0 is as usual.
+
+```cpp
+Texture@ floor = Assets::texture("shared:picture/tiles.png");
+floor.wrap = WrapRepeat;
+floor.anisotropy = 8;
+c.mesh(floor, corners, { Vec2(0, 0), Vec2(4, 0), Vec2(4, 4), Vec2(0, 4) });   // four times across and down
+```
+
+It is the picture's, for everyone who draws it, as pictures are shared. On every GPU; on the original Xbox, pictures drawn into
+and ones changed often always stop at their edges.
 
 ### Sheets and atlases
 
@@ -993,7 +1027,20 @@ float4 shade(float4 tint, float2 uv)
 ```
 
 There, `picture(uv)` is the image being drawn (white for shapes, a font's sheet for text), `tint` its colour with alpha,
-and `place` the pixel being coloured, from the top left. A file with `shade` in it is one of these, one with `paint` is
+and `place` the pixel being coloured, from the top left.
+
+Any effect can read two pictures more, given with `fx.texture(1, noise)` and `fx.texture(2, palette)` and read as
+`extra1(uv)` and `extra2(uv)`, repeated: a noise, a palette, a map of flow, a picture drawn into. One not given reads white.
+On the Xbox 360 they are read where colours are made, not in `move`.
+
+```hlsl
+float4 shade(float4 tint, float2 uv)
+{
+    float4 bricks = picture(uv);
+    float been = saturate(extra1(uv / 3.0).r);                      // where a trail painted into a picture has been
+    return float4(lerp(bricks.rgb * 0.1, bricks.rgb, been), bricks.a) * tint;
+}
+``` A file with `shade` in it is one of these, one with `paint` is
 for things, and the rest are over the picture. They work on Direct3D 11, OpenGL and the Xbox 360; elsewhere `useEffect`
 gives false and things are drawn as they are.
 
@@ -1002,6 +1049,7 @@ gives false and things are drawn as they are.
 | `picture(uv)` | The picture so far, anywhere; `uv` is 0 to 1 from the top left |
 | `size`, `time` | Of the picture in pixels, and seconds |
 | `values[0]` to `values[3]` | Sixteen numbers, set with `Effect::set` |
+| `extra1(uv)`, `extra2(uv)` | Its two pictures more, from `Effect::texture`, repeated; white if not given |
 | `depthAt(uv)` | After `Space::draw`, how far away what is there is, in metres; `farthest` for the sky |
 | `sunPlace`, `sunInFront` | Where the sun is, 0 to 1 across the view, and 1 if it is ahead of the camera |
 | `upward`, `farthest` | Which way is up as the camera sees it (right, up, away), and how far it sees |
@@ -1010,7 +1058,7 @@ The last three rows are on GPUs where `Space::depthEffects`: Windows, Linux, mac
 fog by distance, outlines where things meet and the like: `shared:effect/rays.fx` is god rays, written that way.
 
 It is written as HLSL is, and every number with a point in it. `float2` to `float4`, `lerp`, `frac`, `saturate` and `fmod` have their
-OpenGL names put in for you; keep to what both have. Don't name anything `out`, `in`, `sample`, `texture`, `step`, `distance` or any
+OpenGL names put in for you; keep to what both have. Don't name anything `out`, `in`, `sample`, `texture`, `step`, `distance`, `effectExtra1`, `effectExtra2` or any
 of the words in the table.
 
 ### Blur, and finishing a view

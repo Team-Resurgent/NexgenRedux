@@ -344,7 +344,18 @@ float4 effectSun : register(c88);
 #define farthest effectUp.w
 )";
 
+    inline const char kExtras[] = R"(
+sampler2D effectExtra1 : register(s5);
+sampler2D effectExtra2 : register(s6);
+float4 extra1(float2 uv) { return tex2D(effectExtra1, uv); }
+float4 extra2(float2 uv) { return tex2D(effectExtra2, uv); }
+)";
+
     inline const char kPictureStart[] = R"(
+sampler2D effectExtra1 : register(s5);
+sampler2D effectExtra2 : register(s6);
+float4 extra1(float2 uv) { return tex2Dlod(effectExtra1, float4(uv, 0.0, 0.0)); }
+float4 extra2(float2 uv) { return tex2Dlod(effectExtra2, float4(uv, 0.0, 0.0)); }
 sampler2D image : register(s0);
 sampler2D effectDepth : register(s3);
 float4 picture(float2 uv) { return tex2Dlod(image, float4(effectArea.xy + saturate(uv) * effectArea.zw, 0.0, 0.0)); }
@@ -383,10 +394,16 @@ float4 effectPs(float2 at : TEXCOORD0) : COLOR0
 
     inline const char kSurfacePixelStart[] = R"(
 float4 picture(float2 uv) { return tex2D(image, uv); }
+sampler2D effectExtra1 : register(s5);
+sampler2D effectExtra2 : register(s6);
+float4 extra1(float2 uv) { return tex2D(effectExtra1, uv); }
+float4 extra2(float2 uv) { return tex2D(effectExtra2, uv); }
 )";
 
     inline const char kSurfaceVertexStart[] = R"(
 float4 picture(float2 uv) { return float4(1.0, 1.0, 1.0, 1.0); }
+float4 extra1(float2 uv) { return float4(1.0, 1.0, 1.0, 1.0); }
+float4 extra2(float2 uv) { return float4(1.0, 1.0, 1.0, 1.0); }
 )";
 
     inline const char kSurfacePixelMain[] = R"(

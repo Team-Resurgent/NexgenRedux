@@ -1580,6 +1580,7 @@ float4 effect(float2 uv, float4 color)
         draw.lines = m_lines && !shadow;
         if (a.effect && a.effect->works())
         {
+            a.effect->bind(device);
             draw.effect = a.effect->asset->effect;
             draw.values = a.effect->values;
         }

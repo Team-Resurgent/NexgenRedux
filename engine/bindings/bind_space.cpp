@@ -276,6 +276,15 @@ namespace nx
         void setTwoSided(bool v, EntityRef* e) { if (Appearance* a = lookOf(e)) a->twoSided = v; }
         void setShadow(bool v, EntityRef* e) { if (Appearance* a = lookOf(e)) a->casts = v; }
         u32 getDetail(const EntityRef* e) { const Appearance* a = e->world ? e->world->space().getAppearance(e->id) : nullptr; return a ? a->detail : 0; }
+        void effectTexture(u32 which, const TextureRef* picture, EffectUse* effect)
+        {
+            if (which < 1 || which > 2)
+            {
+                scriptError("an effect's pictures more are 1 and 2");
+                return;
+            }
+            effect->texture(which, picture ? picture->asset : nullptr);
+        }
         void entityEffect(EffectUse* effect, EntityRef* e) { if (e->world) e->world->space().setEffect(e->id, effect); }
         // In space it lights what is within so many metres; on the plane, so many units round it.
         void entityLight(const Color& color, float range, EntityRef* e)
@@ -802,6 +811,7 @@ namespace nx
         b.method("bool get_ready() const property", NX_METHOD(EffectUse, ready), "Whether it has arrived.");
         b.method("bool get_works() const property", NX_METHOD(EffectUse, works), "Whether this GPU can do it. The original Xbox can't.");
         b.method("void set(uint index, float value)", NX_METHOD(EffectUse, set), "Changes one of its sixteen values: 0 to 3 are values[0].x to values[0].w, and so on.");
+        b.method("void texture(uint which, Texture@+ picture)", NX_OBJ_LAST(effectTexture), "One of two pictures more for it to read, 1 or 2, as extra1(uv) and extra2(uv) do, repeated: a noise, a palette, a map of flow, a picture drawn into. null for none, which reads white.");
 
         b.refType("Mesh", 0, "Triangles made by a script. Shared by every entity that shows it.");
         b.behaviour(asBEHAVE_FACTORY, "Mesh@ f()", NX_FN(makeMesh));

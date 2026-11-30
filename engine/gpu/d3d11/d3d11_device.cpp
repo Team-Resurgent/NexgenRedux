@@ -61,6 +61,7 @@ namespace nx::gpu
             EffectKind kind;
             ID3D11VertexShader* vertex;
             ID3D11PixelShader* pixel;
+            Texture extras[2];
         };
 
         // Half the size each time.
@@ -92,6 +93,8 @@ namespace nx::gpu
             ID3D11Texture2D* depth;
             ID3D11DepthStencilView* depthView;
             bool dynamic;    // changed by updateTexture
+            Wrap wrap;       // as asked for, past its edges
+            u8 anisotropy;   // and at a slant; 0: as usual
         };
 
         // Many samples to a pixel, drawn into and then put back.
@@ -167,6 +170,16 @@ namespace nx::gpu
                 release(m_shadowMap);
                 release(m_shadowSampler);
                 release(m_wrap);
+                for (auto& filters : m_sampling)
+                {
+                    for (auto& wraps : filters)
+                    {
+                        for (ID3D11SamplerState*& s : wraps)
+                        {
+                            release(s);
+                        }
+                    }
+                }
                 release(m_viewUniforms);
                 release(m_objectUniforms);
                 release(m_fieldUniforms);
@@ -499,7 +512,7 @@ namespace nx::gpu
                 return handle;
             }
 
-            bool beginTarget(Texture handle, const Color& clear) override
+            bool beginTarget(Texture handle, const Color& clear, bool keep) override
             {
                 TextureSlot* t = m_textures.get(handle);
                 if (!m_inFrame || m_screen.colorView || t == nullptr || t->target == nullptr)
@@ -516,8 +529,11 @@ namespace nx::gpu
                 ID3D11ShaderResourceView* none[2] = {};
                 m_context->PSSetShaderResources(0, 2, none);
                 const float color[4] = { clear.r, clear.g, clear.b, clear.a };
-                m_context->ClearRenderTargetView(m_colorView, color);
-                m_context->ClearDepthStencilView(m_depthView, D3D11_CLEAR_DEPTH, 1.0f, 0);
+                if (!keep)
+                {
+                    m_context->ClearRenderTargetView(m_colorView, color);
+                }
+                m_context->ClearDepthStencilView(m_depthView, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
                 m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
                 m_mode = Mode::None;
                 m_bound = {};
@@ -620,7 +636,8 @@ namespace nx::gpu
                     m_context->PSSetShaderResources(0, 1, &texture->view);
                     m_boundTexture = handle;
                 }
-                m_context->PSSetSamplers(0, 1, draw.filter == Filter::Nearest ? &m_nearest : &m_linear);
+                ID3D11SamplerState* sampler = sampling(*texture, draw.filter == Filter::Nearest, false, draw.filter == Filter::Nearest ? m_nearest : m_linear);
+                m_context->PSSetSamplers(0, 1, &sampler);
                 setScissor(draw.scissor);
                 if (draw.clearStencil)
                 {
@@ -656,6 +673,7 @@ namespace nx::gpu
                 if (shading && shading->kind == EffectKind::Drawing)
                 {
                     setValues(draw.values, draw.time, {});
+                    bindExtras(*shading);
                     m_context->PSSetShader(shading->pixel, nullptr, 0);
                 }
                 m_context->Draw(draw.count, draw.first);
@@ -762,6 +780,7 @@ namespace nx::gpu
                 {
                     const Scissor all;
                     setValues(draw.values, m_viewTime, all);
+                    bindExtras(*effect);
                     m_context->VSSetShader(effect->vertex, nullptr, 0);
                     m_context->PSSetShader(effect->pixel, nullptr, 0);
                     m_context->VSSetConstantBuffers(3, 1, &m_effectUniforms);
@@ -771,7 +790,8 @@ namespace nx::gpu
                     m_context->OMSetBlendState(m_meshBlend[static_cast<u32>(draw.blend)], nullptr, 0xFFFFFFFF);
                     m_context->OMSetDepthStencilState(m_meshDepth[draw.depthWrite], 0);
                     m_context->RSSetState(m_meshRaster[draw.lines ? 2 : static_cast<u32>(draw.cull)]);
-                    m_context->PSSetSamplers(0, 1, draw.repeat ? &m_wrap : &m_linear);
+                    ID3D11SamplerState* sampler = sampling(*texture, false, draw.repeat, draw.repeat ? m_wrap : m_linear);
+                    m_context->PSSetSamplers(0, 1, &sampler);
                     if (m_boundTexture != handle)
                     {
                         m_context->PSSetShaderResources(0, 1, &texture->view);
@@ -901,6 +921,69 @@ namespace nx::gpu
                 return effect;
             }
 
+            void setEffectTextures(Effect handle, Texture first, Texture second) override
+            {
+                if (EffectSlot* slot = m_effects.get(handle))
+                {
+                    slot->extras[0] = first;
+                    slot->extras[1] = second;
+                }
+            }
+
+            // An effect's two pictures more, repeated, for its corners and its pixels; white where it has none.
+            void bindExtras(const EffectSlot& slot)
+            {
+                ID3D11ShaderResourceView* views[2];
+                for (u32 i = 0; i < 2; i++)
+                {
+                    const TextureSlot* t = m_textures.get(slot.extras[i]);
+                    const TextureSlot* white = m_textures.get(m_white);
+                    views[i] = t && t->view && slot.extras[i] != m_picture ? t->view : white ? white->view : nullptr;
+                }
+                m_context->PSSetShaderResources(5, 2, views);
+                m_context->VSSetShaderResources(5, 2, views);
+                m_context->PSSetSamplers(5, 1, &m_wrap);
+                m_context->VSSetSamplers(5, 1, &m_wrap);
+            }
+
+            void setTextureSampling(Texture handle, Wrap wrap, u32 anisotropy) override
+            {
+                if (TextureSlot* t = m_textures.get(handle))
+                {
+                    t->wrap = wrap;
+                    t->anisotropy = static_cast<u8>(anisotropy > 16 ? 16 : anisotropy);
+                }
+            }
+
+            // How a texture is read: as usual, unless it has asked otherwise.
+            ID3D11SamplerState* sampling(const TextureSlot& t, bool nearest, bool repeat, ID3D11SamplerState* usual)
+            {
+                if (t.wrap == Wrap::Usual && t.anisotropy == 0)
+                {
+                    return usual;
+                }
+                const Wrap wrap = t.wrap != Wrap::Usual ? t.wrap : repeat ? Wrap::Repeat : Wrap::Clamp;
+                const u32 slant = t.anisotropy ? t.anisotropy : repeat ? 8 : 1;
+                const u32 level = nearest ? 0 : slant >= 16 ? 4 : slant >= 8 ? 3 : slant >= 4 ? 2 : slant >= 2 ? 1 : 0;
+                ID3D11SamplerState*& made = m_sampling[nearest][static_cast<u32>(wrap) - 1][level];
+                if (made == nullptr)
+                {
+                    D3D11_SAMPLER_DESC desc = {};
+                    desc.Filter = nearest ? D3D11_FILTER_MIN_MAG_MIP_POINT : level ? D3D11_FILTER_ANISOTROPIC : D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+                    desc.MaxAnisotropy = 1u << level;
+                    const D3D11_TEXTURE_ADDRESS_MODE address = wrap == Wrap::Repeat ? D3D11_TEXTURE_ADDRESS_WRAP : wrap == Wrap::Mirror ? D3D11_TEXTURE_ADDRESS_MIRROR : D3D11_TEXTURE_ADDRESS_CLAMP;
+                    desc.AddressU = desc.AddressV = desc.AddressW = address;
+                    desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+                    desc.MaxLOD = D3D11_FLOAT32_MAX;
+                    if (FAILED(m_device->CreateSamplerState(&desc, &made)))
+                    {
+                        made = nullptr;
+                        return usual;
+                    }
+                }
+                return made;
+            }
+
             void destroyEffect(Effect handle) override
             {
                 if (EffectSlot* slot = m_effects.get(handle))
@@ -925,6 +1008,7 @@ namespace nx::gpu
                 m_context->CopyResource(m_copy, m_color);
                 setValues(values, time, area);
                 seeDepth(nullptr);
+                bindExtras(*slot);
                 pass(slot->pixel, m_copyView, m_colorView, area, m_width, m_height, false);
                 unseeDepth();
                 m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
@@ -1250,6 +1334,40 @@ namespace nx::gpu
                 }
                 m_swapchain->Present(m_wait ? 1 : 0, 0);
                 m_last = m_current;
+            }
+
+            bool readTarget(Texture handle, u8* pixels, size_t bytes) override
+            {
+                const TextureSlot* t = m_textures.get(handle);
+                if (t == nullptr || t->target == nullptr || pixels == nullptr || handle == m_picture || bytes < static_cast<size_t>(t->info.width) * t->info.height * 4)
+                {
+                    return false;
+                }
+                D3D11_TEXTURE2D_DESC desc;
+                t->texture->GetDesc(&desc);
+                desc.Usage = D3D11_USAGE_STAGING;
+                desc.BindFlags = 0;
+                desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                desc.MiscFlags = 0;
+                ID3D11Texture2D* staging = nullptr;
+                if (!ok(m_device->CreateTexture2D(&desc, nullptr, &staging), "picture read back"))
+                {
+                    return false;
+                }
+                m_context->CopyResource(staging, t->texture);
+                D3D11_MAPPED_SUBRESOURCE mapped;
+                const bool read = SUCCEEDED(m_context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped));
+                if (read)
+                {
+                    const size_t row = static_cast<size_t>(t->info.width) * 4;
+                    for (u32 y = 0; y < t->info.height; y++)
+                    {
+                        memcpy(pixels + y * row, static_cast<const u8*>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch, row);
+                    }
+                    m_context->Unmap(staging, 0);
+                }
+                release(staging);
+                return read;
             }
 
             bool capture(u8* pixels, size_t bytes) override
@@ -1762,6 +1880,8 @@ namespace nx::gpu
             ID3D11Buffer* m_stream = nullptr;
             ID3D11SamplerState* m_linear = nullptr;
             ID3D11SamplerState* m_nearest = nullptr;
+            // Made as textures ask for them: sharp or not, clamped, repeated or mirrored, and 1, 2, 4, 8 or 16 at a slant.
+            ID3D11SamplerState* m_sampling[2][3][5] = {};
             ID3D11Texture2D* m_color = nullptr;
             ID3D11Texture2D* m_depth = nullptr;
             ID3D11RenderTargetView* m_colorView = nullptr;

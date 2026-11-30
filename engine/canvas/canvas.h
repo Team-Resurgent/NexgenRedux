@@ -138,7 +138,7 @@ namespace nx
 
         // Draws into a picture made with Assets::target until endTarget, cleared to a colour first, at its size: the design is
         // its pixels until it is changed. One at a time. False if it can't be, and then drawing goes on to the screen.
-        bool beginTarget(const Asset& target, const Color& clear);
+        bool beginTarget(const Asset& target, const Color& clear, bool keep = false);
         void endTarget();
         bool inTarget() const { return m_inTarget; }
         // The size drawn into, in pixels, and what turns design units into them: x' = m0 x + m2 y + m4.

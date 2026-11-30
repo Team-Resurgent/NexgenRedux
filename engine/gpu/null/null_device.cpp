@@ -1,5 +1,7 @@
 #include "gpu/gpu.h"
 
+#include <string.h>
+
 namespace nx::gpu
 {
     namespace
@@ -116,7 +118,7 @@ namespace nx::gpu
                 return texture;
             }
 
-            bool beginTarget(Texture texture, const Color&) override
+            bool beginTarget(Texture texture, const Color&, bool) override
             {
                 const NullTexture* t = m_textures.get(texture);
                 if (!m_inFrame || m_screenWidth || t == nullptr || !t->target)
@@ -127,6 +129,18 @@ namespace nx::gpu
                 m_screenHeight = m_height;
                 m_width = t->info.width;
                 m_height = t->info.height;
+                return true;
+            }
+
+            // Nothing is drawn here: a picture to draw into reads back as clear, as it began.
+            bool readTarget(Texture texture, u8* pixels, size_t size) override
+            {
+                const NullTexture* t = m_textures.get(texture);
+                if (t == nullptr || !t->target || m_screenWidth || size < static_cast<size_t>(t->info.width) * t->info.height * 4)
+                {
+                    return false;
+                }
+                memset(pixels, 0, static_cast<size_t>(t->info.width) * t->info.height * 4);
                 return true;
             }
 

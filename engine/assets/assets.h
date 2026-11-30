@@ -76,6 +76,8 @@ namespace nx
         SoundData* sound = nullptr;
         ModelData* model = nullptr;
         gpu::Effect effect;
+        gpu::Wrap wrap = gpu::Wrap::Usual;   // how its texture is read, as a script asked
+        u8 anisotropy = 0;
         u32 refs = 0;
         size_t bytes = 0;
         u64 lastUsed = 0;

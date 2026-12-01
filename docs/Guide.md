@@ -2038,7 +2038,15 @@ Xbox360::setProfileSetting(0, titleSpecific1, bytes);  // the title's own, about
 string packed = Xbox360::compress(bytes);           // LZX; decompress(packed, size) back
 if (Xbox360::startKinect() && Xbox360::readKinect() != 0)
     array<Vec3>@ body = Xbox360::joints(0);         // twenty joints, in metres from the sensor; jointsSure how sure
+Xbox360::showAvatar(0, 40, 40, 200, 400);           // player 1's avatar, by the system's renderer, over this frame
+Xbox360::animateAvatar(0, 8);                       // waving, one of the system's own
+if (Xbox360::startVoice())                          // chat voice through headsets
+    send(Xbox360::xuid(0), Xbox360::voiceData(0));  // what was said, to send; the other console calls hearVoice(xuid, data)
 ```
+
+An XMV or WMV film is opened as any other, with `Assets::video`, and its own player draws each frame into the picture;
+its sound goes out by itself. Avatars, chat voice and those films are written to the SDK and its samples but haven't been
+seen working on a console: in Xenia, avatars and voice are left out, and a film stops after its first frames.
 
 `Xbox360::smc(request)` sends sixteen bytes to the system controller and gives back its sixteen, checking nothing. The
 network is the same as everywhere else's on the 360 too. The **Xbox 360** showcase reads all of this, and shows the keyboard

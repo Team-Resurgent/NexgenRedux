@@ -6,6 +6,7 @@
 // Films: MPEG-1 video with MP2 sound, in an MPEG program stream (.mpg), decoded a frame at a time into a picture that
 // is drawn like any other, with its sound played as it comes. Made with, for example,
 //   ffmpeg -i in.mp4 -c:v mpeg1video -q:v 4 -c:a mp2 -b:a 160k -format mpeg out.mpg
+// On the Xbox 360, XMV and WMV films too, by the system's own player: their sound goes out by itself, at its own volume.
 typedef struct plm_t plm_t;
 
 namespace nx
@@ -51,6 +52,9 @@ namespace nx
         struct Sound;
 
         bool openFile(u8* bytes, size_t size);
+        bool openXmv(size_t size);
+        // The Xbox 360's films' next frames, into their pictures, at the start of each frame.
+        static void drawFilms();
         bool show();
         void startSound();
         void endSound(bool stopNow);
@@ -59,6 +63,10 @@ namespace nx
         Assets& m_assets;
         Audio& m_audio;
         plm_t* m_plm = nullptr;
+        void* m_xmv = nullptr;   // the Xbox 360's own player, for an XMV film
+        size_t m_size = 0;
+        float m_xmvTime = 0;
+        float m_xmvNext = 0;     // seconds till its next frame is due
         Asset* m_picture = nullptr;
         u8* m_rgba = nullptr;    // where the device can't be written to straight
         u8* m_bytes = nullptr;   // the file

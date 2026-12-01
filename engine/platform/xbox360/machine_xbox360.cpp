@@ -1,10 +1,15 @@
 #include "platform/machines.h"
+#include "base/log.h"
+#include "platform/xbox360/natives.h"
 
 #include <xtl.h>
 #include <xmp.h>
 #include <xonline.h>
 #include <xcompress.h>
 #include <nuiapi.h>
+#include <xmedia2.h>
+#include <xavatar.h>
+#include <xhv2.h>
 
 #include <stdio.h>
 
@@ -627,5 +632,339 @@ namespace nx::xbox360
             }
         }
         return tracked;
+    }
+
+    // --- XMV films, the system's own player, handing each frame back ---
+
+    namespace
+    {
+        struct Film
+        {
+            IXMedia2XmvPlayer* player = nullptr;
+            bool ended = false;
+        };
+    }
+
+    void* openXmv(const u8* bytes, size_t size, u32& width, u32& height)
+    {
+        width = height = 0;
+        if (g_d3d == nullptr || g_xaudio2 == nullptr || bytes == nullptr || size < 16)
+        {
+            return nullptr;
+        }
+        XMEDIA_XMV_CREATE_PARAMETERS params;
+        memset(&params, 0, sizeof(params));
+        params.createType = XMEDIA_CREATE_FROM_MEMORY;
+        params.createFromMemory.pvBuffer = const_cast<u8*>(bytes);
+        params.createFromMemory.dwBufferSize = static_cast<DWORD>(size);
+        params.dwAudioStreamId = XMEDIA_STREAM_ID_USE_DEFAULT;
+        params.dwVideoStreamId = XMEDIA_STREAM_ID_USE_DEFAULT;
+        IXMedia2XmvPlayer* player = nullptr;
+        if (FAILED(XMedia2CreateXmvPlayer(static_cast<IDirect3DDevice9*>(g_d3d), static_cast<IXAudio2*>(g_xaudio2), &params, &player)) || player == nullptr)
+        {
+            return nullptr;
+        }
+        XMEDIA_VIDEO_DESCRIPTOR video;
+        memset(&video, 0, sizeof(video));
+        if (FAILED(player->GetVideoDescriptor(&video)) || video.dwWidth == 0 || video.dwHeight == 0)
+        {
+            player->Release();
+            return nullptr;
+        }
+        width = video.dwWidth;
+        height = video.dwHeight;
+        player->Pause();   // it runs from when it is made: paused till it is played
+        Film* film = new Film;
+        film->player = player;
+        return film;
+    }
+
+    void closeXmv(void* f)
+    {
+        Film* film = static_cast<Film*>(f);
+        if (film)
+        {
+            film->player->Stop(XMEDIA_STOP_IMMEDIATE);
+            film->player->Release();
+            delete film;
+        }
+    }
+
+    void playXmv(void* f, bool play)
+    {
+        // Not Play(), which plays the whole film itself, waiting till it ends: frames are taken one at a time, and it
+        // runs from when it is made, so it is only paused and resumed.
+        Film* film = static_cast<Film*>(f);
+        if (film)
+        {
+            if (play)
+            {
+                film->player->Resume();
+            }
+            else
+            {
+                film->player->Pause();
+            }
+        }
+    }
+
+    bool drawXmv(void* f, u32 width, u32 height, float& next)
+    {
+        next = 0;
+        Film* film = static_cast<Film*>(f);
+        if (film == nullptr || film->ended)
+        {
+            return false;
+        }
+        // Filling what is being drawn into; without waiting for its sound, so the game goes on at its own pace, and
+        // asked again when it says the next is due.
+        RECT whole = { 0, 0, static_cast<LONG>(width), static_cast<LONG>(height) };
+        film->player->SetRectangle(&whole);
+        LONG wait = 0;
+        const HRESULT drawn = film->player->RenderNextFrame(XMEDIA_PLAY_DISABLE_AV_SYNC, &wait);
+        if (drawn == static_cast<HRESULT>(XMEDIA_W_EOF) || FAILED(drawn))
+        {
+            film->ended = true;
+            return false;
+        }
+        next = wait > 0 ? static_cast<float>(wait) / 1000.0f : 0;
+        return drawn == S_OK;
+    }
+
+    bool xmvDone(void* f)
+    {
+        const Film* film = static_cast<const Film*>(f);
+        return film == nullptr || film->ended;
+    }
+
+    float xmvDuration(void* f)
+    {
+        Film* film = static_cast<Film*>(f);
+        XMEDIA_VIDEO_DESCRIPTOR video;
+        memset(&video, 0, sizeof(video));
+        return film && SUCCEEDED(film->player->GetVideoDescriptor(&video)) ? static_cast<float>(video.dwClipDuration) / 1000.0f : 0;
+    }
+
+    // --- Avatars, drawn by the system's own renderer over the frame ---
+
+    namespace
+    {
+        struct Avatar
+        {
+            IXAvatarRenderer* renderer = nullptr;
+            IXAvatarAnimation* animation = nullptr;
+            bool asked = false;            // its metadata fetched, or tried
+            bool shown = false;            // wanted this frame
+            float x = 0, y = 0, width = 0, height = 0;
+            u32 view = 0;
+        };
+        Avatar g_avatars[4];
+        bool g_avatarsReady = false;
+
+        void drawAvatars()
+        {
+            IDirect3DDevice9* device = static_cast<IDirect3DDevice9*>(g_d3d);
+            if (device == nullptr)
+            {
+                return;
+            }
+            D3DVIEWPORT9 before;
+            device->GetViewport(&before);
+            for (Avatar& a : g_avatars)
+            {
+                if (!a.shown || a.renderer == nullptr)
+                {
+                    continue;
+                }
+                a.shown = false;
+                a.renderer->Update(1.0f / 60.0f);
+                D3DVIEWPORT9 port = { static_cast<DWORD>(a.x), static_cast<DWORD>(a.y), static_cast<DWORD>(a.width), static_cast<DWORD>(a.height), 0.0f, 1.0f };
+                device->SetViewport(&port);
+                const D3DRECT area = { static_cast<LONG>(a.x), static_cast<LONG>(a.y), static_cast<LONG>(a.x + a.width), static_cast<LONG>(a.y + a.height) };
+                device->Clear(1, &area, D3DCLEAR_ZBUFFER, 0, 1.0f, 0);
+                const XAVATAR_RENDER_VIEW views[3] = { XAVATAR_RENDER_VIEW_FULL_BODY, XAVATAR_RENDER_VIEW_HEAD, XAVATAR_RENDER_VIEW_HEAD_AND_SHOULDERS };
+                XMMATRIX model, view, projection;
+                if (SUCCEEDED(a.renderer->GetMatrices(views[a.view < 3 ? a.view : 0], a.width / (a.height > 0 ? a.height : 1), &model, &view, &projection)))
+                {
+                    a.renderer->Render(device, model, view, projection);
+                }
+            }
+            device->SetViewport(&before);
+        }
+    }
+
+    bool showAvatar(u32 player, float x, float y, float width, float height, u32 view)
+    {
+        if (player >= 4 || g_d3d == nullptr || width < 1 || height < 1)
+        {
+            return false;
+        }
+        if (!g_avatarsReady)
+        {
+            if (FAILED(XAvatarInitialize(XAVATAR_COORDINATE_SYSTEM_LEFT_HANDED, XAVATAR_INITIALIZE_FLAGS_ENABLERENDERER, 1, 2, static_cast<IDirect3DDevice9*>(g_d3d))))
+            {
+                return false;
+            }
+            g_avatarsReady = true;
+            g_drawOver = drawAvatars;
+        }
+        Avatar& a = g_avatars[player];
+        if (!a.asked)
+        {
+            a.asked = true;
+            XAVATAR_METADATA metadata;
+            memset(&metadata, 0, sizeof(metadata));
+            if (XAvatarGetMetadataLocalUser(player, &metadata, nullptr) != ERROR_SUCCESS ||
+                FAILED(XAvatarCreateRenderer(&metadata, XAVATAR_COMPONENT_MASK_ALL, XAVATAR_SHADOW_SIZE_NONE, XAVATAR_MIPMAP_RECOMMENDED_BUFFER_SIZE, 0, &a.renderer)))
+            {
+                a.renderer = nullptr;
+            }
+        }
+        if (a.renderer == nullptr)
+        {
+            return false;
+        }
+        a.shown = true;
+        a.x = x;
+        a.y = y;
+        a.width = width;
+        a.height = height;
+        a.view = view;
+        return a.renderer->GetStatus() == S_OK;
+    }
+
+    bool animateAvatar(u32 player, u32 stock)
+    {
+        static const XAVATAR_ASSET_ID* const kStock[] = { &XAVATAR_ANIMATION_GENERIC_STAND_0, &XAVATAR_ANIMATION_GENERIC_STAND_1, &XAVATAR_ANIMATION_GENERIC_STAND_2,
+                                              &XAVATAR_ANIMATION_GENERIC_STAND_3, &XAVATAR_ANIMATION_GENERIC_STAND_4, &XAVATAR_ANIMATION_GENERIC_STAND_5,
+                                              &XAVATAR_ANIMATION_GENERIC_STAND_6, &XAVATAR_ANIMATION_GENERIC_STAND_7, &XAVATAR_ANIMATION_GENERIC_WAVE,
+                                              &XAVATAR_ANIMATION_GENERIC_CLAP, &XAVATAR_ANIMATION_GENERIC_CELEBRATE };
+        if (player >= 4 || stock >= sizeof(kStock) / sizeof(kStock[0]) || g_avatars[player].renderer == nullptr)
+        {
+            return false;
+        }
+        Avatar& a = g_avatars[player];
+        if (a.animation)
+        {
+            a.animation->Release();
+            a.animation = nullptr;
+        }
+        if (FAILED(XAvatarLoadAnimation(kStock[stock], 0, &a.animation)) || a.animation == nullptr)
+        {
+            return false;
+        }
+        LPXAVATARANIMATION list[1] = { a.animation };
+        return SUCCEEDED(a.renderer->PlayAnimations(1, list, XAVATAR_PLAYANIMATIONS_FLAGS_LOOP_LAST_ANIM));
+    }
+
+    // --- Chat voice, the system's own ---
+
+    namespace
+    {
+        IXHV2Engine* g_voice = nullptr;
+    }
+
+    bool startVoice()
+    {
+        if (g_voice)
+        {
+            return true;
+        }
+        if (g_xaudio2 == nullptr)
+        {
+            return false;
+        }
+        static XHV_PROCESSING_MODE chat[1] = { XHV_VOICECHAT_MODE };
+        XHV_INIT_PARAMS params;
+        memset(&params, 0, sizeof(params));
+        params.dwMaxLocalTalkers = 4;
+        params.dwMaxRemoteTalkers = 16;
+        params.localTalkerEnabledModes = chat;
+        params.dwNumLocalTalkerEnabledModes = 1;
+        params.remoteTalkerEnabledModes = chat;
+        params.dwNumRemoteTalkerEnabledModes = 1;
+        params.pXAudio2 = static_cast<IXAudio2*>(g_xaudio2);
+        if (FAILED(XHV2CreateEngine(&params, nullptr, &g_voice)) || g_voice == nullptr)
+        {
+            g_voice = nullptr;
+            return false;
+        }
+        for (DWORD player = 0; player < 4; player++)
+        {
+            if (XUserGetSigninState(player) != eXUserSigninState_NotSignedIn && SUCCEEDED(g_voice->RegisterLocalTalker(player)))
+            {
+                g_voice->StartLocalProcessingModes(player, chat, 1);
+            }
+        }
+        return true;
+    }
+
+    void stopVoice()
+    {
+        if (g_voice)
+        {
+            g_voice->Release();
+            g_voice = nullptr;
+        }
+    }
+
+    bool headset(u32 player) { return g_voice && player < 4 && g_voice->IsHeadsetPresent(player); }
+    bool talking(u32 player) { return g_voice && player < 4 && g_voice->IsLocalTalking(player); }
+
+    std::string voiceData(u32 player)
+    {
+        std::string data;
+        if (g_voice == nullptr || player >= 4 || !(g_voice->GetDataReadyFlags() & (1u << player)))
+        {
+            return data;
+        }
+        BYTE buffer[1024];
+        DWORD size = sizeof(buffer), packets = 0;
+        if (SUCCEEDED(g_voice->GetLocalChatData(player, buffer, &size, &packets)))
+        {
+            data.assign(reinterpret_cast<const char*>(buffer), size);
+        }
+        return data;
+    }
+
+    bool hearVoice(u64 xuid, const std::string& data)
+    {
+        if (g_voice == nullptr || data.empty())
+        {
+            return false;
+        }
+        // Someone not heard from before is listened to from now on.
+        if (!g_voice->IsRemoteTalking(xuid))
+        {
+            DWORD count = 0;
+            XUID known[16];
+            bool there = false;
+            if (SUCCEEDED(g_voice->GetRemoteTalkers(&count, known)))
+            {
+                for (DWORD i = 0; i < count && i < 16; i++)
+                {
+                    there = there || known[i] == xuid;
+                }
+            }
+            if (!there)
+            {
+                static XHV_PROCESSING_MODE chat[1] = { XHV_VOICECHAT_MODE };
+                if (FAILED(g_voice->RegisterRemoteTalker(xuid, nullptr, nullptr, nullptr)))
+                {
+                    return false;
+                }
+                g_voice->StartRemoteProcessingModes(xuid, chat, 1);
+            }
+        }
+        DWORD size = static_cast<DWORD>(data.size());
+        return SUCCEEDED(g_voice->SubmitIncomingChatData(xuid, reinterpret_cast<const BYTE*>(data.data()), &size));
+    }
+
+    bool remoteTalking(u64 xuid) { return g_voice && g_voice->IsRemoteTalking(xuid); }
+
+    u64 playerXuid(u32 player)
+    {
+        XUID xuid = 0;
+        return player < 4 && XUserGetXUID(player, &xuid) == ERROR_SUCCESS ? static_cast<u64>(xuid) : 0;
     }
 }

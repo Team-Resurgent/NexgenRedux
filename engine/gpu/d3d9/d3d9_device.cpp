@@ -4,6 +4,7 @@
 #include "gpu/mesh_uniforms.h"
 #include "base/handle.h"
 #include "base/log.h"
+#include "platform/xbox360/natives.h"
 
 #include <xtl.h>
 #include <xgraphics.h>
@@ -146,6 +147,7 @@ namespace nx::gpu
                 release(m_meter[1]);
                 release(m_bloom[0]);
                 release(m_bloom[1]);
+                xbox360::g_d3d = nullptr;
                 release(m_device);
                 release(m_d3d);
             }
@@ -179,6 +181,7 @@ namespace nx::gpu
                     NX_ERROR("d3d9: no device");
                     return false;
                 }
+                xbox360::g_d3d = m_device;
                 if (!createShaders() || !createDeclarations() || !createShadowMap())
                 {
                     return false;
@@ -338,6 +341,19 @@ namespace nx::gpu
                 wholeViewport();
                 m_device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
                 m_device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, D3DCOLOR_COLORVALUE(clear.r, clear.g, clear.b, clear.a), 1.0f, 0);
+                // The system's own drawing first, into pictures of their own (the films): it sets what it likes, so all
+                // of it is set again after.
+                if (xbox360::g_drawBefore)
+                {
+                    xbox360::g_drawBefore();
+                    m_mode = Mode::None;
+                    m_device->SetVertexShader(nullptr);
+                    m_device->SetPixelShader(nullptr);
+                    m_device->SetVertexDeclaration(nullptr);
+                    m_device->SetRenderState(D3DRS_VIEWPORTENABLE, TRUE);
+                    m_device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+                    wholeViewport();
+                }
                 return true;
             }
 
@@ -428,6 +444,11 @@ namespace nx::gpu
                 NX_ASSERT(m_inFrame);
                 m_inFrame = false;
                 m_device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+                // The system's own drawing over everything: the avatars asked for this frame. It sets what it likes.
+                if (xbox360::g_drawOver)
+                {
+                    xbox360::g_drawOver();
+                }
                 m_device->Present(nullptr, nullptr, nullptr, nullptr);
                 m_last = m_current;
                 m_frame++;

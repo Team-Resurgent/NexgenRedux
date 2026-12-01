@@ -1987,6 +1987,16 @@ What only the Xbox 360 has. Elsewhere `available` is false, readings are -1 or e
 | `uint Xbox360::readKinect()` | What it sees now, each update: a bit for each of six bodies it is following. |
 | `array<Vec3>@ Xbox360::joints(uint body)` | A body's twenty joints, as readKinect last saw them, in metres from the sensor, in the SDK's order (NUI_SKELETON_POSITION_...). Empty if it isn't followed. |
 | `array<uint>@ Xbox360::jointsSure(uint body)` | How sure it is of each: 0 not at all, 1 guessed, 2 seen. |
+| `bool Xbox360::showAvatar(uint player, float x, float y, float width, float height, uint view = 0)` | A signed-in player's avatar, drawn by the system's own renderer over the whole picture this frame, in a rectangle of the screen in pixels: its whole body (0), head (1), or head and shoulders (2). Asked for each frame it is to be seen. False until it has come: it is fetched the first time. |
+| `bool Xbox360::animateAvatar(uint player, uint stock)` | One of the system's own animations, over and over: 0 to 7 ways of standing, 8 waving, 9 clapping, 10 celebrating. |
+| `bool Xbox360::startVoice()` | Starts chat voice, the system's own, through headsets, for the players signed in. |
+| `void Xbox360::stopVoice()` | Stops it. |
+| `bool Xbox360::headset(uint player)` | Whether a player has a headset in. |
+| `bool Xbox360::talking(uint player)` | Whether a player is talking into it now. |
+| `string Xbox360::voiceData(uint player)` | What a player has said since this was last asked, squeezed, as packets to send to the other consoles, with their XUID. Empty if nothing. |
+| `bool Xbox360::hearVoice(uint64 xuid, const string &in data)` | What another console's player said, as their voiceData came: heard through the headsets here. Someone new is listened to from then on. |
+| `bool Xbox360::remoteTalking(uint64 xuid)` | Whether that player is heard talking now. |
+| `uint64 Xbox360::xuid(uint player)` | A signed-in player's XUID: how another console knows whose voice it hears. 0 if nobody is. |
 
 ## XboxOne
 

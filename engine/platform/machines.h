@@ -77,6 +77,37 @@ namespace nx
         bool startKinect();
         void stopKinect();
         u32 readKinect(float (&joints)[6][20][4]);
+
+        // An XMV (or WMV) film, played by the system's own player from bytes that are kept while it is open; its sound
+        // goes out through XAudio2 by itself. Its size; nullptr if it isn't one. Its next frame is drawn by the player
+        // into whatever is being drawn into, so big, once it is due: false while none is, and seconds till the next.
+        void* openXmv(const u8* bytes, size_t size, u32& width, u32& height);
+        void closeXmv(void* film);
+        void playXmv(void* film, bool play);   // or pause
+        bool drawXmv(void* film, u32 width, u32 height, float& next);
+        bool xmvDone(void* film);
+        float xmvDuration(void* film);
+
+        // A player's avatar, drawn by the system's own renderer over the whole picture this frame, in a rectangle of the
+        // screen in pixels: its whole body (0), head (1), or head and shoulders (2). Asked for each frame it is to be
+        // seen. False while it isn't there to draw (it is fetched the first time, and drawn once it has come).
+        bool showAvatar(u32 player, float x, float y, float width, float height, u32 view);
+        // An animation the system has, by its number in the SDK's list of stock ones (0 standing, 8 waving...), played
+        // by a player's avatar, over and over.
+        bool animateAvatar(u32 player, u32 stock);
+
+        // Chat voice, the system's own, through a headset: started for the players signed in. What a player has said
+        // since it was last asked, as packets to send to the others; what another console's player said (by their
+        // XUID), to be heard; and who is talking.
+        bool startVoice();
+        void stopVoice();
+        bool headset(u32 player);
+        bool talking(u32 player);
+        std::string voiceData(u32 player);
+        bool hearVoice(u64 xuid, const std::string& data);
+        bool remoteTalking(u64 xuid);
+        // A signed-in player's XUID, which is how another console knows whose voice it hears; 0 if nobody is.
+        u64 playerXuid(u32 player);
     }
 
     namespace xboxone

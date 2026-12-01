@@ -57,4 +57,28 @@ namespace nx::xbox360
     bool startKinect() { return false; }
     void stopKinect() {}
     u32 readKinect(float (&)[6][20][4]) { return 0; }
+    void* openXmv(const u8*, size_t, u32& width, u32& height)
+    {
+        width = height = 0;
+        return nullptr;
+    }
+    void closeXmv(void*) {}
+    void playXmv(void*, bool) {}
+    bool drawXmv(void*, u32, u32, float& next)
+    {
+        next = 0;
+        return false;
+    }
+    bool xmvDone(void*) { return true; }
+    float xmvDuration(void*) { return 0; }
+    bool showAvatar(u32, float, float, float, float, u32) { return false; }
+    bool animateAvatar(u32, u32) { return false; }
+    bool startVoice() { return false; }
+    void stopVoice() {}
+    bool headset(u32) { return false; }
+    bool talking(u32) { return false; }
+    std::string voiceData(u32) { return {}; }
+    bool hearVoice(u64, const std::string&) { return false; }
+    bool remoteTalking(u64) { return false; }
+    u64 playerXuid(u32) { return 0; }
 }

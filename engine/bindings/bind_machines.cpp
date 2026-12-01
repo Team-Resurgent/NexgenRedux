@@ -85,6 +85,8 @@ namespace nx
         }
         float g_joints[6][20][4];
         u32 g_bodies = 0;
+        bool x360ShowAvatar(u32 player, float x, float y, float width, float height, u32 view) { return xbox360::showAvatar(player, x, y, width, height, view); }
+        bool x360HearVoice(u64 xuid, const std::string& data) { return xbox360::hearVoice(xuid, data); }
         u32 x360ReadKinect()
         {
             g_bodies = xbox360::readKinect(g_joints);
@@ -529,6 +531,16 @@ namespace nx
         b.function("uint readKinect()", NX_FN(x360ReadKinect), "What it sees now, each update: a bit for each of six bodies it is following.");
         b.function("array<Vec3>@ joints(uint body)", NX_FN(x360Joints), "A body's twenty joints, as readKinect last saw them, in metres from the sensor, in the SDK's order (NUI_SKELETON_POSITION_...). Empty if it isn't followed.");
         b.function("array<uint>@ jointsSure(uint body)", NX_FN(x360JointsSure), "How sure it is of each: 0 not at all, 1 guessed, 2 seen.");
+        b.function("bool showAvatar(uint player, float x, float y, float width, float height, uint view = 0)", NX_FN(x360ShowAvatar), "A signed-in player's avatar, drawn by the system's own renderer over the whole picture this frame, in a rectangle of the screen in pixels: its whole body (0), head (1), or head and shoulders (2). Asked for each frame it is to be seen. False until it has come: it is fetched the first time.");
+        b.function("bool animateAvatar(uint player, uint stock)", NX_FN(xbox360::animateAvatar), "One of the system's own animations, over and over: 0 to 7 ways of standing, 8 waving, 9 clapping, 10 celebrating.");
+        b.function("bool startVoice()", NX_FN(xbox360::startVoice), "Starts chat voice, the system's own, through headsets, for the players signed in.");
+        b.function("void stopVoice()", NX_FN(xbox360::stopVoice), "Stops it.");
+        b.function("bool headset(uint player)", NX_FN(xbox360::headset), "Whether a player has a headset in.");
+        b.function("bool talking(uint player)", NX_FN(xbox360::talking), "Whether a player is talking into it now.");
+        b.function("string voiceData(uint player)", NX_FN(xbox360::voiceData), "What a player has said since this was last asked, squeezed, as packets to send to the other consoles, with their XUID. Empty if nothing.");
+        b.function("bool hearVoice(uint64 xuid, const string &in data)", NX_FN(x360HearVoice), "What another console's player said, as their voiceData came: heard through the headsets here. Someone new is listened to from then on.");
+        b.function("bool remoteTalking(uint64 xuid)", NX_FN(xbox360::remoteTalking), "Whether that player is heard talking now.");
+        b.function("uint64 xuid(uint player)", NX_FN(xbox360::playerXuid), "A signed-in player's XUID: how another console knows whose voice it hears. 0 if nobody is.");
         b.names("");
 
         b.section("XboxOne", "What only an Xbox One or Series has, running the engine as an app. Elsewhere `available` is false and readings are empty.");

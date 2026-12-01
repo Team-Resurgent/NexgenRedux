@@ -2,6 +2,7 @@
 
 #include "platform/platform.h"
 
+#include <string>
 #include <vector>
 
 namespace nx
@@ -33,7 +34,12 @@ namespace nx
         static constexpr size_t kMaxPath = 1024;
 
         // Copies a file to the player's own.
-        void keepOwn(const char* from);
+        // Brings a file in as the player's own, and gives its name there; told of as dropped if it was.
+        std::string keepOwn(const char* from, bool dropped = true);
+        // Runs a program by its name, with its arguments, and doesn't wait for it. False if it couldn't be started.
+        static bool runAway(const std::vector<std::string>& words);
+        // Runs one and gives back what it printed, its last line ending taken off: for the system's dialogs.
+        static std::string runForText(const std::vector<std::string>& words);
 
         // Where the media and the saves are.
         bool setFolders(const char* media, const char* saves);

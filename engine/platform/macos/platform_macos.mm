@@ -1,6 +1,7 @@
 #define GL_SILENCE_DEPRECATION
 #define __ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES 0
 #import <Cocoa/Cocoa.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
 #import <CoreHaptics/CoreHaptics.h>
 #import <GameController/GameController.h>
 
@@ -116,6 +117,90 @@ namespace nx
 
         class PlatformMacOS final : public PlatformPosix
         {
+            // --- The system's own: its panels, its notices, its voice, staying awake ---
+        public:
+            std::string chooseFile(const char* title, const char* kinds, bool save, const char* suggested) override
+            {
+                NSMutableArray<NSString*>* endings = [NSMutableArray array];
+                for (NSString* e in [[NSString stringWithUTF8String:kinds ? kinds : ""] componentsSeparatedByString:@";"])
+                {
+                    if (e.length)
+                    {
+                        [endings addObject:e];
+                    }
+                }
+                NSSavePanel* panel = save ? [NSSavePanel savePanel] : [NSOpenPanel openPanel];
+                panel.title = [NSString stringWithUTF8String:title ? title : ""];
+                if (endings.count)
+                {
+                    panel.allowedFileTypes = endings;
+                }
+                if (save && suggested)
+                {
+                    panel.nameFieldStringValue = [NSString stringWithUTF8String:suggested];
+                }
+                if ([panel runModal] != NSModalResponseOK || panel.URL == nil)
+                {
+                    return {};
+                }
+                const std::string path = panel.URL.path.UTF8String;
+                if (save)
+                {
+                    m_chosen = path;
+                    return panel.URL.lastPathComponent.UTF8String;
+                }
+                const std::string name = keepOwn(path.c_str(), false);
+                return name.empty() ? std::string() : "own:" + name;
+            }
+
+            bool writeChosen(const void* data, size_t size) override
+            {
+                FILE* file = m_chosen.empty() ? nullptr : fopen(m_chosen.c_str(), "wb");
+                if (file == nullptr)
+                {
+                    return false;
+                }
+                const bool fine = fwrite(data, 1, size, file) == size;
+                return fclose(file) == 0 && fine;
+            }
+
+            bool notify(const char* title, const char* text) override
+            {
+                // As a script asks it, through the system's own runner, the words passed apart from it.
+                return runAway({ "osascript", "-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run",
+                                 title ? title : "", text ? text : "" });
+            }
+
+            void keepAwake(bool on) override
+            {
+                if (on && m_awake == 0)
+                {
+                    IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionLevelOn, CFSTR("Nexgen"), &m_awake);
+                }
+                else if (!on && m_awake)
+                {
+                    IOPMAssertionRelease(m_awake);
+                    m_awake = 0;
+                }
+            }
+
+            bool say(const char* text) override
+            {
+                if (m_voice == nil)
+                {
+                    m_voice = [[NSSpeechSynthesizer alloc] init];
+                }
+                [m_voice stopSpeaking];
+                return [m_voice startSpeakingString:[NSString stringWithUTF8String:text ? text : ""]];
+            }
+
+            void stopSaying() override { [m_voice stopSpeaking]; }
+
+        private:
+            std::string m_chosen;
+            IOPMAssertionID m_awake = 0;
+            NSSpeechSynthesizer* m_voice = nil;
+
         public:
             ~PlatformMacOS() override
             {

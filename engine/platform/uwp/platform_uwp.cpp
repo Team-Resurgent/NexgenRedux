@@ -9,7 +9,15 @@
 #include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Data.Xml.Dom.h>
+#include <winrt/Windows.Devices.Power.h>
 #include <winrt/Windows.Gaming.Input.h>
+#include <winrt/Windows.Media.Core.h>
+#include <winrt/Windows.Media.Playback.h>
+#include <winrt/Windows.Media.SpeechSynthesis.h>
+#include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.System.Display.h>
+#include <winrt/Windows.UI.Notifications.h>
 #include <winrt/Windows.Graphics.Display.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.System.Profile.h>
@@ -168,6 +176,83 @@ namespace nx
 
             const char* name() const override { return m_xbox ? "Xbox" : "Windows UWP"; }
 
+            // --- The system's own: battery, staying awake, notices, a voice ---
+
+            int padBattery(u32 pad) const override
+            {
+                const auto pads = gaming::Gamepad::Gamepads();
+                if (pad >= pads.Size())
+                {
+                    return -1;
+                }
+                const auto report = pads.GetAt(pad).TryGetBatteryReport();
+                if (!report || !report.RemainingCapacityInMilliwattHours() || !report.FullChargeCapacityInMilliwattHours())
+                {
+                    return -1;
+                }
+                const int full = report.FullChargeCapacityInMilliwattHours().Value();
+                return full > 0 ? report.RemainingCapacityInMilliwattHours().Value() * 100 / full : -1;
+            }
+
+            void keepAwake(bool on) override
+            {
+                if (!m_display)
+                {
+                    m_display = winrt::Windows::System::Display::DisplayRequest();
+                }
+                if (on && !m_awake)
+                {
+                    m_display.RequestActive();
+                }
+                else if (!on && m_awake)
+                {
+                    m_display.RequestRelease();
+                }
+                m_awake = on;
+            }
+
+            bool notify(const char* title, const char* text) override
+            {
+                using namespace winrt::Windows::UI::Notifications;
+                const auto xml = ToastNotificationManager::GetTemplateContent(ToastTemplateType::ToastText02);
+                const auto lines = xml.GetElementsByTagName(L"text");
+                lines.GetAt(0).AppendChild(xml.CreateTextNode(winrt::to_hstring(title ? title : "")));
+                lines.GetAt(1).AppendChild(xml.CreateTextNode(winrt::to_hstring(text ? text : "")));
+                ToastNotificationManager::CreateToastNotifier().Show(ToastNotification(xml));
+                return true;
+            }
+
+            bool say(const char* text) override
+            {
+                using namespace winrt::Windows::Media;
+                if (!m_voice)
+                {
+                    m_voice = SpeechSynthesis::SpeechSynthesizer();
+                    m_player = Playback::MediaPlayer();
+                }
+                m_player.Pause();
+                // Made into sound in the background, then played as it comes.
+                auto made = m_voice.SynthesizeTextToStreamAsync(winrt::to_hstring(text ? text : ""));
+                made.Completed([player = m_player](const auto& done, AsyncStatus status)
+                {
+                    if (status == AsyncStatus::Completed)
+                    {
+                        const auto stream = done.GetResults();
+                        player.Source(winrt::Windows::Media::Core::MediaSource::CreateFromStream(stream, stream.ContentType()));
+                        player.Play();
+                    }
+                });
+                return true;
+            }
+
+            void stopSaying() override
+            {
+                if (m_player)
+                {
+                    m_player.Pause();
+                }
+            }
+
         private:
             float pixelScale() const
             {
@@ -229,6 +314,10 @@ namespace nx
             const bool m_xbox = winrt::Windows::System::Profile::AnalyticsInfo::VersionInfo().DeviceFamily() == L"Windows.Xbox";
             bool m_focused = true;
             bool m_quit = false;
+            winrt::Windows::System::Display::DisplayRequest m_display{ nullptr };
+            bool m_awake = false;
+            winrt::Windows::Media::SpeechSynthesis::SpeechSynthesizer m_voice{ nullptr };
+            winrt::Windows::Media::Playback::MediaPlayer m_player{ nullptr };
         };
 
         // The log goes to a file, as there is no console: LocalState\nexgen.log.

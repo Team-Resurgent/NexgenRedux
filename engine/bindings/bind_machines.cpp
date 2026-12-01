@@ -321,6 +321,38 @@ namespace nx
     bool windowWaits() { return windowVsync(); }
     void setWindowWaits(bool on) { g_vsync = on; }
 
+    namespace
+    {
+        std::vector<std::string> g_arguments;
+
+        CScriptArray* systemArguments()
+        {
+            CScriptArray* out = CScriptArray::Create(asGetActiveContext()->GetEngine()->GetTypeInfoByDecl("array<string>"), static_cast<asUINT>(g_arguments.size()));
+            for (size_t i = 0; i < g_arguments.size(); i++)
+            {
+                out->SetValue(static_cast<asUINT>(i), &g_arguments[i]);
+            }
+            return out;
+        }
+        std::string systemChooseFile(const std::string& title, const std::string& kinds, bool save, const std::string& suggested)
+        {
+            return services().platform->chooseFile(title.c_str(), kinds.c_str(), save, suggested.c_str());
+        }
+        bool systemWriteChosen(const std::string& bytes) { return services().platform->writeChosen(bytes.data(), bytes.size()); }
+        bool systemNotify(const std::string& title, const std::string& text) { return services().platform->notify(title.c_str(), text.c_str()); }
+        bool g_awake = false;
+        bool systemAwake() { return g_awake; }
+        void systemSetAwake(bool on)
+        {
+            g_awake = on;
+            services().platform->keepAwake(on);
+        }
+        bool systemSay(const std::string& text) { return services().platform->say(text.c_str()); }
+        void systemStopSaying() { services().platform->stopSaying(); }
+    }
+
+    void setGameArguments(const std::vector<std::string>& arguments) { g_arguments = arguments; }
+
     void bindMachines(Binder& b)
     {
         b.enumType("Pointer", "How the mouse pointer looks over the window.");
@@ -371,6 +403,14 @@ namespace nx
 
         b.section("System", "What every machine can say about itself, and do, in the same way.");
         b.names("System");
+        b.function("array<string>@ get_arguments() property", NX_FN(systemArguments), "What was given on the command line after \"--\", for the game itself: `nexgen -- level3 easy`.");
+        b.function("string chooseFile(const string &in title, const string &in kinds = \"\", bool save = false, const string &in suggested = \"\")", NX_FN(systemChooseFile), "The system's own dialog for a file, waited for; kinds are its endings, as \"png;jpg\". To open, the file is brought in as the player's own and its name given back, as \"own:level.json\", for Assets and the rest to read. To save, its name is given back and writeChosen writes it. Empty if nothing was chosen. On Windows, Linux (with zenity or kdialog) and macOS.");
+        b.function("bool writeChosen(const string &in bytes)", NX_FN(systemWriteChosen), "Writes the whole of the file where the player last chose to save one: there, and nowhere else.");
+        b.function("bool notify(const string &in title, const string &in text)", NX_FN(systemNotify), "A notice from the system, outside the window, as when something long has finished. On Linux it needs notify-send.");
+        b.function("bool get_keepAwake() property", NX_FN(systemAwake), "Whether the screen is kept on.");
+        b.function("void set_keepAwake(bool) property", NX_FN(systemSetAwake), "Keeps the screen on and the machine awake meanwhile, for a film or a long wait.");
+        b.function("bool say(const string &in text)", NX_FN(systemSay), "Says words aloud in the system's own voice, over any it was saying. On Linux it needs spd-say or espeak-ng.");
+        b.function("void stopSaying()", NX_FN(systemStopSaying), "Stops it.");
         b.function("string get_clipboard() property", NX_FN(systemClipboard), "The text that was copied. Where the system has no clipboard, as on a console, the game keeps its own.");
         b.function("void set_clipboard(const string &in) property", NX_FN(systemSetClipboard), "Copies text, to paste elsewhere or here. On Linux it needs wl-copy, xclip or xsel.");
         b.function("string get_locale() property", NX_FN(systemLocale), "The language and region it is set to, as \"en-GB\" or \"pt-BR\"; a console says the language only, as \"ja\". \"en\" if it can't be told.");

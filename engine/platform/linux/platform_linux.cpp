@@ -412,8 +412,73 @@ namespace nx
 
             void* nativeWindow() override { return m_context ? &m_gl : nullptr; }
 
+            // --- The system's own, through the programs a desktop has: zenity or kdialog, notify-send, spd-say ---
+
+            std::string chooseFile(const char* title, const char* kinds, bool save, const char* suggested) override
+            {
+                std::string patterns;
+                for (const char* c = kinds ? kinds : ""; *c; c++)
+                {
+                    patterns += patterns.empty() || patterns.back() == ' ' ? std::string("*.") + *c : *c == ';' ? std::string(" ") : std::string(1, *c);
+                }
+                std::vector<std::string> zenity = { "zenity", "--file-selection", std::string("--title=") + (title ? title : "") };
+                if (save)
+                {
+                    zenity.push_back("--save");
+                    zenity.push_back("--confirm-overwrite");
+                    zenity.push_back(std::string("--filename=") + (suggested ? suggested : ""));
+                }
+                if (!patterns.empty())
+                {
+                    zenity.push_back("--file-filter=" + patterns);
+                }
+                std::string path = runForText(zenity);
+                if (path.empty())
+                {
+                    path = runForText({ "kdialog", save ? "--getsavefilename" : "--getopenfilename", suggested && *suggested ? suggested : ".", patterns, "--title", title ? title : "" });
+                }
+                if (path.empty())
+                {
+                    return {};
+                }
+                if (save)
+                {
+                    m_chosen = path;
+                    const size_t slash = path.rfind('/');
+                    return slash == std::string::npos ? path : path.substr(slash + 1);
+                }
+                const std::string name = keepOwn(path.c_str(), false);
+                return name.empty() ? std::string() : "own:" + name;
+            }
+
+            bool writeChosen(const void* data, size_t size) override
+            {
+                FILE* file = m_chosen.empty() ? nullptr : fopen(m_chosen.c_str(), "wb");
+                if (file == nullptr)
+                {
+                    return false;
+                }
+                const bool fine = fwrite(data, 1, size, file) == size;
+                return fclose(file) == 0 && fine;
+            }
+
+            bool notify(const char* title, const char* text) override { return runAway({ "notify-send", title ? title : "", text ? text : "" }); }
+            void keepAwake(bool on) override { m_awake = on; }
+            bool say(const char* text) override
+            {
+                stopSaying();
+                return runAway({ "spd-say", "--", text ? text : "" }) || runAway({ "espeak-ng", text ? text : "" });
+            }
+            void stopSaying() override { runAway({ "spd-say", "-C" }); }
+
             bool pumpEvents() override
             {
+                // Keeping awake: the screen saver told every so often that someone is there.
+                if (m_awake && m_display && seconds() - m_lastAwake > 30)
+                {
+                    m_lastAwake = seconds();
+                    XResetScreenSaver(m_display);
+                }
                 while (m_display && XPending(m_display))
                 {
                     XEvent event;
@@ -1080,6 +1145,9 @@ namespace nx
             }
 
             Display* m_display = nullptr;
+            std::string m_chosen;    // where the player last chose to save
+            bool m_awake = false;
+            double m_lastAwake = 0;
             Window m_window = 0;
             Colormap m_colormap = 0;
             GLXContext m_context = nullptr;

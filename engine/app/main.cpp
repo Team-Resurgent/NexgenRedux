@@ -886,9 +886,19 @@ int main(int argc, char** argv)
 #endif
     Options options;
     const auto value = [&](int& i) { return i + 1 < argc ? argv[++i] : ""; };
+    std::vector<std::string> forGame;
     for (int i = 1; i < argc; i++)
     {
         const char* a = argv[i];
+        if (strcmp(a, "--") == 0)
+        {
+            // The rest is the game's own.
+            for (int k = i + 1; k < argc; k++)
+            {
+                forGame.push_back(argv[k]);
+            }
+            break;
+        }
         if (strcmp(a, "--version") == 0)
         {
             printf("Nexgen %s%s%s\n", NX_VERSION, NX_COMMIT[0] ? " " : "", NX_COMMIT);
@@ -917,6 +927,7 @@ int main(int argc, char** argv)
         else if (strcmp(a, "--meeting") == 0) options.meeting = atoi(value(i));
     }
 
+    nx::setGameArguments(forGame);
     nx::Platform* platform = nx::createPlatform();
     bool ok = platform != nullptr;
     if (platform)

@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -197,7 +198,7 @@ namespace nx
         return length > 0 && static_cast<size_t>(length) < sizeof(m_saves);
     }
 
-    void PlatformPosix::keepOwn(const char* from)
+    std::string PlatformPosix::keepOwn(const char* from, bool dropped)
     {
         // Under names that are the same on every machine.
         const char* slash = strrchr(from, '/');
@@ -210,21 +211,91 @@ namespace nx
         if (stat(from, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size > 64 * 1024 * 1024 || name.empty() || name.size() > 60 || name[0] == '.')
         {
             NX_WARN("a file that was dropped is too large, or isn't one");
-            return;
+            return {};
         }
         FileData data;
         char folder[kMaxPath], full[kMaxPath + 64], fresh[kMaxPath + 70];
         if (!mediaPath("own", folder) || !readWhole(from, data, MemTag::General))
         {
-            return;
+            return {};
         }
         makeFolders(folder);
         snprintf(full, sizeof(full), "%s/%s", folder, name.c_str());
         snprintf(fresh, sizeof(fresh), "%s.new", full);
-        if (swapIn(full, fresh, name.c_str(), data.data, data.size))
+        if (!swapIn(full, fresh, name.c_str(), data.data, data.size))
+        {
+            return {};
+        }
+        if (dropped)
         {
             m_dropped.push_back(name);
         }
+        return name;
+    }
+
+    bool PlatformPosix::runAway(const std::vector<std::string>& words)
+    {
+        if (words.empty())
+        {
+            return false;
+        }
+        // Twice over, so that the one that runs belongs to nobody, and nothing need wait for it.
+        const pid_t first = fork();
+        if (first < 0)
+        {
+            return false;
+        }
+        if (first == 0)
+        {
+            if (fork() == 0)
+            {
+                std::vector<char*> argv;
+                for (const std::string& w : words)
+                {
+                    argv.push_back(const_cast<char*>(w.c_str()));
+                }
+                argv.push_back(nullptr);
+                execvp(argv[0], argv.data());
+            }
+            _exit(0);
+        }
+        int status = 0;
+        waitpid(first, &status, 0);
+        return true;
+    }
+
+    std::string PlatformPosix::runForText(const std::vector<std::string>& words)
+    {
+        // As the shell would have them, each in single quotes.
+        std::string line;
+        for (const std::string& w : words)
+        {
+            line += line.empty() ? "'" : " '";
+            for (const char c : w)
+            {
+                line += c == '\'' ? std::string("'\\''") : std::string(1, c);
+            }
+            line += "'";
+        }
+        line += " 2>/dev/null";
+        FILE* pipe = popen(line.c_str(), "r");
+        if (pipe == nullptr)
+        {
+            return {};
+        }
+        std::string out;
+        char chunk[512];
+        size_t got;
+        while ((got = fread(chunk, 1, sizeof(chunk), pipe)) > 0 && out.size() < 8192)
+        {
+            out.append(chunk, got);
+        }
+        pclose(pipe);
+        while (!out.empty() && (out.back() == '\n' || out.back() == '\r'))
+        {
+            out.pop_back();
+        }
+        return out;
     }
 
     bool PlatformPosix::takeDropped(std::string& name)

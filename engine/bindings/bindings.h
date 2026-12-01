@@ -49,6 +49,8 @@ namespace nx
     // What the player chose that the engine keeps: volumes, bindings, rumble, the stick pointer, and with `window`, the
     // window as it was left on a computer: its size, place, maximised, full-screen and vsync.
     void loadSettings(Services& services, bool window = false);
+    // What was given on the command line after "--", for the game: System::arguments.
+    void setGameArguments(const std::vector<std::string>& arguments);
     void saveSettings(Services& services, bool window = false);
 
     // Registers everything. The services must outlive the script host.

@@ -1356,6 +1356,7 @@ namespace nx
         }
         const Gamepad* pad(u32 index) { return index < kMaxPads ? &services().input->raw().pads[index] : nullptr; }
         bool padConnected(u32 index) { const Gamepad* p = pad(index); return p && p->connected; }
+        int padBattery(u32 index) { return services().platform->padBattery(index); }
         std::string padName(u32 index)
         {
             const Gamepad* p = pad(index);
@@ -1975,6 +1976,7 @@ namespace nx
             b.function("bool key(const string &in name)", NX_FN(inputKey), "Whether a key is down, by its name: `A`, `1`, `Up`, `Space`, `Shift`, `Control`. Not while someone is typing. Actions are better for playing with, as they can be changed.");
             b.function("bool padConnected(uint pad)", NX_FN(padConnected), "Whether a gamepad (0 to 3) is plugged in.");
             b.function("string padName(uint pad)", NX_FN(padName), "What it is, as the system or the pad database says: Xbox controller, a PlayStation or Switch pad's own name. Empty if none is plugged in.");
+            b.function("int padBattery(uint pad)", NX_FN(padBattery), "How full a pad's battery is, 0 to 100, as the system says: in steps, from an Xbox pad on Windows or the Xbox One. -1 if it has none, as one on a cable, or it can't be told.");
             b.function("bool addPadMapping(const string &in line)", NX_FN(inputAddPadMapping), "Which of a gamepad's buttons and axes is which, as a line of SDL's gamecontrollerdb.txt, for pads plugged in after it: on Windows and Linux, for pads that aren't XInput's or the kernel's own gamepads. False if it isn't one, or is for another system. A gamecontrollerdb.txt in the game's shared folder is read as the engine starts.");
             b.function("Vec2 padLeft(uint pad)", NX_FN(padLeft), "Left stick, -1 to 1, y up.");
             b.function("Vec2 padRight(uint pad)", NX_FN(padRight), "Right stick, -1 to 1, y up.");

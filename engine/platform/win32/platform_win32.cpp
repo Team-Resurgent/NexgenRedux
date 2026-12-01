@@ -6,6 +6,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <commdlg.h>
+#include <sapi.h>
 #include <xinput.h>
 
 #include <string.h>
@@ -177,6 +179,127 @@ namespace nx
             }
 
             void* nativeWindow() override { return m_window; }
+
+            // --- The system's own: dialogs, notices, staying awake, a voice, batteries ---
+
+            static std::wstring wide(const char* text)
+            {
+                std::wstring out(static_cast<size_t>(MultiByteToWideChar(CP_UTF8, 0, text ? text : "", -1, nullptr, 0)), L'\0');
+                MultiByteToWideChar(CP_UTF8, 0, text ? text : "", -1, &out[0], static_cast<int>(out.size()));
+                out.resize(out.size() ? out.size() - 1 : 0);
+                return out;
+            }
+
+            std::string chooseFile(const char* title, const char* kinds, bool save, const char* suggested) override
+            {
+                // "Pictures (*.png;*.jpg)", then the pattern, then the end, as the dialog takes them.
+                std::wstring patterns, filter;
+                for (const wchar_t c : wide(kinds))
+                {
+                    patterns += patterns.empty() || patterns.back() == L';' ? std::wstring(L"*.") + c : std::wstring(1, c);
+                }
+                filter = patterns.empty() ? std::wstring(L"All\0*.*\0", 8) : patterns + L'\0' + patterns + L'\0';
+                filter += L'\0';
+                wchar_t path[kMaxPath] = L"";
+                wcsncpy_s(path, wide(suggested).c_str(), _TRUNCATE);
+                const std::wstring heading = wide(title);
+                OPENFILENAMEW how = {};
+                how.lStructSize = sizeof(how);
+                how.hwndOwner = m_window;
+                how.lpstrFilter = filter.c_str();
+                how.lpstrFile = path;
+                how.nMaxFile = kMaxPath;
+                how.lpstrTitle = heading.c_str();
+                how.Flags = OFN_NOCHANGEDIR | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST);
+                if (!(save ? GetSaveFileNameW(&how) : GetOpenFileNameW(&how)))
+                {
+                    return {};
+                }
+                if (save)
+                {
+                    m_chosen = path;
+                    const wchar_t* last = wcsrchr(path, L'\\');
+                    char name[kMaxPath * 3] = "";
+                    WideCharToMultiByte(CP_UTF8, 0, last ? last + 1 : path, -1, name, sizeof(name), nullptr, nullptr);
+                    return name;
+                }
+                const std::string name = keepOwn(path, false);
+                return name.empty() ? std::string() : "own:" + name;
+            }
+
+            bool writeChosen(const void* data, size_t size) override
+            {
+                if (m_chosen.empty())
+                {
+                    return false;
+                }
+                const HANDLE file = CreateFileW(m_chosen.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (file == INVALID_HANDLE_VALUE)
+                {
+                    return false;
+                }
+                DWORD put = 0;
+                const bool fine = WriteFile(file, data, static_cast<DWORD>(size), &put, nullptr) && put == size;
+                CloseHandle(file);
+                return fine;
+            }
+
+            bool notify(const char* title, const char* text) override
+            {
+                // A balloon from an icon of the game's own beside the clock, which Windows shows as a notice.
+                NOTIFYICONDATAW icon = {};
+                icon.cbSize = sizeof(icon);
+                icon.hWnd = m_window;
+                icon.uID = 1;
+                icon.uFlags = NIF_INFO | NIF_ICON | NIF_TIP;
+                icon.hIcon = reinterpret_cast<HICON>(GetClassLongPtrW(m_window, GCLP_HICON));
+                icon.dwInfoFlags = NIIF_NONE;
+                wcsncpy_s(icon.szTip, wide(title).c_str(), _TRUNCATE);
+                wcsncpy_s(icon.szInfoTitle, wide(title).c_str(), _TRUNCATE);
+                wcsncpy_s(icon.szInfo, wide(text).c_str(), _TRUNCATE);
+                if (!m_noticeIcon)
+                {
+                    m_noticeIcon = Shell_NotifyIconW(NIM_ADD, &icon) != FALSE;
+                    return m_noticeIcon;
+                }
+                return Shell_NotifyIconW(NIM_MODIFY, &icon) != FALSE;
+            }
+
+            void keepAwake(bool on) override { SetThreadExecutionState(on ? ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED : ES_CONTINUOUS); }
+
+            bool say(const char* text) override
+            {
+                if (m_voice == nullptr)
+                {
+                    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                    if (FAILED(CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_ISpVoice, reinterpret_cast<void**>(&m_voice))))
+                    {
+                        m_voice = nullptr;
+                        return false;
+                    }
+                }
+                return SUCCEEDED(m_voice->Speak(wide(text).c_str(), SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, nullptr));
+            }
+
+            void stopSaying() override
+            {
+                if (m_voice)
+                {
+                    m_voice->Speak(L"", SPF_ASYNC | SPF_PURGEBEFORESPEAK, nullptr);
+                }
+            }
+
+            int padBattery(u32 pad) const override
+            {
+                XINPUT_BATTERY_INFORMATION info = {};
+                if (pad >= 4 || !m_xinput[pad] || XInputGetBatteryInformation(pad, BATTERY_DEVTYPE_GAMEPAD, &info) != ERROR_SUCCESS ||
+                    info.BatteryType == BATTERY_TYPE_WIRED || info.BatteryType == BATTERY_TYPE_DISCONNECTED || info.BatteryType == BATTERY_TYPE_UNKNOWN)
+                {
+                    return -1;
+                }
+                static const int levels[4] = { 5, 30, 65, 100 };
+                return levels[info.BatteryLevel & 3];
+            }
 
             bool pumpEvents() override
             {
@@ -1063,7 +1186,10 @@ namespace nx
             Hid m_hid;
             std::vector<HidPad> m_hidPads;
             std::vector<HANDLE> m_notPads;   // raw input devices that aren't pads to read
-            bool m_xinput[kMaxPads] = {};    // the slots XInput's pads have
+            bool m_xinput[kMaxPads] = {};
+            std::wstring m_chosen;          // where the player last chose to save
+            bool m_noticeIcon = false;
+            ISpVoice* m_voice = nullptr;    // the slots XInput's pads have
             HCURSOR m_picture = nullptr;   // made of a script's picture
             PointerShape m_shape = PointerShape::Arrow;
             TitleBar m_titleBar;

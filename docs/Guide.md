@@ -1827,6 +1827,26 @@ A picture as the pointer is the system's own on Windows and macOS; elsewhere the
 picture where it is, and on a console it is drawn instead of the arrow. Up to 256 pixels a side; null, or choosing a pointer,
 goes back to the shapes.
 
+On a computer, the system's own does more for a game:
+
+```cpp
+string name = System::chooseFile("Open a level", "json");   // its own dialog: the file is brought in as "own:level.json"
+string text = Assets::read(name);                   // read as any of the player's own files are
+if (System::chooseFile("Save the level", "json", true, "level.json") != "")
+    System::writeChosen(text);                      // written there, where the player chose, and nowhere else
+System::notify("Built", "The level is ready");      // a notice outside the window
+System::keepAwake = true;                           // the screen stays on, for a film or a long wait
+System::say("Level three");                         // the system's own voice; stopSaying() stops it
+array<string>@ given = System::arguments;           // what followed -- on the command line: nexgen -- level3
+int battery = Input::padBattery(0);                 // 0 to 100, or -1 for one on a cable
+```
+
+Dialogs are waited for, as the system's always are. On Windows they are its common dialogs, the notice a balloon from an
+icon beside the clock, and the voice SAPI's; on macOS its panels, notices and voice; on Linux, zenity or kdialog,
+notify-send, and spd-say or espeak-ng, if they are there. An Xbox One keeps the screen on, sends notices and speaks, but
+has no file dialog. Pad batteries are told for Xbox pads on Windows and on the Xbox One. The **Desktop** showcase tries
+each, when a key is pressed.
+
 `System` is the same on every machine:
 
 ```cpp

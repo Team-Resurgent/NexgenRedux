@@ -419,6 +419,7 @@ Actions are `up`, `down`, `left`, `right`, `accept`, `cancel`, `fire`, `alternat
 | `bool Input::key(const string &in name)` | Whether a key is down, by its name: `A`, `1`, `Up`, `Space`, `Shift`, `Control`. Not while someone is typing. Actions are better for playing with, as they can be changed. |
 | `bool Input::padConnected(uint pad)` | Whether a gamepad (0 to 3) is plugged in. |
 | `string Input::padName(uint pad)` | What it is, as the system or the pad database says: Xbox controller, a PlayStation or Switch pad's own name. Empty if none is plugged in. |
+| `int Input::padBattery(uint pad)` | How full a pad's battery is, 0 to 100, as the system says: in steps, from an Xbox pad on Windows or the Xbox One. -1 if it has none, as one on a cable, or it can't be told. |
 | `bool Input::addPadMapping(const string &in line)` | Which of a gamepad's buttons and axes is which, as a line of SDL's gamecontrollerdb.txt, for pads plugged in after it: on Windows and Linux, for pads that aren't XInput's or the kernel's own gamepads. False if it isn't one, or is for another system. A gamecontrollerdb.txt in the game's shared folder is read as the engine starts. |
 | `Vec2 Input::padLeft(uint pad)` | Left stick, -1 to 1, y up. |
 | `Vec2 Input::padRight(uint pad)` | Right stick, -1 to 1, y up. |
@@ -1907,6 +1908,14 @@ What every machine can say about itself, and do, in the same way.
 
 | | |
 |---|---|
+| `array<string>@ System::get_arguments() property` | What was given on the command line after "--", for the game itself: `nexgen -- level3 easy`. |
+| `string System::chooseFile(const string &in title, const string &in kinds = "", bool save = false, const string &in suggested = "")` | The system's own dialog for a file, waited for; kinds are its endings, as "png;jpg". To open, the file is brought in as the player's own and its name given back, as "own:level.json", for Assets and the rest to read. To save, its name is given back and writeChosen writes it. Empty if nothing was chosen. On Windows, Linux (with zenity or kdialog) and macOS. |
+| `bool System::writeChosen(const string &in bytes)` | Writes the whole of the file where the player last chose to save one: there, and nowhere else. |
+| `bool System::notify(const string &in title, const string &in text)` | A notice from the system, outside the window, as when something long has finished. On Linux it needs notify-send. |
+| `bool System::get_keepAwake() property` | Whether the screen is kept on. |
+| `void System::set_keepAwake(bool) property` | Keeps the screen on and the machine awake meanwhile, for a film or a long wait. |
+| `bool System::say(const string &in text)` | Says words aloud in the system's own voice, over any it was saying. On Linux it needs spd-say or espeak-ng. |
+| `void System::stopSaying()` | Stops it. |
 | `string System::get_clipboard() property` | The text that was copied. Where the system has no clipboard, as on a console, the game keeps its own. |
 | `void System::set_clipboard(const string &in) property` | Copies text, to paste elsewhere or here. On Linux it needs wl-copy, xclip or xsel. |
 | `string System::get_locale() property` | The language and region it is set to, as "en-GB" or "pt-BR"; a console says the language only, as "ja". "en" if it can't be told. |

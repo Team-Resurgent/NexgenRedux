@@ -257,6 +257,21 @@ namespace nx
         virtual bool maximised() const { return false; }
         // How many times a second the display the window is on is drawn; 0 where it can't be said.
         virtual float refreshRate() { return 0; }
+        // The system's own dialog for a file, waited for. To open: the file is brought in as the player's own, and its name
+        // there given back ("own:name"). To save: where it goes is kept for writeChosen, and its name given back. Empty
+        // if nothing was chosen, or there is no such dialog. kinds is the endings it may have, as "png;jpg".
+        virtual std::string chooseFile(const char*, const char*, bool, const char*) { return {}; }
+        // Writes the whole of a file where the player last chose to save one. False if they haven't.
+        virtual bool writeChosen(const void*, size_t) { return false; }
+        // A notice from the system, outside the game's window.
+        virtual bool notify(const char*, const char*) { return false; }
+        // Keeps the screen on and the machine awake meanwhile, as a film or a long wait wants.
+        virtual void keepAwake(bool) {}
+        // Words said aloud by the system's own voice, over any said before; and stopped.
+        virtual bool say(const char*) { return false; }
+        virtual void stopSaying() {}
+        // How full a pad's battery is, 0 to 100; -1 if it has none, or it can't be told.
+        virtual int padBattery(u32) const { return -1; }
         // Saves to another of the console's storage devices, as the player chose: a 360's device. False where it can't.
         virtual bool moveSaves(u32) { return false; }
         // What a pad is, as the system says: on the original Xbox its subtype (1 a controller, 0x10 a wheel, 0x20 an

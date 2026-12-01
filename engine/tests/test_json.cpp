@@ -269,6 +269,11 @@ NX_TEST(scriptsReadXboxDisks)
                 check(!Xbox360::available && !Xbox360::mount("hdd", "\Device\Harddisk0\Partition1") && Xbox360::driveSize("hdd") == 0 && Xbox360::open("hdd:\a") is null);
                 check(!Xbox360::guideOpen && Xbox360::asked == -1 && !Xbox360::askText("a", "b") && Xbox360::playerPicture(0) is null && Xbox360::padKind(0) == -1 && Xbox360::smc(array<uint>(16)) == "");
                 check(Xbox::tvEncoderOption(6) == 0);
+                // The desktops' own, where there is none of it.
+                check(System::arguments.length() == 0 && System::chooseFile("Open", "png") == "" && !System::writeChosen("x") && !System::notify("a", "b"));
+                System::keepAwake = true;
+                check(System::keepAwake && !System::say("hello") && Input::padBattery(0) == -1);
+                System::keepAwake = false;
                 check(Xbox::launchData == "" && Xbox::memoryMegabytes == 0 && Xbox::link == 0 && Xbox::netConfig == "" && !Xbox::restartNetwork() && Xbox::msr(0x2A) == 0);
                 Save::set("done", "y");
             }

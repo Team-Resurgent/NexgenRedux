@@ -1840,13 +1840,21 @@ System::keepAwake = true;                           // the screen stays on, for 
 System::say("Level three");                         // the system's own voice; stopSaying() stops it
 array<string>@ given = System::arguments;           // what followed -- on the command line: nexgen -- level3
 int battery = Input::padBattery(0);                 // 0 to 100, or -1 for one on a cable
+Input::rumbleTriggers(0.6f, 0, 0.15f);              // a kick in the left trigger, as an Xbox One pad has them
+```
+
+```cpp
+void onSleep() { Save::set("level", "" + level); }  // the system is putting the game to sleep: keep what matters now
+void onWake() { paused = true; }                     // and has woken it again, some time later
 ```
 
 Dialogs are waited for, as the system's always are. On Windows they are its common dialogs, the notice a balloon from an
 icon beside the clock, and the voice SAPI's; on macOS its panels, notices and voice; on Linux, zenity or kdialog,
-notify-send, and spd-say or espeak-ng, if they are there. An Xbox One keeps the screen on, sends notices and speaks, but
-has no file dialog. Pad batteries are told for Xbox pads on Windows and on the Xbox One. The **Desktop** showcase tries
-each, when a key is pressed.
+notify-send, and spd-say or espeak-ng, if they are there. On UWP and the Xbox One they are its pickers, its toasts and
+its voice. Pad batteries are told for Xbox pads on Windows and on UWP, and the triggers' motors turn there only. UWP
+puts a game to sleep when it is left, and onSleep is the last chance to write: the engine writes its settings and saves
+straight after it. While something is typed into there without a pad, the system's own keyboard is shown. The
+**Desktop** showcase tries each, as its cards are pressed.
 
 `System` is the same on every machine:
 

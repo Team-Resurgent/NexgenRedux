@@ -55,7 +55,7 @@ namespace nx
                 XCONTENT_DATA content = {};
                 content.DeviceID = m_device;  // the hard disk, unless the player chose another
                 content.dwContentType = XCONTENTTYPE_SAVEDGAME;
-                const wchar_t* shown = L"Nexgen";
+                const wchar_t* shown = L"Nexgen Redux";
                 for (u32 i = 0; shown[i] && i + 1 < XCONTENT_MAX_DISPLAYNAME_LENGTH; i++)
                 {
                     content.szDisplayName[i] = shown[i];

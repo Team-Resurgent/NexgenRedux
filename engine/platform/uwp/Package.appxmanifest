@@ -9,7 +9,7 @@
   <mp:PhoneIdentity PhoneProductId="6d0f3a52-5a0c-4b5f-9a35-0d1a7a6a9c11" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
 
   <Properties>
-    <DisplayName>Nexgen</DisplayName>
+    <DisplayName>Nexgen Redux</DisplayName>
     <PublisherDisplayName>Team Resurgent</PublisherDisplayName>
     <Logo>images\StoreLogo.png</Logo>
   </Properties>
@@ -24,7 +24,7 @@
 
   <Applications>
     <Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="Nexgen.App">
-      <uap:VisualElements DisplayName="Nexgen" Description="What the Nexgen engine can do" BackgroundColor="#0B0E16"
+      <uap:VisualElements DisplayName="Nexgen Redux" Description="What the Nexgen Redux engine can do" BackgroundColor="#0B0E16"
         Square150x150Logo="images\Square150x150Logo.png" Square44x44Logo="images\Square44x44Logo.png">
         <uap:DefaultTile Wide310x150Logo="images\Wide310x150Logo.png" />
         <uap:SplashScreen Image="images\SplashScreen.png" BackgroundColor="#0B0E16" />

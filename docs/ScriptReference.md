@@ -379,6 +379,7 @@ Actions are `up`, `down`, `left`, `right`, `accept`, `cancel`, `fire`, `alternat
 | `bool Input::get_hasMouse() property` | Whether a mouse has moved, or the stick moves a pointer. |
 | `void Input::rumble(float strength, float seconds = 0.2f, int pad = -1)` | Shakes a gamepad: strength 0 to 1, for so long. Pad -1 is every pad. Another rumble for the same pad replaces this one; the engine's menu, and leaving the screen, stop it. |
 | `void Input::rumbleMotors(float heavy, float light, float seconds, int pad = -1)` | The same, with each motor its own strength: the heavy one is a slow thud, the light one a quick buzz. |
+| `void Input::rumbleTriggers(float left, float right, float seconds, int pad = -1)` | The motors in the triggers, 0 to 1 each, for so long: a kick under the finger, as an Xbox One pad has them. On UWP and the Xbox One; elsewhere nothing. |
 | `void Input::stopRumble()` | Stops every pad. |
 | `bool Input::get_rumbleOn() property` | The player's choice: whether pads rumble at all. Kept with the settings. |
 | `void Input::set_rumbleOn(bool) property` | The player's choice: whether pads rumble at all. Kept with the settings. |
@@ -2124,6 +2125,8 @@ One place in the app. A screen's main.as has a class that implements this; it ma
 | `void onResize(uint width, uint height)` | Called before an update when what is drawn has changed size, in pixels: the window was resized, or went full-screen. |
 | `void onPad(uint pad, bool connected)` | Called when a gamepad is plugged in or taken out, and for each that is there when the app starts: a time to pause, or to ask who is playing. |
 | `void onFocus(bool focused)` | Called when the window is gone to or left for another: a time to pause. |
+| `void onSleep()` | Called when the system is about to put the game to sleep, as UWP and the Xbox One do when it is left: write what must be kept now. The engine writes its settings and saves after it. |
+| `void onWake()` | Called when the system wakes the game again, after onSleep. Time has passed meanwhile: what was connected may not be. |
 | `void onKey(const string &in key, bool down)` | Called when a key goes down or up, by its name as Input::key() takes it. Not down while someone is typing in a field. |
 | `void onText(const string &in text)` | Called with what was typed since the last update, as UTF-8, after the keyboard's layout and Shift: for a field of the screen's own. Backspace and Enter are keys, not text. |
 | `bool onQuit()` | Called when the player closes the window: true keeps it open, as to ask first whether to save. App::quit() then closes it. |

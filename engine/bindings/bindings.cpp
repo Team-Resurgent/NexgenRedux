@@ -1242,6 +1242,7 @@ namespace nx
         bool inputStickPointer() { return services().input->stickPointer(); }
         void inputRumble(float strength, float seconds, int pad) { services().input->rumble(pad, strength, strength, seconds); }
         void inputRumbleMotors(float heavy, float light, float seconds, int pad) { services().input->rumble(pad, heavy, light, seconds); }
+        void inputRumbleTriggers(float left, float right, float seconds, int pad) { services().input->rumbleTriggers(pad, left, right, seconds); }
         void inputStopRumble() { services().input->stopRumble(); }
         bool inputRumbleOn() { return services().input->rumbleOn(); }
         void inputSetRumbleOn(bool on) { services().input->setRumbleOn(on); }
@@ -1936,6 +1937,7 @@ namespace nx
             b.function("bool get_hasMouse() property", NX_FN(inputHasMouse), "Whether a mouse has moved, or the stick moves a pointer.");
             b.function("void rumble(float strength, float seconds = 0.2f, int pad = -1)", NX_FN(inputRumble), "Shakes a gamepad: strength 0 to 1, for so long. Pad -1 is every pad. Another rumble for the same pad replaces this one; the engine's menu, and leaving the screen, stop it.");
             b.function("void rumbleMotors(float heavy, float light, float seconds, int pad = -1)", NX_FN(inputRumbleMotors), "The same, with each motor its own strength: the heavy one is a slow thud, the light one a quick buzz.");
+            b.function("void rumbleTriggers(float left, float right, float seconds, int pad = -1)", NX_FN(inputRumbleTriggers), "The motors in the triggers, 0 to 1 each, for so long: a kick under the finger, as an Xbox One pad has them. On UWP and the Xbox One; elsewhere nothing.");
             b.function("void stopRumble()", NX_FN(inputStopRumble), "Stops every pad.");
             b.function("bool get_rumbleOn() property", NX_FN(inputRumbleOn), "The player's choice: whether pads rumble at all. Kept with the settings.");
             b.function("void set_rumbleOn(bool) property", NX_FN(inputSetRumbleOn), "The player's choice: whether pads rumble at all. Kept with the settings.");
@@ -2151,6 +2153,8 @@ namespace nx
             b.callback("void onResize(uint width, uint height)", "Called before an update when what is drawn has changed size, in pixels: the window was resized, or went full-screen.");
             b.callback("void onPad(uint pad, bool connected)", "Called when a gamepad is plugged in or taken out, and for each that is there when the app starts: a time to pause, or to ask who is playing.");
             b.callback("void onFocus(bool focused)", "Called when the window is gone to or left for another: a time to pause.");
+            b.callback("void onSleep()", "Called when the system is about to put the game to sleep, as UWP and the Xbox One do when it is left: write what must be kept now. The engine writes its settings and saves after it.");
+            b.callback("void onWake()", "Called when the system wakes the game again, after onSleep. Time has passed meanwhile: what was connected may not be.");
             b.callback("void onKey(const string &in key, bool down)", "Called when a key goes down or up, by its name as Input::key() takes it. Not down while someone is typing in a field.");
             b.callback("void onText(const string &in text)", "Called with what was typed since the last update, as UTF-8, after the keyboard's layout and Shift: for a field of the screen's own. Backspace and Enter are keys, not text.");
             b.callback("bool onQuit()", "Called when the player closes the window: true keeps it open, as to ask first whether to save. App::quit() then closes it.");

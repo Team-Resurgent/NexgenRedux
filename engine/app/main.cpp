@@ -495,7 +495,7 @@ namespace
     // kept by too) and the screen it opens on. Without one, the showcase.
     struct Game
     {
-        char title[64] = "Nexgen";
+        char title[64] = "Nexgen Redux";
         char folder[64] = "showcase";
         char home[64] = "main";
     };
@@ -658,6 +658,26 @@ namespace
                 double last = platform.seconds();
                 double nextLook = 0;
                 float unspent = 0, between = 0;
+                // Put to sleep: the screen writes what it must, and then the engine, before the system freezes it.
+                struct Sleeper
+                {
+                    Screens* screens;
+                    Services* services;
+                    Save* save;
+                    bool ownWindow;
+                } sleeper = { &screens, &services, &save, ownWindow };
+                platform.onSleep([](void* user, bool asleep)
+                {
+                    Sleeper& s = *static_cast<Sleeper*>(user);
+                    NX_INFO(asleep ? "put to sleep" : "woken");
+                    s.screens->sleep(asleep);
+                    if (asleep)
+                    {
+                        saveSettings(*s.services, s.ownWindow);
+                        s.save->flush();
+                    }
+                }, &sleeper);
+                bool keyboardShown = false;
                 int frame = 0;
                 while (!done && platform.pumpEvents() && !screens.quitRequested())
                 {
@@ -729,10 +749,28 @@ namespace
                         {
                             platform.rumble(i, heavy, light);
                         }
+                        if (input.triggersChanged(i, heavy, light))
+                        {
+                            platform.rumbleTriggers(i, heavy, light);
+                        }
                     }
+                    // The system's keyboard while something is typed into without a pad.
+                    if (input.typing() != keyboardShown)
+                    {
+                        keyboardShown = input.typing();
+                        platform.showKeyboard(keyboardShown);
+                    }
+
                     const double updated = platform.seconds();
                     updating += updated - now;
-                    if (device->beginFrame({ 0, 0, 0, 1 }))
+                    // Hidden, nothing is drawn: presenting to a window that can't be seen waits until it can, and on UWP
+                    // that is never, as it is hidden before it is put to sleep.
+                    const bool seen = platform.visible();
+                    if (!seen)
+                    {
+                        platform.sleep(0.03);
+                    }
+                    if (seen && device->beginFrame({ 0, 0, 0, 1 }))
                     {
                         canvas.begin();
                         screens.draw();
@@ -803,12 +841,14 @@ namespace
                     ok = saveCapture(*device, options.capture) && ok;
                 }
             }
+            platform.onSleep(nullptr, nullptr);   // the sleeper it was given is gone
             screens.shutdown();
             forgetPointerPicture();
             // No pad goes on shaking after the program has gone.
             for (u32 i = 0; i < kMaxPads; i++)
             {
                 platform.rumble(i, 0, 0);
+                platform.rumbleTriggers(i, 0, 0);
             }
             coroutines.shutdown();
             host.shutdown();

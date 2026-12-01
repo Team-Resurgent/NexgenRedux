@@ -223,6 +223,40 @@ namespace nx
     void Input::stopRumble()
     {
         rumble(-1, 0, 0, 0);
+        rumbleTriggers(-1, 0, 0, 0);
+    }
+
+    void Input::rumbleTriggers(int pad, float left, float right, float seconds)
+    {
+        for (u32 i = 0; i < kMaxPads; i++)
+        {
+            if (pad < 0 || static_cast<u32>(pad) == i)
+            {
+                Rumble& r = m_rumble[i];
+                r.triggerLeft = left < 0 ? 0 : left > 1 ? 1 : left;
+                r.triggerRight = right < 0 ? 0 : right > 1 ? 1 : right;
+                r.triggersFor = seconds > 0 ? seconds : 0;
+            }
+        }
+    }
+
+    bool Input::triggersChanged(u32 pad, float& left, float& right)
+    {
+        if (pad >= kMaxPads)
+        {
+            return false;
+        }
+        Rumble& r = m_rumble[pad];
+        const bool on = m_rumbleOn && r.triggersFor > 0 && m_raw.pads[pad].connected;
+        left = on ? r.triggerLeft : 0;
+        right = on ? r.triggerRight : 0;
+        if (left == r.sentTriggerLeft && right == r.sentTriggerRight)
+        {
+            return false;
+        }
+        r.sentTriggerLeft = left;
+        r.sentTriggerRight = right;
+        return true;
     }
 
     bool Input::rumbleChanged(u32 pad, float& heavy, float& light)
@@ -381,6 +415,7 @@ namespace nx
         for (Rumble& r : m_rumble)
         {
             r.left = r.left > dt ? r.left - dt : 0;
+            r.triggersFor = r.triggersFor > dt ? r.triggersFor - dt : 0;
         }
         m_touchesWere = m_raw.touchCount;
         for (u32 i = 0; i < m_raw.touchCount; i++)

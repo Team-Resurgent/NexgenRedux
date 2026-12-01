@@ -168,6 +168,9 @@ namespace nx
         // What a pad's motors should be doing now, for the platform to do: true when that has changed since it was
         // last asked.
         bool rumbleChanged(u32 pad, float& heavy, float& light);
+        // The triggers' own motors, the same way: 0 to 1, left and right, for so many seconds; and what they should be now.
+        void rumbleTriggers(int pad, float left, float right, float seconds);
+        bool triggersChanged(u32 pad, float& left, float& right);
 
         static bool parse(const char* name, Action& out);
         static const char* keyName(Key key);
@@ -197,6 +200,8 @@ namespace nx
         {
             float heavy = 0, light = 0, left = 0;
             float sentHeavy = 0, sentLight = 0;
+            float triggerLeft = 0, triggerRight = 0, triggersFor = 0;
+            float sentTriggerLeft = 0, sentTriggerRight = 0;
         };
         Rumble m_rumble[kMaxPads];
         bool m_rumbleOn = true;

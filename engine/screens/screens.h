@@ -48,6 +48,8 @@ namespace nx
 
         // One fixed step, then any changes it asked for.
         void update(float dt);
+        // The system is putting the app to sleep, or has woken it: told to the screen in front, as onSleep or onWake.
+        void sleep(bool asleep);
         void draw();
 
         u32 depth() const { return m_depth; }

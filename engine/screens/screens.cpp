@@ -673,6 +673,14 @@ namespace nx
 
     // --- Running ---
 
+    void Screens::sleep(bool asleep)
+    {
+        if (m_depth > 0 && !m_stack[m_depth - 1].failed)
+        {
+            callOptional(m_stack[m_depth - 1], asleep ? "void onSleep()" : "void onWake()");
+        }
+    }
+
     void Screens::update(float dt)
     {
         if (m_depth == 0)

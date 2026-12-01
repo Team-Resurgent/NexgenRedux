@@ -12,7 +12,7 @@ namespace nx
 {
     struct WindowDesc
     {
-        const char* title = "Nexgen";
+        const char* title = "Nexgen Redux";
         u32 width = 1280;
         u32 height = 720;
         bool hidden = false;
@@ -285,6 +285,16 @@ namespace nx
         virtual bool calibrateLightGun(u32, int, int, int, int) { return false; }
         // A pad's motors, 0 to 1: the heavy, slow one and the light, quick one. They run until told otherwise.
         virtual void rumble(u32, float, float) {}
+        // The motors in a pad's triggers, 0 to 1, left and right, as an Xbox One pad has them. Where there are none, nothing.
+        virtual void rumbleTriggers(u32, float, float) {}
+        // The system's own keyboard on the screen, while something is typed into without a pad: what is typed on it
+        // comes as typing from keys does. Where there is none, or it isn't wanted, nothing.
+        virtual void showKeyboard(bool) {}
+        // Called when the system is about to put the app to sleep (true), and when it has woken it (false), from inside
+        // pumpEvents: the app is frozen as soon as it returns, so what must be kept is written then. Where the system
+        // never does, it is never called.
+        using SleepHandler = void (*)(void* user, bool asleep);
+        virtual void onSleep(SleepHandler, void*) {}
         // Whether the engine draws the mouse pointer, where nothing else does, and it is to be seen now.
         virtual bool drawsPointer() const { return false; }
 
@@ -309,6 +319,8 @@ namespace nx
         virtual bool setPointerPicture(const u8*, u32, u32, u32, u32) { return false; }
         virtual void hidePointer(bool) {}
         virtual bool focused() const { return true; }
+        // Whether the window can be seen at all: not while it is minimised, or on UWP hidden before it is put to sleep.
+        virtual bool visible() const { return true; }
         // The displays there are, each's size in pixels, and the one the window is most on. A console's is its screen.
         virtual u32 displayCount() { return 1; }
         virtual bool displaySize(u32, u32&, u32&) { return false; }

@@ -35,6 +35,9 @@
 //                   it first, and --debug-remote lets one on another machine connect
 //   --saves FOLDER  keep saves there, and keep them with --demo too
 //   --size W H      window size
+//   --reset         the engine's settings back to how they start: the GPU, window, volume, bindings and the rest
+//   --gpu NAME      draw with that GPU (d3d11, vulkan, opengl): the best there is, or the one chosen with App::gpu,
+//                   otherwise
 //   --hidden (and silent), --null, --menu (open the engine's menu for a capture)
 //   --clean         with --demo: no captions over the demos, for footage
 //   --meeting PORT  be a meeting place for rooms on the internet, with no window, until stopped
@@ -47,6 +50,8 @@ namespace
     struct Options
     {
         const char* screen = nullptr;
+        const char* gpu = nullptr;     // --gpu: which GPU to draw with
+        bool reset = false;            // --reset: the engine's settings back to how they start
         const char* capture = nullptr;
         const char* docs = nullptr;
         const char* saves = nullptr;
@@ -552,6 +557,19 @@ namespace
     {
         const Game game = readGame(platform);
         readPadMappings(platform, game.folder);
+        // Which GPU: --gpu, else the one chosen last time (kept with the engine's settings), else the best that starts.
+        char chosenGpu[32] = "";
+        if (options.gpu)
+        {
+            snprintf(chosenGpu, sizeof(chosenGpu), "%s", options.gpu);
+        }
+        else if (!options.null && !options.reset && gpu::backendCount() > 1)
+        {
+            Save settings;
+            settings.setReadOnly();
+            settings.init(platform, game.folder);
+            snprintf(chosenGpu, sizeof(chosenGpu), "%s", settings.get("gpu", ""));
+        }
         WindowDesc window;
         window.title = game.title;
         window.width = options.width;
@@ -561,7 +579,7 @@ namespace
         {
             return false;
         }
-        gpu::Device* device = options.null ? gpu::createNullDevice(options.width, options.height) : gpu::createDevice(platform.nativeWindow());
+        gpu::Device* device = options.null ? gpu::createNullDevice(options.width, options.height) : gpu::createDevice(platform.nativeWindow(), chosenGpu);
         if (device == nullptr)
         {
             return false;
@@ -610,6 +628,10 @@ namespace
             }
             // The window as it was left, unless this is a run to repeat: a capture, a tour, a demo, a size given.
             const bool ownWindow = !(options.frames || options.tour || options.demo > 0 || options.docs || options.hidden || options.null || options.sized);
+            if (options.reset)
+            {
+                resetSettings(services);
+            }
             loadSettings(services, ownWindow);
             services.development = options.dev;
             services.everyScreen = options.tour > 0;
@@ -955,6 +977,8 @@ int main(int argc, char** argv)
         else if (strcmp(a, "--tour") == 0) options.tour = atoi(value(i));
         else if (strcmp(a, "--demo") == 0) options.demo = static_cast<float>(atof(value(i)));
         else if (strcmp(a, "--budget") == 0) options.budget = static_cast<size_t>(atof(value(i)) * 1024 * 1024);
+        else if (strcmp(a, "--gpu") == 0) options.gpu = value(i);
+        else if (strcmp(a, "--reset") == 0) options.reset = true;
         else if (strcmp(a, "--size") == 0) { options.width = static_cast<u32>(atoi(value(i))); options.height = static_cast<u32>(atoi(value(i))); options.sized = true; }
         else if (strcmp(a, "--hidden") == 0) options.hidden = true;
         else if (strcmp(a, "--clean") == 0) options.clean = true;

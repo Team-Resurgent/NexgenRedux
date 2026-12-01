@@ -545,9 +545,14 @@ namespace nx::gpu
         virtual void setWait(bool wait) { (void)wait; }
     };
 
-    // The platform's own GPU. The window is Platform::nativeWindow().
-    // Both return nullptr on failure, after logging why. Release with nx::destroy.
-    Device* createDevice(void* nativeWindow);
+    // The GPUs this build can draw with, the best first: "d3d11", "vulkan", "opengl", "d3d9" or "d3d8", as their
+    // devices name themselves.
+    u32 backendCount();
+    const char* backendName(u32 index);
+    bool isBackend(const char* backend);
+    // One of them, on Platform::nativeWindow(): the one asked for, or "" for the best; any that won't start is passed
+    // over for the next. Both return nullptr on failure, after logging why. Release with nx::destroy.
+    Device* createDevice(void* nativeWindow, const char* backend = "");
     Device* createNullDevice(u32 width, u32 height);
 
     inline bool validTextureSize(u32 width, u32 height)

@@ -2528,7 +2528,7 @@ namespace nx::gpu
         };
     }
 
-    Device* createDevice(void* nativeWindow)
+    Device* createD3D11Device(void* nativeWindow)
     {
         D3D11Device* device = create<D3D11Device>(MemTag::General, static_cast<NativeWindow>(nativeWindow));
         if (device && !device->init())

@@ -1421,6 +1421,25 @@ namespace nx
         std::string appCommit() { return NX_COMMIT; }
         std::string appPlatform() { return services().platform->name(); }
         std::string appGpu() { return services().device->name(); }
+        // The one to draw with from the next start, kept with the engine's settings: the player's choice.
+        void appSetGpu(const std::string& name)
+        {
+            if (gpu::isBackend(name.c_str()) || name.empty())
+            {
+                services().save->set("gpu", name.c_str());
+                services().save->flush();
+            }
+        }
+        CScriptArray* appGpus()
+        {
+            CScriptArray* out = CScriptArray::Create(asGetActiveContext()->GetEngine()->GetTypeInfoByDecl("array<string>"), gpu::backendCount());
+            for (u32 i = 0; i < gpu::backendCount(); i++)
+            {
+                *static_cast<std::string*>(out->At(i)) = gpu::backendName(i);
+            }
+            return out;
+        }
+        std::string appGpuChosen() { return services().save->get("gpu", ""); }
         u32 appMemoryKilobytes() { return static_cast<u32>(memStatsTotal().bytes / 1024); }
         u32 appScriptKilobytes() { return static_cast<u32>(memStats(MemTag::Script).bytes / 1024); }
         u32 appFreeKilobytes() { return static_cast<u32>(services().platform->freeMemory() / 1024); }
@@ -2188,7 +2207,10 @@ namespace nx
             b.function("string get_version() property", NX_FN(appVersion), "The engine's version, as 1.0.2.");
             b.function("string get_commit() property", NX_FN(appCommit), "The commit it was built from, short, where that is known (in a release); otherwise empty.");
             b.function("string get_platform() property", NX_FN(appPlatform), "What it is running on.");
-            b.function("string get_gpu() property", NX_FN(appGpu), "What is drawing.");
+            b.function("string get_gpu() property", NX_FN(appGpu), "What is drawing: d3d11, vulkan, opengl, d3d9 or d3d8.");
+            b.function("void set_gpu(const string &in) property", NX_FN(appSetGpu), "Chooses the GPU to draw with from the next start, one of `gpus`, or \"\" for the best: kept with the engine's settings, as the player's choice. `--gpu` on the command line goes over it.");
+            b.function("array<string>@ get_gpus() property", NX_FN(appGpus), "The GPUs this build can draw with, the best first.");
+            b.function("string get_gpuChosen() property", NX_FN(appGpuChosen), "The one chosen for the next start, or \"\" for the best.");
             b.function("uint get_memoryKilobytes() property", NX_FN(appMemoryKilobytes), "Memory the engine has allocated, not counting video memory.");
             b.function("uint get_scriptKilobytes() property", NX_FN(appScriptKilobytes), "How much of that is scripts.");
             b.function("uint get_freeKilobytes() property", NX_FN(appFreeKilobytes), "Memory the machine has left.");
@@ -2298,6 +2320,18 @@ namespace nx
             const char* name = s.platform->name();
             return strcmp(name, "Windows") == 0 || strcmp(name, "Linux") == 0 || strcmp(name, "macOS") == 0;
         }
+    }
+
+    void resetSettings(Services& s)
+    {
+        static const char* const kKeys[] = { "gpu", "volume", "bindings", "stickPointer", "rumble", "window.size", "window.place", "window.maximised",
+                                             "window.fullscreen", "window.vsync" };
+        for (const char* key : kKeys)
+        {
+            s.save->remove(key);
+        }
+        s.save->flush();
+        NX_INFO("the engine's settings are back to how they start");
     }
 
     void loadSettings(Services& s, bool window)

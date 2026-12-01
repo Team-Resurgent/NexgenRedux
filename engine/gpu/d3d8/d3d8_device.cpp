@@ -2589,7 +2589,7 @@ namespace nx::gpu
         };
     }
 
-    Device* createDevice(void*)
+    Device* createD3D8Device(void*)
     {
         D3D8Device* device = create<D3D8Device>(MemTag::General);
         if (device && !device->init())

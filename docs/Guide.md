@@ -1821,8 +1821,20 @@ The engine remembers the window as the player left it, as any program does: its 
 full-screen, and vsync. It opens so next time; a game that sets them as it starts sets them over that. Runs that are to be
 repeated (`--frames`, `--demo`, `--tour`, `--hidden`, `--size`) open as they always do, and change nothing kept.
 
-Who keeps what the player chooses: the engine keeps the volumes, key and button bindings, rumble, the stick pointer and the
-window. The game keeps everything else it lets the player choose, with `Save::set`, and sets it again as it starts: the
+Which GPU draws is picked before the window opens, so before any script runs: the best this build has that starts, or
+the one chosen last time, or `--gpu NAME` on the command line. A script lists them and chooses for the next start:
+
+```cpp
+array<string>@ all = App::gpus;      // the best first: "d3d11", "vulkan" on Windows; "opengl" on Linux
+string now = App::gpu;               // what is drawing
+App::gpu = "vulkan";                 // from the next start, kept with the engine's settings; "" for the best again
+```
+
+Any that won't start is passed over for the next. If a choice goes wrong, `nexgen --reset` puts the engine's settings back
+to how they start (the GPU, the window, volume, bindings, rumble and the stick pointer) and leaves the game's own alone.
+
+Who keeps what the player chooses: the engine keeps the GPU, the volumes, key and button bindings, rumble, the stick
+pointer and the window. The game keeps everything else it lets the player choose, with `Save::set`, and sets it again as it starts: the
 audio output and microphone, antialias, `Space::hdr` and `Space::exposure`, and the meeting place.
 
 A picture as the pointer is the system's own on Windows and macOS; elsewhere the engine hides the system's and draws the

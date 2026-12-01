@@ -2724,7 +2724,7 @@ void main()
         };
     }
 
-    Device* createDevice(void* nativeWindow)
+    Device* createGlDevice(void* nativeWindow)
     {
         GlDevice* device = create<GlDevice>(MemTag::General, static_cast<GlWindow*>(nativeWindow));
         if (device && !device->init())

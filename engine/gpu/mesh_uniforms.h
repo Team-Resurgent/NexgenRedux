@@ -18,7 +18,9 @@ namespace nx::gpu
         float lightAim[kLights][4];  // a spotlight's way, and its outer cosine; -2, all round
         float skyInfo[4];  // a sky picture, its mips, the sky's colours drawn
         Mat4 shadowNear, spotShadow;
-        float shadowMore[4];  // a map nearer the camera; the light whose shadow is the third layer, -1 none
+        float shadowMore[4];  // a map nearer the camera; the light whose shadow is the third layer, -1 none; the light
+                              // all round whose six faces are in the fourth and fifth, -1 none
+        Mat4 pointShadow[6];
     };
 
     struct ObjectUniforms
@@ -89,6 +91,11 @@ namespace nx::gpu
         u.spotShadow = half * v.spotShadows;
         u.shadowMore[0] = v.cascaded ? 1.0f : 0.0f;
         u.shadowMore[1] = static_cast<float>(v.spotShadowLight);
+        u.shadowMore[2] = static_cast<float>(v.pointShadowLight);
+        for (u32 f = 0; f < 6; f++)
+        {
+            u.pointShadow[f] = half * v.pointShadows[f];
+        }
         u.skyInfo[0] = v.skyPicture ? 1.0f : 0.0f;
         u.skyInfo[2] = v.skyDrawn ? 1.0f : 0.0f;
     }

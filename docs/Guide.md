@@ -618,13 +618,15 @@ lamps. Turn it to aim it:
 Entity@ lamp = Space::spawn(Vec3(0, 9, 8));
 lamp.spotlight(White, 26, 32, 0.35f, true);           // with shadows
 lamp.orientation = lookRotation(target - lamp.place);
+Space::spawn(Vec3(0, 1.6f, 0)).light(Color(1, 0.75f, 0.4f), 12, true);   // a lantern, its shadows every way
 ```
 
 Each thing is lit by the eight strongest lights that reach it, four on the Xboxes. `Space::shadows(strength, distance)`
 gives the sun's shadows round what the camera is looking at; on Windows, Linux and macOS a second, sharper map covers
-what is nearest the camera, and the nearest spotlight asked for them casts shadows too. Spotlights are on every GPU, the
-original Xbox's own lights among them. The **Spotlights** showcase has them sweeping a stage, and by day the sun's
-shadows.
+what is nearest the camera, and the nearest spotlight asked for them casts shadows too, as does the nearest light all
+round: it sees six ways, as the faces of a cube, each drawn at half the size of the others. On UWP too. Spotlights are on
+every GPU, the original Xbox's own lights among them. The **Spotlights** showcase has them sweeping a stage, a lantern
+wandering among the dancers with its shadows falling every way, and by day the sun's shadows.
 
 ### Copies
 

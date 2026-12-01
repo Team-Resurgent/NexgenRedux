@@ -1075,15 +1075,21 @@ void main()
                 return true;
             }
 
-            u32 shadowLayers() const override { return kShadowLayers; }
+            u32 shadowLayers() const override { return 3; }
+            bool pointShadows() const override { return true; }
 
             bool beginShadows(const Mat4& sunViewProjection, u32 layer) override
             {
                 NX_ASSERT(m_inFrame && !m_shadowing);
-                if (layer >= kShadowLayers)
+                if (layer >= 9)
                 {
                     return false;
                 }
+                // Layers 3 to 8 are the faces of a light all round, each a quarter of the fourth and fifth.
+                const u32 face = layer >= 3 ? layer - 3 : 0;
+                m_shadowTile = layer >= 3 ? static_cast<int>(face % 4) : -1;
+                const bool clear = layer < 3 || face % 4 == 0;
+                layer = layer >= 3 ? 3 + face / 4 : layer;
                 m_shadowing = true;
                 m_mode = Mode::None;
                 ViewUniforms u;
@@ -1094,7 +1100,10 @@ void main()
                 gl.FramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, m_shadowMap, 0, static_cast<GLint>(layer));
                 gl.Disable(GL_SCISSOR_TEST);
                 gl.DepthMask(1);
-                gl.Clear(GL_DEPTH_BUFFER_BIT);
+                if (clear)
+                {
+                    gl.Clear(GL_DEPTH_BUFFER_BIT);
+                }
                 return true;
             }
 
@@ -2046,7 +2055,14 @@ void main()
                 set(GL_SCISSOR_TEST, mode == Mode::Flat);
                 if (mode == Mode::Shadow)
                 {
-                    gl.Viewport(0, 0, kShadowSize, kShadowSize);
+                    if (m_shadowTile < 0)
+                    {
+                        gl.Viewport(0, 0, kShadowSize, kShadowSize);
+                    }
+                    else
+                    {
+                        gl.Viewport((m_shadowTile % 2) * (kShadowSize / 2), (m_shadowTile / 2) * (kShadowSize / 2), kShadowSize / 2, kShadowSize / 2);
+                    }
                     gl.UseProgram(m_programs[kShadow]);
                     gl.Enable(GL_DEPTH_TEST);
                     gl.DepthFunc(GL_LEQUAL);
@@ -2682,7 +2698,8 @@ void main()
             u32 m_copyCount = 0;
             GLuint m_blocks[4] = {};
             GLuint m_empty = 0;
-            static constexpr u32 kShadowLayers = 3;
+            static constexpr u32 kShadowLayers = 5;   // the sun far, the sun near, a spotlight, a light all round in two
+            int m_shadowTile = -1;                    // the quarter of a layer a face of the cube is drawn in, or -1
             GLuint m_shadowMap = 0, m_shadowTarget = 0;
             Scissor m_area;
             // The screen's, while a picture is drawn into.

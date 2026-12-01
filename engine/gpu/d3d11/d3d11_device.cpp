@@ -987,15 +987,21 @@ namespace nx::gpu
                 return true;
             }
 
-            u32 shadowLayers() const override { return kShadowLayers; }
+            u32 shadowLayers() const override { return 3; }
+            bool pointShadows() const override { return true; }
 
             bool beginShadows(const Mat4& sunViewProjection, u32 layer) override
             {
                 NX_ASSERT(m_inFrame && !m_shadowing);
-                if (layer >= kShadowLayers)
+                if (layer >= 9)
                 {
                     return false;
                 }
+                // Layers 3 to 8 are the faces of a light all round, each a quarter of the fourth and fifth.
+                const u32 face = layer >= 3 ? layer - 3 : 0;
+                m_shadowTile = layer >= 3 ? static_cast<int>(face % 4) : -1;
+                const bool clear = layer < 3 || face % 4 == 0;
+                layer = layer >= 3 ? 3 + face / 4 : layer;
                 m_shadowing = true;
                 m_mode = Mode::None;
                 ViewUniforms u;
@@ -1006,7 +1012,10 @@ namespace nx::gpu
                 ID3D11ShaderResourceView* none = nullptr;
                 m_context->PSSetShaderResources(1, 1, &none);
                 m_context->OMSetRenderTargets(0, nullptr, m_shadowTargets[layer]);
-                m_context->ClearDepthStencilView(m_shadowTargets[layer], D3D11_CLEAR_DEPTH, 1.0f, 0);
+                if (clear)
+                {
+                    m_context->ClearDepthStencilView(m_shadowTargets[layer], D3D11_CLEAR_DEPTH, 1.0f, 0);
+                }
                 return true;
             }
 
@@ -2005,7 +2014,9 @@ namespace nx::gpu
                 D3D11_VIEWPORT viewport = { 0, 0, static_cast<float>(m_width), static_cast<float>(m_height), 0, 1 };
                 if (mode == Mode::Shadow)
                 {
-                    viewport.Width = viewport.Height = static_cast<float>(kShadowSize);
+                    viewport.Width = viewport.Height = static_cast<float>(m_shadowTile < 0 ? kShadowSize : kShadowSize / 2);
+                    viewport.TopLeftX = m_shadowTile < 0 ? 0.0f : static_cast<float>((m_shadowTile % 2) * (kShadowSize / 2));
+                    viewport.TopLeftY = m_shadowTile < 0 ? 0.0f : static_cast<float>((m_shadowTile / 2) * (kShadowSize / 2));
                 }
                 else if (mode != Mode::Flat && m_area.enabled)
                 {
@@ -2484,7 +2495,8 @@ namespace nx::gpu
             ID3D11RasterizerState* m_meshRaster[3] = {};  // the last, of lines
             ID3D11RasterizerState* m_shadowRaster = nullptr;
             ID3D11Texture2D* m_shadowMap = nullptr;
-            static constexpr u32 kShadowLayers = 3;   // the sun far, the sun near, a spotlight
+            static constexpr u32 kShadowLayers = 5;   // the sun far, the sun near, a spotlight, a light all round in two
+            int m_shadowTile = -1;                    // the quarter of a layer a face of the cube is drawn in, or -1
             ID3D11DepthStencilView* m_shadowTargets[kShadowLayers] = {};
             ID3D11ShaderResourceView* m_shadowView = nullptr;
             ID3D11SamplerState* m_shadowSampler = nullptr;

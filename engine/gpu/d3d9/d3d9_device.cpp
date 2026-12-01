@@ -104,7 +104,7 @@ namespace nx::gpu
             float lightAim[4][4];    // c74 to c77: a spotlight's way, and its outer cosine
         };
         // The view is c0 to c51; its lights' aims and its sky go with each object's, from c73.
-        static_assert(sizeof(ViewUniforms) == 78 * 16, "the view is c0 to c51, then what only other GPUs read");
+        static_assert(sizeof(ViewUniforms) == 102 * 16, "the view is c0 to c51, then what only other GPUs read");
 
         class D3D9Device final : public Device
         {

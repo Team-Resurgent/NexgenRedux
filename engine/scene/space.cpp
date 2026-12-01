@@ -2023,6 +2023,30 @@ float4 effect(float2 uv, float4 color)
             }
             break;
         }
+        // And the nearest light all round that casts them: a cube around it, each face a little wider than a quarter
+        // turn, so that the soft edge of one meets the next.
+        for (u32 i = 0; i < view.lightCount && device.pointShadows(); i++)
+        {
+            const gpu::PointLight& l = view.lights[i];
+            if (!l.shadows || l.outer >= -1.5f)
+            {
+                continue;
+            }
+            static const Vec3 ways[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+            static const Vec3 ups[6] = { { 0, 1, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 0, 0, 1 }, { 0, 1, 0 }, { 0, 1, 0 } };
+            bool drawn = true;
+            for (u32 f = 0; f < 6 && drawn; f++)
+            {
+                view.pointShadows[f] = Mat4::perspective(1.64f, 1, 0.05f, l.range) * Mat4::lookAt(l.place, l.place + ways[f], ups[f]);
+                drawn = device.beginShadows(view.pointShadows[f], 3 + f);
+                if (drawn)
+                {
+                    cast(l.place, l.range, false);
+                }
+            }
+            view.pointShadowLight = drawn ? static_cast<int>(i) : -1;
+            break;
+        }
 
         stepSwarms(device);
         m_lastView = view;

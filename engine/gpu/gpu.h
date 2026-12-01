@@ -178,7 +178,7 @@ namespace nx::gpu
         // -2 for both: all round.
         Vec3 aim = { 0, 0, 1 };
         float outer = -2, inner = -2;
-        bool shadows = false;    // a spotlight's, cast where the GPU can
+        bool shadows = false;    // cast where the GPU can: a spotlight's, or one all round, as six faces of a cube
     };
 
     // What everything in a picture has in common.
@@ -201,6 +201,10 @@ namespace nx::gpu
         Mat4 shadowsNear, spotShadows;
         bool cascaded = false;
         int spotShadowLight = -1;
+        // A light that shines all round and casts them: what each face of a cube around it sees (+x, -x, +y, -y, +z,
+        // -z), and the light in the view's list, or -1.
+        Mat4 pointShadows[6];
+        int pointShadowLight = -1;
         Scissor area;            // where on the screen; not enabled: all of it
         // What shiny things lit physically show of the sky: a picture all round, twice as wide as high; or the sky's
         // colours, where they are drawn; or else the ambient light.
@@ -432,6 +436,8 @@ namespace nx::gpu
         // shadowLayers goes.
         virtual bool beginShadows(const Mat4& viewProjection, u32 layer) = 0;
         virtual u32 shadowLayers() const { return 1; }
+        // Whether a light all round can cast them: its six faces are drawn as layers 3 to 8 of beginShadows.
+        virtual bool pointShadows() const { return false; }
         virtual void endShadows() = 0;
         // How many pixels across they are.
         virtual u32 shadowSize() const { return kShadowSize; }

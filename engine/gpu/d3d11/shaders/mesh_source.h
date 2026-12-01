@@ -32,7 +32,9 @@ cbuffer View : register(b0)
     float4 skyInfo;              // a sky picture, its mips, the sky's colours drawn
     float4x4 shadowNear;         // world to the sun's map nearer the camera, its second layer
     float4x4 spotShadow;         // world to a spotlight's, the third
-    float4 shadowMore;           // whether there is a map near the camera; the light whose shadow is the third; -1 none
+    float4 shadowMore;           // whether there is a map near the camera; the light whose shadow is the third; -1 none;
+                                 // the light all round whose faces are in the fourth and fifth, -1 none
+    float4x4 pointShadow[6];     // world to each face of a cube around it: +x, -x, +y, -y, +z, -z
 };
 
 cbuffer Object : register(b1)
@@ -60,7 +62,7 @@ cbuffer Field : register(b2)
 };
 
 Texture2D image : register(t0);
-Texture2DArray shadowMap : register(t1);   // the sun far, the sun near, a spotlight
+Texture2DArray shadowMap : register(t1);   // the sun far, the sun near, a spotlight, and a light all round in two
 Texture3D volumeImage : register(t2);
 SamplerState volumeSampler : register(s2);
 SamplerState imageSampler : register(s0);
@@ -184,6 +186,10 @@ float shadowAt(float3 place, float facing)
 // The shadow of the spotlight that casts them, seen from it.
 float spotShadowAt(float3 place)
 {
+    if (shadowMore.y < -0.5)
+    {
+        return 1.0;
+    }
     float4 seen = mul(spotShadow, float4(place, 1.0));
     float3 at = seen.xyz / max(seen.w, 0.0001);
     if (seen.w <= 0.0 || any(at < 0.0) || any(at > 1.0))
@@ -191,6 +197,35 @@ float spotShadowAt(float3 place)
         return 1.0;
     }
     return shadowIn(at, 2.0, 0.00012);
+}
+
+// The shadow of the light all round that casts them: from the face of the cube around it that sees the place, each a
+// quarter of a layer, four in the fourth and two in the fifth.
+float pointShadowAt(float3 place)
+{
+    if (shadowMore.z < -0.5)
+    {
+        return 1.0;
+    }
+    float3 d = place - lightPlace[int(shadowMore.z)].xyz;
+    float3 a = abs(d);
+    uint face = a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0u : 1u) : a.y >= a.z ? (d.y > 0.0 ? 2u : 3u) : (d.z > 0.0 ? 4u : 5u);
+    float4 seen = mul(pointShadow[face], float4(place, 1.0));
+    float3 at = seen.xyz / max(seen.w, 0.0001);
+    if (seen.w <= 0.0 || at.z < 0.0 || at.z > 1.0)
+    {
+        return 1.0;
+    }
+    float tile = float(face & 3u);
+    at.xy = clamp(at.xy, 2.0 / 1024.0, 1.0 - 2.0 / 1024.0) * 0.5 + float2(fmod(tile, 2.0), floor(tile / 2.0)) * 0.5;
+    return shadowIn(at, 3.0 + float(face >> 2u), 0.00012);
+}
+
+// Both, read once for a place before the loops over a mesh's lights: read in them, the shader grows too large to be
+// drawn right.
+float2 lightShadows(float3 place)
+{
+    return float2(spotShadowAt(place), pointShadowAt(place));
 }
 
 // The light at a mesh's place in its list, -1 for none.
@@ -202,7 +237,7 @@ int lightAt(int i)
 
 // How much of a light reaches a place, and the way to it: less the further it is, and, from a spotlight, nothing
 // outside its cone, fading in to where it is full.
-float reachOf(int index, float3 place, out float3 way)
+float reachOf(int index, float3 place, float2 shadows, out float3 way)
 {
     float3 to = lightPlace[index].xyz - place;
     float far = length(to);
@@ -214,10 +249,7 @@ float reachOf(int index, float3 place, out float3 way)
     {
         reach *= smoothstep(aim.w, lightColor[index].w, dot(-way, aim.xyz));
     }
-    if (index == int(shadowMore.y) && reach > 0.0)
-    {
-        reach *= spotShadowAt(place);
-    }
+    reach *= index == int(shadowMore.y) ? shadows.x : index == int(shadowMore.z) ? shadows.y : 1.0;
     return reach;
 }
 
@@ -293,7 +325,8 @@ float3 skyAt(float3 way, float rough)
     float3 seen = around;
     if (skyInfo.x > 0.5)
     {
-        seen = readSky(skyPlace(way), rough * skyInfo.y);
+)"
+        R"(        seen = readSky(skyPlace(way), rough * skyInfo.y);
         // A picture without smaller copies: the rougher, the wider a ring of ways round it, all together.
         if (skyInfo.y < 1.0 && rough > 0.1)
         {
@@ -347,13 +380,14 @@ float3 shown(float3 f0, float rough, float nv)
 float3 pointLit(float3 albedo, float3 f0, float metal, float a2, float k, float3 normal, float3 toEye, float nv, float3 place)
 {
     float3 color = float3(0.0, 0.0, 0.0);
+    float2 shadows = lightShadows(place);
     [unroll] for (int i = 0; i < 8; i++)
     {
         int index = lightAt(i);
         if (index >= 0)
         {
             float3 way;
-            float reach = reachOf(index, place, way);
+            float reach = reachOf(index, place, shadows, way);
             color += litBy(albedo, f0, metal, a2, k, normal, toEye, nv, way, lightColor[index].rgb * reach);
         }
     }
@@ -413,13 +447,14 @@ float4 finish(MeshOut input, float4 base, float glow)
         float shadow = shadowAt(input.place, saturate(dot(normal, sunDirection.xyz)));
         shadow = surface.z > 1.5 ? 0.0 : shadow;
         color = shade(base.rgb, normal, input.place, surface.y, shadow);
+        float2 shadows = lightShadows(input.place);
         [unroll] for (int i = 0; i < 8; i++)
         {
             int index = lightAt(i);
             if (index >= 0)
             {
                 float3 way;
-                float reach = reachOf(index, input.place, way);
+                float reach = reachOf(index, input.place, shadows, way);
                 color += base.rgb * lightColor[index].rgb * (saturate(dot(normal, way)) * reach);
             }
         }

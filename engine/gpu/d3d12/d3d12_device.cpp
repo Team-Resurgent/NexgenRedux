@@ -1,4 +1,4 @@
-// Direct3D 12, for Windows, and the way to the GDK's consoles later: a port of the Direct3D 11 device. Its shaders are
+// Direct3D 12, for Windows and UWP (and so the Xbox in Developer Mode, at feature level 11_0): a port of the Direct3D 11 device. Its shaders are
 // the same HLSL, compiled for shader model 5.0 (d3d12_shaders.h, by tools/build_shaders.py), and games' effects are
 // compiled as Direct3D 11's are. Direct3D 11's way of binding is kept underneath: what is bound to each register, the
 // states and the targets are remembered, and made into descriptor tables, barriers and pipeline objects as each draw is
@@ -27,10 +27,20 @@
 #include <string>
 #include <vector>
 
+#if defined(NX_UWP)
+#include "gpu/d3d11/uwp_window.h"
+#endif
+
 namespace nx::gpu
 {
     namespace
     {
+#if defined(NX_UWP)
+        using NativeWindow = const UwpWindow*;
+#else
+        using NativeWindow = HWND;
+#endif
+
         constexpr u32 kFrames = 2;
         constexpr u32 kSrvs = 10, kSamplers = 7, kCbs = 5;
         constexpr u32 kNone = 0xFFFFFFFFu;
@@ -233,7 +243,7 @@ namespace nx::gpu
         class D3D12Device final : public Device
         {
         public:
-            explicit D3D12Device(HWND window) : m_window(window) {}
+            explicit D3D12Device(NativeWindow window) : m_window(window) {}
 
             ~D3D12Device() override
             {
@@ -1783,9 +1793,14 @@ namespace nx::gpu
                 desc.BufferCount = kFrames;
                 desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
                 IDXGISwapChain1* chain = nullptr;
-                const bool fine = ok(m_factory->CreateSwapChainForHwnd(m_queue, m_window, &desc, nullptr, nullptr, &chain), "swap chain") && ok(chain->QueryInterface(IID_PPV_ARGS(&m_swapchain)), "swap chain");
-                release(chain);
+#if defined(NX_UWP)
+                const bool made = ok(m_factory->CreateSwapChainForCoreWindow(m_queue, m_window->window, &desc, nullptr, &chain), "swap chain");
+#else
+                const bool made = ok(m_factory->CreateSwapChainForHwnd(m_queue, m_window, &desc, nullptr, nullptr, &chain), "swap chain");
                 m_factory->MakeWindowAssociation(m_window, DXGI_MWA_NO_ALT_ENTER);
+#endif
+                const bool fine = made && ok(chain->QueryInterface(IID_PPV_ARGS(&m_swapchain)), "swap chain");
+                release(chain);
                 return fine;
             }
 
@@ -1848,10 +1863,14 @@ namespace nx::gpu
 
             void windowSize(u32& width, u32& height)
             {
+#if defined(NX_UWP)
+                m_window->size(m_window->user, width, height);
+#else
                 RECT rect = {};
                 GetClientRect(m_window, &rect);
                 width = static_cast<u32>(rect.right);
                 height = static_cast<u32>(rect.bottom);
+#endif
             }
 
             // False when the window has no area.
@@ -3113,7 +3132,7 @@ namespace nx::gpu
                 m_cbDirty = true;
             }
 
-            HWND m_window;
+            NativeWindow m_window;
             IDXGIFactory4* m_factory = nullptr;
             ID3D12Device* m_device = nullptr;
             ID3D12CommandQueue* m_queue = nullptr;
@@ -3219,7 +3238,7 @@ namespace nx::gpu
 
     Device* createD3D12Device(void* nativeWindow)
     {
-        D3D12Device* device = create<D3D12Device>(MemTag::General, static_cast<HWND>(nativeWindow));
+        D3D12Device* device = create<D3D12Device>(MemTag::General, static_cast<NativeWindow>(nativeWindow));
         if (device && !device->init())
         {
             destroy(device);

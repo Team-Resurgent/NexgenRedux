@@ -1836,11 +1836,44 @@ to how they start (the GPU, the window, volume, bindings, rumble and the stick p
 Vulkan, on Windows and on Linux (X11), draws all that Direct3D 11 does, the same to a few pixels: 2D, space and its
 shadows, pictures drawn into, effects, blur, bloom, grading, `Space::hdr`, a view's look, many samples to a pixel and
 particles on the GPU. It needs a GPU with Vulkan 1.3. Where the only Vulkan draws on the CPU (Mesa's lavapipe), it is
-used only when asked for by name, so that OpenGL on the real GPU comes first.
+used only when asked for by name, so that OpenGL on the real GPU comes first. `NX_VULKAN_CHECK=1` in the environment turns
+on Khronos' validation, where it is installed, and logs what it finds.
 
-Direct3D 12, on Windows, draws the same as Direct3D 11 from the same shaders. `NX_D3D12_CHECK=1` turns on its debug layer,
-where the Graphics Tools are installed, and logs what it finds. `NX_VULKAN_CHECK=1` in the environment turns on Khronos' validation, where it is installed, and logs
-what it finds.
+Direct3D 12, on Windows and in the UWP build (and so on the Xbox in Developer Mode), draws the same as Direct3D 11 from the
+same shaders. `NX_D3D12_CHECK=1` turns on its debug layer, where the Graphics Tools are installed, and logs what it finds.
+
+### The engine's settings
+
+What the engine keeps is in the game's save file, beside the game's own: `<game>.sav`, named for the game's folder
+(`showcase.sav`), as text in JSON, each value a string. From the first run it has every one of the engine's settings, each as
+it starts if it wasn't there, so that a player (or a tester, or a UWP app, which takes no command line) can change them by
+hand while the game isn't running. Runs to repeat (`--frames`, `--tour`, `--demo`, `--docs`) read it and write nothing.
+
+| Where | The file |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\Nexgen\<game>.sav` |
+| UWP, on Windows and the Xbox | the app's `LocalState` folder, beside `nexgen.log` |
+| Linux | `$XDG_DATA_HOME/nexgen/<game>.sav`, or `~/.local/share/nexgen/<game>.sav` |
+| macOS | `~/Library/Application Support/Nexgen/<game>.sav` |
+| Xbox 360 | `game:\saves\<game>.sav` |
+| Original Xbox | the title's own place on the hard disk (`T:`) |
+
+| Setting | As it starts | What it is |
+| --- | --- | --- |
+| `gpu` | `""` | The GPU to draw with, by name (`d3d11`, `d3d12`, `vulkan`, `opengl`); `""` for the best this build has. Read before the window opens. |
+| `volume` | `"1.00"` | All sound, 0 to 1. |
+| `volume0`, `volume1`, `volume2` | `"1.00"` | Sound effects, music, the interface's sounds, 0 to 1. |
+| `bindings` | the game's | Each action's keys and buttons: `action=key,key,button,button;`, `None` where there is none. |
+| `stickPointer` | `"0"` | `"1"`: a stick moves a pointer. |
+| `rumble` | `"1"` | `"0"`: no rumble. |
+| `window.size` | as it opens | Its inside in pixels, `"width height"`, while neither maximised nor full-screen. On a computer. |
+| `window.place` | as it opens | Its top left, `"x y"`; not used where no display is any more. On a computer. |
+| `window.maximised` | `"0"` | `"1"`: maximised. On a computer. |
+| `window.fullscreen` | `"0"` | `"1"`: full-screen. On a computer. |
+| `window.vsync` | `"1"` | `"0"`: drawn as soon as it can be, not waiting for the display. On a computer. |
+
+Anything the engine can't read is left as it starts. `nexgen --reset` takes them all out of the file, and they are written
+again as they start on the next run.
 
 Who keeps what the player chooses: the engine keeps the GPU, the volumes, key and button bindings, rumble, the stick
 pointer and the window. The game keeps everything else it lets the player choose, with `Save::set`, and sets it again as it starts: the

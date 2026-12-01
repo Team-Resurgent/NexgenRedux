@@ -2371,19 +2371,36 @@ namespace nx
             snprintf(key, sizeof(key), "volume%u", static_cast<unsigned>(i));
             s.audio->setBusVolume(static_cast<Bus>(i), static_cast<float>(atof(s.save->get(key, "1"))));
         }
+        // Every setting in the file from the first run, each as it is (as it starts, where it wasn't there), so that a
+        // player can change them by hand: see "The engine's settings" in the Guide. Not in a run to repeat, which keeps
+        // nothing.
+        if (strcmp(s.save->get("gpu", "?"), "?") == 0)
+        {
+            s.save->set("gpu", "");
+        }
+        saveSettings(s, window, true);
+        s.save->flush();
     }
 
-    void saveSettings(Services& s, bool window)
+    void saveSettings(Services& s, bool window, bool missing)
     {
+        // Each as it is now; or only those not in the file yet.
+        const auto put = [&](const char* key, const char* value)
+        {
+            if (!missing || strcmp(s.save->get(key, "?"), "?") == 0)
+            {
+                s.save->set(key, value);
+            }
+        };
         const auto volume = [&](const char* key, float value)
         {
             char text[16];
             snprintf(text, sizeof(text), "%.2f", static_cast<double>(value));
-            s.save->set(key, text);
+            put(key, text);
         };
-        s.save->set("bindings", s.input->saveBindings().c_str());
-        s.save->set("stickPointer", s.input->stickPointer() ? "1" : "0");
-        s.save->set("rumble", s.input->rumbleOn() ? "1" : "0");
+        put("bindings", s.input->saveBindings().c_str());
+        put("stickPointer", s.input->stickPointer() ? "1" : "0");
+        put("rumble", s.input->rumbleOn() ? "1" : "0");
         if (window && hasWindow(s))
         {
             const bool full = s.platform->fullscreen(), big = s.platform->maximised();
@@ -2394,13 +2411,13 @@ namespace nx
             if (!full && !big && w && h && s.platform->windowPlace(x, y))
             {
                 snprintf(text, sizeof(text), "%u %u", static_cast<unsigned>(w), static_cast<unsigned>(h));
-                s.save->set("window.size", text);
+                put("window.size", text);
                 snprintf(text, sizeof(text), "%d %d", x, y);
-                s.save->set("window.place", text);
+                put("window.place", text);
             }
-            s.save->set("window.maximised", big ? "1" : "0");
-            s.save->set("window.fullscreen", full ? "1" : "0");
-            s.save->set("window.vsync", windowWaits() ? "1" : "0");
+            put("window.maximised", big ? "1" : "0");
+            put("window.fullscreen", full ? "1" : "0");
+            put("window.vsync", windowWaits() ? "1" : "0");
         }
         volume("volume", s.audio->masterVolume());
         for (u32 i = 0; i < static_cast<u32>(Bus::Count); i++)

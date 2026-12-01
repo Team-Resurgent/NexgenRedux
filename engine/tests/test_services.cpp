@@ -661,6 +661,20 @@ NX_TEST(theEngineKeepsTheWindowAndTheGameTheRest)
     setWindowWaits(true);
 }
 
+NX_TEST(theSettingsFileHasEverySettingFromTheFirstRun)
+{
+    Rig r;
+    r.platform.platformName = "Windows";
+    r.save.set("volume", "0.50");
+    loadSettings(r.services, true);
+    // What was there stays; what wasn't is there now, as it starts.
+    NX_EXPECT(strcmp(r.save.get("volume", ""), "0.50") == 0);
+    NX_EXPECT(strcmp(r.save.get("gpu", "?"), "") == 0 && strcmp(r.save.get("rumble", ""), "1") == 0 && strcmp(r.save.get("stickPointer", ""), "0") == 0);
+    NX_EXPECT(strcmp(r.save.get("window.vsync", ""), "1") == 0 && strcmp(r.save.get("window.fullscreen", ""), "0") == 0 && strcmp(r.save.get("volume2", ""), "1.00") == 0);
+    NX_EXPECT(*r.save.get("bindings", "") != 0);
+    setWindowWaits(true);
+}
+
 NX_TEST(screensForOtherMachinesAreLeftOut)
 {
     NX_EXPECT(Screens::madeFor("xboxog", "Original Xbox") && !Screens::madeFor("xboxog", "Windows"));

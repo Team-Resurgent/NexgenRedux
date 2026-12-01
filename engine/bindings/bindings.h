@@ -52,7 +52,8 @@ namespace nx
     void loadSettings(Services& services, bool window = false);
     // What was given on the command line after "--", for the game: System::arguments.
     void setGameArguments(const std::vector<std::string>& arguments);
-    void saveSettings(Services& services, bool window = false);
+    // With `missing`, only those not in the save yet: as loadSettings does, so that the file has them all to change.
+    void saveSettings(Services& services, bool window = false, bool missing = false);
     // The engine's settings back to how they start (the GPU, the window, the volume, bindings, rumble and the stick
     // pointer), as --reset asks; the game's own saves are left alone.
     void resetSettings(Services& services);

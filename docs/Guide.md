@@ -1833,6 +1833,11 @@ App::gpu = "vulkan";                 // from the next start, kept with the engin
 Any that won't start is passed over for the next. If a choice goes wrong, `nexgen --reset` puts the engine's settings back
 to how they start (the GPU, the window, volume, bindings, rumble and the stick pointer) and leaves the game's own alone.
 
+Vulkan, on Windows, draws all that Direct3D 11 does, the same to a few pixels: 2D, space and its shadows, pictures drawn
+into, effects, blur, bloom, grading, `Space::hdr`, a view's look, many samples to a pixel and particles on the GPU. It needs
+a GPU with Vulkan 1.3. `NX_VULKAN_CHECK=1` in the environment turns on Khronos' validation, where it is installed, and logs
+what it finds.
+
 Who keeps what the player chooses: the engine keeps the GPU, the volumes, key and button bindings, rumble, the stick
 pointer and the window. The game keeps everything else it lets the player choose, with `Save::set`, and sets it again as it starts: the
 audio output and microphone, antialias, `Space::hdr` and `Space::exposure`, and the meeting place.

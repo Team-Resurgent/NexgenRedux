@@ -221,7 +221,9 @@ float reachOf(int index, vec3 place, vec2 shadows, out vec3 way)
     vec4 aim = lightAim[index];
     if (aim.w > -1.5)
     {
-        reach *= smoothstep(aim.w, lightColor[index].w, dot(-way, aim.xyz));
+        // smoothstep written out, as in mesh.hlsl.
+        float edge = clamp((dot(-way, aim.xyz) - aim.w) / max(lightColor[index].w - aim.w, 0.0001), 0.0, 1.0);
+        reach *= edge * edge * (3.0 - 2.0 * edge);
     }
     reach *= index == int(shadowMore.y) ? shadows.x : index == int(shadowMore.z) ? shadows.y : 1.0;
     return reach;

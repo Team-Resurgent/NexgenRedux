@@ -247,7 +247,9 @@ float reachOf(int index, float3 place, float2 shadows, out float3 way)
     float4 aim = lightAim[index];
     if (aim.w > -1.5)
     {
-        reach *= smoothstep(aim.w, lightColor[index].w, dot(-way, aim.xyz));
+        // smoothstep written out: fxc's own, in the physical shader, lit what is outside the cone.
+        float edge = saturate((dot(-way, aim.xyz) - aim.w) / max(lightColor[index].w - aim.w, 0.0001));
+        reach *= edge * edge * (3.0 - 2.0 * edge);
     }
     reach *= index == int(shadowMore.y) ? shadows.x : index == int(shadowMore.z) ? shadows.y : 1.0;
     return reach;
@@ -321,12 +323,12 @@ float2 skyPlace(float3 way)
 // What is seen of the sky a way: its picture, blurred the rougher; its colours; or else the light around.
 float3 skyAt(float3 way, float rough)
 {
-    float3 around = lerp(ambientGround.rgb, ambientSky.rgb, way.y * 0.5 + 0.5);
+)"
+        R"(    float3 around = lerp(ambientGround.rgb, ambientSky.rgb, way.y * 0.5 + 0.5);
     float3 seen = around;
     if (skyInfo.x > 0.5)
     {
-)"
-        R"(        seen = readSky(skyPlace(way), rough * skyInfo.y);
+        seen = readSky(skyPlace(way), rough * skyInfo.y);
         // A picture without smaller copies: the rougher, the wider a ring of ways round it, all together.
         if (skyInfo.y < 1.0 && rough > 0.1)
         {

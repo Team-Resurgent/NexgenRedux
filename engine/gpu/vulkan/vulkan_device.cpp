@@ -3,14 +3,17 @@
 // turned over so that y goes up in clip space, as everywhere else. Vulkan 1.3 is asked for: drawing without render
 // passes, and nearly all state set as it is drawn, so pipelines differ only in how they blend.
 //
-// Done so far: the screen, 2D drawing (blending, scissor, stencil), textures and capture; space: meshes and their copies,
-// lit as everywhere else, shadows (the sun's, a spotlight's, a light all round's), the sky and shapes by distance.
-// Space uses OpenGL's own shaders (gpu/gl/mesh_shaders.h), made Vulkan's as they are compiled (vulkanShader below), so
-// that the two keep one source. Effects, pictures drawn into and the rest come after.
+// It draws all that Direct3D 11 does: the screen, 2D drawing (blending, scissor, stencil), textures and capture; space:
+// meshes and their copies, lit as everywhere else, shadows (the sun's, a spotlight's, a light all round's), the sky and
+// shapes by distance; many samples to a pixel. Space uses OpenGL's own shaders (gpu/gl/mesh_shaders.h), made Vulkan's as they are compiled (vulkanShader below), so
+// that the two keep one source. Pictures drawn into: one image each, top row first, with depth and stencil of its own.
+// Effects, blur, bloom, grading, light brighter than white, how a view in space is finished and particles on the GPU
+// are OpenGL's too: passes over the screen as OpenGL makes them, read top row first (see vulkanShader).
 
 #include "gpu/gpu.h"
 #include "gpu/effect_source.h"
 #include "gpu/gl/mesh_shaders.h"
+#include "gpu/gl/space_shaders.h"
 #include "gpu/mesh_uniforms.h"
 #include "base/handle.h"
 #include "base/log.h"
@@ -74,6 +77,24 @@ void main()
 }
 )";
 
+        // A drawing effect, after kFlatVertex: the image being drawn, its colour, and shade() of the two. Place is from
+        // the top left, as Vulkan's own pixels are.
+        const char kDrawingStart[] = R"(
+uniform sampler2D image;
+layout(location = 0) in vec4 vertexColor;
+layout(location = 1) in vec2 vertexUv;
+layout(location = 0) out vec4 result;
+vec4 picture(vec2 uv) { return texture(image, uv); }
+vec2 place;
+)";
+        const char kDrawingMain[] = R"(
+void main()
+{
+    place = gl_FragCoord.xy;
+    result = shade(vertexColor, vertexUv);
+}
+)";
+
         // A buffer and its own memory, mapped where the CPU writes it.
         struct Block
         {
@@ -101,6 +122,53 @@ void main()
             u32 anisotropy = 0;
             bool dynamic = false;
             Block staging;   // a dynamic one's next pixels
+            // A picture drawn into (Assets::target) has depth and stencil of its own too.
+            VkImage depthImage = VK_NULL_HANDLE;
+            VkDeviceMemory depthMemory = VK_NULL_HANDLE;
+            VkImageView depthView = VK_NULL_HANDLE;
+            bool volume = false;   // three dimensions: createVolume's
+        };
+
+        // A picture of the GPU's own, for passes: what effects read and write between.
+        struct Work
+        {
+            VkImage image = VK_NULL_HANDLE;
+            VkDeviceMemory memory = VK_NULL_HANDLE;
+            VkImageView view = VK_NULL_HANDLE;
+            VkFormat format = VK_FORMAT_UNDEFINED;
+            u32 width = 0, height = 0;
+        };
+
+        struct EffectSlot
+        {
+            EffectKind kind = EffectKind::Picture;
+            VkShaderModule modules[2] = {};   // vertex, fragment
+            Texture extras[2];
+        };
+
+        // Particles: places and speeds (age and life in w) in two pictures, and the two they become each step.
+        struct SwarmSlot
+        {
+            bool used = false;
+            u32 side = 0, current = 0, next = 0;
+            Work state[2][2];
+        };
+
+        // What the Swarm block holds: see kSwarmCommon.
+        struct SwarmUniforms
+        {
+            float viewProjection[16];
+            float right[4], up[4], colorStart[4], colorEnd[4], light[4], sizes[4], move[4], more[4], fresh[4];
+        };
+        constexpr u32 kSwarms = 16;
+        constexpr u32 kFreshMost = 65536;
+        constexpr u32 kBlurs = 5;   // half the size each time
+
+        // Many samples to a pixel: colour and depth, brought to one a pixel at endSmooth.
+        struct Smooth
+        {
+            Work color, depth;
+            u32 samples = 0;
         };
 
         struct MeshSlot
@@ -117,6 +185,8 @@ void main()
             VkImage image = VK_NULL_HANDLE;
             VkImageView view = VK_NULL_HANDLE;
             VkDeviceMemory memory = VK_NULL_HANDLE;
+            VkPipeline pipeline = VK_NULL_HANDLE;
+            VkShaderModule module = VK_NULL_HANDLE;
         };
 
         struct Frame
@@ -144,12 +214,13 @@ void main()
             { "View", 0 }, { "Object", 1 }, { "Field", 2 }, { "EffectValues", 3 },
             { "image", 4 }, { "shadowMap", 5 }, { "volumeImage", 6 }, { "normalMap", 7 }, { "materialMap", 8 },
             { "emissiveMap", 9 }, { "occlusionMap", 10 }, { "skyPicture", 11 }, { "effectExtra1", 12 }, { "effectExtra2", 13 },
-            { "effectDepth", 14 },
+            { "effectDepth", 14 }, { "depthImage", 14 }, { "extraImage", 15 }, { "places", 16 }, { "speeds", 17 }, { "picture", 18 },
+            { "Swarm", 2 },
         };
         constexpr u32 kBlocks = 4;      // bindings 0 to 3 are uniform blocks, each at an offset of its own
         enum class Program : u8 { Mesh, MeshCopies, Shadow, ShadowCopies, Sky, Field, Count };
         constexpr u32 kPrograms = static_cast<u32>(Program::Count);
-        constexpr u32 kSpaceBindings = 15;
+        constexpr u32 kSpaceBindings = 19;
 
         void replaceAll(std::string& s, const char* from, const char* to)
         {
@@ -172,6 +243,9 @@ void main()
             replaceAll(s, "#version 330 core", "#version 450");
             replaceAll(s, "gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;", "");
             replaceAll(s, "gl_VertexID", "gl_VertexIndex");
+            // Passes over the screen: OpenGL's pictures are read bottom row first, Vulkan's top row first.
+            replaceAll(s, "at * 0.5 + 0.5", "vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5)");
+            replaceAll(s, "vec2(p.x, 1.0 - p.y)", "p");
             for (const Bound& b : kBindings)
             {
                 char from[64], to[96];
@@ -265,6 +339,28 @@ void main()
                         vkDestroyFence(m_device, f.done, nullptr);
                         vkDestroySemaphore(m_device, f.acquired, nullptr);
                     }
+                    freeWorks();
+                    for (u32 i = 0; i < kSwarms; i++)
+                    {
+                        destroySwarm(Swarm{ i + 1 });
+                    }
+                    for (Frame& f : m_frames)
+                    {
+                        collect(f);
+                    }
+                    m_effects.forEach([this](EffectSlot& e) { freeModules(e.modules); });
+                    for (const Cached& c : m_cache)
+                    {
+                        vkDestroyPipeline(m_device, c.pipeline, nullptr);
+                    }
+                    for (VkShaderModule (&m)[2] : m_passModules)
+                    {
+                        freeModules(m);
+                    }
+                    for (VkShaderModule (&m)[2] : m_swarmModules)
+                    {
+                        freeModules(m);
+                    }
                     m_buffers.forEach([this](BufferSlot& b) { freeBlock(b.block); });
                     m_meshes.forEach([this](MeshSlot& m) { freeBlock(m.vertices); freeBlock(m.indices); });
                     m_textures.forEach([this](TextureSlot& t) { freeTexture(t); });
@@ -343,7 +439,7 @@ void main()
                     return false;
                 }
                 m_glslang = glslang::InitializeProcess();
-                if (!m_buffers.init(4096, MemTag::Buffer) || !m_pipelines.init(256, MemTag::Buffer) || !m_textures.init(4096, MemTag::Texture) || !m_meshes.init(4096, MemTag::Buffer))
+                if (!m_buffers.init(4096, MemTag::Buffer) || !m_pipelines.init(256, MemTag::Buffer) || !m_textures.init(4096, MemTag::Texture) || !m_meshes.init(4096, MemTag::Buffer) || !m_effects.init(128, MemTag::Buffer))
                 {
                     return false;
                 }
@@ -437,6 +533,65 @@ void main()
                 return handle;
             }
 
+            // A volume of colour, size on each side: RGBA, a slice at a time, its rows top first.
+            Texture createVolume(const u8* pixels, u32 size) override
+            {
+                if (pixels == nullptr || size == 0 || size > 256 || (size & (size - 1)) != 0)
+                {
+                    return {};
+                }
+                TextureSlot t;
+                t.format = VK_FORMAT_R8G8B8A8_UNORM;
+                t.volume = true;
+                t.fullWidth = t.fullHeight = size;
+                t.info.width = t.info.height = size;
+                t.info.bytes = static_cast<size_t>(size) * size * size * 4;
+                VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+                info.imageType = VK_IMAGE_TYPE_3D;
+                info.format = t.format;
+                info.extent = { size, size, size };
+                info.mipLevels = 1;
+                info.arrayLayers = 1;
+                info.samples = VK_SAMPLE_COUNT_1_BIT;
+                info.tiling = VK_IMAGE_TILING_OPTIMAL;
+                info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+                Block staging;
+                bool fine = vkCreateImage(m_device, &info, nullptr, &t.image) == VK_SUCCESS && bindImage(t.image, t.memory) && makeBlock(staging, t.info.bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+                if (fine)
+                {
+                    VkImageViewCreateInfo v = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+                    v.image = t.image;
+                    v.viewType = VK_IMAGE_VIEW_TYPE_3D;
+                    v.format = t.format;
+                    v.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+                    fine = vkCreateImageView(m_device, &v, nullptr, &t.view) == VK_SUCCESS;
+                }
+                VkCommandBuffer once = fine ? beginOnce() : VK_NULL_HANDLE;
+                if (once)
+                {
+                    memcpy(staging.mapped, pixels, t.info.bytes);
+                    VkCommandBuffer drawing = m_commands;
+                    m_commands = once;
+                    barrier(t.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                    VkBufferImageCopy copy = {};
+                    copy.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+                    copy.imageExtent = { size, size, size };
+                    vkCmdCopyBufferToImage(once, staging.buffer, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+                    barrier(t.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    m_commands = drawing;
+                    fine = endOnce(once);
+                }
+                freeBlock(staging);
+                const Texture handle = fine && once ? m_textures.add(t) : Texture();
+                if (!handle)
+                {
+                    freeTexture(t);
+                    return {};
+                }
+                m_textureBytes += t.info.bytes;
+                return handle;
+            }
+
             void destroyTexture(Texture handle) override
             {
                 if (TextureSlot* t = m_textures.get(handle))
@@ -447,6 +602,13 @@ void main()
                     g.view = t->view;
                     g.memory = t->memory;
                     m_frames[m_frame].garbage.push_back(g);
+                    if (t->depthImage)
+                    {
+                        g.image = t->depthImage;
+                        g.view = t->depthView;
+                        g.memory = t->depthMemory;
+                        m_frames[m_frame].garbage.push_back(g);
+                    }
                     throwAway(t->staging);
                     m_textures.remove(handle);
                 }
@@ -477,6 +639,706 @@ void main()
             {
                 const TextureSlot* t = m_textures.get(handle);
                 return t ? t->info : TextureInfo();
+            }
+
+            // --- Pictures drawn into ---
+
+            // Its top row first, as the screen's: one picture, with depth and stencil of its own. See-through until
+            // something is drawn; kept ready to be read between times.
+            Texture createTarget(u32 width, u32 height) override
+            {
+                if (width == 0 || height == 0 || width > 4096 || height > 4096)
+                {
+                    return {};
+                }
+                TextureSlot t;
+                t.format = kScreenFormat;
+                t.fullWidth = width;
+                t.fullHeight = height;
+                t.info.width = width;
+                t.info.height = height;
+                t.info.bytes = static_cast<size_t>(width) * height * 8;
+                VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+                info.imageType = VK_IMAGE_TYPE_2D;
+                info.format = kScreenFormat;
+                info.extent = { width, height, 1 };
+                info.mipLevels = 1;
+                info.arrayLayers = 1;
+                info.samples = VK_SAMPLE_COUNT_1_BIT;
+                info.tiling = VK_IMAGE_TILING_OPTIMAL;
+                info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+                VkImageCreateInfo depth = info;
+                depth.format = m_depthFormat;
+                depth.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+                bool fine = vkCreateImage(m_device, &info, nullptr, &t.image) == VK_SUCCESS && bindImage(t.image, t.memory) &&
+                            vkCreateImage(m_device, &depth, nullptr, &t.depthImage) == VK_SUCCESS && bindImage(t.depthImage, t.depthMemory);
+                if (fine)
+                {
+                    t.view = view(t.image, kScreenFormat, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+                    t.depthView = view(t.depthImage, m_depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 1);
+                    fine = t.view && t.depthView;
+                }
+                VkCommandBuffer once = fine ? beginOnce() : VK_NULL_HANDLE;
+                if (once)
+                {
+                    VkCommandBuffer drawing = m_commands;
+                    m_commands = once;
+                    barrier(t.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                    const VkClearColorValue none = { { 0, 0, 0, 0 } };
+                    const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+                    vkCmdClearColorImage(once, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &none, 1, &range);
+                    barrier(t.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    m_commands = drawing;
+                    fine = endOnce(once);
+                }
+                const Texture handle = fine && once ? m_textures.add(t) : Texture();
+                if (!handle)
+                {
+                    freeTexture(t);
+                    return {};
+                }
+                m_textureBytes += t.info.bytes;
+                return handle;
+            }
+
+            bool beginTarget(Texture handle, const Color& clear, bool keep) override
+            {
+                TextureSlot* t = m_textures.get(handle);
+                if (!m_inFrame || m_drawing || m_shadowing || m_smoothing || t == nullptr || t->depthImage == VK_NULL_HANDLE)
+                {
+                    return false;
+                }
+                endScreen();
+                m_colorFormat = kScreenFormat;
+                barrier(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                barrier(t->depthImage, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+                m_drawing = handle;
+                m_screenWidth = m_width;
+                m_screenHeight = m_height;
+                m_width = t->info.width;
+                m_height = t->info.height;
+                m_colorImage = t->image;
+                m_colorView = t->view;
+                m_drawDepthView = t->depthView;
+                beginScreen(keep ? nullptr : &clear, true);
+                return true;
+            }
+
+            void endTarget() override
+            {
+                if (!m_drawing)
+                {
+                    return;
+                }
+                endSmooth({});
+                endScreen();
+                barrier(m_colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                m_drawing = {};
+                m_width = m_screenWidth;
+                m_height = m_screenHeight;
+                drawToScreen();
+                beginScreen(nullptr, false);
+            }
+
+            // Its pixels, top row first. In a frame, what has been drawn so far is finished first, and the frame goes on.
+            bool readTarget(Texture handle, u8* pixels, size_t bytes) override
+            {
+                const TextureSlot* t = m_textures.get(handle);
+                if (t == nullptr || t->depthImage == VK_NULL_HANDLE || pixels == nullptr || handle == m_drawing || m_shadowing || bytes < static_cast<size_t>(t->info.width) * t->info.height * 4)
+                {
+                    return false;
+                }
+                const size_t size = static_cast<size_t>(t->info.width) * t->info.height * 4;
+                Block read;
+                if (!makeBlock(read, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT))
+                {
+                    return false;
+                }
+                const auto copyOut = [&]()
+                {
+                    barrier(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                    VkBufferImageCopy copy = {};
+                    copy.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+                    copy.imageExtent = { t->info.width, t->info.height, 1 };
+                    vkCmdCopyImageToBuffer(m_commands, t->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, read.buffer, 1, &copy);
+                    barrier(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                };
+                bool fine = false;
+                if (m_inFrame)
+                {
+                    endScreen();
+                    copyOut();
+                    fine = flush();
+                    beginScreen(nullptr, false);
+                }
+                else if (VkCommandBuffer once = beginOnce())
+                {
+                    VkCommandBuffer drawing = m_commands;
+                    m_commands = once;
+                    copyOut();
+                    m_commands = drawing;
+                    fine = endOnce(once);
+                }
+                if (fine)
+                {
+                    memcpy(pixels, read.mapped, size);
+                }
+                freeBlock(read);
+                return fine;
+            }
+
+            // --- Effects: OpenGL's, made Vulkan's as they compile ---
+
+            Effect createEffect(EffectKind kind, const char* source, char* error, size_t errorSize) override
+            {
+                using namespace shaders;
+                char why[2048] = "";
+                EffectSlot slot;
+                slot.kind = kind;
+                bool fine = false;
+                if (source == nullptr)
+                {
+                    snprintf(why, sizeof(why), "no source");
+                }
+                else if (kind == EffectKind::Drawing)
+                {
+                    const char* vertex[1] = { kFlatVertex };
+                    const char* fragment[6] = { "#version 330 core\n", kEffectGlslWords, kDrawingStart, "\n#line 1\n", source, kDrawingMain };
+                    fine = build(vertex, 1, fragment, 6, slot.modules, why, sizeof(why));
+                }
+                else if (kind == EffectKind::Picture)
+                {
+                    const char* vertex[2] = { kMeshCommon, kScreenVertex };
+                    const char* fragment[6] = { "#version 330 core\n", kEffectGlslWords, kEffectPictureStart, "\n#line 1\n", source, kEffectPictureMain };
+                    fine = build(vertex, 2, fragment, 6, slot.modules, why, sizeof(why));
+                }
+                else
+                {
+                    const char* vertex[6] = { kMeshCommon, kEffectGlslWords, kEffectVertexStart, "\n#line 1\n", source, kEffectVertexMain };
+                    const char* fragment[8] = { kMeshCommon, kShade, kMeshFinish, kEffectGlslWords, kEffectSurfaceStart, "\n#line 1\n", source, kEffectSurfaceMain };
+                    fine = build(vertex, 6, fragment, 8, slot.modules, why, sizeof(why));
+                }
+                if (error && errorSize)
+                {
+                    snprintf(error, errorSize, "%s", why);
+                }
+                const Effect handle = fine ? m_effects.add(slot) : Effect();
+                if (!handle)
+                {
+                    freeModules(slot.modules);
+                }
+                return handle;
+            }
+
+            // Its shaders and pipelines go once no frame in flight is using them.
+            void destroyEffect(Effect handle) override
+            {
+                EffectSlot* slot = m_effects.get(handle);
+                if (slot == nullptr)
+                {
+                    return;
+                }
+                Frame& f = m_frames[m_frame];
+                for (size_t i = 0; i < m_cache.size();)
+                {
+                    if (m_cache[i].fs == slot->modules[1])
+                    {
+                        Garbage g;
+                        g.pipeline = m_cache[i].pipeline;
+                        f.garbage.push_back(g);
+                        m_cache[i] = m_cache.back();
+                        m_cache.pop_back();
+                        continue;
+                    }
+                    i++;
+                }
+                for (VkShaderModule m : slot->modules)
+                {
+                    Garbage g;
+                    g.module = m;
+                    f.garbage.push_back(g);
+                }
+                m_effects.remove(handle);
+            }
+
+            void setEffectTextures(Effect handle, Texture first, Texture second) override
+            {
+                if (EffectSlot* slot = m_effects.get(handle))
+                {
+                    slot->extras[0] = first;
+                    slot->extras[1] = second;
+                }
+            }
+
+            bool applyEffect(Effect handle, const float (&values)[16], float time, const Scissor& area) override
+            {
+                const EffectSlot* slot = m_effects.get(handle);
+                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || slot == nullptr || slot->kind != EffectKind::Picture || !copyTargets())
+                {
+                    return false;   // for the screen only
+                }
+                copyPicture();
+                const u32 at = setValues(values, time, area);
+                seeDepth();
+                Images images = imagesOf(m_copy);
+                images[14] = depthImage();
+                extras(images, *slot);
+                pass(slot->modules, images, at, nullptr, area, kReplace);
+                return true;
+            }
+
+            bool blur(float pixels, const Scissor& area) override
+            {
+                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || pixels <= 0 || !copyTargets())
+                {
+                    return false;
+                }
+                copyPicture();
+                // Halved until a pixel there is about as wide as the blur, then back.
+                u32 levels = 1;
+                while (levels < kBlurs && static_cast<float>(1u << levels) < pixels * static_cast<float>(m_height) / 720.0f)
+                {
+                    levels++;
+                }
+                const Scissor all;
+                const auto step = [&](float what, u32 width, u32 height)
+                {
+                    const float values[16] = { what, 0, 1, 0, 1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height) };
+                    return setValues(values, 0, all);
+                };
+                const VkShaderModule (&blurs)[2] = m_passModules[static_cast<u32>(Pass::Blur)];
+                for (u32 i = 0; i < levels; i++)
+                {
+                    const Work& from = i == 0 ? m_copy : m_blurs[i - 1];
+                    pass(blurs, imagesOf(from), step(1, from.width, from.height), &m_blurs[i], all, kReplace);
+                }
+                for (u32 i = levels - 1; i > 0; i--)
+                {
+                    pass(blurs, imagesOf(m_blurs[i]), step(2, m_blurs[i].width, m_blurs[i].height), &m_blurs[i - 1], all, kReplace);
+                }
+                pass(blurs, imagesOf(m_blurs[0]), step(2, m_blurs[0].width, m_blurs[0].height), nullptr, all, kReplace, area);
+                return true;
+            }
+
+            bool bloom(const Bloom& bloom, const Scissor& area) override
+            {
+                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || bloom.strength <= 0 || !copyTargets())
+                {
+                    return false;
+                }
+                copyPicture();
+                spill(m_copy, nullptr, bloom.threshold, bloom.spread, bloom.strength, area);
+                return true;
+            }
+
+            bool grade(Texture table, float strength, const Scissor& area) override
+            {
+                const TextureSlot* t = m_textures.get(table);
+                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || t == nullptr || !t->volume || !copyTargets() || !passModules(Pass::Grade))
+                {
+                    return false;
+                }
+                copyPicture();
+                const float values[16] = { strength, static_cast<float>(t->info.width) };
+                Images images = imagesOf(m_copy);
+                images[6] = { sampler(Filter::Linear, Wrap::Clamp, 0, false), t->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                pass(m_passModules[static_cast<u32>(Pass::Grade)], images, setValues(values, 0, {}), nullptr, {}, kReplace, area);
+                return true;
+            }
+
+            bool seesDepth() const override { return true; }
+            bool floatPictures() const override { return true; }
+
+            bool spaceLook(const SpaceLook& look, const Scissor& area) override
+            {
+                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || !m_viewDrawn || !copyTargets() || !workTargets())
+                {
+                    return false;
+                }
+                const float scale = static_cast<float>(m_height) / 720.0f;
+                const auto modules = [&](Pass which) -> const VkShaderModule (&)[2] { return m_passModules[static_cast<u32>(which)]; };
+                const auto run = [&](Pass which, const float (&values)[16], const Work* extra)
+                {
+                    copyPicture();
+                    const u32 at = setValues(values, 0, area);
+                    seeDepth();
+                    pass(modules(which), spaceImages(extra), at, nullptr, area, kReplace);
+                };
+                if (look.occlusion > 0)
+                {
+                    const float values[16] = { look.occlusion, look.occlusionRadius };
+                    copyPicture();
+                    const u32 at = setValues(values, 0, area);
+                    seeDepth();
+                    pass(modules(Pass::Occlusion), spaceImages(nullptr), at, &m_work, area, kReplace);
+                    run(Pass::Occlude, values, &m_work);
+                }
+                if (look.reflections > 0)
+                {
+                    const float values[16] = { look.reflections };
+                    run(Pass::Reflect, values, nullptr);
+                }
+                if (look.focus > 0 && look.focusBlur > 0)
+                {
+                    const float values[16] = { look.focus, look.focusDepth, look.focusFalloff, look.focusBlur * scale, look.bokeh };
+                    run(Pass::Focus, values, nullptr);
+                }
+                if (look.exposure > 0)
+                {
+                    // How bright it is, a little of the way there each frame; all of the way the first.
+                    const float measure[16] = { m_metered ? look.exposureAdapt : 1.0f };
+                    copyPicture();
+                    pass(modules(Pass::Meter), spaceImages(nullptr), setValues(measure, 0, area), &m_meter, {}, kMix);
+                    m_metered = true;
+                    const float values[16] = { 0, look.exposure, look.exposureRange > 1 ? look.exposureRange : 1 };
+                    run(Pass::Expose, values, &m_meter);
+                }
+                else
+                {
+                    m_metered = false;
+                }
+                return true;
+            }
+
+            // Drawn in float colour, from what the screen has so far, over the screen's own depth.
+            bool beginHdr() override
+            {
+                if (m_drawing || m_smoothing || !m_inFrame || m_hdrOn || m_shadowing || !copyTargets() || !passModules(Pass::Tonemap))
+                {
+                    return false;
+                }
+                if (m_hdr.image == VK_NULL_HANDLE && !makeWork(m_hdr, kBrightFormat, m_width, m_height))
+                {
+                    return false;
+                }
+                endScreen();
+                barrier(m_screenImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                barrier(m_hdr.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                blit(m_screenImage, m_hdr.image, m_width, m_height);
+                barrier(m_hdr.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                barrier(m_screenImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                m_hdrOn = true;
+                drawToScreen();
+                return true;
+            }
+
+            void endHdr(const Hdr& hdr, const Scissor& area) override
+            {
+                if (!m_hdrOn || m_drawing)
+                {
+                    return;
+                }
+                endSmooth({});
+                endScreen();
+                barrier(m_hdr.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                m_hdrOn = false;
+                drawToScreen();
+                if (hdr.bloom > 0)
+                {
+                    spill(m_hdr, &m_hdr, hdr.threshold, hdr.spread, hdr.bloom, area);
+                }
+                const float values[16] = { hdr.exposure > 0 ? hdr.exposure : 1 };
+                pass(m_passModules[static_cast<u32>(Pass::Tonemap)], imagesOf(m_hdr), setValues(values, 0, {}), nullptr, {}, kReplace, area);
+            }
+
+            // --- Many samples to a pixel ---
+
+            // On the screen, over what it has so far; in a picture, over what that has, with buffers of its size.
+            bool beginSmooth(u32 samples) override
+            {
+                const VkSampleCountFlags can = m_properties.limits.framebufferColorSampleCounts & m_properties.limits.framebufferDepthSampleCounts & m_properties.limits.framebufferStencilSampleCounts;
+                if (!m_inFrame || m_smoothing || m_shadowing || samples < 2 || samples > 64 || (samples & (samples - 1)) != 0 || (can & samples) == 0 || !passModules(Pass::Copy))
+                {
+                    return false;
+                }
+                Smooth& m = m_smooths[m_drawing ? 1 : 0];
+                if (m.color.image && (m.color.width != m_width || m.color.height != m_height || m.samples != samples || m.color.format != m_colorFormat))
+                {
+                    throwAway(m.color);
+                    throwAway(m.depth);
+                }
+                if (m.color.image == VK_NULL_HANDLE && !makeSmooth(m, samples))
+                {
+                    return false;
+                }
+                endScreen();
+                // What is there so far, under what is drawn now: drawn into its samples, as nothing copies into many.
+                barrier(m_colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                barrier(m.color.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                barrier(m.depth.image, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+                m_samples = samples;
+                const VkShaderModule (&copy)[2] = m_passModules[static_cast<u32>(Pass::Copy)];
+                VkPipeline seed = cached(copy[1], m_colorFormat, kSmoothSeed, [&]()
+                {
+                    PipelineShape shape;
+                    shape.vs = copy[0];
+                    shape.fs = copy[1];
+                    shape.blends[0] = passBlend(kReplace);
+                    shape.formats[0] = m_colorFormat;
+                    return shape;
+                });
+                Images images = defaults();
+                images[4] = { sampler(Filter::Nearest, Wrap::Clamp, 0, false), m_colorView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                VkDescriptorSet set = seed ? setOf(images) : VK_NULL_HANDLE;
+                if (set)
+                {
+                    VkRenderingAttachmentInfo color = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+                    color.imageView = m.color.view;
+                    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                    color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                    VkRenderingInfo rendering = { VK_STRUCTURE_TYPE_RENDERING_INFO };
+                    rendering.renderArea = { { 0, 0 }, { m_width, m_height } };
+                    rendering.layerCount = 1;
+                    rendering.colorAttachmentCount = 1;
+                    rendering.pColorAttachments = &color;
+                    vkCmdBeginRendering(m_commands, &rendering);
+                    const VkViewport viewport = { 0, static_cast<float>(m_height), static_cast<float>(m_width), -static_cast<float>(m_height), 0, 1 };
+                    vkCmdSetViewport(m_commands, 0, 1, &viewport);
+                    const VkRect2D all = { { 0, 0 }, { m_width, m_height } };
+                    vkCmdSetScissor(m_commands, 0, 1, &all);
+                    vkCmdBindPipeline(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, seed);
+                    const u32 offsets[kBlocks] = {};
+                    vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
+                    vkCmdDraw(m_commands, 3, 1, 0, 0);
+                    vkCmdEndRendering(m_commands);
+                }
+                barrier(m_colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                m_smoothWasImage = m_colorImage;
+                m_smoothWasView = m_colorView;
+                m_smoothWasDepth = m_drawDepthView;
+                m_colorImage = m.color.image;
+                m_colorView = m.color.view;
+                m_drawDepthView = m.depth.view;
+                m_smoothing = &m;
+                beginScreen(nullptr, true);
+                return true;
+            }
+
+            // The samples come to one a pixel: what is outside the view was drawn in, and comes back the same.
+            void endSmooth(const Scissor&) override
+            {
+                if (!m_smoothing)
+                {
+                    return;
+                }
+                const Smooth& m = *m_smoothing;
+                endScreen();
+                m_smoothing = nullptr;
+                m_samples = 1;
+                m_colorImage = m_smoothWasImage;
+                m_colorView = m_smoothWasView;
+                m_drawDepthView = m_smoothWasDepth;
+                barrier(m.color.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                barrier(m_colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                VkImageResolve whole = {};
+                whole.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+                whole.dstSubresource = whole.srcSubresource;
+                whole.extent = { m.color.width, m.color.height, 1 };
+                vkCmdResolveImage(m_commands, m.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_colorImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &whole);
+                barrier(m_colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            }
+
+            // --- Particles on the GPU ---
+
+            Swarm createSwarm(u32 most) override
+            {
+                u32 slot = 0;
+                while (slot < kSwarms && m_swarmSlots[slot].used)
+                {
+                    slot++;
+                }
+                if (slot == kSwarms || !swarmPrograms())
+                {
+                    return {};
+                }
+                SwarmSlot& s = m_swarmSlots[slot];
+                s = SwarmSlot();
+                s.side = 64;
+                while (s.side * s.side < most && s.side < 1024)
+                {
+                    s.side *= 2;
+                }
+                s.used = true;
+                const Swarm handle{ slot + 1 };
+                // None alive: no age, no life.
+                for (u32 i = 0; i < 2; i++)
+                {
+                    for (u32 k = 0; k < 2; k++)
+                    {
+                        if (!makeWork(s.state[i][k], VK_FORMAT_R32G32B32A32_SFLOAT, s.side, s.side))
+                        {
+                            destroySwarm(handle);
+                            return {};
+                        }
+                    }
+                }
+                return handle;
+            }
+
+            void destroySwarm(Swarm handle) override
+            {
+                SwarmSlot* s = swarmOf(handle);
+                if (s == nullptr)
+                {
+                    return;
+                }
+                for (u32 i = 0; i < 2; i++)
+                {
+                    for (u32 k = 0; k < 2; k++)
+                    {
+                        throwAway(s->state[i][k]);
+                    }
+                }
+                *s = SwarmSlot();
+            }
+
+            u32 swarmSize(Swarm handle) const override
+            {
+                return handle.value >= 1 && handle.value <= kSwarms && m_swarmSlots[handle.value - 1].used ? m_swarmSlots[handle.value - 1].side * m_swarmSlots[handle.value - 1].side : 0;
+            }
+
+            void stepSwarm(Swarm handle, const SwarmLook& look, const SwarmStart* fresh, u32 count, float seconds, float time) override
+            {
+                SwarmSlot* s = swarmOf(handle);
+                if (s == nullptr || !m_inFrame || m_shadowing || m_smoothing)
+                {
+                    return;
+                }
+                const u32 values = swarmValues(*s, look, seconds, time);
+                const u32 other = 1 - s->current;
+                const VkFormat formats[2] = { VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT };
+                VkPipeline step = cached(m_swarmModules[0][1], formats[0], kSwarmStep, [&]()
+                {
+                    PipelineShape shape;
+                    shape.vs = m_swarmModules[0][0];
+                    shape.fs = m_swarmModules[0][1];
+                    shape.colors = 2;
+                    shape.formats[0] = shape.formats[1] = formats[0];
+                    shape.blends[0] = shape.blends[1] = blendOf(Blend::None);
+                    return shape;
+                });
+                const VkVertexInputBindingDescription binding = { 0, sizeof(SwarmStart), VK_VERTEX_INPUT_RATE_VERTEX };
+                const VkVertexInputAttributeDescription attributes[2] = { { 0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0 }, { 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16 } };
+                VkPipeline born = cached(m_swarmModules[1][1], formats[0], kSwarmFresh, [&]()
+                {
+                    PipelineShape shape;
+                    shape.vs = m_swarmModules[1][0];
+                    shape.fs = m_swarmModules[1][1];
+                    shape.bindings = &binding;
+                    shape.bindingCount = 1;
+                    shape.attributes = attributes;
+                    shape.attributeCount = 2;
+                    shape.topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
+                    shape.colors = 2;
+                    shape.formats[0] = shape.formats[1] = formats[0];
+                    shape.blends[0] = shape.blends[1] = blendOf(Blend::None);
+                    return shape;
+                });
+                Images images = defaults();
+                const VkSampler nearest = sampler(Filter::Nearest, Wrap::Clamp, 0, false);
+                images[16] = { nearest, s->state[s->current][0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                images[17] = { nearest, s->state[s->current][1].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                VkDescriptorSet set = step && born ? setOf(images) : VK_NULL_HANDLE;
+                if (set == VK_NULL_HANDLE)
+                {
+                    return;
+                }
+                endScreen();
+                VkRenderingAttachmentInfo colors[2] = { { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO }, { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO } };
+                for (u32 k = 0; k < 2; k++)
+                {
+                    barrier(s->state[other][k].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                    colors[k].imageView = s->state[other][k].view;
+                    colors[k].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                    colors[k].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;   // every pixel is stepped
+                    colors[k].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                }
+                VkRenderingInfo rendering = { VK_STRUCTURE_TYPE_RENDERING_INFO };
+                rendering.renderArea = { { 0, 0 }, { s->side, s->side } };
+                rendering.layerCount = 1;
+                rendering.colorAttachmentCount = 2;
+                rendering.pColorAttachments = colors;
+                vkCmdBeginRendering(m_commands, &rendering);
+                // Rows go down here, as the pictures' do, and stay so throughout: the viewport isn't turned over.
+                const VkViewport viewport = { 0, 0, static_cast<float>(s->side), static_cast<float>(s->side), 0, 1 };
+                vkCmdSetViewport(m_commands, 0, 1, &viewport);
+                const VkRect2D all = { { 0, 0 }, { s->side, s->side } };
+                vkCmdSetScissor(m_commands, 0, 1, &all);
+                const u32 offsets[kBlocks] = { 0, 0, values, 0 };
+                vkCmdBindPipeline(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, step);
+                vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
+                vkCmdDraw(m_commands, 3, 1, 0, 0);
+                // Those that are new, after the newest, in place of the oldest.
+                count = count < kFreshMost ? count : kFreshMost;
+                count = count < s->side * s->side ? count : s->side * s->side;
+                Frame& f = m_frames[m_frame];
+                const VkDeviceSize bytes = static_cast<VkDeviceSize>(count) * sizeof(SwarmStart);
+                if (fresh && count && f.copied + bytes <= f.copies.size)
+                {
+                    memcpy(static_cast<u8*>(f.copies.mapped) + f.copied, fresh, static_cast<size_t>(bytes));
+                    const VkDeviceSize at = f.copied;
+                    f.copied += bytes;
+                    vkCmdBindPipeline(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, born);
+                    vkCmdBindVertexBuffers(m_commands, 0, 1, &f.copies.buffer, &at);
+                    vkCmdDraw(m_commands, count, 1, 0, 0);
+                    s->next = (s->next + count) % (s->side * s->side);
+                }
+                vkCmdEndRendering(m_commands);
+                for (u32 k = 0; k < 2; k++)
+                {
+                    barrier(s->state[other][k].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                }
+                s->current = other;
+                m_bound = VK_NULL_HANDLE;
+                m_current.draws += 2;
+            }
+
+            void drawSwarm(Swarm handle, const SwarmLook& look) override
+            {
+                SwarmSlot* s = swarmOf(handle);
+                if (s == nullptr || !m_inFrame || m_shadowing)
+                {
+                    return;
+                }
+                const u32 values = swarmValues(*s, look, 0, 0);
+                const u32 blend = static_cast<u32>(look.blend);
+                VkPipeline chosen = cached(m_swarmModules[2][1], m_colorFormat, kSwarmDraw + blend, [&]()
+                {
+                    PipelineShape shape;
+                    shape.vs = m_swarmModules[2][0];
+                    shape.fs = m_swarmModules[2][1];
+                    shape.formats[0] = m_colorFormat;
+                    shape.blends[0] = blendOf(look.blend);
+                    shape.depth = true;
+                    return shape;
+                });
+                Images images = defaults();
+                const VkSampler nearest = sampler(Filter::Nearest, Wrap::Clamp, 0, false);
+                images[16] = { nearest, s->state[s->current][0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                images[17] = { nearest, s->state[s->current][1].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                if (const TextureSlot* picture = look.texture ? m_textures.get(look.texture) : nullptr)
+                {
+                    if (!picture->volume && look.texture != m_drawing)
+                    {
+                        images[18] = { sampler(Filter::Linear, Wrap::Clamp, 0, picture->mips > 1), picture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                    }
+                }
+                VkDescriptorSet set = chosen ? setOf(images) : VK_NULL_HANDLE;
+                if (set == VK_NULL_HANDLE)
+                {
+                    m_current.rejected++;
+                    return;
+                }
+                resume();
+                enterSpace();
+                bindSpace(chosen);
+                vkCmdSetCullMode(m_commands, VK_CULL_MODE_NONE);
+                vkCmdSetDepthWriteEnable(m_commands, VK_FALSE);
+                const u32 offsets[kBlocks] = { 0, 0, values, 0 };
+                vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
+                vkCmdDraw(m_commands, s->side * s->side * 6, 1, 0, 0);
+                m_current.draws++;
             }
 
             // --- A frame ---
@@ -531,7 +1393,9 @@ void main()
                 now.used = 0;
                 now.copied = 0;
                 m_inFrame = true;
-                beginScreen(&clear);
+                m_viewDrawn = false;
+                drawToScreen();
+                beginScreen(&clear, true);
                 m_current = {};
                 m_streamed = 0;
                 return true;
@@ -563,8 +1427,12 @@ void main()
                     return;
                 }
                 const bool write = draw.stencil == Stencil::Write;
+                const EffectSlot* shading = draw.effect && !write ? m_effects.get(draw.effect) : nullptr;
+                shading = shading && shading->kind == EffectKind::Drawing ? shading : nullptr;
+                resume();
                 leaveSpace();
-                VkPipeline chosen = flat(pipeline->blend, pipeline->topology == Topology::Lines, !write);
+                const bool lines = pipeline->topology == Topology::Lines;
+                VkPipeline chosen = shading ? drawingPipeline(*shading, pipeline->blend, lines) : flat(pipeline->blend, lines, !write, bright());
                 if (chosen == VK_NULL_HANDLE)
                 {
                     m_current.rejected++;
@@ -611,14 +1479,32 @@ void main()
                 memcpy(push, draw.transform.m, 64);
                 const float cut = write ? 0.5f : 0.0f;
                 memcpy(push + 64, &cut, 4);
-                vkCmdPushConstants(m_commands, m_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes, push);
-                VkDescriptorSet set = picture(*texture, draw.filter);
-                if (set == VK_NULL_HANDLE)
+                vkCmdPushConstants(m_commands, shading ? m_spaceLayout : m_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes, push);
+                if (shading)
                 {
-                    m_current.rejected++;
-                    return;
+                    // Its picture, its own two more, and its values.
+                    Images images = defaults();
+                    images[4] = { sampler(draw.filter, texture->wrap == Wrap::Usual ? Wrap::Clamp : texture->wrap, texture->anisotropy, texture->mips > 1), texture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                    extras(images, *shading);
+                    VkDescriptorSet set = setOf(images);
+                    if (set == VK_NULL_HANDLE)
+                    {
+                        m_current.rejected++;
+                        return;
+                    }
+                    const u32 offsets[kBlocks] = { 0, 0, 0, setValues(draw.values, draw.time, {}) };
+                    vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
                 }
-                vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_layout, 0, 1, &set, 0, nullptr);
+                else
+                {
+                    VkDescriptorSet set = picture(*texture, draw.filter);
+                    if (set == VK_NULL_HANDLE)
+                    {
+                        m_current.rejected++;
+                        return;
+                    }
+                    vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_layout, 0, 1, &set, 0, nullptr);
+                }
                 const VkBuffer vertices = buffer ? buffer->block.buffer : m_frames[m_frame].stream.buffer;
                 const VkDeviceSize offset = 0;
                 vkCmdBindVertexBuffers(m_commands, 0, 1, &vertices, &offset);
@@ -630,6 +1516,16 @@ void main()
             void endFrame() override
             {
                 NX_ASSERT(m_inFrame);
+                endTarget();
+                endSmooth({});
+                if (m_hdrOn)
+                {
+                    // Left on: brought back as it is.
+                    endScreen();
+                    barrier(m_hdr.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    m_hdrOn = false;
+                    drawToScreen();
+                }
                 m_inFrame = false;
                 Frame& f = m_frames[m_frame];
                 endScreen();
@@ -719,8 +1615,15 @@ void main()
             void beginView(const View& view) override
             {
                 NX_ASSERT(m_inFrame && !m_shadowing);
+                resume();
                 ViewUniforms u;
                 fillView(u, view, false);   // the shadow map's rows go down, as Direct3D's do: the viewport turns over
+                m_swarmViewProjection = u.viewProjection;
+                m_swarmRight = view.right.normalized();
+                m_swarmUp = view.up.normalized();
+                m_viewTime = view.time;
+                sceneOf(view, m_scene);
+                m_viewDrawn = m_viewDrawn || !m_drawing;
                 const TextureSlot* sky = view.skyPicture ? m_textures.get(view.skyPicture) : nullptr;
                 u.skyInfo[0] = sky ? 1.0f : 0.0f;
                 u.skyInfo[1] = sky ? mipsOf(sky->info.width, sky->info.height) : 0.0f;
@@ -750,12 +1653,15 @@ void main()
                 const u32 copies = m_copies ? m_copyCount : 1;
                 const Program program = m_shadowing ? (m_copies ? Program::ShadowCopies : Program::Shadow) : (m_copies ? Program::MeshCopies : Program::Mesh);
                 const bool lines = draw.lines && !m_shadowing && m_lines;
-                VkPipeline chosen = space(program, m_shadowing ? Blend::None : draw.blend, lines);
+                const EffectSlot* effect = draw.effect && !m_shadowing && !m_copies ? m_effects.get(draw.effect) : nullptr;
+                effect = effect && effect->kind == EffectKind::Surface ? effect : nullptr;
+                VkPipeline chosen = effect ? surfacePipeline(*effect, draw.blend, lines) : space(program, m_shadowing ? Blend::None : draw.blend, lines, !m_shadowing && bright());
                 if (chosen == VK_NULL_HANDLE)
                 {
                     m_current.rejected++;
                     return;
                 }
+                resume();
                 enterSpace();
                 bindSpace(chosen);
                 vkCmdSetCullMode(m_commands, !m_shadowing && draw.cull == Cull::Back && !draw.lines ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE);
@@ -764,13 +1670,13 @@ void main()
                 fillObject(u, draw);
                 const u32 object = uniforms(&u, sizeof(u));
                 const Texture maps[4] = { draw.normalMap, draw.materialMap, draw.emissiveMap, draw.occlusionMap };
-                VkDescriptorSet set = spaceSet(*texture, draw.repeat, draw.physical ? maps : nullptr);
+                VkDescriptorSet set = spaceSet(*texture, draw.repeat, draw.physical ? maps : nullptr, draw.volume, effect);
                 if (set == VK_NULL_HANDLE)
                 {
                     m_current.rejected++;
                     return;
                 }
-                const u32 offsets[kBlocks] = { m_viewOffset, object, 0, 0 };
+                const u32 offsets[kBlocks] = { m_viewOffset, object, 0, effect ? setValues(draw.values, m_viewTime, {}) : 0 };
                 vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
                 const VkDeviceSize zero = 0;
                 vkCmdBindVertexBuffers(m_commands, 0, 1, &m->vertices.buffer, &zero);
@@ -861,6 +1767,7 @@ void main()
                 rendering.layerCount = 1;
                 rendering.pDepthAttachment = &depth;
                 vkCmdBeginRendering(m_commands, &rendering);
+                m_rendering = true;
                 const float size = static_cast<float>(tile < 0 ? kShadowSize : kShadowSize / 2);
                 const float x = tile < 0 ? 0.0f : static_cast<float>((tile % 2) * (kShadowSize / 2));
                 const float y = tile < 0 ? 0.0f : static_cast<float>((tile / 2) * (kShadowSize / 2));
@@ -878,10 +1785,10 @@ void main()
             void endShadows() override
             {
                 NX_ASSERT(m_shadowing);
-                vkCmdEndRendering(m_commands);
+                endScreen();
                 layerBarrier(m_shadowSlice, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 m_shadowing = false;
-                beginScreen(nullptr);
+                beginScreen(nullptr, false);
             }
 
             // The last picture drawn, read back from the engine's own, which is left ready to be copied from.
@@ -1206,7 +2113,7 @@ void main()
                 depth.arrayLayers = 1;
                 depth.samples = VK_SAMPLE_COUNT_1_BIT;
                 depth.tiling = VK_IMAGE_TILING_OPTIMAL;
-                depth.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+                depth.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
                 if (vkCreateImage(m_device, &depth, nullptr, &m_depthImage) != VK_SUCCESS || !bindImage(m_depthImage, m_depthMemory))
                 {
                     return false;
@@ -1225,6 +2132,7 @@ void main()
 
             void freeSwapchain()
             {
+                freeWorks();   // the screen's size
                 for (VkImageView v : m_swapViews)
                 {
                     vkDestroyImageView(m_device, v, nullptr);
@@ -1321,9 +2229,9 @@ void main()
 
             // The 2D pipeline for a blend, lines or triangles, and whether colour is written (not while marking a mask).
             // Everything else is set as each draw is made.
-            VkPipeline flat(Blend blend, bool lines, bool colour)
+            VkPipeline flat(Blend blend, bool lines, bool colour, bool bright)
             {
-                const u32 key = (static_cast<u32>(blend) * 2 + (lines ? 1 : 0)) * 2 + (colour ? 1 : 0);
+                const u32 key = (((static_cast<u32>(blend) * 2 + (lines ? 1 : 0)) * 2 + (colour ? 1 : 0)) * 2 + (bright ? 1 : 0)) * 2 + (m_samples > 1 ? 1 : 0);
                 if (key >= kFlatPipelines)
                 {
                     return VK_NULL_HANDLE;
@@ -1359,7 +2267,7 @@ void main()
                 raster.polygonMode = VK_POLYGON_MODE_FILL;
                 raster.lineWidth = 1;
                 VkPipelineMultisampleStateCreateInfo samples = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
-                samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+                samples.rasterizationSamples = static_cast<VkSampleCountFlagBits>(m_samples);
                 VkPipelineDepthStencilStateCreateInfo depth = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
                 const BlendSpec b = blendSpec(blend);
                 VkPipelineColorBlendAttachmentState attachment = {};
@@ -1383,7 +2291,7 @@ void main()
                 dynamics.pDynamicStates = dynamic;
                 VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
                 rendering.colorAttachmentCount = 1;
-                rendering.pColorAttachmentFormats = &kScreenFormat;
+                rendering.pColorAttachmentFormats = bright ? &kBrightFormat : &kScreenFormat;
                 rendering.depthAttachmentFormat = m_depthFormat;
                 rendering.stencilAttachmentFormat = m_depthFormat;
                 VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
@@ -1473,7 +2381,7 @@ void main()
                 {
                     if (f.pool == f.pools.size())
                     {
-                        const VkDescriptorPoolSize sizes[2] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSetsPerPool * 4 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kSetsPerPool } };
+                        const VkDescriptorPoolSize sizes[2] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSetsPerPool * 16 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kSetsPerPool } };
                         VkDescriptorPoolCreateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
                         info.maxSets = kSetsPerPool;
                         info.poolSizeCount = 2;
@@ -1616,6 +2524,8 @@ void main()
                     vkDestroyImage(m_device, g.image, nullptr);
                     vkDestroyBuffer(m_device, g.buffer, nullptr);
                     vkFreeMemory(m_device, g.memory, nullptr);
+                    vkDestroyPipeline(m_device, g.pipeline, nullptr);
+                    vkDestroyShaderModule(m_device, g.module, nullptr);
                 }
                 f.garbage.clear();
             }
@@ -1667,6 +2577,9 @@ void main()
                 vkDestroyImageView(m_device, t.view, nullptr);
                 vkDestroyImage(m_device, t.image, nullptr);
                 vkFreeMemory(m_device, t.memory, nullptr);
+                vkDestroyImageView(m_device, t.depthView, nullptr);
+                vkDestroyImage(m_device, t.depthImage, nullptr);
+                vkFreeMemory(m_device, t.depthMemory, nullptr);
                 freeBlock(t.staging);
                 t = TextureSlot();
             }
@@ -1785,11 +2698,12 @@ void main()
 
             // --- The screen's drawing, stopped and begun again around what is drawn elsewhere ---
 
-            // clear: the colour to clear it to, at the start of a frame; otherwise it goes on from what it has.
-            void beginScreen(const Color* clear)
+            // Into the screen, or the picture being drawn into. clear: the colour to clear it to; otherwise it goes on
+            // from what it has. Depth and stencil are cleared too, or kept.
+            void beginScreen(const Color* clear, bool clearDepth)
             {
                 VkRenderingAttachmentInfo color = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-                color.imageView = m_screenView;
+                color.imageView = m_colorView;
                 color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
                 color.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
                 color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -1798,9 +2712,9 @@ void main()
                     color.clearValue.color = { { clear->r, clear->g, clear->b, clear->a } };
                 }
                 VkRenderingAttachmentInfo depth = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-                depth.imageView = m_depthView;
+                depth.imageView = m_drawDepthView;
                 depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-                depth.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+                depth.loadOp = clearDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
                 depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
                 depth.clearValue.depthStencil = { 1.0f, 0 };
                 VkRenderingInfo rendering = { VK_STRUCTURE_TYPE_RENDERING_INFO };
@@ -1811,12 +2725,55 @@ void main()
                 rendering.pDepthAttachment = &depth;
                 rendering.pStencilAttachment = &depth;
                 vkCmdBeginRendering(m_commands, &rendering);
+                m_rendering = true;
                 m_bound = VK_NULL_HANDLE;
                 m_space = true;   // so that the next 2D draw sets the whole screen's viewport
                 leaveSpace();
             }
 
-            void endScreen() { vkCmdEndRendering(m_commands); }
+            void endScreen()
+            {
+                if (m_rendering)
+                {
+                    vkCmdEndRendering(m_commands);
+                    m_rendering = false;
+                }
+            }
+
+            // Drawing goes on into what it was, after a pass or a copy stopped it.
+            void resume()
+            {
+                if (!m_rendering)
+                {
+                    beginScreen(nullptr, false);
+                }
+            }
+
+            // The screen, or while light brighter than white is on, the float picture in its place.
+            void drawToScreen()
+            {
+                m_colorImage = m_hdrOn ? m_hdr.image : m_screenImage;
+                m_colorView = m_hdrOn ? m_hdr.view : m_screenView;
+                m_colorFormat = m_hdrOn ? kBrightFormat : kScreenFormat;
+                m_drawDepthView = m_depthView;
+            }
+
+            bool bright() const { return m_colorFormat == kBrightFormat; }
+
+            // What the frame has drawn so far, run and waited for; the frame goes on in the same commands. Outside
+            // drawing: endScreen first, beginScreen after.
+            bool flush()
+            {
+                vkEndCommandBuffer(m_commands);
+                VkSubmitInfo submit = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+                submit.commandBufferCount = 1;
+                submit.pCommandBuffers = &m_commands;
+                const bool fine = vkQueueSubmit(m_queue, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS && vkQueueWaitIdle(m_queue) == VK_SUCCESS;
+                VkCommandBufferBeginInfo begin = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+                begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+                vkBeginCommandBuffer(m_commands, &begin);
+                return fine;
+            }
 
             // The viewport for space: the view's area, or all of it; and back for 2D.
             void enterSpace()
@@ -1883,40 +2840,40 @@ void main()
                 return static_cast<u32>(at);
             }
 
-            // The set a draw in space reads: the blocks, its picture, the shadow map, a volume, its material's maps and
-            // the sky's picture. White, or nothing, for those it hasn't.
-            VkDescriptorSet spaceSet(const TextureSlot& texture, bool repeat, const Texture* maps)
+            // What every set binds, from 4 on, by binding: white, the shadow map and a white volume, unless a draw says.
+            struct Images
+            {
+                VkDescriptorImageInfo at[kSpaceBindings - kBlocks];
+                VkDescriptorImageInfo& operator[](u32 binding) { return at[binding - kBlocks]; }
+            };
+
+            Images defaults()
+            {
+                Images images;
+                const TextureSlot* white = m_textures.get(m_white);
+                const VkSampler usual = sampler(Filter::Linear, Wrap::Clamp, 0, false);
+                for (VkDescriptorImageInfo& i : images.at)
+                {
+                    i = { usual, white->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                }
+                images[5] = { m_shadowSampler, m_shadowView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                images[6] = { sampler(Filter::Linear, Wrap::Repeat, 0, false), m_volumeView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                return images;
+            }
+
+            // A set for this frame: the blocks, each at an offset given as it is bound, and the pictures.
+            VkDescriptorSet setOf(const Images& images)
             {
                 VkDescriptorSet set = allocate(m_spaceSetLayout);
                 if (set == VK_NULL_HANDLE)
                 {
                     return set;
                 }
-                const TextureSlot* white = m_textures.get(m_white);
-                const TextureSlot* sky = m_skyPicture ? m_textures.get(m_skyPicture) : nullptr;
                 VkDescriptorBufferInfo blocks[kBlocks];
                 for (u32 b = 0; b < kBlocks; b++)
                 {
                     blocks[b] = { m_frames[m_frame].uniforms.buffer, 0, kBlockBytes };
                 }
-                VkDescriptorImageInfo images[kSpaceBindings - kBlocks] = {};
-                const VkSampler usual = sampler(Filter::Linear, repeat ? Wrap::Repeat : Wrap::Clamp, texture.anisotropy, texture.mips > 1);
-                const auto put = [&](u32 binding, const TextureSlot* t, VkSampler s)
-                {
-                    const TextureSlot* use = t ? t : white;
-                    images[binding - kBlocks] = { s, use->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-                };
-                put(4, &texture, usual);
-                images[5 - kBlocks] = { m_shadowSampler, m_shadowView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-                images[6 - kBlocks] = { sampler(Filter::Linear, Wrap::Repeat, 0, false), m_volumeView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-                for (u32 k = 0; k < 4; k++)
-                {
-                    put(7 + k, maps && maps[k] ? m_textures.get(maps[k]) : nullptr, usual);
-                }
-                put(11, sky, sampler(Filter::Linear, Wrap::Repeat, 0, sky && sky->mips > 1));
-                put(12, nullptr, usual);
-                put(13, nullptr, usual);
-                put(14, nullptr, usual);
                 VkWriteDescriptorSet writes[2] = { { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
                 writes[0].dstSet = set;
                 writes[0].dstBinding = 0;
@@ -1927,22 +2884,71 @@ void main()
                 writes[1].dstBinding = kBlocks;
                 writes[1].descriptorCount = kSpaceBindings - kBlocks;
                 writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-                writes[1].pImageInfo = images;
+                writes[1].pImageInfo = images.at;
                 vkUpdateDescriptorSets(m_device, 2, writes, 0, nullptr);
                 return set;
+            }
+
+            // An effect's two pictures more, repeated: white where it has none, or is reading what is being drawn into.
+            void extras(Images& images, const EffectSlot& effect)
+            {
+                const VkSampler repeat = sampler(Filter::Linear, Wrap::Repeat, 0, false);
+                for (u32 i = 0; i < 2; i++)
+                {
+                    const TextureSlot* t = effect.extras[i] && effect.extras[i] != m_drawing ? m_textures.get(effect.extras[i]) : nullptr;
+                    if (t && !t->volume)
+                    {
+                        images[12 + i] = { repeat, t->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                    }
+                }
+            }
+
+            // The set a draw in space reads: the blocks, its picture, the shadow map, a volume, its material's maps,
+            // the sky's picture and an effect's own. White, or nothing, for those it hasn't.
+            VkDescriptorSet spaceSet(const TextureSlot& texture, bool repeat, const Texture* maps, Texture volume = {}, const EffectSlot* effect = nullptr)
+            {
+                const TextureSlot* sky = m_skyPicture ? m_textures.get(m_skyPicture) : nullptr;
+                const VkSampler usual = sampler(Filter::Linear, repeat ? Wrap::Repeat : Wrap::Clamp, texture.anisotropy, texture.mips > 1);
+                Images images = defaults();
+                images[4] = { usual, texture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                for (u32 k = 0; k < 4; k++)
+                {
+                    const TextureSlot* t = maps && maps[k] && maps[k] != m_drawing ? m_textures.get(maps[k]) : nullptr;
+                    if (t && !t->volume)
+                    {
+                        images[7 + k] = { usual, t->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                    }
+                }
+                if (sky)
+                {
+                    images[11] = { sampler(Filter::Linear, Wrap::Repeat, 0, sky->mips > 1), sky->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                }
+                if (const TextureSlot* v = volume ? m_textures.get(volume) : nullptr)
+                {
+                    if (v->volume)
+                    {
+                        images[6] = { sampler(Filter::Linear, Wrap::Repeat, 0, false), v->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                    }
+                }
+                if (effect)
+                {
+                    extras(images, *effect);
+                }
+                return setOf(images);
             }
 
             // Over the whole view, for the sky and shapes by distance: OpenGL's screen pass.
             bool screen(Program program, const void* field, size_t size)
             {
                 NX_ASSERT(m_inFrame && !m_shadowing);
-                VkPipeline chosen = space(program, Blend::None, false);
+                VkPipeline chosen = space(program, Blend::None, false, bright());
                 const TextureSlot* white = m_textures.get(m_white);
                 VkDescriptorSet set = chosen ? spaceSet(*white, false, nullptr) : VK_NULL_HANDLE;
                 if (set == VK_NULL_HANDLE)
                 {
                     return false;
                 }
+                resume();
                 enterSpace();
                 bindSpace(chosen);
                 vkCmdSetCullMode(m_commands, VK_CULL_MODE_NONE);
@@ -2024,8 +3030,11 @@ void main()
                     return false;
                 }
                 VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+                const VkPushConstantRange push = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes };
                 layout.setLayoutCount = 1;
                 layout.pSetLayouts = &m_spaceSetLayout;
+                layout.pushConstantRangeCount = 1;
+                layout.pPushConstantRanges = &push;
                 if (vkCreatePipelineLayout(m_device, &layout, nullptr, &m_spaceLayout) != VK_SUCCESS)
                 {
                     return false;
@@ -2097,9 +3106,11 @@ void main()
 
             // A pipeline in space: a program, how it blends, and whether as lines. Into the screen, or (shadows) only
             // the shadow map's depth.
-            VkPipeline space(Program program, Blend blend, bool lines)
+            VkPipeline space(Program program, Blend blend, bool lines, bool bright)
             {
-                const u32 key = (static_cast<u32>(program) * static_cast<u32>(Blend::Count) + static_cast<u32>(blend)) * 2 + (lines ? 1 : 0);
+                const bool shadowing = program == Program::Shadow || program == Program::ShadowCopies;
+                const u32 sampleCount = shadowing ? 1 : m_samples;
+                const u32 key = (((static_cast<u32>(program) * static_cast<u32>(Blend::Count) + static_cast<u32>(blend)) * 2 + (lines ? 1 : 0)) * 2 + (bright ? 1 : 0)) * 2 + (sampleCount > 1 ? 1 : 0);
                 if (key >= kSpacePipelines)
                 {
                     return VK_NULL_HANDLE;
@@ -2164,7 +3175,7 @@ void main()
                 raster.depthBiasEnable = shadow ? VK_TRUE : VK_FALSE;
                 raster.depthClampEnable = shadow && m_clamp ? VK_TRUE : VK_FALSE;
                 VkPipelineMultisampleStateCreateInfo samples = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
-                samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+                samples.rasterizationSamples = static_cast<VkSampleCountFlagBits>(sampleCount);
                 VkPipelineDepthStencilStateCreateInfo depth = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
                 const BlendSpec b = blendSpec(blend);
                 VkPipelineColorBlendAttachmentState attachment = {};
@@ -2190,7 +3201,7 @@ void main()
                 const VkFormat shadowFormat = VK_FORMAT_D32_SFLOAT;
                 VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
                 rendering.colorAttachmentCount = shadow ? 0 : 1;
-                rendering.pColorAttachmentFormats = &kScreenFormat;
+                rendering.pColorAttachmentFormats = bright ? &kBrightFormat : &kScreenFormat;
                 rendering.depthAttachmentFormat = shadow ? shadowFormat : m_depthFormat;
                 rendering.stencilAttachmentFormat = shadow ? VK_FORMAT_UNDEFINED : m_depthFormat;
                 VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
@@ -2214,7 +3225,744 @@ void main()
                 return m_spacePipelines[key];
             }
 
-            static constexpr u32 kFlatPipelines = static_cast<u32>(Blend::Count) * 4;
+            // --- Effects' passes ---
+
+            // Two shaders, OpenGL's GLSL made Vulkan's, compiled together.
+            bool build(const char* const* vertex, u32 vertexCount, const char* const* fragment, u32 fragmentCount, VkShaderModule (&modules)[2], char* error, size_t errorSize)
+            {
+                const std::string vs = vulkanShader(vertex, vertexCount), fs = vulkanShader(fragment, fragmentCount);
+                std::vector<u32> v, f;
+                if (!compile(vs.c_str(), fs.c_str(), v, f, error, errorSize))
+                {
+                    return false;
+                }
+                modules[0] = module(v);
+                modules[1] = module(f);
+                if (!modules[0] || !modules[1])
+                {
+                    freeModules(modules);
+                    snprintf(error, errorSize, "no shader module");
+                    return false;
+                }
+                return true;
+            }
+
+            void freeModules(VkShaderModule (&modules)[2])
+            {
+                for (VkShaderModule& m : modules)
+                {
+                    vkDestroyShaderModule(m_device, m, nullptr);
+                    m = VK_NULL_HANDLE;
+                }
+            }
+
+            static VkPipelineColorBlendAttachmentState blendOf(Blend blend)
+            {
+                const BlendSpec b = blendSpec(blend);
+                VkPipelineColorBlendAttachmentState a = {};
+                a.blendEnable = blend != Blend::None;
+                a.srcColorBlendFactor = factor(b.src);
+                a.dstColorBlendFactor = factor(b.dst);
+                a.colorBlendOp = operation(b.op);
+                a.srcAlphaBlendFactor = factor(b.srcAlpha);
+                a.dstAlphaBlendFactor = factor(b.dstAlpha);
+                a.alphaBlendOp = operation(b.opAlpha);
+                a.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+                return a;
+            }
+
+            // A pass's blending: over it, added, or mixed by its alpha.
+            static constexpr u32 kReplace = 0, kAdd = 1, kMix = 2;
+            static VkPipelineColorBlendAttachmentState passBlend(u32 how)
+            {
+                VkPipelineColorBlendAttachmentState a = {};
+                a.blendEnable = how != kReplace;
+                a.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+                a.dstColorBlendFactor = how == kMix ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
+                a.colorBlendOp = VK_BLEND_OP_ADD;
+                a.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                a.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+                a.alphaBlendOp = VK_BLEND_OP_ADD;
+                a.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+                return a;
+            }
+
+            // What a pipeline is made of, beyond what every one has: its shaders, what it reads of each vertex, the
+            // colours it writes, and whether it has the screen's depth and stencil (then all of that is set as it is drawn).
+            struct PipelineShape
+            {
+                VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE;
+                const VkVertexInputBindingDescription* bindings = nullptr;
+                u32 bindingCount = 0;
+                const VkVertexInputAttributeDescription* attributes = nullptr;
+                u32 attributeCount = 0;
+                VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+                bool lines = false;
+                VkPipelineColorBlendAttachmentState blends[2] = {};
+                VkFormat formats[2] = { VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM };
+                u32 colors = 1;
+                bool depth = false;
+            };
+
+            VkPipeline makePipeline(const PipelineShape& shape)
+            {
+                VkPipelineShaderStageCreateInfo stages[2] = { { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO }, { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO } };
+                stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+                stages[0].module = shape.vs;
+                stages[0].pName = "main";
+                stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+                stages[1].module = shape.fs;
+                stages[1].pName = "main";
+                VkPipelineVertexInputStateCreateInfo input = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+                input.vertexBindingDescriptionCount = shape.bindingCount;
+                input.pVertexBindingDescriptions = shape.bindings;
+                input.vertexAttributeDescriptionCount = shape.attributeCount;
+                input.pVertexAttributeDescriptions = shape.attributes;
+                VkPipelineInputAssemblyStateCreateInfo assembly = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
+                assembly.topology = shape.topology;
+                VkPipelineViewportStateCreateInfo viewport = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
+                viewport.viewportCount = 1;
+                viewport.scissorCount = 1;
+                VkPipelineRasterizationStateCreateInfo raster = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
+                raster.polygonMode = shape.lines && m_lines ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
+                raster.lineWidth = 1;
+                VkPipelineMultisampleStateCreateInfo samples = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
+                samples.rasterizationSamples = static_cast<VkSampleCountFlagBits>(m_samples);
+                VkPipelineDepthStencilStateCreateInfo depth = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
+                VkPipelineColorBlendStateCreateInfo blending = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+                blending.attachmentCount = shape.colors;
+                blending.pAttachments = shape.blends;
+                const VkDynamicState dynamic[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_FRONT_FACE,
+                                                   VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
+                                                   VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE, VK_DYNAMIC_STATE_STENCIL_OP,
+                                                   VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE };
+                VkPipelineDynamicStateCreateInfo dynamics = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
+                dynamics.dynamicStateCount = shape.depth ? static_cast<u32>(sizeof(dynamic) / sizeof(dynamic[0])) : 2;
+                dynamics.pDynamicStates = dynamic;
+                VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
+                rendering.colorAttachmentCount = shape.colors;
+                rendering.pColorAttachmentFormats = shape.formats;
+                rendering.depthAttachmentFormat = shape.depth ? m_depthFormat : VK_FORMAT_UNDEFINED;
+                rendering.stencilAttachmentFormat = shape.depth ? m_depthFormat : VK_FORMAT_UNDEFINED;
+                VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
+                info.pNext = &rendering;
+                info.stageCount = 2;
+                info.pStages = stages;
+                info.pVertexInputState = &input;
+                info.pInputAssemblyState = &assembly;
+                info.pViewportState = &viewport;
+                info.pRasterizationState = &raster;
+                info.pMultisampleState = &samples;
+                info.pDepthStencilState = &depth;
+                info.pColorBlendState = &blending;
+                info.pDynamicState = &dynamics;
+                info.layout = m_spaceLayout;
+                VkPipeline p = VK_NULL_HANDLE;
+                if (vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &info, nullptr, &p) != VK_SUCCESS)
+                {
+                    NX_ERROR("vulkan: an effect's pipeline wouldn't be made");
+                    return VK_NULL_HANDLE;
+                }
+                return p;
+            }
+
+            // Pipelines made as they are first wanted: by fragment shader, the colour's format, and a variant of each.
+            struct Cached
+            {
+                VkShaderModule fs;
+                VkFormat format;
+                u32 variant;
+                VkPipeline pipeline;
+            };
+            static constexpr u32 kDrawingVariant = 1u << 16, kSurfaceVariant = 2u << 16, kSwarmStep = 3u << 16, kSwarmFresh = 4u << 16, kSwarmDraw = 5u << 16, kSmoothSeed = 6u << 16;
+
+            template <typename Make>
+            VkPipeline cached(VkShaderModule fs, VkFormat format, u32 variant, Make make)
+            {
+                if (fs == VK_NULL_HANDLE)
+                {
+                    return VK_NULL_HANDLE;
+                }
+                variant |= m_samples << 24;
+                for (const Cached& c : m_cache)
+                {
+                    if (c.fs == fs && c.format == format && c.variant == variant)
+                    {
+                        return c.pipeline;
+                    }
+                }
+                const VkPipeline p = makePipeline(make());
+                if (p)
+                {
+                    m_cache.push_back({ fs, format, variant, p });
+                }
+                return p;
+            }
+
+            VkPipeline drawingPipeline(const EffectSlot& effect, Blend blend, bool lines)
+            {
+                return cached(effect.modules[1], m_colorFormat, kDrawingVariant + static_cast<u32>(blend) * 2 + (lines ? 1 : 0), [&]()
+                {
+                    static const VkVertexInputBindingDescription binding = { 0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX };
+                    static const VkVertexInputAttributeDescription attributes[3] = {
+                        { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0 },
+                        { 1, 0, VK_FORMAT_R8G8B8A8_UNORM, 12 },
+                        { 2, 0, VK_FORMAT_R32G32_SFLOAT, 16 },
+                    };
+                    PipelineShape shape;
+                    shape.vs = effect.modules[0];
+                    shape.fs = effect.modules[1];
+                    shape.bindings = &binding;
+                    shape.bindingCount = 1;
+                    shape.attributes = attributes;
+                    shape.attributeCount = 3;
+                    shape.topology = lines ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+                    shape.blends[0] = blendOf(blend);
+                    shape.formats[0] = m_colorFormat;
+                    shape.depth = true;
+                    return shape;
+                });
+            }
+
+            VkPipeline surfacePipeline(const EffectSlot& effect, Blend blend, bool lines)
+            {
+                return cached(effect.modules[1], m_colorFormat, kSurfaceVariant + static_cast<u32>(blend) * 2 + (lines ? 1 : 0), [&]()
+                {
+                    static const VkVertexInputBindingDescription binding = { 0, sizeof(MeshVertex), VK_VERTEX_INPUT_RATE_VERTEX };
+                    static const VkVertexInputAttributeDescription attributes[4] = {
+                        { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0 },
+                        { 1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12 },
+                        { 2, 0, VK_FORMAT_R8G8B8A8_UNORM, 24 },
+                        { 3, 0, VK_FORMAT_R32G32_SFLOAT, 28 },
+                    };
+                    PipelineShape shape;
+                    shape.vs = effect.modules[0];
+                    shape.fs = effect.modules[1];
+                    shape.bindings = &binding;
+                    shape.bindingCount = 1;
+                    shape.attributes = attributes;
+                    shape.attributeCount = 4;
+                    shape.lines = lines;
+                    shape.blends[0] = blendOf(blend);
+                    shape.formats[0] = m_colorFormat;
+                    shape.depth = true;
+                    return shape;
+                });
+            }
+
+            // OpenGL's passes over the screen, compiled when first wanted.
+            enum class Pass : u8 { Blur, Tonemap, Grade, Copy, Occlusion, Occlude, Reflect, Focus, Meter, Expose, Count };
+            static constexpr u32 kPasses = static_cast<u32>(Pass::Count);
+
+            bool passModules(Pass which)
+            {
+                using namespace shaders;
+                const u32 p = static_cast<u32>(which);
+                if (m_passModules[p][1])
+                {
+                    return true;
+                }
+                if (m_passTried[p])
+                {
+                    return false;
+                }
+                m_passTried[p] = true;
+                static const char* const kEntries[] = { "occlusionPs", "occludePs", "reflectPs", "focusPs", "meterPs", "exposePs" };
+                const char* vertex[2] = { kMeshCommon, kScreenVertex };
+                const char* fragment[4] = { "#version 330 core\n", "", "", "" };
+                std::string main;
+                switch (which)
+                {
+                case Pass::Blur: fragment[1] = kBlurFragment; break;
+                case Pass::Tonemap: fragment[1] = kTonemapFragment; break;
+                case Pass::Grade: fragment[1] = kGradeFragment; break;
+                case Pass::Copy: fragment[1] = kCopyFragment; break;
+                default:
+                    main = std::string("\nvoid main() { result = ") + kEntries[p - static_cast<u32>(Pass::Occlusion)] + "(at); }\n";
+                    fragment[1] = kEffectGlslWords;
+                    fragment[2] = kSpaceGlsl;
+                    fragment[3] = main.c_str();
+                    break;
+                }
+                char error[4096] = "";
+                if (!build(vertex, 2, fragment, 4, m_passModules[p], error, sizeof(error)))
+                {
+                    NX_ERROR("vulkan: pass %u wouldn't compile: %.1500s", p, error);
+                    return false;
+                }
+                return true;
+            }
+
+            // A picture over a target, or (to none) over what is being drawn into: OpenGL's pass. Only the view's area,
+            // if it has one; only part of that is changed, if there is a clip.
+            void pass(const VkShaderModule (&modules)[2], const Images& images, u32 values, const Work* to, const Scissor& area, u32 how, const Scissor& clip = {})
+            {
+                const VkFormat format = to ? to->format : m_colorFormat;
+                const u32 width = to ? to->width : m_width, height = to ? to->height : m_height;
+                VkPipeline chosen = cached(modules[1], format, how, [&]()
+                {
+                    PipelineShape shape;
+                    shape.vs = modules[0];
+                    shape.fs = modules[1];
+                    shape.blends[0] = passBlend(how);
+                    shape.formats[0] = format;
+                    return shape;
+                });
+                VkDescriptorSet set = chosen ? setOf(images) : VK_NULL_HANDLE;
+                if (set == VK_NULL_HANDLE)
+                {
+                    return;
+                }
+                endScreen();
+                if (to)
+                {
+                    barrier(to->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                }
+                VkRenderingAttachmentInfo color = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+                color.imageView = to ? to->view : m_colorView;
+                color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+                color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                VkRenderingInfo rendering = { VK_STRUCTURE_TYPE_RENDERING_INFO };
+                rendering.renderArea = { { 0, 0 }, { width, height } };
+                rendering.layerCount = 1;
+                rendering.colorAttachmentCount = 1;
+                rendering.pColorAttachments = &color;
+                vkCmdBeginRendering(m_commands, &rendering);
+                const Scissor a = area.enabled ? area : Scissor{ true, 0, 0, static_cast<i32>(width), static_cast<i32>(height) };
+                const VkViewport viewport = { static_cast<float>(a.x), static_cast<float>(a.y + a.height), static_cast<float>(a.width), -static_cast<float>(a.height), 0, 1 };
+                vkCmdSetViewport(m_commands, 0, 1, &viewport);
+                i32 left = 0, top = 0, right = static_cast<i32>(width), bottom = static_cast<i32>(height);
+                if (clip.enabled)
+                {
+                    left = clip.x > 0 ? clip.x : 0;
+                    top = clip.y > 0 ? clip.y : 0;
+                    right = clip.x + clip.width < right ? clip.x + clip.width : right;
+                    bottom = clip.y + clip.height < bottom ? clip.y + clip.height : bottom;
+                }
+                const VkRect2D rect = { { left, top }, { static_cast<u32>(right > left ? right - left : 0), static_cast<u32>(bottom > top ? bottom - top : 0) } };
+                vkCmdSetScissor(m_commands, 0, 1, &rect);
+                vkCmdBindPipeline(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, chosen);
+                const u32 offsets[kBlocks] = { 0, 0, 0, values };
+                vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
+                vkCmdDraw(m_commands, 3, 1, 0, 0);
+                vkCmdEndRendering(m_commands);
+                if (to)
+                {
+                    barrier(to->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                }
+                m_bound = VK_NULL_HANDLE;
+                m_current.draws++;
+            }
+
+            Images imagesOf(const Work& w)
+            {
+                Images images = defaults();
+                images[4] = { sampler(Filter::Linear, Wrap::Clamp, 0, false), w.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                return images;
+            }
+
+            // How far away each pixel is, as effects see it; white (as far as can be) before a view is drawn.
+            VkDescriptorImageInfo depthImage()
+            {
+                const VkSampler nearest = sampler(Filter::Nearest, Wrap::Clamp, 0, false);
+                if (m_viewDrawn && m_depthCopy.view)
+                {
+                    return { nearest, m_depthCopy.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                }
+                return { nearest, m_textures.get(m_white)->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+            }
+
+            // For spaceLook's passes: the copy, how far away, and a picture of their own.
+            Images spaceImages(const Work* extra)
+            {
+                Images images = imagesOf(m_copy);
+                images[14] = depthImage();
+                if (extra)
+                {
+                    images[15] = { sampler(Filter::Nearest, Wrap::Clamp, 0, false), extra->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                }
+                return images;
+            }
+
+            // Effects' block: see EffectUniforms. Its offset in this frame's ring.
+            u32 setValues(const float* values, float time, const Scissor& area)
+            {
+                shaders::EffectUniforms u = {};
+                if (values)
+                {
+                    memcpy(u.values, values, sizeof(u.values));
+                }
+                const float w = static_cast<float>(m_width), h = static_cast<float>(m_height);
+                u.area[2] = u.area[3] = 1;
+                u.info[0] = w;
+                u.info[1] = h;
+                u.info[2] = time;
+                if (area.enabled)
+                {
+                    u.area[0] = static_cast<float>(area.x) / w;
+                    u.area[1] = static_cast<float>(area.y) / h;
+                    u.area[2] = static_cast<float>(area.width) / w;
+                    u.area[3] = static_cast<float>(area.height) / h;
+                    u.info[0] = static_cast<float>(area.width);
+                    u.info[1] = static_cast<float>(area.height);
+                }
+                memcpy(u.scene, m_scene, sizeof(u.scene) + sizeof(u.up) + sizeof(u.sun));
+                if (!m_viewDrawn)
+                {
+                    u.scene[0] = 0;
+                    u.up[3] = 1e6f;
+                }
+                return uniforms(&u, sizeof(u));
+            }
+
+            // What effects are told of a view: see EffectUniforms.
+            static void sceneOf(const View& view, float (&out)[12])
+            {
+                const Mat4& p = view.projection;
+                out[0] = p.m[0];
+                out[1] = p.m[5];
+                out[2] = p.m[10];
+                out[3] = p.m[14];
+                // Up and the sun, as the camera sees them: right, up and away.
+                const Vec3 up = view.view.transformDirection({ 0, 1, 0 });
+                out[4] = up.x;
+                out[5] = up.y;
+                out[6] = -up.z;
+                out[7] = p.m[10] + 1 != 0 ? p.m[14] / (1 + p.m[10]) : 1e6f;
+                const Vec3 sun = view.view.transformDirection(view.sunDirection);
+                const float ahead = -sun.z;
+                out[8] = ahead > 1e-4f ? 0.5f + 0.5f * sun.x * p.m[0] / ahead : 0.5f;
+                out[9] = ahead > 1e-4f ? 0.5f - 0.5f * sun.y * p.m[5] / ahead : 0.5f;
+                out[10] = ahead > 1e-4f ? 1.0f : 0.0f;
+                out[11] = 0;
+            }
+
+            // Bloom: what is bright in from, smaller and smaller, then larger again and added up, and added onto to
+            // (none: what is being drawn into), only within clip.
+            void spill(const Work& from, const Work* to, float threshold, float spread, float strength, const Scissor& clip)
+            {
+                const Scissor all;
+                const auto step = [&](float what, u32 width, u32 height, float amount)
+                {
+                    const float values[16] = { what, threshold, amount, 0, spread / static_cast<float>(width), spread / static_cast<float>(height) };
+                    return setValues(values, 0, all);
+                };
+                const VkShaderModule (&blurs)[2] = m_passModules[static_cast<u32>(Pass::Blur)];
+                for (u32 i = 0; i < kBlurs; i++)
+                {
+                    const Work& source = i == 0 ? from : m_blurs[i - 1];
+                    pass(blurs, imagesOf(source), step(i == 0 ? 0.0f : 1.0f, source.width, source.height, 1), &m_blurs[i], all, kReplace);
+                }
+                for (u32 i = kBlurs - 1; i > 0; i--)
+                {
+                    pass(blurs, imagesOf(m_blurs[i]), step(2, m_blurs[i].width, m_blurs[i].height, 0.8f), &m_blurs[i - 1], all, kAdd);
+                }
+                pass(blurs, imagesOf(m_blurs[0]), step(2, m_blurs[0].width, m_blurs[0].height, strength * 0.5f), to, all, kAdd, clip);
+            }
+
+            void blit(VkImage from, VkImage to, u32 width, u32 height)
+            {
+                VkImageBlit whole = {};
+                whole.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+                whole.srcOffsets[1] = { static_cast<i32>(width), static_cast<i32>(height), 1 };
+                whole.dstSubresource = whole.srcSubresource;
+                whole.dstOffsets[1] = whole.srcOffsets[1];
+                vkCmdBlitImage(m_commands, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &whole, VK_FILTER_NEAREST);
+            }
+
+            // What has been drawn so far, into the copy that effects read: what is drawn into can't be read too.
+            void copyPicture()
+            {
+                endScreen();
+                barrier(m_colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                barrier(m_copy.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                blit(m_colorImage, m_copy.image, m_width, m_height);
+                barrier(m_copy.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                barrier(m_colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            }
+
+            // How far away each pixel is, copied where effects can read it.
+            void seeDepth()
+            {
+                if (!m_viewDrawn || !depthCopy())
+                {
+                    return;
+                }
+                endScreen();
+                const VkImageAspectFlags both = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+                barrier(m_depthImage, both, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                barrier(m_depthCopy.image, both, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                VkImageCopy copy = {};
+                copy.srcSubresource = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1 };
+                copy.dstSubresource = copy.srcSubresource;
+                copy.extent = { m_width, m_height, 1 };
+                vkCmdCopyImage(m_commands, m_depthImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_depthCopy.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+                barrier(m_depthCopy.image, both, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                barrier(m_depthImage, both, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            }
+
+            bool depthCopy()
+            {
+                if (m_depthCopy.image)
+                {
+                    return true;
+                }
+                if (m_depthCopyTried)
+                {
+                    return false;
+                }
+                m_depthCopyTried = true;
+                Work& w = m_depthCopy;
+                VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+                info.imageType = VK_IMAGE_TYPE_2D;
+                info.format = m_depthFormat;
+                info.extent = { m_width, m_height, 1 };
+                info.mipLevels = 1;
+                info.arrayLayers = 1;
+                info.samples = VK_SAMPLE_COUNT_1_BIT;
+                info.tiling = VK_IMAGE_TILING_OPTIMAL;
+                info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+                if (vkCreateImage(m_device, &info, nullptr, &w.image) != VK_SUCCESS || !bindImage(w.image, w.memory))
+                {
+                    freeWork(w);
+                    return false;
+                }
+                w.view = view(w.image, m_depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT, 1);   // depth alone is read
+                w.format = m_depthFormat;
+                w.width = m_width;
+                w.height = m_height;
+                VkCommandBuffer once = w.view ? beginOnce() : VK_NULL_HANDLE;
+                if (once == VK_NULL_HANDLE)
+                {
+                    freeWork(w);
+                    return false;
+                }
+                VkCommandBuffer drawing = m_commands;
+                m_commands = once;
+                barrier(w.image, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                m_commands = drawing;
+                return endOnce(once);
+            }
+
+            // A picture for passes, see-through black, ready to be read.
+            bool makeWork(Work& w, VkFormat format, u32 width, u32 height)
+            {
+                VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+                info.imageType = VK_IMAGE_TYPE_2D;
+                info.format = format;
+                info.extent = { width, height, 1 };
+                info.mipLevels = 1;
+                info.arrayLayers = 1;
+                info.samples = VK_SAMPLE_COUNT_1_BIT;
+                info.tiling = VK_IMAGE_TILING_OPTIMAL;
+                info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+                if (vkCreateImage(m_device, &info, nullptr, &w.image) != VK_SUCCESS || !bindImage(w.image, w.memory))
+                {
+                    freeWork(w);
+                    return false;
+                }
+                w.view = view(w.image, format, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+                w.format = format;
+                w.width = width;
+                w.height = height;
+                VkCommandBuffer once = w.view ? beginOnce() : VK_NULL_HANDLE;
+                if (once == VK_NULL_HANDLE)
+                {
+                    freeWork(w);
+                    return false;
+                }
+                VkCommandBuffer drawing = m_commands;
+                m_commands = once;
+                barrier(w.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                const VkClearColorValue none = { { 0, 0, 0, 0 } };
+                const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+                vkCmdClearColorImage(once, w.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &none, 1, &range);
+                barrier(w.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                m_commands = drawing;
+                if (!endOnce(once))
+                {
+                    freeWork(w);
+                    return false;
+                }
+                return true;
+            }
+
+            void freeWork(Work& w)
+            {
+                vkDestroyImageView(m_device, w.view, nullptr);
+                vkDestroyImage(m_device, w.image, nullptr);
+                vkFreeMemory(m_device, w.memory, nullptr);
+                w = Work();
+            }
+
+            bool makeSmooth(Smooth& m, u32 samples)
+            {
+                VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+                info.imageType = VK_IMAGE_TYPE_2D;
+                info.format = m_colorFormat;
+                info.extent = { m_width, m_height, 1 };
+                info.mipLevels = 1;
+                info.arrayLayers = 1;
+                info.samples = static_cast<VkSampleCountFlagBits>(samples);
+                info.tiling = VK_IMAGE_TILING_OPTIMAL;
+                info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+                VkImageCreateInfo depth = info;
+                depth.format = m_depthFormat;
+                depth.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+                const bool fine = vkCreateImage(m_device, &info, nullptr, &m.color.image) == VK_SUCCESS && bindImage(m.color.image, m.color.memory) &&
+                                  vkCreateImage(m_device, &depth, nullptr, &m.depth.image) == VK_SUCCESS && bindImage(m.depth.image, m.depth.memory) &&
+                                  (m.color.view = view(m.color.image, m_colorFormat, VK_IMAGE_ASPECT_COLOR_BIT, 1)) != VK_NULL_HANDLE &&
+                                  (m.depth.view = view(m.depth.image, m_depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 1)) != VK_NULL_HANDLE;
+                if (!fine)
+                {
+                    freeWork(m.color);
+                    freeWork(m.depth);
+                    return false;
+                }
+                m.color.format = m_colorFormat;
+                m.color.width = m.depth.width = m_width;
+                m.color.height = m.depth.height = m_height;
+                m.samples = samples;
+                return true;
+            }
+
+            void throwAway(Work& w)
+            {
+                Garbage g;
+                g.image = w.image;
+                g.view = w.view;
+                g.memory = w.memory;
+                m_frames[m_frame].garbage.push_back(g);
+                w = Work();
+            }
+
+            // Room for what effects read from, made when the first is used, the screen's size.
+            bool copyTargets()
+            {
+                if (m_copyTried)
+                {
+                    return m_copyFine;
+                }
+                m_copyTried = true;
+                m_copyFine = passModules(Pass::Blur) && makeWork(m_copy, kScreenFormat, m_width, m_height);
+                u32 width = m_width, height = m_height;
+                for (Work& b : m_blurs)
+                {
+                    width = width > 2 ? width / 2 : 1;
+                    height = height > 2 ? height / 2 : 1;
+                    m_copyFine = m_copyFine && makeWork(b, VK_FORMAT_B10G11R11_UFLOAT_PACK32, width, height);
+                }
+                return m_copyFine;
+            }
+
+            // spaceLook's: its passes, a picture as big as the screen for occlusion, one pixel for how bright it is,
+            // and how far away each pixel is.
+            bool workTargets()
+            {
+                if (m_workTried)
+                {
+                    return m_workFine;
+                }
+                m_workTried = true;
+                m_workFine = true;
+                for (u32 p = static_cast<u32>(Pass::Occlusion); p <= static_cast<u32>(Pass::Expose) && m_workFine; p++)
+                {
+                    m_workFine = passModules(static_cast<Pass>(p));
+                }
+                m_workFine = m_workFine && makeWork(m_work, kScreenFormat, m_width, m_height) && makeWork(m_meter, kBrightFormat, 1, 1) && depthCopy();
+                return m_workFine;
+            }
+
+            // What is the screen's size goes with it: made again at the new size when next wanted.
+            void freeWorks()
+            {
+                freeWork(m_copy);
+                for (Work& b : m_blurs)
+                {
+                    freeWork(b);
+                }
+                freeWork(m_work);
+                freeWork(m_meter);
+                freeWork(m_hdr);
+                freeWork(m_depthCopy);
+                for (Smooth& m : m_smooths)
+                {
+                    freeWork(m.color);
+                    freeWork(m.depth);
+                    m.samples = 0;
+                }
+                m_copyTried = m_copyFine = m_workTried = m_workFine = m_metered = m_depthCopyTried = false;
+            }
+
+            // --- Particles ---
+
+            SwarmSlot* swarmOf(Swarm handle)
+            {
+                return handle.value >= 1 && handle.value <= kSwarms && m_swarmSlots[handle.value - 1].used ? &m_swarmSlots[handle.value - 1] : nullptr;
+            }
+
+            bool swarmPrograms()
+            {
+                if (m_swarmTried)
+                {
+                    return m_swarmModules[2][1] != VK_NULL_HANDLE;
+                }
+                m_swarmTried = true;
+                using namespace shaders;
+                // A point is as big as the shader says, in Vulkan: one pixel.
+                std::string fresh = kSwarmFreshVertex;
+                replaceAll(fresh, "gl_Position = vec4(pixel / more.w * 2.0 - 1.0, 0.0, 1.0);", "gl_Position = vec4(pixel / more.w * 2.0 - 1.0, 0.0, 1.0);\n    gl_PointSize = 1.0;");
+                const char* stepVertex[2] = { kSwarmCommon, kScreenVertex };
+                const char* stepFragment[2] = { kSwarmCommon, kSwarmStepFragment };
+                const char* freshVertex[2] = { kSwarmCommon, fresh.c_str() };
+                const char* freshFragment[2] = { kSwarmCommon, kSwarmFreshFragment };
+                const char* drawVertex[2] = { kSwarmCommon, kSwarmVertex };
+                const char* drawFragment[2] = { kSwarmCommon, kSwarmFragment };
+                const char* const* parts[3][2] = { { stepVertex, stepFragment }, { freshVertex, freshFragment }, { drawVertex, drawFragment } };
+                for (u32 i = 0; i < 3; i++)
+                {
+                    char error[2048] = "";
+                    if (!build(parts[i][0], 2, parts[i][1], 2, m_swarmModules[i], error, sizeof(error)))
+                    {
+                        NX_ERROR("vulkan: particles: %.1500s", error);
+                        for (VkShaderModule (&m)[2] : m_swarmModules)
+                        {
+                            freeModules(m);
+                        }
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            u32 swarmValues(const SwarmSlot& s, const SwarmLook& look, float seconds, float time)
+            {
+                SwarmUniforms u = {};
+                memcpy(u.viewProjection, m_swarmViewProjection.m, sizeof(u.viewProjection));
+                const auto put3 = [](float (&to)[4], const Vec3& v, float w) { to[0] = v.x; to[1] = v.y; to[2] = v.z; to[3] = w; };
+                const auto putColor = [](float (&to)[4], const Color& c) { to[0] = c.r; to[1] = c.g; to[2] = c.b; to[3] = c.a; };
+                put3(u.right, m_swarmRight, 0);
+                put3(u.up, m_swarmUp, 0);
+                putColor(u.colorStart, look.colorStart);
+                putColor(u.colorEnd, look.colorEnd);
+                putColor(u.light, look.light);
+                const TextureSlot* picture = look.texture ? m_textures.get(look.texture) : nullptr;
+                u.sizes[0] = look.sizeStart;
+                u.sizes[1] = look.sizeEnd;
+                u.sizes[2] = look.fadeIn;
+                u.sizes[3] = picture ? 1.0f : 0.0f;
+                put3(u.move, look.gravity, look.drag);
+                u.more[0] = look.turbulence;
+                u.more[1] = seconds;
+                u.more[2] = time;
+                u.more[3] = static_cast<float>(s.side);
+                u.fresh[0] = static_cast<float>(s.next);
+                u.fresh[1] = static_cast<float>(s.side * s.side);
+                return uniforms(&u, sizeof(u));
+            }
+
+            static constexpr u32 kFlatPipelines = static_cast<u32>(Blend::Count) * 16;
             static constexpr u32 kSamplers = 2 * 4 * 17 * 2;
 
 #if defined(_WIN32)
@@ -2244,10 +3992,19 @@ void main()
             VkDeviceMemory m_screenMemory = VK_NULL_HANDLE;
             VkImageView m_screenView = VK_NULL_HANDLE;
             static constexpr VkFormat kScreenFormat = VK_FORMAT_R8G8B8A8_UNORM;
+            static constexpr VkFormat kBrightFormat = VK_FORMAT_R16G16B16A16_SFLOAT;   // light brighter than white
             VkFormat m_depthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
             VkImage m_depthImage = VK_NULL_HANDLE;
             VkDeviceMemory m_depthMemory = VK_NULL_HANDLE;
             VkImageView m_depthView = VK_NULL_HANDLE;
+            // What is being drawn into: the screen's, or a picture's (m_drawing) at that one's size.
+            VkImage m_colorImage = VK_NULL_HANDLE;
+            VkImageView m_colorView = VK_NULL_HANDLE;
+            VkImageView m_drawDepthView = VK_NULL_HANDLE;
+            VkFormat m_colorFormat = kScreenFormat;
+            bool m_rendering = false;   // between vkCmdBeginRendering and its end
+            Texture m_drawing;
+            u32 m_screenWidth = 0, m_screenHeight = 0;
             u32 m_width = 0, m_height = 0;
             bool m_stale = false;   // the swapchain no longer fits
             bool m_wait = true;
@@ -2277,7 +4034,7 @@ void main()
             static constexpr VkDeviceSize kBlockBytes = 2048;                  // room for the largest block
             static constexpr VkDeviceSize kCopyBytes = 4u * 1024 * 1024;       // a frame's copies
             static constexpr u32 kShadowSlices = 5;
-            static constexpr u32 kSpacePipelines = static_cast<u32>(Program::Count) * static_cast<u32>(Blend::Count) * 2;
+            static constexpr u32 kSpacePipelines = static_cast<u32>(Program::Count) * static_cast<u32>(Blend::Count) * 8;
             VkShaderModule m_spaceModules[kPrograms * 2] = {};
             VkDescriptorSetLayout m_spaceSetLayout = VK_NULL_HANDLE;
             VkPipelineLayout m_spaceLayout = VK_NULL_HANDLE;
@@ -2301,6 +4058,30 @@ void main()
             bool m_lines = false, m_clamp = false;
             Stats m_current, m_last;
             size_t m_bufferBytes = 0, m_textureBytes = 0;
+
+            // Effects.
+            HandlePool<EffectSlot, EffectTag> m_effects;
+            std::vector<Cached> m_cache;
+            VkShaderModule m_passModules[kPasses][2] = {};
+            bool m_passTried[kPasses] = {};
+            Work m_copy, m_blurs[kBlurs], m_work, m_meter, m_hdr, m_depthCopy;
+            bool m_copyTried = false, m_copyFine = false, m_workTried = false, m_workFine = false, m_metered = false, m_depthCopyTried = false;
+            bool m_hdrOn = false;
+            Smooth m_smooths[2];          // the screen's, a picture's
+            Smooth* m_smoothing = nullptr;
+            u32 m_samples = 1;            // of what is being drawn into
+            VkImage m_smoothWasImage = VK_NULL_HANDLE;
+            VkImageView m_smoothWasView = VK_NULL_HANDLE, m_smoothWasDepth = VK_NULL_HANDLE;
+            bool m_viewDrawn = false;   // a view in space was drawn on the screen this frame
+            float m_scene[12] = {};
+            float m_viewTime = 0;
+
+            // Particles.
+            SwarmSlot m_swarmSlots[kSwarms];
+            VkShaderModule m_swarmModules[3][2] = {};   // step, the newly born, drawn
+            bool m_swarmTried = false;
+            Mat4 m_swarmViewProjection;
+            Vec3 m_swarmRight, m_swarmUp;
         };
     }
 

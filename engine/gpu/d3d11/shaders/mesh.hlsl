@@ -241,7 +241,9 @@ float reachOf(int index, float3 place, float2 shadows, out float3 way)
     float4 aim = lightAim[index];
     if (aim.w > -1.5)
     {
-        reach *= smoothstep(aim.w, lightColor[index].w, dot(-way, aim.xyz));
+        // smoothstep written out: fxc's own, in the physical shader, lit what is outside the cone.
+        float edge = saturate((dot(-way, aim.xyz) - aim.w) / max(lightColor[index].w - aim.w, 0.0001));
+        reach *= edge * edge * (3.0 - 2.0 * edge);
     }
     reach *= index == int(shadowMore.y) ? shadows.x : index == int(shadowMore.z) ? shadows.y : 1.0;
     return reach;

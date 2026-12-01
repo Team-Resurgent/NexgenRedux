@@ -73,6 +73,27 @@ namespace nx
             bool openWindow(const WindowDesc&) override { return true; }
             void* nativeWindow() override { return nullptr; }
 
+            int padKind(u32 pad) const override
+            {
+                XINPUT_CAPABILITIES caps;
+                memset(&caps, 0, sizeof(caps));
+                return pad < kMaxPads && m_pads[pad] && XInputGetCapabilities(m_pads[pad], &caps) == ERROR_SUCCESS ? static_cast<int>(caps.SubType) : -1;
+            }
+
+            bool calibrateLightGun(u32 pad, int middleX, int middleY, int cornerX, int cornerY) override
+            {
+                if (pad >= kMaxPads || m_pads[pad] == nullptr)
+                {
+                    return false;
+                }
+                XINPUT_LIGHTGUN_CALIBRATION_OFFSETS offsets;
+                offsets.wCenterX = static_cast<WORD>(middleX);
+                offsets.wCenterY = static_cast<WORD>(middleY);
+                offsets.wUpperLeftX = static_cast<WORD>(cornerX);
+                offsets.wUpperLeftY = static_cast<WORD>(cornerY);
+                return XInputSetLightgunCalibration(m_pads[pad], &offsets) == ERROR_SUCCESS;
+            }
+
             bool pumpEvents() override
             {
                 const DWORD present = XGetDevices(XDEVICE_TYPE_GAMEPAD);

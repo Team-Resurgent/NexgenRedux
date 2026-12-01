@@ -3,6 +3,7 @@
 #include "base/log.h"
 
 #include <xtl.h>
+#include <winsockx.h>
 #include <xboxkrnl/xboxkrnl.h>
 
 #include <conio.h>
@@ -15,7 +16,6 @@ namespace nx
     {
         // Addresses on the bus.
         constexpr UCHAR kController = 0x20;   // which runs the fan, the light and the tray
-        constexpr UCHAR kSettings = 0xA8;     // the memory of keys and settings
 
         bool read(UCHAR address, UCHAR command, ULONG& value, bool word = false)
         {
@@ -174,13 +174,13 @@ namespace nx
     {
         ULONG value;
         const UCHAR at = static_cast<UCHAR>(address & 0xFE);
-        return address < 256 && command < 256 && at != kSettings && read(at, static_cast<UCHAR>(command), value, word) ? static_cast<int>(value) : -1;
+        return address < 256 && command < 256 && read(at, static_cast<UCHAR>(command), value, word) ? static_cast<int>(value) : -1;
     }
 
     bool consoleBusWrite(u32 address, u32 command, u32 value, bool word)
     {
         const UCHAR at = static_cast<UCHAR>(address & 0xFE);
-        return address < 256 && command < 256 && at != kSettings && write(at, static_cast<UCHAR>(command), value, word);
+        return address < 256 && command < 256 && write(at, static_cast<UCHAR>(command), value, word);
     }
 
     std::string consoleText(ConsoleText what)
@@ -321,7 +321,11 @@ namespace nx
         }
     }
 
-    bool consoleLaunch(const char* path)
+    bool launchImage(const char* path, PLAUNCH_DATA data);
+
+    bool consoleLaunch(const char* path) { return launchImage(path, nullptr); }
+
+    bool launchImage(const char* path, PLAUNCH_DATA data)
     {
         char here[280];
         const char* file = strrchr(path, '\\');
@@ -346,7 +350,7 @@ namespace nx
         unlink("\\??\\D:");
         if (link("\\??\\D:", folder))
         {
-            XLaunchNewImageA(image, nullptr);
+            XLaunchNewImageA(image, data);
         }
         // Only if it didn't work: this title needs its own again.
         unlink("\\??\\D:");
@@ -577,12 +581,20 @@ namespace nx
     {
         letter = upper(letter);
         device(letter);   // the usual ones first
-        if (letter < 'A' || letter > 'Z' || letter == 'D' || where == nullptr || strncmp(where, "\\Device\\", 8) != 0 || strlen(where) >= sizeof(g_devices[0]))
+        if (letter < 'A' || letter > 'Z' || where == nullptr || strncmp(where, "\\Device\\", 8) != 0 || strlen(where) >= sizeof(g_devices[0]))
         {
             return false;
         }
+        // D is the system's own name for the title's drive, which its files are read from.
         char name[24];
-        snprintf(name, sizeof(name), "\\??\\Nexgen-%c:", letter);
+        if (letter == 'D')
+        {
+            snprintf(name, sizeof(name), "%s", "\\??\\D:");
+        }
+        else
+        {
+            snprintf(name, sizeof(name), "\\??\\Nexgen-%c:", letter);
+        }
         unlink(name);
         snprintf(g_devices[letter - 'A'], sizeof(g_devices[0]), "%s", where);
         return link(name, where);
@@ -591,9 +603,22 @@ namespace nx
     bool consoleUnmount(char letter)
     {
         letter = upper(letter);
-        if (letter < 'A' || letter > 'Z' || letter == 'D' || device(letter) == nullptr)
+        if (letter < 'A' || letter > 'Z' || device(letter) == nullptr)
         {
             return false;
+        }
+        if (letter == 'D')
+        {
+            // Back to the title's own folder, which its files are read from.
+            char back[320];
+            snprintf(back, sizeof(back), "%.*s", static_cast<int>(XeImageFileName->Length), XeImageFileName->Buffer);
+            if (char* end = strrchr(back, '\\'))
+            {
+                *end = 0;
+            }
+            unlink("\\??\\D:");
+            snprintf(g_devices['D' - 'A'], sizeof(g_devices[0]), "%s", "\\Device\\CdRom0");
+            return link("\\??\\D:", back);
         }
         char name[24];
         snprintf(name, sizeof(name), "\\??\\Nexgen-%c:", letter);
@@ -860,5 +885,219 @@ namespace nx
         }
         KfLowerIrql(was);
         return fine;
+    }
+}
+
+namespace nx
+{
+    // --- Settings ---
+
+    bool consoleSetting(u32 index, std::string& bytes, u32& type)
+    {
+        u8 value[256];
+        ULONG kind = 0, got = 0;
+        if (!NT_SUCCESS(ExQueryNonVolatileSetting(index, &kind, value, sizeof(value), &got)) || got > sizeof(value))
+        {
+            return false;
+        }
+        bytes.assign(reinterpret_cast<const char*>(value), got);
+        type = kind;
+        return true;
+    }
+
+    bool consoleSetSetting(u32 index, u32 type, const std::string& bytes)
+    {
+        if (bytes.empty() || bytes.size() > 256)
+        {
+            return false;
+        }
+        u8 value[256];
+        memcpy(value, bytes.data(), bytes.size());
+        return NT_SUCCESS(ExSaveNonVolatileSetting(index, type, value, static_cast<ULONG>(bytes.size())));
+    }
+
+    bool consoleFormatMemoryUnit(u32 port, u32 slot)
+    {
+        if (port >= 4 || slot >= 2)
+        {
+            return false;
+        }
+        const DWORD at = slot == 0 ? XDEVICE_TOP_SLOT : XDEVICE_BOTTOM_SLOT;
+        XUnmountMU(port, at);   // if it was mounted
+        // A device for it, as the system names it, then the system's formatter over that.
+        char buffer[64];
+        OBJECT_STRING name;
+        name.Length = 0;
+        name.MaximumLength = sizeof(buffer) - 1;
+        name.Buffer = buffer;
+        if (!NT_SUCCESS(MU_CreateDeviceObject(port, at, &name)))
+        {
+            return false;
+        }
+        const BOOL done = XapiFormatFATVolumeEx(&name, 16384);
+        MU_CloseDeviceObject(port, at);
+        return done != FALSE;
+    }
+
+    // --- The clock, launching, the console ---
+
+    void consoleClock(int (&parts)[7])
+    {
+        LARGE_INTEGER now;
+        KeQuerySystemTime(&now);
+        TIME_FIELDS fields;
+        RtlTimeToTimeFields(&now, &fields);
+        const int values[7] = { fields.Year, fields.Month, fields.Day, fields.Hour, fields.Minute, fields.Second, fields.Weekday };
+        for (int i = 0; i < 7; i++)
+        {
+            parts[i] = values[i];
+        }
+    }
+
+    bool consoleSetClock(int year, int month, int day, int hour, int minute, int second)
+    {
+        TIME_FIELDS fields;
+        memset(&fields, 0, sizeof(fields));
+        fields.Year = static_cast<CSHORT>(year);
+        fields.Month = static_cast<CSHORT>(month);
+        fields.Day = static_cast<CSHORT>(day);
+        fields.Hour = static_cast<CSHORT>(hour);
+        fields.Minute = static_cast<CSHORT>(minute);
+        fields.Second = static_cast<CSHORT>(second);
+        LARGE_INTEGER when;
+        return RtlTimeFieldsToTime(&fields, &when) && NT_SUCCESS(NtSetSystemTime(&when, nullptr));
+    }
+
+    u32 consoleLaunchKind()
+    {
+        DWORD kind = 0;
+        static LAUNCH_DATA data;
+        return XGetLaunchInfo(&kind, &data) == ERROR_SUCCESS ? kind : 0xFFFFFFFF;
+    }
+
+    std::string consoleLaunchData()
+    {
+        DWORD kind = 0;
+        static LAUNCH_DATA data;
+        if (XGetLaunchInfo(&kind, &data) != ERROR_SUCCESS)
+        {
+            return {};
+        }
+        return std::string(reinterpret_cast<const char*>(&data), sizeof(data));
+    }
+
+    bool consoleLaunchWith(const char* path, const std::string& data)
+    {
+        static LAUNCH_DATA given;
+        memset(&given, 0, sizeof(given));
+        memcpy(&given, data.data(), data.size() < sizeof(given) ? data.size() : sizeof(given));
+        return launchImage(path, &given);
+    }
+
+    void consoleDashboardAt(u32 reason, u32 which)
+    {
+        LD_LAUNCH_DASHBOARD launch;
+        memset(&launch, 0, sizeof(launch));
+        launch.dwReason = reason;
+        launch.dwParameter1 = which;
+        XLaunchNewImageA(nullptr, reinterpret_cast<PLAUNCH_DATA>(&launch));
+    }
+
+    u32 consoleMemoryMegabytes()
+    {
+        MEMORYSTATUS status;
+        memset(&status, 0, sizeof(status));
+        GlobalMemoryStatus(&status);
+        return static_cast<u32>((status.dwTotalPhys + 512 * 1024) / (1024 * 1024));
+    }
+
+    u32 consolePciRead(u32 bus, u32 device, u32 function, u32 offset)
+    {
+        if (bus > 255 || device > 31 || function > 7 || offset > 252 || (offset & 3))
+        {
+            return 0xFFFFFFFF;
+        }
+        // As the console's system numbers a slot: the device above, its function in the low three bits.
+        const ULONG slot = (device << 5) | function;
+        ULONG value = 0xFFFFFFFF;
+        HalReadWritePCISpace(bus, slot, offset, &value, sizeof(value), FALSE);
+        return value;
+    }
+
+    u64 consoleMsr(u32 index)
+    {
+        u32 low = 0, high = 0;
+        __asm__ volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(index));
+        return static_cast<u64>(high) << 32 | low;
+    }
+
+    bool consoleRefurb(u32& powerOns, u64& firstSet)
+    {
+        XBOX_REFURB_INFO info;
+        memset(&info, 0, sizeof(info));
+        if (!NT_SUCCESS(ExReadWriteRefurbInfo(&info, sizeof(info), FALSE)))
+        {
+            return false;
+        }
+        powerOns = info.PowerCycleCount;
+        firstSet = static_cast<u64>(info.FirstSetTime.QuadPart);
+        return true;
+    }
+
+    bool consoleShuttingDown() { return HalIsResetOrShutdownPending() != FALSE; }
+
+    int consolePowerDownMinutes()
+    {
+        // In milliseconds; all ones when it won't.
+        const ULONG left = XAutoPowerDownTimeRemaining();
+        return left == 0 || left == 0xFFFFFFFF ? -1 : static_cast<int>(left / 60000);
+    }
+
+    // --- The network ---
+
+    u32 consoleLink() { return XNetGetEthernetLinkStatus(); }
+
+    namespace
+    {
+        // The system's block, as large as it might be: what it is beyond 512 bytes isn't known, so it is kept as it was.
+        struct NetBlock
+        {
+            u8 bytes[4096];
+        };
+        extern "C" NTSTATUS __attribute__((__stdcall__)) XNetLoadConfigParams(void* params);
+        extern "C" NTSTATUS __attribute__((__stdcall__)) XNetSaveConfigParams(const void* params);
+        extern "C" NTSTATUS __attribute__((__stdcall__)) XNetGetConfigStatus(void* status);
+    }
+
+    std::string consoleNetConfig()
+    {
+        static NetBlock block;
+        memset(&block, 0, sizeof(block));
+        if (!NT_SUCCESS(XNetLoadConfigParams(&block)))
+        {
+            return {};
+        }
+        return std::string(reinterpret_cast<const char*>(block.bytes), 512);
+    }
+
+    bool consoleSetNetConfig(const std::string& bytes)
+    {
+        static NetBlock block;
+        memset(&block, 0, sizeof(block));
+        if (bytes.empty() || bytes.size() > 512 || !NT_SUCCESS(XNetLoadConfigParams(&block)))
+        {
+            return false;
+        }
+        memcpy(block.bytes, bytes.data(), bytes.size());
+        return NT_SUCCESS(XNetSaveConfigParams(&block));
+    }
+
+    std::string consoleNetStatus()
+    {
+        // Its flags, then its address, mask, gateway, two name servers and the DHCP server: four bytes each.
+        static u8 status[512];
+        memset(status, 0, sizeof(status));
+        XNetGetConfigStatus(status);
+        return std::string(reinterpret_cast<const char*>(status), 28);
     }
 }

@@ -166,6 +166,25 @@ namespace nx
         return true;
     }
 
+    bool netRestart()
+    {
+        Lock lock(g_lock);
+        if (g_started == 0)
+        {
+            return false;
+        }
+#if defined(_XBOX)
+        XNetCleanup();
+        XNetStartupParams params;
+        memset(&params, 0, sizeof(params));
+        params.cfgSizeOfStruct = sizeof(params);
+        params.cfgFlags = XNET_STARTUP_BYPASS_SECURITY;
+        return XNetStartup(&params) == 0;
+#else
+        return true;
+#endif
+    }
+
     void netStop()
     {
         Lock lock(g_lock);

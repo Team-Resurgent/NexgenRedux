@@ -257,6 +257,11 @@ namespace nx
         virtual bool maximised() const { return false; }
         // How many times a second the display the window is on is drawn; 0 where it can't be said.
         virtual float refreshRate() { return 0; }
+        // What a pad is, as the system says: on the original Xbox its subtype (1 a controller, 0x10 a wheel, 0x20 an
+        // arcade stick, 0x30 a flight stick, 0x50 a light gun, 0x80 a dance pad...). -1 where it can't be told.
+        virtual int padKind(u32) const { return -1; }
+        // Where a light gun's shots fall, put right: its middle and its top left, as the system takes them.
+        virtual bool calibrateLightGun(u32, int, int, int, int) { return false; }
         // A pad's motors, 0 to 1: the heavy, slow one and the light, quick one. They run until told otherwise.
         virtual void rumble(u32, float, float) {}
         // Whether the engine draws the mouse pointer, where nothing else does, and it is to be seen now.

@@ -486,6 +486,12 @@ namespace nx::gpu
         // until something reads it back: an effect, bloom, a look. False where it can't.
         virtual bool beginSmooth(u32 samples) { (void)samples; return false; }
         virtual void endSmooth(const Scissor& area) { (void)area; }
+        // A console's own picture, sent to the television: each colour through a table of 256, its filters (flicker 0 to
+        // 5, and softening), and its mode, the screen's size changing with it. False where there's none of it.
+        virtual bool setGamma(const u8* red, const u8* green, const u8* blue) { (void)red; (void)green; (void)blue; return false; }
+        virtual bool setTelevisionFilters(u32 flicker, bool soft) { (void)flicker; (void)soft; return false; }
+        virtual bool setVideoMode(u32 width, u32 height, bool progressive, bool widescreen) { (void)width; (void)height; (void)progressive; (void)widescreen; return false; }
+
         // Light brighter than white: what is drawn from here, over what the screen has, keeps it, until endHdr brings it
         // back to the screen within the area. Only on the screen. False where it can't.
         virtual bool beginHdr() { return false; }

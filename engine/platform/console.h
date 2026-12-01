@@ -23,8 +23,8 @@ namespace nx
     Tray consoleTray();
     bool consoleMoveTray(bool open);
 
-    // Anything on the bus that the sensors are on. -1 if it couldn't be read. Not the memory that holds the
-    // console's keys and settings: a mistake there can't be undone.
+    // Anything on the bus that the sensors are on, at any address: the console's settings at 0xA8 too, where a
+    // mistake can stop it starting. -1 if it couldn't be read.
     int consoleBusRead(u32 address, u32 command, bool word);
     bool consoleBusWrite(u32 address, u32 command, u32 value, bool word);
 
@@ -84,6 +84,44 @@ namespace nx
     // Where the system has a partition, 1 on, in sectors of 512 bytes: as the firmware set it up, whether or not a table on
     // the disk says so. False if there is no such partition.
     bool consolePartition(u32 disk, u32 number, u64& start, u64& sectors);
+
+    // --- Settings, as the dashboard keeps them in the EEPROM: by the system's index, raw ---
+
+    // Its bytes and kind; 0xFFFF is all 256 bytes of it, 0xFFFE the part that is enciphered. False if there's none.
+    bool consoleSetting(u32 index, std::string& bytes, u32& type);
+    bool consoleSetSetting(u32 index, u32 type, const std::string& bytes);
+    // Everything on a memory unit is lost: the system's own formatter, as the dashboard uses.
+    bool consoleFormatMemoryUnit(u32 port, u32 slot);
+
+    // --- The clock, launching, the console ---
+
+    // As the system keeps it: universal time. Year, month, day, hour, minute, second, day of the week (0 Sunday).
+    void consoleClock(int (&parts)[7]);
+    bool consoleSetClock(int year, int month, int day, int hour, int minute, int second);
+    // How the title was started (0 by another title, 2 from the dashboard, 3 from a debugger), and what it was given.
+    u32 consoleLaunchKind();
+    std::string consoleLaunchData();
+    bool consoleLaunchWith(const char* path, const std::string& data);
+    // The dashboard at a page: memory 2, settings 3, music 4, network 6; for settings, which, a bit each.
+    void consoleDashboardAt(u32 reason, u32 which);
+    u32 consoleMemoryMegabytes();
+    u32 consolePciRead(u32 bus, u32 device, u32 function, u32 offset);
+    // A model-specific register of the processor, read: 0x2A says its multiplier.
+    u64 consoleMsr(u32 index);
+    // How many times it has been turned on, and when it was first set up (the system's time, in 100 ns from 1601).
+    bool consoleRefurb(u32& powerOns, u64& firstSet);
+    // Whether the power button has been pressed, and minutes until the console turns itself off (-1 if it won't).
+    bool consoleShuttingDown();
+    int consolePowerDownMinutes();
+
+    // --- The network as the system keeps it ---
+
+    // The cable: 1 in, 2 at 10 Mbit, 4 at 100, 8 half duplex, 16 full.
+    u32 consoleLink();
+    // The system's own block of settings, raw (the first 512 bytes), and saved back over it; and what it is using now.
+    std::string consoleNetConfig();
+    bool consoleSetNetConfig(const std::string& bytes);
+    std::string consoleNetStatus();
 
     // --- Ports and memory, as the console maps them: nothing checks what they are ---
 

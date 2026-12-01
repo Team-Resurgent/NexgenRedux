@@ -1741,7 +1741,7 @@ A whole disk as sectors: the console's, from Xbox::disk, or a picture of one in 
 | `uint64 get_sectors() const property` | How many it has. |
 | `uint get_sectorSize() const property` | Bytes in each, as the disk says: 512 for a hard disk, up to 64 KB. |
 | `string read(uint64 sector, uint count = 1) const` | So many sectors from one, up to 1 MB: empty if they aren't all there. |
-| `bool write(uint64 sector, const string &in data)` | Whole sectors from one, up to 1 MB. On the console it needs `unsafe`; afterwards, dismount what is on them, so the system reads them again. |
+| `bool write(uint64 sector, const string &in data)` | Whole sectors from one, up to 1 MB, as they are given: nothing is checked. Afterwards, dismount what is on them, so the system reads them again. |
 | `bool get_isImage() const property` | Whether it is a picture in memory. |
 | `uint get_number() const property` | Which of the console's it is, 0 or 1. |
 | `string get_image() const property` | A picture's bytes, as it is now. Empty for the console's. |
@@ -1777,8 +1777,6 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `void Xbox::toFirmware()` | Leaves for the firmware, as if it had just been turned on. |
 | `void Xbox::restart()` | Restarts, without the start-up animation. |
 | `void Xbox::powerOff()` | Turns the console off. |
-| `bool Xbox::get_unsafe() property` | Whether what can lose what is on the console, or stop it starting, may be done. |
-| `void Xbox::set_unsafe(bool) property` | Lets these be done: changing drive C, mounting another device as C, formatting, writing a disk's sectors, and ports and memory. Until it is set, they stop the script and say why. Set it only for as long as it is needed. |
 | `XboxFile@ Xbox::open(const string &in path, bool write = false)` | A file on any drive that is mounted, to read; or to write, made if it isn't there and kept as it is if it is. Null if it can't be. |
 | `bool Xbox::remove(const string &in path)` | Deletes a file. |
 | `bool Xbox::removeFolder(const string &in path)` | Deletes a folder that is empty. |
@@ -1787,24 +1785,50 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `bool Xbox::exists(const string &in path)` | Whether a file or folder is there. |
 | `bool Xbox::isFolder(const string &in path)` | Whether it is a folder. |
 | `uint64 Xbox::fileSize(const string &in path)` | How many bytes a file has. |
-| `bool Xbox::mount(const string &in letter, const string &in device)` | Gives a device a letter, as "H" for "\\Device\\Harddisk0\\Partition8" or "\\Device\\Harddisk1\\Partition1": then it is a drive like any other. D is the title's own. |
-| `bool Xbox::unmount(const string &in letter)` | Takes the letter away. |
+| `bool Xbox::mount(const string &in letter, const string &in device)` | Gives a device a letter, as "H" for "\\Device\\Harddisk0\\Partition8" or "\\Device\\Harddisk1\\Partition1": then it is a drive like any other. D is the title's own drive, which its files are read from: what it loads after another is mounted there comes from that, until unmount("D") puts its own back. |
+| `bool Xbox::unmount(const string &in letter)` | Takes the letter away; for D, puts back the title's own. |
 | `string Xbox::mounted(const string &in letter)` | The device a letter is, or empty. |
 | `bool Xbox::dismount(const string &in device)` | Lets the system forget what it knew of a device's files, after its sectors have been written, or a disc changed: it reads them again. |
 | `uint Xbox::get_memoryUnits() property` | The memory units that are in: a bit for each, port * 2 + slot, the top slot 0. |
 | `string Xbox::mountMemoryUnit(uint port, uint slot)` | Gives one a letter, which this says; empty if it can't be. |
 | `bool Xbox::unmountMemoryUnit(uint port, uint slot)` | Lets it go, before it is taken out. |
-| `bool Xbox::format(const string &in device, uint clusterBytes = 16384)` | Formats a partition as the system does, everything on it lost: 16 KB clusters, and twice as many for each 256 GB beyond the first. Needs `unsafe`. |
+| `bool Xbox::format(const string &in device, uint clusterBytes = 16384)` | Formats a partition as the system does, everything on it lost: 16 KB clusters, and twice as many for each 256 GB beyond the first. Nothing is checked: drive C too. |
 | `XboxDisk@ Xbox::disk(uint which = 0)` | A whole disk, 0 or 1, as sectors of the size it says. Null if there is none. |
 | `bool Xbox::partition(uint disk, uint number, uint64 &out start, uint64 &out sectors)` | Where the system has a partition, 1 to 14, in sectors of 512 bytes: as the firmware set it up, whether or not a table on the disk says so. False if there is none. |
-| `uint Xbox::portIn(uint port, uint bytes = 1)` | Reads a port: 1, 2 or 4 bytes. Needs `unsafe`. |
-| `void Xbox::portOut(uint port, uint value, uint bytes = 1)` | Writes a port. Needs `unsafe`. |
-| `uint Xbox::peek(uint address, uint bytes = 4)` | Reads memory as the console maps it: 0xFF000000 on is the flash, 0xFD000000 the graphics chip, 0x80000000 on all the memory. An address that is nothing stops the console. Needs `unsafe`. |
-| `void Xbox::poke(uint address, uint value, uint bytes = 4)` | Writes memory. Needs `unsafe`. |
-| `string Xbox::peekBytes(uint address, uint count)` | Many bytes of memory, as a flash's are read. Up to 16 MB. Needs `unsafe`. |
-| `bool Xbox::portSteps(const array<uint> &in steps, array<uint>@+ read, const array<uint>@+ words = null)` | Steps over ports run as one, with the disk's interrupt held off so that the system's own driver doesn't come between them: four numbers each, a PortStep, a port, a value and a mask. What is read goes into `read`, in order; what WriteWords writes comes from `words`. False if a wait ran out of time, though the steps after it run all the same, so that the last can put things back. Needs `unsafe`. |
-| `int Xbox::busRead(uint address, uint command, bool word = false)` | Reads from something on the SMBus, or -1. 0x20 is the system controller. The console's settings at 0xA8 are refused, as there are calls for what is in them. |
-| `bool Xbox::busWrite(uint address, uint command, uint value, bool word = false)` | Writes to something on the SMBus. The console's settings are refused: a mistake there can't be undone. |
+| `uint Xbox::portIn(uint port, uint bytes = 1)` | Reads a port: 1, 2 or 4 bytes. |
+| `void Xbox::portOut(uint port, uint value, uint bytes = 1)` | Writes a port. |
+| `uint Xbox::peek(uint address, uint bytes = 4)` | Reads memory as the console maps it: 0xFF000000 on is the flash, 0xFD000000 the graphics chip, 0x80000000 on all the memory. An address that is nothing stops the console. |
+| `void Xbox::poke(uint address, uint value, uint bytes = 4)` | Writes memory. |
+| `string Xbox::peekBytes(uint address, uint count)` | Many bytes of memory, as a flash's are read. Up to 16 MB. |
+| `bool Xbox::portSteps(const array<uint> &in steps, array<uint>@+ read, const array<uint>@+ words = null)` | Steps over ports run as one, with the disk's interrupt held off so that the system's own driver doesn't come between them: four numbers each, a PortStep, a port, a value and a mask. What is read goes into `read`, in order; what WriteWords writes comes from `words`. False if a wait ran out of time, though the steps after it run all the same, so that the last can put things back. |
+| `string Xbox::setting(uint index)` | One of the console's settings, as the dashboard keeps them, raw: 7 the language, 8 video, 9 audio, 0 to 6 the time zone, 10 to 12 parental control, 13 to 16 the network's addresses, 17 more flags, 18 the DVD region; 0x100 on what the factory set; 0xFFFF all 256 bytes, 0xFFFE the part that is enciphered. Empty if there is none. engine:settings.as reads them. |
+| `uint Xbox::settingType(uint index)` | How the system keeps one: 3 bytes, 4 a number. |
+| `bool Xbox::setSetting(uint index, const string &in bytes, uint type = 3)` | Saves one, as it is given, checking nothing: a wrong one can stop the console starting. |
+| `bool Xbox::formatMemoryUnit(uint port, uint slot)` | Formats a memory unit as the dashboard does, everything on it lost: one that won't mount too. |
+| `array<int>@ Xbox::universalTime()` | The console's clock in universal time: year, month, day, hour, minute, second, and the day of the week, 0 Sunday. |
+| `bool Xbox::setClock(int year, int month, int day, int hour, int minute, int second)` | Sets it, in universal time. |
+| `uint Xbox::get_launchKind() property` | How this title was started: 0 by another title, 2 from the dashboard, 3 from a debugger, 4 from an update. |
+| `string Xbox::get_launchData() property` | What it was given when it was started: 3072 bytes, which another title put there. |
+| `bool Xbox::launch(const string &in path, const string &in data)` | Runs another title and gives it up to 3072 bytes, which it finds in its own launchData. |
+| `void Xbox::toDashboard(uint page, uint which = 0)` | Leaves for the dashboard at a page: 2 memory, 3 settings, 4 music, 6 the network. For settings, which: 1 the clock, 2 the time zone, 4 the language, 8 video, 16 audio. |
+| `uint Xbox::get_memoryMegabytes() property` | 64, or 128 for one with more. |
+| `uint Xbox::pciRead(uint bus, uint device, uint function, uint offset)` | Four bytes of a PCI device's configuration, as the chips' own clocks are read. |
+| `uint64 Xbox::msr(uint index)` | One of the processor's own registers, read: 0x2A says its multiplier, as engine:settings.as works out its speed. |
+| `bool Xbox::refurb(uint &out powerOns, uint64 &out firstSet)` | How many times the console has been turned on, and when it was first set up: the system's time, in 100 ns from 1601. |
+| `bool Xbox::get_shuttingDown() property` | Whether the power button has been pressed: there is a moment to save. |
+| `int Xbox::get_powerDownIn() property` | Minutes until it turns itself off, as the dashboard's auto off says; -1 if it won't. |
+| `uint Xbox::get_link() property` | The network cable: 1 in, 2 at 10 Mbit, 4 at 100, 8 half duplex, 16 full. |
+| `string Xbox::get_netConfig() property` | The system's network settings, raw: 512 bytes, which engine:settings.as reads. |
+| `bool Xbox::setNetConfig(const string &in bytes)` | Saves them, as they are given: up to 512 bytes over the first of them. They are used once the network starts again. |
+| `string Xbox::get_netStatus() property` | What the network is using now: its flags, then its address, mask, gateway, two name servers and the DHCP server, four bytes each. |
+| `bool Xbox::restartNetwork()` | Stops the network and starts it again, with what is saved now. What was connected is lost. |
+| `bool Xbox::setGamma(const array<uint> &in red, const array<uint> &in green, const array<uint> &in blue)` | What each colour becomes on the television: three tables of 256, 0 to 255. engine:settings.as makes them from brightness and contrast. |
+| `bool Xbox::setTelevisionFilters(uint flicker, bool soft = true)` | How much the picture is smoothed down the screen against flicker, 0 to 5, and whether it is softened across. |
+| `bool Xbox::setVideoMode(uint width, uint height, bool progressive = false, bool widescreen = false)` | Changes the picture sent to the television, the screen's size with it: 640 by 480, 720 by 480 progressive, 1280 by 720 progressive, 1920 by 1080 interlaced, or 640 by 576 at 50 Hz. Nothing checks that the dashboard allows it, nor that the cable can carry it: the wrong one shows nothing until another is chosen. Between frames. |
+| `int Xbox::padKind(uint pad)` | What a pad is, as the system says: 1 a controller, 0x10 a wheel, 0x20 an arcade stick, 0x30 a flight stick, 0x40 a snowboard, 0x50 a light gun, 0x70 a fishing rod, 0x80 a dance pad. -1 if none is there. |
+| `bool Xbox::calibrateLightGun(uint pad, int middleX, int middleY, int cornerX, int cornerY)` | Where a light gun's shots fall, put right: what it said aimed at the middle of the screen, and at its top left. |
+| `int Xbox::busRead(uint address, uint command, bool word = false)` | Reads from something on the SMBus, at any address, or -1. 0x20 is the system controller, 0xA8 the console's settings. |
+| `bool Xbox::busWrite(uint address, uint command, uint value, bool word = false)` | Writes to something on the SMBus, at any address. Nothing is checked: a wrong write to the console's settings at 0xA8 can stop it starting. |
 
 ## Pointer
 

@@ -1,5 +1,6 @@
 #include "bindings/script_refs.h"
 #include "net/net.h"
+#include "net/socket.h"
 #include "platform/console.h"
 
 #include <scriptarray/scriptarray.h>
@@ -62,22 +63,6 @@ namespace nx
         std::string ftpLast() { return services().net->ftp().running() ? services().net->ftp().last() : ""; }
         u32 ftpKilobytes() { return static_cast<u32>((services().net->ftp().sent() + services().net->ftp().received()) / 1024); }
 
-        // --- What can lose what is on the console, or worse: only when the script has said so ---
-
-        bool g_unsafe = false;
-        bool getUnsafe() { return g_unsafe; }
-        void setUnsafe(bool on) { g_unsafe = on; }
-        bool allowed(const char* what)
-        {
-            if (!g_unsafe)
-            {
-                scriptError(std::string(what) + " needs Xbox::unsafe = true first: it can lose what is on the console, or stop it starting");
-            }
-            return g_unsafe;
-        }
-        // The dashboard's drive, C, is changed only so.
-        bool mayChange(const std::string& path) { return path.empty() || (path[0] != 'C' && path[0] != 'c') || allowed("changing drive C"); }
-
         // --- Files on any drive ---
 
         struct XboxFileRef
@@ -101,10 +86,6 @@ namespace nx
 
         XboxFileRef* openFile(const std::string& path, bool write)
         {
-            if (write && !mayChange(path))
-            {
-                return nullptr;
-            }
             void* file = consoleOpen(path.c_str(), write);
             if (file == nullptr)
             {
@@ -160,10 +141,10 @@ namespace nx
         }
         bool fileOpen(const XboxFileRef* f) { return f->file != nullptr; }
 
-        bool removeFile(const std::string& path) { return mayChange(path) && consoleRemove(path.c_str(), false); }
-        bool removeFolder(const std::string& path) { return mayChange(path) && consoleRemove(path.c_str(), true); }
-        bool makeFolder(const std::string& path) { return mayChange(path) && consoleMakeFolder(path.c_str()); }
-        bool renamePath(const std::string& from, const std::string& to) { return mayChange(from) && mayChange(to) && consoleRename(from.c_str(), to.c_str()); }
+        bool removeFile(const std::string& path) { return consoleRemove(path.c_str(), false); }
+        bool removeFolder(const std::string& path) { return consoleRemove(path.c_str(), true); }
+        bool makeFolder(const std::string& path) { return consoleMakeFolder(path.c_str()); }
+        bool renamePath(const std::string& from, const std::string& to) { return consoleRename(from.c_str(), to.c_str()); }
         bool pathExists(const std::string& path)
         {
             u64 size;
@@ -185,7 +166,7 @@ namespace nx
 
         // --- Drives ---
 
-        bool mountDrive(const std::string& letter, const std::string& where) { return letter.size() == 1 && mayChange(letter) && consoleMount(letter[0], where.c_str()); }
+        bool mountDrive(const std::string& letter, const std::string& where) { return letter.size() == 1 && consoleMount(letter[0], where.c_str()); }
         bool unmountDrive(const std::string& letter) { return letter.size() == 1 && consoleUnmount(letter[0]); }
         std::string mountedDrive(const std::string& letter) { return letter.size() == 1 ? consoleMounted(letter[0]) : ""; }
         bool dismountDevice(const std::string& where) { return consoleDismount(where.c_str()); }
@@ -194,7 +175,7 @@ namespace nx
             const char letter = consoleMountMemoryUnit(port, slot);
             return letter ? std::string(1, letter) : "";
         }
-        bool formatDevice(const std::string& where, u32 clusterBytes) { return allowed("formatting") && consoleFormat(where.c_str(), clusterBytes); }
+        bool formatDevice(const std::string& where, u32 clusterBytes) { return consoleFormat(where.c_str(), clusterBytes); }
 
         // --- A whole disk as sectors: the console's, or a picture of one in memory ---
 
@@ -298,10 +279,6 @@ namespace nx
                 memcpy(&d->image[static_cast<size_t>(sector * d->sectorBytes)], data.data(), data.size());
                 return true;
             }
-            if (!allowed("writing a disk's sectors"))
-            {
-                return false;
-            }
             if (d->writing == nullptr)
             {
                 d->writing = consoleOpenDisk(d->which, true);
@@ -311,21 +288,70 @@ namespace nx
         std::string diskBytes(const XboxDiskRef* d) { return d->image; }
         bool diskIsImage(const XboxDiskRef* d) { return d->disk == nullptr; }
 
+        // --- Settings, the clock, launching, the console, the network ---
+
+        std::string setting(u32 index)
+        {
+            std::string bytes;
+            u32 type = 0;
+            return consoleSetting(index, bytes, type) ? bytes : "";
+        }
+        u32 settingType(u32 index)
+        {
+            std::string bytes;
+            u32 type = 0;
+            return consoleSetting(index, bytes, type) ? type : 0;
+        }
+        bool setSetting(u32 index, const std::string& bytes, u32 type) { return consoleSetSetting(index, type, bytes); }
+        CScriptArray* universalTime()
+        {
+            int parts[7];
+            consoleClock(parts);
+            CScriptArray* out = CScriptArray::Create(asGetActiveContext()->GetEngine()->GetTypeInfoByDecl("array<int>"), 7);
+            for (asUINT i = 0; i < 7; i++)
+            {
+                *static_cast<int*>(out->At(i)) = parts[i];
+            }
+            return out;
+        }
+        bool launchData(const std::string& path, const std::string& data) { return consoleLaunchWith(path.c_str(), data); }
+        void dashboardAt(u32 page, u32 which) { consoleDashboardAt(page, which); }
+        bool restartNetwork() { return netRestart(); }
+        bool refurb(u32& powerOns, u64& firstSet) { return consoleRefurb(powerOns, firstSet); }
+
+        // --- The picture, and pads ---
+
+        bool setGamma(CScriptArray* red, CScriptArray* green, CScriptArray* blue)
+        {
+            if (red == nullptr || green == nullptr || blue == nullptr || red->GetSize() != 256 || green->GetSize() != 256 || blue->GetSize() != 256)
+            {
+                scriptError("gamma is three tables of 256, 0 to 255");
+                return false;
+            }
+            u8 r[256], g[256], b[256];
+            for (asUINT i = 0; i < 256; i++)
+            {
+                const auto byte = [&](CScriptArray* a) { const u32 v = *static_cast<const u32*>(a->At(i)); return static_cast<u8>(v > 255 ? 255 : v); };
+                r[i] = byte(red);
+                g[i] = byte(green);
+                b[i] = byte(blue);
+            }
+            return services().device->setGamma(r, g, b);
+        }
+        bool setFilters(u32 flicker, bool soft) { return services().device->setTelevisionFilters(flicker, soft); }
+        bool setVideoMode(u32 width, u32 height, bool progressive, bool widescreen) { return services().device->setVideoMode(width, height, progressive, widescreen); }
+        int padKind(u32 pad) { return services().platform->padKind(pad); }
+        bool calibrateGun(u32 pad, int middleX, int middleY, int cornerX, int cornerY) { return services().platform->calibrateLightGun(pad, middleX, middleY, cornerX, cornerY); }
+
         // --- Ports and memory ---
 
         u32 bytesOf(u32 bytes) { return bytes == 1 || bytes == 2 ? bytes : 4; }
-        u32 portIn(u32 port, u32 bytes) { return allowed("reading a port") ? consoleIn(port, bytesOf(bytes)) : 0; }
-        void portOut(u32 port, u32 value, u32 bytes)
-        {
-            if (allowed("writing a port"))
-            {
-                consoleOut(port, value, bytesOf(bytes));
-            }
-        }
-        u32 peek(u32 address, u32 bytes) { return allowed("reading memory") ? consolePeek(address, bytesOf(bytes)) : 0; }
+        u32 portIn(u32 port, u32 bytes) { return consoleIn(port, bytesOf(bytes)); }
+        void portOut(u32 port, u32 value, u32 bytes) { consoleOut(port, value, bytesOf(bytes)); }
+        u32 peek(u32 address, u32 bytes) { return consoleAvailable() ? consolePeek(address, bytesOf(bytes)) : 0; }
         void poke(u32 address, u32 value, u32 bytes)
         {
-            if (allowed("writing memory"))
+            if (consoleAvailable())
             {
                 consolePoke(address, value, bytesOf(bytes));
             }
@@ -333,7 +359,7 @@ namespace nx
         std::string peekBytes(u32 address, u32 count)
         {
             std::string out;
-            if (!allowed("reading memory") || !consoleAvailable() || count > 16u * 1024 * 1024)
+            if (!consoleAvailable() || count > 16u * 1024 * 1024)
             {
                 return out;
             }
@@ -346,7 +372,7 @@ namespace nx
         }
         bool portSteps(CScriptArray* steps, CScriptArray* read, CScriptArray* words)
         {
-            if (!allowed("running port steps") || steps == nullptr || steps->GetSize() % 4 || steps->GetSize() > 4096)
+            if (steps == nullptr || steps->GetSize() % 4 || steps->GetSize() > 4096)
             {
                 return false;
             }
@@ -420,7 +446,7 @@ namespace nx
         b.method("uint64 get_sectors() const property", NX_OBJ_LAST(diskSectors), "How many it has.");
         b.method("uint get_sectorSize() const property", NX_OBJ_LAST(diskSectorBytes), "Bytes in each, as the disk says: 512 for a hard disk, up to 64 KB.");
         b.method("string read(uint64 sector, uint count = 1) const", NX_OBJ_LAST(diskRead), "So many sectors from one, up to 1 MB: empty if they aren't all there.");
-        b.method("bool write(uint64 sector, const string &in data)", NX_OBJ_LAST(diskWrite), "Whole sectors from one, up to 1 MB. On the console it needs `unsafe`; afterwards, dismount what is on them, so the system reads them again.");
+        b.method("bool write(uint64 sector, const string &in data)", NX_OBJ_LAST(diskWrite), "Whole sectors from one, up to 1 MB, as they are given: nothing is checked. Afterwards, dismount what is on them, so the system reads them again.");
         b.method("bool get_isImage() const property", NX_OBJ_LAST(diskIsImage), "Whether it is a picture in memory.");
         b.method("uint get_number() const property", NX_OBJ_LAST(diskNumber), "Which of the console's it is, 0 or 1.");
         b.method("string get_image() const property", NX_OBJ_LAST(diskBytes), "A picture's bytes, as it is now. Empty for the console's.");
@@ -452,8 +478,6 @@ namespace nx
         b.function("void toFirmware()", NX_FN(toFirmware), "Leaves for the firmware, as if it had just been turned on.");
         b.function("void restart()", NX_FN(restart), "Restarts, without the start-up animation.");
         b.function("void powerOff()", NX_FN(powerOff), "Turns the console off.");
-        b.function("bool get_unsafe() property", NX_FN(getUnsafe), "Whether what can lose what is on the console, or stop it starting, may be done.");
-        b.function("void set_unsafe(bool) property", NX_FN(setUnsafe), "Lets these be done: changing drive C, mounting another device as C, formatting, writing a disk's sectors, and ports and memory. Until it is set, they stop the script and say why. Set it only for as long as it is needed.");
         b.function("XboxFile@ open(const string &in path, bool write = false)", NX_FN(openFile), "A file on any drive that is mounted, to read; or to write, made if it isn't there and kept as it is if it is. Null if it can't be.");
         b.function("bool remove(const string &in path)", NX_FN(removeFile), "Deletes a file.");
         b.function("bool removeFolder(const string &in path)", NX_FN(removeFolder), "Deletes a folder that is empty.");
@@ -462,24 +486,50 @@ namespace nx
         b.function("bool exists(const string &in path)", NX_FN(pathExists), "Whether a file or folder is there.");
         b.function("bool isFolder(const string &in path)", NX_FN(pathIsFolder), "Whether it is a folder.");
         b.function("uint64 fileSize(const string &in path)", NX_FN(pathSize), "How many bytes a file has.");
-        b.function("bool mount(const string &in letter, const string &in device)", NX_FN(mountDrive), "Gives a device a letter, as \"H\" for \"\\\\Device\\\\Harddisk0\\\\Partition8\" or \"\\\\Device\\\\Harddisk1\\\\Partition1\": then it is a drive like any other. D is the title's own.");
-        b.function("bool unmount(const string &in letter)", NX_FN(unmountDrive), "Takes the letter away.");
+        b.function("bool mount(const string &in letter, const string &in device)", NX_FN(mountDrive), "Gives a device a letter, as \"H\" for \"\\\\Device\\\\Harddisk0\\\\Partition8\" or \"\\\\Device\\\\Harddisk1\\\\Partition1\": then it is a drive like any other. D is the title's own drive, which its files are read from: what it loads after another is mounted there comes from that, until unmount(\"D\") puts its own back.");
+        b.function("bool unmount(const string &in letter)", NX_FN(unmountDrive), "Takes the letter away; for D, puts back the title's own.");
         b.function("string mounted(const string &in letter)", NX_FN(mountedDrive), "The device a letter is, or empty.");
         b.function("bool dismount(const string &in device)", NX_FN(dismountDevice), "Lets the system forget what it knew of a device's files, after its sectors have been written, or a disc changed: it reads them again.");
         b.function("uint get_memoryUnits() property", NX_FN(consoleMemoryUnits), "The memory units that are in: a bit for each, port * 2 + slot, the top slot 0.");
         b.function("string mountMemoryUnit(uint port, uint slot)", NX_FN(mountUnit), "Gives one a letter, which this says; empty if it can't be.");
         b.function("bool unmountMemoryUnit(uint port, uint slot)", NX_FN(consoleUnmountMemoryUnit), "Lets it go, before it is taken out.");
-        b.function("bool format(const string &in device, uint clusterBytes = 16384)", NX_FN(formatDevice), "Formats a partition as the system does, everything on it lost: 16 KB clusters, and twice as many for each 256 GB beyond the first. Needs `unsafe`.");
+        b.function("bool format(const string &in device, uint clusterBytes = 16384)", NX_FN(formatDevice), "Formats a partition as the system does, everything on it lost: 16 KB clusters, and twice as many for each 256 GB beyond the first. Nothing is checked: drive C too.");
         b.function("XboxDisk@ disk(uint which = 0)", NX_FN(openDisk), "A whole disk, 0 or 1, as sectors of the size it says. Null if there is none.");
         b.function("bool partition(uint disk, uint number, uint64 &out start, uint64 &out sectors)", NX_FN(partitionOf), "Where the system has a partition, 1 to 14, in sectors of 512 bytes: as the firmware set it up, whether or not a table on the disk says so. False if there is none.");
-        b.function("uint portIn(uint port, uint bytes = 1)", NX_FN(portIn), "Reads a port: 1, 2 or 4 bytes. Needs `unsafe`.");
-        b.function("void portOut(uint port, uint value, uint bytes = 1)", NX_FN(portOut), "Writes a port. Needs `unsafe`.");
-        b.function("uint peek(uint address, uint bytes = 4)", NX_FN(peek), "Reads memory as the console maps it: 0xFF000000 on is the flash, 0xFD000000 the graphics chip, 0x80000000 on all the memory. An address that is nothing stops the console. Needs `unsafe`.");
-        b.function("void poke(uint address, uint value, uint bytes = 4)", NX_FN(poke), "Writes memory. Needs `unsafe`.");
-        b.function("string peekBytes(uint address, uint count)", NX_FN(peekBytes), "Many bytes of memory, as a flash's are read. Up to 16 MB. Needs `unsafe`.");
-        b.function("bool portSteps(const array<uint> &in steps, array<uint>@+ read, const array<uint>@+ words = null)", NX_FN(portSteps), "Steps over ports run as one, with the disk's interrupt held off so that the system's own driver doesn't come between them: four numbers each, a PortStep, a port, a value and a mask. What is read goes into `read`, in order; what WriteWords writes comes from `words`. False if a wait ran out of time, though the steps after it run all the same, so that the last can put things back. Needs `unsafe`.");
-        b.function("int busRead(uint address, uint command, bool word = false)", NX_FN(consoleBusRead), "Reads from something on the SMBus, or -1. 0x20 is the system controller. The console's settings at 0xA8 are refused, as there are calls for what is in them.");
-        b.function("bool busWrite(uint address, uint command, uint value, bool word = false)", NX_FN(consoleBusWrite), "Writes to something on the SMBus. The console's settings are refused: a mistake there can't be undone.");
+        b.function("uint portIn(uint port, uint bytes = 1)", NX_FN(portIn), "Reads a port: 1, 2 or 4 bytes.");
+        b.function("void portOut(uint port, uint value, uint bytes = 1)", NX_FN(portOut), "Writes a port.");
+        b.function("uint peek(uint address, uint bytes = 4)", NX_FN(peek), "Reads memory as the console maps it: 0xFF000000 on is the flash, 0xFD000000 the graphics chip, 0x80000000 on all the memory. An address that is nothing stops the console.");
+        b.function("void poke(uint address, uint value, uint bytes = 4)", NX_FN(poke), "Writes memory.");
+        b.function("string peekBytes(uint address, uint count)", NX_FN(peekBytes), "Many bytes of memory, as a flash's are read. Up to 16 MB.");
+        b.function("bool portSteps(const array<uint> &in steps, array<uint>@+ read, const array<uint>@+ words = null)", NX_FN(portSteps), "Steps over ports run as one, with the disk's interrupt held off so that the system's own driver doesn't come between them: four numbers each, a PortStep, a port, a value and a mask. What is read goes into `read`, in order; what WriteWords writes comes from `words`. False if a wait ran out of time, though the steps after it run all the same, so that the last can put things back.");
+        b.function("string setting(uint index)", NX_FN(setting), "One of the console's settings, as the dashboard keeps them, raw: 7 the language, 8 video, 9 audio, 0 to 6 the time zone, 10 to 12 parental control, 13 to 16 the network's addresses, 17 more flags, 18 the DVD region; 0x100 on what the factory set; 0xFFFF all 256 bytes, 0xFFFE the part that is enciphered. Empty if there is none. engine:settings.as reads them.");
+        b.function("uint settingType(uint index)", NX_FN(settingType), "How the system keeps one: 3 bytes, 4 a number.");
+        b.function("bool setSetting(uint index, const string &in bytes, uint type = 3)", NX_FN(setSetting), "Saves one, as it is given, checking nothing: a wrong one can stop the console starting.");
+        b.function("bool formatMemoryUnit(uint port, uint slot)", NX_FN(consoleFormatMemoryUnit), "Formats a memory unit as the dashboard does, everything on it lost: one that won't mount too.");
+        b.function("array<int>@ universalTime()", NX_FN(universalTime), "The console's clock in universal time: year, month, day, hour, minute, second, and the day of the week, 0 Sunday.");
+        b.function("bool setClock(int year, int month, int day, int hour, int minute, int second)", NX_FN(consoleSetClock), "Sets it, in universal time.");
+        b.function("uint get_launchKind() property", NX_FN(consoleLaunchKind), "How this title was started: 0 by another title, 2 from the dashboard, 3 from a debugger, 4 from an update.");
+        b.function("string get_launchData() property", NX_FN(consoleLaunchData), "What it was given when it was started: 3072 bytes, which another title put there.");
+        b.function("bool launch(const string &in path, const string &in data)", NX_FN(launchData), "Runs another title and gives it up to 3072 bytes, which it finds in its own launchData.");
+        b.function("void toDashboard(uint page, uint which = 0)", NX_FN(dashboardAt), "Leaves for the dashboard at a page: 2 memory, 3 settings, 4 music, 6 the network. For settings, which: 1 the clock, 2 the time zone, 4 the language, 8 video, 16 audio.");
+        b.function("uint get_memoryMegabytes() property", NX_FN(consoleMemoryMegabytes), "64, or 128 for one with more.");
+        b.function("uint pciRead(uint bus, uint device, uint function, uint offset)", NX_FN(consolePciRead), "Four bytes of a PCI device's configuration, as the chips' own clocks are read.");
+        b.function("uint64 msr(uint index)", NX_FN(consoleMsr), "One of the processor's own registers, read: 0x2A says its multiplier, as engine:settings.as works out its speed.");
+        b.function("bool refurb(uint &out powerOns, uint64 &out firstSet)", NX_FN(refurb), "How many times the console has been turned on, and when it was first set up: the system's time, in 100 ns from 1601.");
+        b.function("bool get_shuttingDown() property", NX_FN(consoleShuttingDown), "Whether the power button has been pressed: there is a moment to save.");
+        b.function("int get_powerDownIn() property", NX_FN(consolePowerDownMinutes), "Minutes until it turns itself off, as the dashboard's auto off says; -1 if it won't.");
+        b.function("uint get_link() property", NX_FN(consoleLink), "The network cable: 1 in, 2 at 10 Mbit, 4 at 100, 8 half duplex, 16 full.");
+        b.function("string get_netConfig() property", NX_FN(consoleNetConfig), "The system's network settings, raw: 512 bytes, which engine:settings.as reads.");
+        b.function("bool setNetConfig(const string &in bytes)", NX_FN(consoleSetNetConfig), "Saves them, as they are given: up to 512 bytes over the first of them. They are used once the network starts again.");
+        b.function("string get_netStatus() property", NX_FN(consoleNetStatus), "What the network is using now: its flags, then its address, mask, gateway, two name servers and the DHCP server, four bytes each.");
+        b.function("bool restartNetwork()", NX_FN(restartNetwork), "Stops the network and starts it again, with what is saved now. What was connected is lost.");
+        b.function("bool setGamma(const array<uint> &in red, const array<uint> &in green, const array<uint> &in blue)", NX_FN(setGamma), "What each colour becomes on the television: three tables of 256, 0 to 255. engine:settings.as makes them from brightness and contrast.");
+        b.function("bool setTelevisionFilters(uint flicker, bool soft = true)", NX_FN(setFilters), "How much the picture is smoothed down the screen against flicker, 0 to 5, and whether it is softened across.");
+        b.function("bool setVideoMode(uint width, uint height, bool progressive = false, bool widescreen = false)", NX_FN(setVideoMode), "Changes the picture sent to the television, the screen's size with it: 640 by 480, 720 by 480 progressive, 1280 by 720 progressive, 1920 by 1080 interlaced, or 640 by 576 at 50 Hz. Nothing checks that the dashboard allows it, nor that the cable can carry it: the wrong one shows nothing until another is chosen. Between frames.");
+        b.function("int padKind(uint pad)", NX_FN(padKind), "What a pad is, as the system says: 1 a controller, 0x10 a wheel, 0x20 an arcade stick, 0x30 a flight stick, 0x40 a snowboard, 0x50 a light gun, 0x70 a fishing rod, 0x80 a dance pad. -1 if none is there.");
+        b.function("bool calibrateLightGun(uint pad, int middleX, int middleY, int cornerX, int cornerY)", NX_FN(calibrateGun), "Where a light gun's shots fall, put right: what it said aimed at the middle of the screen, and at its top left.");
+        b.function("int busRead(uint address, uint command, bool word = false)", NX_FN(consoleBusRead), "Reads from something on the SMBus, at any address, or -1. 0x20 is the system controller, 0xA8 the console's settings.");
+        b.function("bool busWrite(uint address, uint command, uint value, bool word = false)", NX_FN(consoleBusWrite), "Writes to something on the SMBus, at any address. Nothing is checked: a wrong write to the console's settings at 0xA8 can stop it starting.");
         b.names("");
     }
 }

@@ -43,6 +43,25 @@ namespace nx
     bool consoleWriteSectors(void*, u64, u32, u32, const void*) { return false; }
     void consoleCloseDisk(void*) {}
     bool consolePartition(u32, u32, u64&, u64&) { return false; }
+    bool consoleSetting(u32, std::string&, u32&) { return false; }
+    bool consoleSetSetting(u32, u32, const std::string&) { return false; }
+    bool consoleFormatMemoryUnit(u32, u32) { return false; }
+    void consoleClock(int (&parts)[7]) { for (int& p : parts) p = 0; }
+    bool consoleSetClock(int, int, int, int, int, int) { return false; }
+    u32 consoleLaunchKind() { return 0; }
+    std::string consoleLaunchData() { return {}; }
+    bool consoleLaunchWith(const char*, const std::string&) { return false; }
+    void consoleDashboardAt(u32, u32) {}
+    u32 consoleMemoryMegabytes() { return 0; }
+    u32 consolePciRead(u32, u32, u32, u32) { return 0xFFFFFFFF; }
+    u64 consoleMsr(u32) { return 0; }
+    bool consoleRefurb(u32&, u64&) { return false; }
+    bool consoleShuttingDown() { return false; }
+    int consolePowerDownMinutes() { return -1; }
+    u32 consoleLink() { return 0; }
+    std::string consoleNetConfig() { return {}; }
+    bool consoleSetNetConfig(const std::string&) { return false; }
+    std::string consoleNetStatus() { return {}; }
     u32 consoleIn(u32, u32) { return 0; }
     void consoleOut(u32, u32, u32) {}
     u32 consolePeek(u32, u32) { return 0; }

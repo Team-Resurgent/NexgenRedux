@@ -5,6 +5,7 @@ namespace nx
 {
     bool netStart() { return false; }
     void netStop() {}
+    bool netRestart() { return false; }
     u32 netLocalAddress() { return 0; }
     bool netResolve(const char*, u32&) { return false; }
 

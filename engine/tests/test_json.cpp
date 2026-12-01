@@ -218,6 +218,7 @@ NX_TEST(scriptsReadXboxDisks)
     open(r, R"(
         #include "engine:disk.as"
         #include "engine:ata.as"
+        #include "engine:settings.as"
         class A : Screen
         {
             int step = 0;
@@ -255,7 +256,16 @@ NX_TEST(scriptsReadXboxDisks)
                 check(xboxPartitions(disc).length() == 0 && !writeXboxPartitions(disc, mine));
                 // Not an Xbox: nothing to open, no disk, and the drive commands answer nothing.
                 check(!Xbox::available && Xbox::open("E:\\a.txt") is null && Xbox::disk(0) is null && !Xbox::exists("E:\\") && Xbox::memoryUnits == 0);
-                check(ataIdentify() is null && ataTemperature() == -1 && !Xbox::unsafe);
+                check(ataIdentify() is null && ataTemperature() == -1);
+                // The calls do what they are asked, checking nothing; here, off a console, nothing happens.
+                check(Xbox::peek(0x80000000) == 0 && Xbox::portIn(0x1F7) == 0 && !Xbox::format("\\Device\\Harddisk0\\Partition6"));
+                check(ataCommand(0, 0xF1).done == false);   // nothing answers here
+                // Settings: numbers and addresses to and from their bytes, and nothing to read off a console.
+                check(settingNumber(settingBytes(0x12345678)) == 0x12345678 && settingAddress(settingAddressBytes("192.168.1.114")) == "192.168.1.114");
+                check(xboxSettings().language == 0 && xboxLanguageName(3) == "German" && xboxNetwork().address == "0.0.0.0" && xboxNetworkNow().gateway == "0.0.0.0");
+                check(xboxRevision() == "Unknown" && xboxEncoder() == "Unknown" && xboxClocks().cpu == 0 && xboxRefurb() is null);
+                check(Xbox::setting(7) == "" && !Xbox::setSetting(7, settingBytes(1)) && !Xbox::formatMemoryUnit(0, 0) && Xbox::universalTime().length() == 7);
+                check(Xbox::launchData == "" && Xbox::memoryMegabytes == 0 && Xbox::link == 0 && Xbox::netConfig == "" && !Xbox::restartNetwork() && Xbox::msr(0x2A) == 0);
                 Save::set("done", "y");
             }
         }
@@ -265,16 +275,6 @@ NX_TEST(scriptsReadXboxDisks)
     {
         NX_ERROR("check %s failed", r.save.get("failed", "?"));
     }
-    // What can lose what is on the console waits for Xbox::unsafe.
-    for (const char* risky : { "Xbox::peek(0x80000000);", "Xbox::portOut(0x1F7, 0xEC);", "Xbox::format(\"\\\\Device\\\\Harddisk0\\\\Partition6\");", "Xbox::open(\"C:\\\\xboxdash.xbe\", true);" })
-    {
-        Rig b;
-        open(b, (std::string("class A : Screen { void onEnter() { ") + risky + " } }").c_str());
-        NX_EXPECT(b.screens.failed() && strstr(b.screens.error(), "unsafe"));
-    }
-    Rig fine;
-    open(fine, "class A : Screen { void onEnter() { Xbox::unsafe = true; Xbox::peek(0x80000000); Xbox::portOut(0x1F7, 0xEC); Xbox::open(\"C:\\\\x\", true); Xbox::unsafe = false; } }");
-    NX_EXPECT(!fine.screens.failed());
 }
 
 NX_TEST(scriptsChangePixels)

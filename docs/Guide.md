@@ -1871,8 +1871,8 @@ if (Xbox::available)
 }
 ```
 
-`Xbox::busRead` and `busWrite` reach anything on the SMBus but the console's settings, where a mistake can't be undone. Elsewhere
-readings are -1 or empty and the rest do nothing.
+`Xbox::busRead` and `busWrite` reach anything on the SMBus, at any address, and check nothing: a wrong write to the console's
+settings at 0xA8 can stop it starting. Elsewhere readings are -1 or empty and the rest do nothing.
 
 Files can go to and from the console over the network. Nothing listens until it is asked to, and nothing can be changed unless
 that is asked for too:
@@ -1920,17 +1920,50 @@ leaving none there. `xboxPartitionsOnDisk` reads only what the disk says: its ta
 there too, for tools and for tests. `engine:ata.as` asks a drive itself, by its registers over the ports: `ataIdentify()` its
 model, size and whether it is locked, `ataHealth()` and `ataTemperature()` its SMART, `ataStandby()` and `ataPowerMode()`.
 
-What can lose what is on the console, or stop it starting, waits for `Xbox::unsafe = true`, and stops the script with a reason
-until then: changing drive C, writing a disk's sectors, `writeXboxPartitions`, `Xbox::format`, raw ATA commands with
-`ataCommand`, and ports and memory:
+Ports and memory, as the console maps them:
 
 ```cpp
-Xbox::unsafe = true;
 uint id = Xbox::portIn(0xEE);                       // ports of 1, 2 or 4 bytes; portOut to write
-uint word = Xbox::peek(0xFF000000);                 // memory as the console maps it: the flash from 0xFF000000
+uint word = Xbox::peek(0xFF000000);                 // memory: the flash from 0xFF000000; poke to write
 string flash = Xbox::peekBytes(0xFF000000, 1048576);
-Xbox::unsafe = false;
 ```
+
+None of these check anything: they do what they are asked, on drive C, the disk's first sectors, the flash, the settings
+and the SMBus alike. What could stop a console starting is the game's or tool's to ask about first, in its own words.
+
+### The original Xbox's settings, and what it is
+
+The dashboard's settings are raw by the system's index (`Xbox::setting(7)` the language, `0xFFFF` all 256 bytes of the
+EEPROM) and saved with `Xbox::setSetting`. `#include "engine:settings.as"` reads and writes them by name:
+
+```cpp
+XboxSettings@ s = xboxSettings();                   // language, video, audio, time zone, parental control, DVD region
+s.hd720p = true;
+saveXboxSettings(s);                                // only what changed is written
+XboxNetwork@ net = xboxNetwork();                   // as saved: DHCP or fixed, the addresses; saveXboxNetwork, then
+Xbox::restartNetwork();                             // ...the network starts again with them
+string what = xboxRevision() + ", " + xboxEncoder();   // "1.4 or 1.5, Focus"
+XboxClocks@ clocks = xboxClocks();                  // the processor, its bus, memory and graphics, in MHz
+XboxRefurb@ r = xboxRefurb();                       // how many times it has been turned on, and since when
+```
+
+More of the console:
+
+```cpp
+Xbox::formatMemoryUnit(0, 0);                       // as the dashboard does: one that won't mount too
+array<int>@ now = Xbox::universalTime();            // and Xbox::setClock(2026, 11, 30, 21, 0, 0)
+Xbox::launch("E:\\Games\\Other\\default.xbe", data); // up to 3072 bytes, which it finds in Xbox::launchData
+Xbox::toDashboard(3, 8);                            // at a page: the settings, at video
+if (Xbox::shuttingDown) save();                     // the power button was pressed
+int kind = Xbox::padKind(0);                        // 1 a controller, 0x10 a wheel, 0x50 a light gun, 0x80 a dance pad
+setXboxPicture(1.1f, 1.0f, 1.0f);                   // brightness, contrast, gamma, through Xbox::setGamma
+Xbox::setTelevisionFilters(2, true);                // less flicker, softer
+setXboxVideoMode(xboxVideoModes()[1]);              // those the dashboard allows on the cable that is in: 720p, say
+```
+
+`Xbox::memoryMegabytes`, `link` (the cable and its speed), `powerDownIn`, `pciRead`, `msr` and `refurb` are there for what
+these are made of. Sound follows the dashboard's own speaker setting, as DirectSound does by itself. The **Console** showcase
+reads all of this and changes nothing.
 
 `Xbox::portSteps` runs a list of port reads, writes and waits as one, with the disk's interrupt held off, so that the system's
 own driver doesn't come between them: `engine:ata.as` is made of them. Talking to a drive this way goes round the driver all the

@@ -244,6 +244,56 @@ namespace nx::gpu
 
             const char* name() const override { return "d3d8"; }
 
+            bool setGamma(const u8* red, const u8* green, const u8* blue) override
+            {
+                D3DGAMMARAMP ramp;
+                memcpy(ramp.red, red, 256);
+                memcpy(ramp.green, green, 256);
+                memcpy(ramp.blue, blue, 256);
+                m_device->SetGammaRamp(D3DSGR_IMMEDIATE, &ramp);
+                return true;
+            }
+
+            bool setTelevisionFilters(u32 flicker, bool soft) override
+            {
+                m_device->SetFlickerFilter(flicker > 5 ? 5 : flicker);
+                m_device->SetSoftDisplayFilter(soft ? TRUE : FALSE);
+                return true;
+            }
+
+            bool setVideoMode(u32 width, u32 height, bool progressive, bool widescreen) override
+            {
+                if (m_inFrame || width < 320 || height < 240 || width > 1920 || height > 1080)
+                {
+                    return false;
+                }
+                // As at the start, at another size: interlaced at 1080, progressive where asked, 50 Hz only at 576.
+                D3DPRESENT_PARAMETERS pp = {};
+                pp.BackBufferWidth = width;
+                pp.BackBufferHeight = height;
+                pp.BackBufferFormat = D3DFMT_X8R8G8B8;
+                pp.BackBufferCount = 1;
+                pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+                pp.EnableAutoDepthStencil = TRUE;
+                pp.AutoDepthStencilFormat = D3DFMT_D24S8;
+                pp.FullScreen_RefreshRateInHz = height == 576 ? 50 : 60;
+                pp.FullScreen_PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+                pp.Flags = (widescreen ? D3DPRESENTFLAG_WIDESCREEN : 0) | (height >= 1080 ? D3DPRESENTFLAG_INTERLACED : progressive ? D3DPRESENTFLAG_PROGRESSIVE : 0);
+                if (FAILED(m_device->Reset(&pp)))
+                {
+                    return false;
+                }
+                m_width = m_screenWidth = width;
+                m_height = height;
+                // What was as big as the screen is made again at its new size, when it is next wanted.
+                if (m_copy)
+                {
+                    m_copy->Release();
+                    m_copy = nullptr;
+                }
+                return true;
+            }
+
             void size(u32& width, u32& height) const override
             {
                 width = m_width;

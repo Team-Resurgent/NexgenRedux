@@ -1832,6 +1832,7 @@ On a computer, the system's own does more for a game:
 ```cpp
 string name = System::chooseFile("Open a level", "json");   // its own dialog: the file is brought in as "own:level.json"
 string text = Assets::read(name);                   // read as any of the player's own files are
+array<string>@ pack = System::chooseFolder("Open a level pack");   // each file in a folder, brought in as "own:..."
 if (System::chooseFile("Save the level", "json", true, "level.json") != "")
     System::writeChosen(text);                      // written there, where the player chose, and nowhere else
 System::notify("Built", "The level is ready");      // a notice outside the window

@@ -3,10 +3,15 @@
 // turned over so that y goes up in clip space, as everywhere else. Vulkan 1.3 is asked for: drawing without render
 // passes, and nearly all state set as it is drawn, so pipelines differ only in how they blend.
 //
-// Done so far: the screen, 2D drawing (blending, scissor, stencil), textures and capture. Meshes are kept but not yet
-// drawn; space, shadows, effects and the rest come after, as the plan in docs has it.
+// Done so far: the screen, 2D drawing (blending, scissor, stencil), textures and capture; space: meshes and their copies,
+// lit as everywhere else, shadows (the sun's, a spotlight's, a light all round's), the sky and shapes by distance.
+// Space uses OpenGL's own shaders (gpu/gl/mesh_shaders.h), made Vulkan's as they are compiled (vulkanShader below), so
+// that the two keep one source. Effects, pictures drawn into and the rest come after.
 
 #include "gpu/gpu.h"
+#include "gpu/effect_source.h"
+#include "gpu/gl/mesh_shaders.h"
+#include "gpu/mesh_uniforms.h"
 #include "base/handle.h"
 #include "base/log.h"
 #include "base/memory.h"
@@ -27,6 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <string>
 #include <vector>
 
 namespace nx::gpu
@@ -119,36 +125,114 @@ void main()
             VkFence done = VK_NULL_HANDLE;
             VkSemaphore acquired = VK_NULL_HANDLE;
             Block stream;
+            Block uniforms;         // the blocks space's shaders read, each at an offset of its own
+            VkDeviceSize used = 0;
+            Block copies;           // copies' worlds and tints
+            VkDeviceSize copied = 0;
             std::vector<VkDescriptorPool> pools;
             u32 pool = 0;
             std::vector<Garbage> garbage;
         };
 
-        // GLSL to SPIR-V, by glslang. Empty, after logging why, if it can't be.
-        std::vector<u32> compile(EShLanguage stage, const char* source, char* error, size_t errorSize)
+        // Where each of OpenGL's uniforms is, in the one set every shader in space shares: the blocks, then the pictures.
+        struct Bound
         {
-            glslang::TShader shader(stage);
-            shader.setStrings(&source, 1);
-            shader.setEnvInput(glslang::EShSourceGlsl, stage, glslang::EShClientVulkan, 100);
-            shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_3);
-            shader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_6);
-            std::vector<u32> spirv;
-            if (!shader.parse(GetDefaultResources(), 450, false, EShMsgDefault))
+            const char* name;
+            u32 binding;
+        };
+        const Bound kBindings[] = {
+            { "View", 0 }, { "Object", 1 }, { "Field", 2 }, { "EffectValues", 3 },
+            { "image", 4 }, { "shadowMap", 5 }, { "volumeImage", 6 }, { "normalMap", 7 }, { "materialMap", 8 },
+            { "emissiveMap", 9 }, { "occlusionMap", 10 }, { "skyPicture", 11 }, { "effectExtra1", 12 }, { "effectExtra2", 13 },
+            { "effectDepth", 14 },
+        };
+        constexpr u32 kBlocks = 4;      // bindings 0 to 3 are uniform blocks, each at an offset of its own
+        enum class Program : u8 { Mesh, MeshCopies, Shadow, ShadowCopies, Sky, Field, Count };
+        constexpr u32 kPrograms = static_cast<u32>(Program::Count);
+        constexpr u32 kSpaceBindings = 15;
+
+        void replaceAll(std::string& s, const char* from, const char* to)
+        {
+            const size_t n = strlen(from);
+            for (size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + strlen(to)))
             {
-                snprintf(error, errorSize, "%s", shader.getInfoLog());
-                return spirv;
+                s.replace(at, n, to);
             }
+        }
+
+        // OpenGL's shader, as Vulkan takes it: GLSL 4.50; depth already 0 to 1 (OpenGL's shaders move it to -1 to 1);
+        // gl_VertexIndex; and every uniform where kBindings puts it. What passes between the stages is placed by glslang.
+        std::string vulkanShader(const char* const* parts, u32 count)
+        {
+            std::string s;
+            for (u32 i = 0; i < count; i++)
+            {
+                s += parts[i];
+            }
+            replaceAll(s, "#version 330 core", "#version 450");
+            replaceAll(s, "gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;", "");
+            replaceAll(s, "gl_VertexID", "gl_VertexIndex");
+            for (const Bound& b : kBindings)
+            {
+                char from[64], to[96];
+                if (b.binding < kBlocks)
+                {
+                    snprintf(from, sizeof(from), "layout(std140) uniform %s\n", b.name);
+                    snprintf(to, sizeof(to), "layout(std140, set = 0, binding = %u) uniform %s\n", b.binding, b.name);
+                    replaceAll(s, from, to);
+                    continue;
+                }
+                // "uniform sampler2D image;" and the like: whichever kind of sampler it is.
+                snprintf(from, sizeof(from), " %s;", b.name);
+                for (size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + 1))
+                {
+                    const size_t line = s.rfind('\n', at) + 1;
+                    if (s.compare(line, 15, "uniform sampler") == 0)
+                    {
+                        snprintf(to, sizeof(to), "layout(set = 0, binding = %u) ", b.binding);
+                        s.insert(line, to);
+                        at += strlen(to);
+                    }
+                }
+            }
+            return s;
+        }
+
+        // A vertex shader and a fragment shader, GLSL, to SPIR-V by glslang: linked together, so that what passes between
+        // them is placed alike. False, with why, if they can't be.
+        bool compile(const char* vertexSource, const char* fragmentSource, std::vector<u32>& vertex, std::vector<u32>& fragment, char* error, size_t errorSize)
+        {
+            glslang::TShader vs(EShLangVertex), fs(EShLangFragment);
+            glslang::TShader* both[2] = { &vs, &fs };
+            const char* sources[2] = { vertexSource, fragmentSource };
             glslang::TProgram program;
-            program.addShader(&shader);
-            if (!program.link(EShMsgDefault))
+            for (u32 i = 0; i < 2; i++)
+            {
+                const EShLanguage stage = i ? EShLangFragment : EShLangVertex;
+                both[i]->setStrings(&sources[i], 1);
+                both[i]->setEnvInput(glslang::EShSourceGlsl, stage, glslang::EShClientVulkan, 100);
+                both[i]->setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_3);
+                both[i]->setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_6);
+                both[i]->setAutoMapLocations(true);
+                if (!both[i]->parse(GetDefaultResources(), 450, false, EShMsgDefault))
+                {
+                    snprintf(error, errorSize, "%s: %s", i ? "fragment" : "vertex", both[i]->getInfoLog());
+                    return false;
+                }
+                program.addShader(both[i]);
+            }
+            if (!program.link(EShMsgDefault) || !program.mapIO())
             {
                 snprintf(error, errorSize, "%s", program.getInfoLog());
-                return spirv;
+                return false;
             }
             std::vector<unsigned int> words;
-            glslang::GlslangToSpv(*program.getIntermediate(stage), words);
-            spirv.assign(words.begin(), words.end());
-            return spirv;
+            glslang::GlslangToSpv(*program.getIntermediate(EShLangVertex), words);
+            vertex.assign(words.begin(), words.end());
+            words.clear();
+            glslang::GlslangToSpv(*program.getIntermediate(EShLangFragment), words);
+            fragment.assign(words.begin(), words.end());
+            return !vertex.empty() && !fragment.empty();
         }
 
         VKAPI_ATTR VkBool32 VKAPI_CALL complain(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT* data, void*)
@@ -172,6 +256,8 @@ void main()
                     {
                         collect(f);
                         freeBlock(f.stream);
+                        freeBlock(f.uniforms);
+                        freeBlock(f.copies);
                         for (VkDescriptorPool p : f.pools)
                         {
                             vkDestroyDescriptorPool(m_device, p, nullptr);
@@ -190,6 +276,27 @@ void main()
                     {
                         vkDestroyPipeline(m_device, p, nullptr);
                     }
+                    for (VkPipeline p : m_spacePipelines)
+                    {
+                        vkDestroyPipeline(m_device, p, nullptr);
+                    }
+                    for (VkShaderModule m : m_spaceModules)
+                    {
+                        vkDestroyShaderModule(m_device, m, nullptr);
+                    }
+                    vkDestroyPipelineLayout(m_device, m_spaceLayout, nullptr);
+                    vkDestroyDescriptorSetLayout(m_device, m_spaceSetLayout, nullptr);
+                    for (VkImageView v : m_shadowLayers)
+                    {
+                        vkDestroyImageView(m_device, v, nullptr);
+                    }
+                    vkDestroyImageView(m_device, m_shadowView, nullptr);
+                    vkDestroyImage(m_device, m_shadowImage, nullptr);
+                    vkFreeMemory(m_device, m_shadowMemory, nullptr);
+                    vkDestroySampler(m_device, m_shadowSampler, nullptr);
+                    vkDestroyImageView(m_device, m_volumeView, nullptr);
+                    vkDestroyImage(m_device, m_volumeImage, nullptr);
+                    vkFreeMemory(m_device, m_volumeMemory, nullptr);
                     vkDestroyPipelineLayout(m_device, m_layout, nullptr);
                     vkDestroyDescriptorSetLayout(m_device, m_setLayout, nullptr);
                     vkDestroyShaderModule(m_device, m_flatVs, nullptr);
@@ -240,7 +347,7 @@ void main()
                 {
                     return false;
                 }
-                return createInstance() && createSurface() && chooseGpu() && createDevice() && createSwapchain() && createFrames() && createFlat() && createWhite();
+                return createInstance() && createSurface() && chooseGpu() && createDevice() && createSwapchain() && createFrames() && createFlat() && createWhite() && createSpace();
             }
 
             const char* name() const override { return "vulkan"; }
@@ -420,34 +527,13 @@ void main()
                 barrier(m_screenImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                 barrier(m_depthImage, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
 
-                VkRenderingAttachmentInfo color = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-                color.imageView = m_screenView;
-                color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-                color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-                color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-                color.clearValue.color = { { clear.r, clear.g, clear.b, clear.a } };
-                VkRenderingAttachmentInfo depth = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-                depth.imageView = m_depthView;
-                depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-                depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-                depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-                depth.clearValue.depthStencil = { 1.0f, 0 };
-                VkRenderingInfo rendering = { VK_STRUCTURE_TYPE_RENDERING_INFO };
-                rendering.renderArea = { { 0, 0 }, { m_width, m_height } };
-                rendering.layerCount = 1;
-                rendering.colorAttachmentCount = 1;
-                rendering.pColorAttachments = &color;
-                rendering.pDepthAttachment = &depth;
-                rendering.pStencilAttachment = &depth;
-                vkCmdBeginRendering(m_commands, &rendering);
-
-                // Turned over, so that y goes up in clip space as it does everywhere else.
-                const VkViewport viewport = { 0, static_cast<float>(m_height), static_cast<float>(m_width), -static_cast<float>(m_height), 0, 1 };
-                vkCmdSetViewport(m_commands, 0, 1, &viewport);
+                Frame& now = m_frames[m_frame];
+                now.used = 0;
+                now.copied = 0;
                 m_inFrame = true;
+                beginScreen(&clear);
                 m_current = {};
                 m_streamed = 0;
-                m_bound = VK_NULL_HANDLE;
                 return true;
             }
 
@@ -477,6 +563,7 @@ void main()
                     return;
                 }
                 const bool write = draw.stencil == Stencil::Write;
+                leaveSpace();
                 VkPipeline chosen = flat(pipeline->blend, pipeline->topology == Topology::Lines, !write);
                 if (chosen == VK_NULL_HANDLE)
                 {
@@ -545,7 +632,7 @@ void main()
                 NX_ASSERT(m_inFrame);
                 m_inFrame = false;
                 Frame& f = m_frames[m_frame];
-                vkCmdEndRendering(m_commands);
+                endScreen();
                 // Copied to the picture that is shown, which converts it to that one's order of colours too.
                 barrier(m_screenImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
                 barrier(m_swapImages[m_image], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -629,12 +716,173 @@ void main()
                 }
             }
 
-            void beginView(const View&) override {}
-            void drawMesh(const MeshDraw&) override {}
-            bool drawSky() override { return false; }
-            bool drawField(const Field&) override { return false; }
-            bool beginShadows(const Mat4&, u32) override { return false; }
-            void endShadows() override {}
+            void beginView(const View& view) override
+            {
+                NX_ASSERT(m_inFrame && !m_shadowing);
+                ViewUniforms u;
+                fillView(u, view, false);   // the shadow map's rows go down, as Direct3D's do: the viewport turns over
+                const TextureSlot* sky = view.skyPicture ? m_textures.get(view.skyPicture) : nullptr;
+                u.skyInfo[0] = sky ? 1.0f : 0.0f;
+                u.skyInfo[1] = sky ? mipsOf(sky->info.width, sky->info.height) : 0.0f;
+                m_skyPicture = sky ? view.skyPicture : Texture();
+                m_viewOffset = uniforms(&u, sizeof(u));
+                // Nearer than all that was drawn before it.
+                VkClearAttachment all = {};
+                all.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+                all.clearValue.depthStencil = { 1.0f, 0 };
+                VkClearRect whole = { { { 0, 0 }, { m_width, m_height } }, 0, 1 };
+                vkCmdClearAttachments(m_commands, 1, &all, 1, &whole);
+                m_area = view.area;
+                m_space = false;
+            }
+
+            void drawMesh(const MeshDraw& draw) override
+            {
+                NX_ASSERT(m_inFrame);
+                const MeshSlot* m = m_meshes.get(draw.mesh);
+                const TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
+                const u32 count = m && draw.count == 0 && draw.first <= m->indexCount ? m->indexCount - draw.first : draw.count;
+                if (m == nullptr || texture == nullptr || draw.first > m->indexCount || count > m->indexCount - draw.first || draw.lightCount > kMeshLights)
+                {
+                    m_current.rejected++;
+                    return;
+                }
+                const u32 copies = m_copies ? m_copyCount : 1;
+                const Program program = m_shadowing ? (m_copies ? Program::ShadowCopies : Program::Shadow) : (m_copies ? Program::MeshCopies : Program::Mesh);
+                const bool lines = draw.lines && !m_shadowing && m_lines;
+                VkPipeline chosen = space(program, m_shadowing ? Blend::None : draw.blend, lines);
+                if (chosen == VK_NULL_HANDLE)
+                {
+                    m_current.rejected++;
+                    return;
+                }
+                enterSpace();
+                bindSpace(chosen);
+                vkCmdSetCullMode(m_commands, !m_shadowing && draw.cull == Cull::Back && !draw.lines ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE);
+                vkCmdSetDepthWriteEnable(m_commands, m_shadowing || draw.depthWrite);
+                ObjectUniforms u;
+                fillObject(u, draw);
+                const u32 object = uniforms(&u, sizeof(u));
+                const Texture maps[4] = { draw.normalMap, draw.materialMap, draw.emissiveMap, draw.occlusionMap };
+                VkDescriptorSet set = spaceSet(*texture, draw.repeat, draw.physical ? maps : nullptr);
+                if (set == VK_NULL_HANDLE)
+                {
+                    m_current.rejected++;
+                    return;
+                }
+                const u32 offsets[kBlocks] = { m_viewOffset, object, 0, 0 };
+                vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
+                const VkDeviceSize zero = 0;
+                vkCmdBindVertexBuffers(m_commands, 0, 1, &m->vertices.buffer, &zero);
+                if (m_copies)
+                {
+                    // Each copy's world and tint, a step for each.
+                    Frame& f = m_frames[m_frame];
+                    const VkDeviceSize bytes = static_cast<VkDeviceSize>(m_copyCount) * sizeof(MeshCopy);
+                    if (f.copied + bytes > f.copies.size)
+                    {
+                        m_current.rejected++;
+                        return;
+                    }
+                    memcpy(static_cast<u8*>(f.copies.mapped) + f.copied, m_copies, static_cast<size_t>(bytes));
+                    const VkDeviceSize at = f.copied;
+                    vkCmdBindVertexBuffers(m_commands, 1, 1, &f.copies.buffer, &at);
+                    f.copied += bytes;
+                }
+                vkCmdBindIndexBuffer(m_commands, m->indices.buffer, 0, VK_INDEX_TYPE_UINT16);
+                vkCmdDrawIndexed(m_commands, count, copies, draw.first, 0, 0);
+                m_current.draws++;
+                m_current.triangles += count / 3 * copies;
+            }
+
+            void drawCopies(const MeshDraw& draw, const MeshCopy* copies, u32 count) override
+            {
+                if (count == 0)
+                {
+                    return;
+                }
+                if (draw.effect || count * sizeof(MeshCopy) > kCopyBytes)
+                {
+                    Device::drawCopies(draw, copies, count);
+                    return;
+                }
+                m_copies = copies;
+                m_copyCount = count;
+                drawMesh(draw);
+                m_copies = nullptr;
+                m_copyCount = 0;
+            }
+
+            bool copiesAtOnce() const override { return true; }
+            u32 lightsPerMesh() const override { return 8; }
+
+            bool drawSky() override
+            {
+                return screen(Program::Sky, nullptr, 0);
+            }
+
+            bool drawField(const Field& field) override
+            {
+                FieldUniforms u;
+                fillField(u, field);
+                return screen(Program::Field, &u, sizeof(u));
+            }
+
+            u32 shadowLayers() const override { return 3; }
+            bool pointShadows() const override { return true; }
+
+            // Into a layer of the shadow map, or (for the faces of a light all round, layers 3 to 8) a quarter of the
+            // fourth or fifth. What was being drawn on the screen goes on after endShadows.
+            bool beginShadows(const Mat4& viewProjection, u32 layer) override
+            {
+                NX_ASSERT(m_inFrame && !m_shadowing);
+                if (layer >= 9 || m_shadowImage == VK_NULL_HANDLE)
+                {
+                    return false;
+                }
+                const u32 face = layer >= 3 ? layer - 3 : 0;
+                const int tile = layer >= 3 ? static_cast<int>(face % 4) : -1;
+                const bool clear = layer < 3 || face % 4 == 0;
+                const u32 slice = layer >= 3 ? 3 + face / 4 : layer;
+                ViewUniforms u;
+                memset(static_cast<void*>(&u), 0, sizeof(u));
+                u.viewProjection = viewProjection;
+                m_viewOffset = uniforms(&u, sizeof(u));
+                endScreen();
+                layerBarrier(slice, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+                VkRenderingAttachmentInfo depth = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+                depth.imageView = m_shadowLayers[slice];
+                depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                depth.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+                depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                depth.clearValue.depthStencil = { 1.0f, 0 };
+                VkRenderingInfo rendering = { VK_STRUCTURE_TYPE_RENDERING_INFO };
+                rendering.renderArea = { { 0, 0 }, { kShadowSize, kShadowSize } };
+                rendering.layerCount = 1;
+                rendering.pDepthAttachment = &depth;
+                vkCmdBeginRendering(m_commands, &rendering);
+                const float size = static_cast<float>(tile < 0 ? kShadowSize : kShadowSize / 2);
+                const float x = tile < 0 ? 0.0f : static_cast<float>((tile % 2) * (kShadowSize / 2));
+                const float y = tile < 0 ? 0.0f : static_cast<float>((tile / 2) * (kShadowSize / 2));
+                const VkViewport viewport = { x, y + size, size, -size, 0, 1 };
+                vkCmdSetViewport(m_commands, 0, 1, &viewport);
+                const VkRect2D all = { { 0, 0 }, { kShadowSize, kShadowSize } };
+                vkCmdSetScissor(m_commands, 0, 1, &all);
+                m_shadowing = true;
+                m_shadowSlice = slice;
+                m_bound = VK_NULL_HANDLE;
+                m_space = true;   // its own viewport: nothing in space resets it meanwhile
+                return true;
+            }
+
+            void endShadows() override
+            {
+                NX_ASSERT(m_shadowing);
+                vkCmdEndRendering(m_commands);
+                layerBarrier(m_shadowSlice, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                m_shadowing = false;
+                beginScreen(nullptr);
+            }
 
             // The last picture drawn, read back from the engine's own, which is left ready to be copied from.
             bool capture(u8* pixels, size_t bytes) override
@@ -825,6 +1073,10 @@ void main()
                 wanted.pNext = &want13;
                 wanted.features.samplerAnisotropy = features.features.samplerAnisotropy;
                 wanted.features.textureCompressionBC = features.features.textureCompressionBC;
+                wanted.features.fillModeNonSolid = features.features.fillModeNonSolid;   // meshes drawn as lines
+                wanted.features.depthClamp = features.features.depthClamp;               // shadows from what is behind the light
+                m_lines = features.features.fillModeNonSolid == VK_TRUE;
+                m_clamp = features.features.depthClamp == VK_TRUE;
                 m_anisotropy = features.features.samplerAnisotropy == VK_TRUE;
                 const float priority = 1;
                 VkDeviceQueueCreateInfo queue = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
@@ -1012,7 +1264,8 @@ void main()
                     fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
                     VkSemaphoreCreateInfo semaphore = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
                     if (vkAllocateCommandBuffers(m_device, &info, &f.commands) != VK_SUCCESS || vkCreateFence(m_device, &fence, nullptr, &f.done) != VK_SUCCESS ||
-                        vkCreateSemaphore(m_device, &semaphore, nullptr, &f.acquired) != VK_SUCCESS || !makeBlock(f.stream, kStreamVertices * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT))
+                        vkCreateSemaphore(m_device, &semaphore, nullptr, &f.acquired) != VK_SUCCESS || !makeBlock(f.stream, kStreamVertices * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
+                        !makeBlock(f.uniforms, kUniformBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) || !makeBlock(f.copies, kCopyBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT))
                     {
                         return false;
                     }
@@ -1023,9 +1276,8 @@ void main()
             bool createFlat()
             {
                 char error[2048] = "";
-                const std::vector<u32> vs = compile(EShLangVertex, kFlatVertex, error, sizeof(error));
-                const std::vector<u32> fs = vs.empty() ? std::vector<u32>() : compile(EShLangFragment, kFlatFragment, error, sizeof(error));
-                if (vs.empty() || fs.empty())
+                std::vector<u32> vs, fs;
+                if (!compile(kFlatVertex, kFlatFragment, vs, fs, error, sizeof(error)))
                 {
                     NX_ERROR("vulkan: a shader wouldn't compile: %s", error);
                     return false;
@@ -1194,33 +1446,10 @@ void main()
             // A picture to draw with, as this frame binds it.
             VkDescriptorSet picture(const TextureSlot& t, Filter filter)
             {
-                Frame& f = m_frames[m_frame];
-                VkDescriptorSet set = VK_NULL_HANDLE;
-                for (;;)
+                VkDescriptorSet set = allocate(m_setLayout);
+                if (set == VK_NULL_HANDLE)
                 {
-                    if (f.pool == f.pools.size())
-                    {
-                        const VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSetsPerPool };
-                        VkDescriptorPoolCreateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-                        info.maxSets = kSetsPerPool;
-                        info.poolSizeCount = 1;
-                        info.pPoolSizes = &size;
-                        VkDescriptorPool pool = VK_NULL_HANDLE;
-                        if (vkCreateDescriptorPool(m_device, &info, nullptr, &pool) != VK_SUCCESS)
-                        {
-                            return VK_NULL_HANDLE;
-                        }
-                        f.pools.push_back(pool);
-                    }
-                    VkDescriptorSetAllocateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
-                    info.descriptorPool = f.pools[f.pool];
-                    info.descriptorSetCount = 1;
-                    info.pSetLayouts = &m_setLayout;
-                    if (vkAllocateDescriptorSets(m_device, &info, &set) == VK_SUCCESS)
-                    {
-                        break;
-                    }
-                    f.pool++;   // full: the next, or a new one
+                    return set;
                 }
                 VkDescriptorImageInfo image = {};
                 image.sampler = sampler(filter, t.wrap == Wrap::Usual ? Wrap::Clamp : t.wrap, t.anisotropy, t.mips > 1);
@@ -1233,6 +1462,39 @@ void main()
                 write.pImageInfo = &image;
                 vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
                 return set;
+            }
+
+            // A set for this frame, from its pools: another pool when they are full.
+            VkDescriptorSet allocate(VkDescriptorSetLayout layout)
+            {
+                Frame& f = m_frames[m_frame];
+                VkDescriptorSet set = VK_NULL_HANDLE;
+                for (;;)
+                {
+                    if (f.pool == f.pools.size())
+                    {
+                        const VkDescriptorPoolSize sizes[2] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSetsPerPool * 4 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kSetsPerPool } };
+                        VkDescriptorPoolCreateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+                        info.maxSets = kSetsPerPool;
+                        info.poolSizeCount = 2;
+                        info.pPoolSizes = sizes;
+                        VkDescriptorPool pool = VK_NULL_HANDLE;
+                        if (vkCreateDescriptorPool(m_device, &info, nullptr, &pool) != VK_SUCCESS)
+                        {
+                            return VK_NULL_HANDLE;
+                        }
+                        f.pools.push_back(pool);
+                    }
+                    VkDescriptorSetAllocateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+                    info.descriptorPool = f.pools[f.pool];
+                    info.descriptorSetCount = 1;
+                    info.pSetLayouts = &layout;
+                    if (vkAllocateDescriptorSets(m_device, &info, &set) == VK_SUCCESS)
+                    {
+                        return set;
+                    }
+                    f.pool++;   // full: the next, or a new one
+                }
             }
 
             VkSampler sampler(Filter filter, Wrap wrap, u32 anisotropy, bool mips)
@@ -1271,7 +1533,7 @@ void main()
                 b.newLayout = to;
                 b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
                 b.image = image;
-                b.subresourceRange = { aspect, 0, mips, 0, 1 };
+                b.subresourceRange = { aspect, 0, mips, 0, VK_REMAINING_ARRAY_LAYERS };
                 VkDependencyInfo dependency = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
                 dependency.imageMemoryBarrierCount = 1;
                 dependency.pImageMemoryBarriers = &b;
@@ -1521,6 +1783,437 @@ void main()
                 return fine;
             }
 
+            // --- The screen's drawing, stopped and begun again around what is drawn elsewhere ---
+
+            // clear: the colour to clear it to, at the start of a frame; otherwise it goes on from what it has.
+            void beginScreen(const Color* clear)
+            {
+                VkRenderingAttachmentInfo color = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+                color.imageView = m_screenView;
+                color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                color.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+                color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                if (clear)
+                {
+                    color.clearValue.color = { { clear->r, clear->g, clear->b, clear->a } };
+                }
+                VkRenderingAttachmentInfo depth = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+                depth.imageView = m_depthView;
+                depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                depth.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+                depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                depth.clearValue.depthStencil = { 1.0f, 0 };
+                VkRenderingInfo rendering = { VK_STRUCTURE_TYPE_RENDERING_INFO };
+                rendering.renderArea = { { 0, 0 }, { m_width, m_height } };
+                rendering.layerCount = 1;
+                rendering.colorAttachmentCount = 1;
+                rendering.pColorAttachments = &color;
+                rendering.pDepthAttachment = &depth;
+                rendering.pStencilAttachment = &depth;
+                vkCmdBeginRendering(m_commands, &rendering);
+                m_bound = VK_NULL_HANDLE;
+                m_space = true;   // so that the next 2D draw sets the whole screen's viewport
+                leaveSpace();
+            }
+
+            void endScreen() { vkCmdEndRendering(m_commands); }
+
+            // The viewport for space: the view's area, or all of it; and back for 2D.
+            void enterSpace()
+            {
+                if (m_space || m_shadowing)
+                {
+                    return;
+                }
+                const Scissor a = m_area.enabled ? m_area : Scissor{ true, 0, 0, static_cast<i32>(m_width), static_cast<i32>(m_height) };
+                const VkViewport viewport = { static_cast<float>(a.x), static_cast<float>(a.y + a.height), static_cast<float>(a.width), -static_cast<float>(a.height), 0, 1 };
+                vkCmdSetViewport(m_commands, 0, 1, &viewport);
+                setScissor(a);
+                m_space = true;
+            }
+
+            void leaveSpace()
+            {
+                if (!m_space || m_shadowing)
+                {
+                    return;
+                }
+                const VkViewport viewport = { 0, static_cast<float>(m_height), static_cast<float>(m_width), -static_cast<float>(m_height), 0, 1 };
+                vkCmdSetViewport(m_commands, 0, 1, &viewport);
+                m_space = false;
+            }
+
+            // What every draw in space has the same: set as its pipeline is bound.
+            void bindSpace(VkPipeline chosen)
+            {
+                if (m_bound != chosen)
+                {
+                    vkCmdBindPipeline(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, chosen);
+                    m_bound = chosen;
+                }
+                vkCmdSetPrimitiveTopology(m_commands, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+                vkCmdSetFrontFace(m_commands, VK_FRONT_FACE_COUNTER_CLOCKWISE);
+                vkCmdSetDepthTestEnable(m_commands, VK_TRUE);
+                vkCmdSetDepthCompareOp(m_commands, VK_COMPARE_OP_LESS_OR_EQUAL);
+                vkCmdSetStencilTestEnable(m_commands, VK_FALSE);
+                vkCmdSetStencilOp(m_commands, VK_STENCIL_FACE_FRONT_AND_BACK, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS);
+                vkCmdSetStencilCompareMask(m_commands, VK_STENCIL_FACE_FRONT_AND_BACK, 0xFF);
+                vkCmdSetStencilWriteMask(m_commands, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
+                vkCmdSetStencilReference(m_commands, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
+                if (m_shadowing)
+                {
+                    vkCmdSetDepthBias(m_commands, 4.0f, 0.0f, 2.0f);   // pushed away a little, so that a surface doesn't shade itself
+                }
+            }
+
+            // A block for the shaders in space, in this frame's ring: its offset.
+            u32 uniforms(const void* data, size_t size)
+            {
+                Frame& f = m_frames[m_frame];
+                const VkDeviceSize align = m_properties.limits.minUniformBufferOffsetAlignment ? m_properties.limits.minUniformBufferOffsetAlignment : 256;
+                const VkDeviceSize at = (f.used + align - 1) / align * align;
+                if (at + kBlockBytes > f.uniforms.size)
+                {
+                    NX_WARN("vulkan: more blocks of uniforms in a frame than there is room for");
+                    return 0;
+                }
+                memset(static_cast<u8*>(f.uniforms.mapped) + at, 0, kBlockBytes);
+                memcpy(static_cast<u8*>(f.uniforms.mapped) + at, data, size);
+                f.used = at + kBlockBytes;
+                return static_cast<u32>(at);
+            }
+
+            // The set a draw in space reads: the blocks, its picture, the shadow map, a volume, its material's maps and
+            // the sky's picture. White, or nothing, for those it hasn't.
+            VkDescriptorSet spaceSet(const TextureSlot& texture, bool repeat, const Texture* maps)
+            {
+                VkDescriptorSet set = allocate(m_spaceSetLayout);
+                if (set == VK_NULL_HANDLE)
+                {
+                    return set;
+                }
+                const TextureSlot* white = m_textures.get(m_white);
+                const TextureSlot* sky = m_skyPicture ? m_textures.get(m_skyPicture) : nullptr;
+                VkDescriptorBufferInfo blocks[kBlocks];
+                for (u32 b = 0; b < kBlocks; b++)
+                {
+                    blocks[b] = { m_frames[m_frame].uniforms.buffer, 0, kBlockBytes };
+                }
+                VkDescriptorImageInfo images[kSpaceBindings - kBlocks] = {};
+                const VkSampler usual = sampler(Filter::Linear, repeat ? Wrap::Repeat : Wrap::Clamp, texture.anisotropy, texture.mips > 1);
+                const auto put = [&](u32 binding, const TextureSlot* t, VkSampler s)
+                {
+                    const TextureSlot* use = t ? t : white;
+                    images[binding - kBlocks] = { s, use->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                };
+                put(4, &texture, usual);
+                images[5 - kBlocks] = { m_shadowSampler, m_shadowView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                images[6 - kBlocks] = { sampler(Filter::Linear, Wrap::Repeat, 0, false), m_volumeView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                for (u32 k = 0; k < 4; k++)
+                {
+                    put(7 + k, maps && maps[k] ? m_textures.get(maps[k]) : nullptr, usual);
+                }
+                put(11, sky, sampler(Filter::Linear, Wrap::Repeat, 0, sky && sky->mips > 1));
+                put(12, nullptr, usual);
+                put(13, nullptr, usual);
+                put(14, nullptr, usual);
+                VkWriteDescriptorSet writes[2] = { { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
+                writes[0].dstSet = set;
+                writes[0].dstBinding = 0;
+                writes[0].descriptorCount = kBlocks;
+                writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+                writes[0].pBufferInfo = blocks;
+                writes[1].dstSet = set;
+                writes[1].dstBinding = kBlocks;
+                writes[1].descriptorCount = kSpaceBindings - kBlocks;
+                writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                writes[1].pImageInfo = images;
+                vkUpdateDescriptorSets(m_device, 2, writes, 0, nullptr);
+                return set;
+            }
+
+            // Over the whole view, for the sky and shapes by distance: OpenGL's screen pass.
+            bool screen(Program program, const void* field, size_t size)
+            {
+                NX_ASSERT(m_inFrame && !m_shadowing);
+                VkPipeline chosen = space(program, Blend::None, false);
+                const TextureSlot* white = m_textures.get(m_white);
+                VkDescriptorSet set = chosen ? spaceSet(*white, false, nullptr) : VK_NULL_HANDLE;
+                if (set == VK_NULL_HANDLE)
+                {
+                    return false;
+                }
+                enterSpace();
+                bindSpace(chosen);
+                vkCmdSetCullMode(m_commands, VK_CULL_MODE_NONE);
+                vkCmdSetDepthWriteEnable(m_commands, program == Program::Field);
+                const u32 offsets[kBlocks] = { m_viewOffset, 0, field ? uniforms(field, size) : 0, 0 };
+                vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
+                vkCmdDraw(m_commands, 3, 1, 0, 0);
+                m_current.draws++;
+                return true;
+            }
+
+            void layerBarrier(u32 slice, VkImageLayout from, VkImageLayout to)
+            {
+                VkImageMemoryBarrier2 b = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
+                b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+                b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+                b.oldLayout = from;
+                b.newLayout = to;
+                b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                b.image = m_shadowImage;
+                b.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, slice, 1 };
+                VkDependencyInfo dependency = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+                dependency.imageMemoryBarrierCount = 1;
+                dependency.pImageMemoryBarriers = &b;
+                vkCmdPipelineBarrier2(m_commands, &dependency);
+            }
+
+            // --- Space's shaders, pipelines and shadow map ---
+
+            bool createSpace()
+            {
+                using namespace shaders;
+                // OpenGL's programs: its vertex shader after kMeshCommon; its shading and fragment shader after it too.
+                struct Source
+                {
+                    const char* vertex[2];
+                    const char* shading[2];
+                    const char* fragment;
+                };
+                const Source sources[kPrograms] = {
+                    { { kMeshVertex, "" }, { kShade, kMeshFinish }, kMeshFragment },
+                    { { kCopies, kMeshVertex }, { kShade, kMeshFinish }, kMeshFragment },
+                    { { kShadowVertex, "" }, { "", "" }, kShadowFragment },
+                    { { kCopies, kShadowVertex }, { "", "" }, kShadowFragment },
+                    { { kScreenVertex, "" }, { kShade, "" }, kSkyFragment },
+                    { { kScreenVertex, "" }, { kShade, "" }, kFieldFragment },
+                };
+                char error[4096] = "";
+                for (u32 p = 0; p < kPrograms; p++)
+                {
+                    const char* vertex[3] = { kMeshCommon, sources[p].vertex[0], sources[p].vertex[1] };
+                    const char* fragment[4] = { kMeshCommon, sources[p].shading[0], sources[p].shading[1], sources[p].fragment };
+                    const std::string vs = vulkanShader(vertex, 3), fs = vulkanShader(fragment, 4);
+                    std::vector<u32> v, f;
+                    if (!compile(vs.c_str(), fs.c_str(), v, f, error, sizeof(error)))
+                    {
+                        NX_ERROR("vulkan: space's shader %u wouldn't compile: %.1500s", p, error);
+                        return false;
+                    }
+                    m_spaceModules[p * 2] = module(v);
+                    m_spaceModules[p * 2 + 1] = module(f);
+                }
+                // One set for them all: the blocks, each at an offset given as it is bound; then the pictures.
+                VkDescriptorSetLayoutBinding bindings[kSpaceBindings] = {};
+                for (u32 b = 0; b < kSpaceBindings; b++)
+                {
+                    bindings[b].binding = b;
+                    bindings[b].descriptorType = b < kBlocks ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                    bindings[b].descriptorCount = 1;
+                    bindings[b].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+                }
+                VkDescriptorSetLayoutCreateInfo set = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+                set.bindingCount = kSpaceBindings;
+                set.pBindings = bindings;
+                if (vkCreateDescriptorSetLayout(m_device, &set, nullptr, &m_spaceSetLayout) != VK_SUCCESS)
+                {
+                    return false;
+                }
+                VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+                layout.setLayoutCount = 1;
+                layout.pSetLayouts = &m_spaceSetLayout;
+                if (vkCreatePipelineLayout(m_device, &layout, nullptr, &m_spaceLayout) != VK_SUCCESS)
+                {
+                    return false;
+                }
+                // The shadow map: the sun far and near, a spotlight, and a light all round's six faces in two more.
+                VkImageCreateInfo map = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+                map.imageType = VK_IMAGE_TYPE_2D;
+                map.format = VK_FORMAT_D32_SFLOAT;
+                map.extent = { kShadowSize, kShadowSize, 1 };
+                map.mipLevels = 1;
+                map.arrayLayers = kShadowSlices;
+                map.samples = VK_SAMPLE_COUNT_1_BIT;
+                map.tiling = VK_IMAGE_TILING_OPTIMAL;
+                map.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+                if (vkCreateImage(m_device, &map, nullptr, &m_shadowImage) != VK_SUCCESS || !bindImage(m_shadowImage, m_shadowMemory))
+                {
+                    return false;
+                }
+                VkImageViewCreateInfo all = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+                all.image = m_shadowImage;
+                all.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+                all.format = VK_FORMAT_D32_SFLOAT;
+                all.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, kShadowSlices };
+                vkCreateImageView(m_device, &all, nullptr, &m_shadowView);
+                for (u32 i = 0; i < kShadowSlices; i++)
+                {
+                    VkImageViewCreateInfo one = all;
+                    one.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                    one.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, i, 1 };
+                    vkCreateImageView(m_device, &one, nullptr, &m_shadowLayers[i]);
+                }
+                // Compared as it is read, softened between pixels.
+                VkSamplerCreateInfo compare = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+                compare.magFilter = compare.minFilter = VK_FILTER_LINEAR;
+                compare.addressModeU = compare.addressModeV = compare.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+                compare.compareEnable = VK_TRUE;
+                compare.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+                vkCreateSampler(m_device, &compare, nullptr, &m_shadowSampler);
+                // A volume of one white pixel, for draws that have none.
+                VkImageCreateInfo volume = map;
+                volume.imageType = VK_IMAGE_TYPE_3D;
+                volume.format = VK_FORMAT_R8G8B8A8_UNORM;
+                volume.extent = { 1, 1, 1 };
+                volume.arrayLayers = 1;
+                volume.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+                if (vkCreateImage(m_device, &volume, nullptr, &m_volumeImage) != VK_SUCCESS || !bindImage(m_volumeImage, m_volumeMemory))
+                {
+                    return false;
+                }
+                VkImageViewCreateInfo volumeView = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+                volumeView.image = m_volumeImage;
+                volumeView.viewType = VK_IMAGE_VIEW_TYPE_3D;
+                volumeView.format = VK_FORMAT_R8G8B8A8_UNORM;
+                volumeView.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+                vkCreateImageView(m_device, &volumeView, nullptr, &m_volumeView);
+                // Both ready to be read: the shadow map's layers before anything is drawn into them, the volume white.
+                VkCommandBuffer once = beginOnce();
+                VkCommandBuffer drawing = m_commands;
+                m_commands = once;
+                barrier(m_shadowImage, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                barrier(m_volumeImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                const VkClearColorValue white = { { 1, 1, 1, 1 } };
+                const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+                vkCmdClearColorImage(once, m_volumeImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &white, 1, &range);
+                barrier(m_volumeImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                m_commands = drawing;
+                return endOnce(once);
+            }
+
+            // A pipeline in space: a program, how it blends, and whether as lines. Into the screen, or (shadows) only
+            // the shadow map's depth.
+            VkPipeline space(Program program, Blend blend, bool lines)
+            {
+                const u32 key = (static_cast<u32>(program) * static_cast<u32>(Blend::Count) + static_cast<u32>(blend)) * 2 + (lines ? 1 : 0);
+                if (key >= kSpacePipelines)
+                {
+                    return VK_NULL_HANDLE;
+                }
+                if (m_spacePipelines[key])
+                {
+                    return m_spacePipelines[key];
+                }
+                const u32 p = static_cast<u32>(program);
+                const bool shadow = program == Program::Shadow || program == Program::ShadowCopies;
+                const bool copies = program == Program::MeshCopies || program == Program::ShadowCopies;
+                const bool screenPass = program == Program::Sky || program == Program::Field;
+                VkPipelineShaderStageCreateInfo stages[2] = { { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO }, { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO } };
+                stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+                stages[0].module = m_spaceModules[p * 2];
+                stages[0].pName = "main";
+                stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+                stages[1].module = m_spaceModules[p * 2 + 1];
+                stages[1].pName = "main";
+                const VkVertexInputBindingDescription vertexBindings[2] = { { 0, sizeof(MeshVertex), VK_VERTEX_INPUT_RATE_VERTEX }, { 1, sizeof(MeshCopy), VK_VERTEX_INPUT_RATE_INSTANCE } };
+                VkVertexInputAttributeDescription attributes[9] = {
+                    { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0 },
+                    { 1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12 },
+                    { 2, 0, VK_FORMAT_R8G8B8A8_UNORM, 24 },
+                    { 3, 0, VK_FORMAT_R32G32_SFLOAT, 28 },
+                    { 4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0 },
+                    { 5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16 },
+                    { 6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32 },
+                    { 7, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48 },
+                    { 8, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 64 },
+                };
+                // Shadows read only where each vertex is (and, for copies, each copy's world); the screen pass nothing.
+                u32 attributeCount = screenPass ? 0 : shadow ? 1 : 4;
+                if (copies)
+                {
+                    if (shadow)
+                    {
+                        for (u32 k = 0; k < 5; k++)
+                        {
+                            attributes[1 + k] = attributes[4 + k];   // each copy's world, and its tint, which the shader declares
+                        }
+                        attributeCount = 6;
+                    }
+                    else
+                    {
+                        attributeCount = 9;
+                    }
+                }
+                VkPipelineVertexInputStateCreateInfo input = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+                input.vertexBindingDescriptionCount = screenPass ? 0 : copies ? 2 : 1;
+                input.pVertexBindingDescriptions = vertexBindings;
+                input.vertexAttributeDescriptionCount = attributeCount;
+                input.pVertexAttributeDescriptions = attributes;
+                VkPipelineInputAssemblyStateCreateInfo assembly = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
+                assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+                VkPipelineViewportStateCreateInfo viewport = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
+                viewport.viewportCount = 1;
+                viewport.scissorCount = 1;
+                VkPipelineRasterizationStateCreateInfo raster = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
+                raster.polygonMode = lines ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
+                raster.lineWidth = 1;
+                raster.depthBiasEnable = shadow ? VK_TRUE : VK_FALSE;
+                raster.depthClampEnable = shadow && m_clamp ? VK_TRUE : VK_FALSE;
+                VkPipelineMultisampleStateCreateInfo samples = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
+                samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+                VkPipelineDepthStencilStateCreateInfo depth = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
+                const BlendSpec b = blendSpec(blend);
+                VkPipelineColorBlendAttachmentState attachment = {};
+                attachment.blendEnable = blend != Blend::None;
+                attachment.srcColorBlendFactor = factor(b.src);
+                attachment.dstColorBlendFactor = factor(b.dst);
+                attachment.colorBlendOp = operation(b.op);
+                attachment.srcAlphaBlendFactor = factor(b.srcAlpha);
+                attachment.dstAlphaBlendFactor = factor(b.dstAlpha);
+                attachment.alphaBlendOp = operation(b.opAlpha);
+                attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+                VkPipelineColorBlendStateCreateInfo blending = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+                blending.attachmentCount = shadow ? 0 : 1;
+                blending.pAttachments = &attachment;
+                const VkDynamicState dynamic[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_FRONT_FACE,
+                                                   VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
+                                                   VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE, VK_DYNAMIC_STATE_STENCIL_OP,
+                                                   VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE,
+                                                   VK_DYNAMIC_STATE_DEPTH_BIAS };
+                VkPipelineDynamicStateCreateInfo dynamics = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
+                dynamics.dynamicStateCount = static_cast<u32>(sizeof(dynamic) / sizeof(dynamic[0])) - (shadow ? 0 : 1);
+                dynamics.pDynamicStates = dynamic;
+                const VkFormat shadowFormat = VK_FORMAT_D32_SFLOAT;
+                VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
+                rendering.colorAttachmentCount = shadow ? 0 : 1;
+                rendering.pColorAttachmentFormats = &kScreenFormat;
+                rendering.depthAttachmentFormat = shadow ? shadowFormat : m_depthFormat;
+                rendering.stencilAttachmentFormat = shadow ? VK_FORMAT_UNDEFINED : m_depthFormat;
+                VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
+                info.pNext = &rendering;
+                info.stageCount = 2;
+                info.pStages = stages;
+                info.pVertexInputState = &input;
+                info.pInputAssemblyState = &assembly;
+                info.pViewportState = &viewport;
+                info.pRasterizationState = &raster;
+                info.pMultisampleState = &samples;
+                info.pDepthStencilState = &depth;
+                info.pColorBlendState = &blending;
+                info.pDynamicState = &dynamics;
+                info.layout = m_spaceLayout;
+                if (vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &info, nullptr, &m_spacePipelines[key]) != VK_SUCCESS)
+                {
+                    NX_ERROR("vulkan: a pipeline in space wouldn't be made");
+                    m_spacePipelines[key] = VK_NULL_HANDLE;
+                }
+                return m_spacePipelines[key];
+            }
+
             static constexpr u32 kFlatPipelines = static_cast<u32>(Blend::Count) * 4;
             static constexpr u32 kSamplers = 2 * 4 * 17 * 2;
 
@@ -1578,6 +2271,34 @@ void main()
             HandlePool<TextureSlot, TextureTag> m_textures;
             HandlePool<MeshSlot, MeshTag> m_meshes;
             Texture m_white;
+
+            // Space.
+            static constexpr VkDeviceSize kUniformBytes = 8u * 1024 * 1024;   // a frame's blocks of uniforms
+            static constexpr VkDeviceSize kBlockBytes = 2048;                  // room for the largest block
+            static constexpr VkDeviceSize kCopyBytes = 4u * 1024 * 1024;       // a frame's copies
+            static constexpr u32 kShadowSlices = 5;
+            static constexpr u32 kSpacePipelines = static_cast<u32>(Program::Count) * static_cast<u32>(Blend::Count) * 2;
+            VkShaderModule m_spaceModules[kPrograms * 2] = {};
+            VkDescriptorSetLayout m_spaceSetLayout = VK_NULL_HANDLE;
+            VkPipelineLayout m_spaceLayout = VK_NULL_HANDLE;
+            VkPipeline m_spacePipelines[kSpacePipelines] = {};
+            VkImage m_shadowImage = VK_NULL_HANDLE;
+            VkDeviceMemory m_shadowMemory = VK_NULL_HANDLE;
+            VkImageView m_shadowView = VK_NULL_HANDLE;
+            VkImageView m_shadowLayers[kShadowSlices] = {};
+            VkSampler m_shadowSampler = VK_NULL_HANDLE;
+            VkImage m_volumeImage = VK_NULL_HANDLE;
+            VkDeviceMemory m_volumeMemory = VK_NULL_HANDLE;
+            VkImageView m_volumeView = VK_NULL_HANDLE;
+            u32 m_viewOffset = 0;
+            Texture m_skyPicture;
+            Scissor m_area;
+            bool m_space = false;       // the viewport is space's, not the whole screen's
+            bool m_shadowing = false;
+            u32 m_shadowSlice = 0;
+            const MeshCopy* m_copies = nullptr;
+            u32 m_copyCount = 0;
+            bool m_lines = false, m_clamp = false;
             Stats m_current, m_last;
             size_t m_bufferBytes = 0, m_textureBytes = 0;
         };

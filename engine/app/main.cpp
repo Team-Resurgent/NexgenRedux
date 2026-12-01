@@ -612,6 +612,7 @@ namespace
             const bool ownWindow = !(options.frames || options.tour || options.demo > 0 || options.docs || options.hidden || options.null || options.sized);
             loadSettings(services, ownWindow);
             services.development = options.dev;
+            services.everyScreen = options.tour > 0;
             services.debugger = &debugger;
             // While scripts are stopped the window still answers, though nothing in it moves.
             debugger.setIdle([](void* user) { static_cast<Platform*>(user)->pumpEvents(); }, &platform);

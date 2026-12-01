@@ -660,3 +660,11 @@ NX_TEST(theEngineKeepsTheWindowAndTheGameTheRest)
     NX_EXPECT(!r.platform.isFull);
     setWindowWaits(true);
 }
+
+NX_TEST(screensForOtherMachinesAreLeftOut)
+{
+    NX_EXPECT(Screens::madeFor("xboxog", "Original Xbox") && !Screens::madeFor("xboxog", "Windows"));
+    NX_EXPECT(Screens::madeFor("desktop", "Linux") && Screens::madeFor("desktop", "macOS") && !Screens::madeFor("desktop", "Xbox 360"));
+    NX_EXPECT(Screens::madeFor("windows, xbox360", "Xbox 360") && Screens::madeFor("uwp,xboxone", "Xbox") && !Screens::madeFor("xboxone", "Windows UWP"));
+    NX_EXPECT(!Screens::madeFor("", "Windows") && !Screens::madeFor("windowsx", "Windows"));
+}

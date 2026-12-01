@@ -21,6 +21,39 @@ namespace nx
         const char kQuit[] = "Quit";
     }
 
+    // Whether a list of machines, as a screen.json gives it, has this one: windows, linux, macos, uwp, xboxone, xbox360,
+    // xboxog, or desktop for the first three.
+    bool Screens::madeFor(const char* list, const char* platform)
+    {
+        const char* mine = strcmp(platform, "Windows") == 0 ? "windows" : strcmp(platform, "Linux") == 0 ? "linux" : strcmp(platform, "macOS") == 0 ? "macos"
+                         : strcmp(platform, "Original Xbox") == 0 ? "xboxog" : strcmp(platform, "Xbox 360") == 0 ? "xbox360" : strcmp(platform, "Xbox") == 0 ? "xboxone"
+                         : strcmp(platform, "Windows UWP") == 0 ? "uwp" : platform;
+        const bool desktop = strcmp(mine, "windows") == 0 || strcmp(mine, "linux") == 0 || strcmp(mine, "macos") == 0;
+        char word[24];
+        for (const char* c = list; *c;)
+        {
+            while (*c == ',' || *c == ' ')
+            {
+                c++;
+            }
+            size_t n = 0;
+            while (*c && *c != ',' && *c != ' ' && n + 1 < sizeof(word))
+            {
+                word[n++] = *c++;
+            }
+            word[n] = 0;
+            if (n && (strcmp(word, mine) == 0 || (desktop && strcmp(word, "desktop") == 0)))
+            {
+                return true;
+            }
+            while (*c && *c != ',' && *c != ' ')
+            {
+                c++;
+            }
+        }
+        return false;
+    }
+
     bool Screens::init(Services& services, const char* folder, const char* home)
     {
         m_services = &services;
@@ -103,6 +136,13 @@ namespace nx
             return;
         }
         const char* text = reinterpret_cast<const char*>(file.data);
+        // Made only for some machines, as "xboxog" or "windows, linux, macos": elsewhere it isn't offered, unless every
+        // screen is wanted, as a tour that tests them all does.
+        char platforms[96] = "";
+        if (jsonString(text, "platforms", platforms, sizeof(platforms)) && platforms[0] && !m_services->everyScreen && !madeFor(platforms, m_services->platform->name()))
+        {
+            return;
+        }
         snprintf(info.id, sizeof(info.id), "%s", folderName);
         jsonString(text, "description", info.description, sizeof(info.description));
         jsonString(text, "category", info.category, sizeof(info.category));

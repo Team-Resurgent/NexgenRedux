@@ -69,6 +69,8 @@ namespace nx
         void setCanQuit(bool can) { m_canQuit = can; }
 
         u32 count() const { return m_count; }
+        // Whether a list of machines, as a screen.json's "platforms" gives it, has this one.
+        static bool madeFor(const char* list, const char* platform);
         const ScreenInfo* info(u32 index) const { return index < m_count ? &m_infos[index] : nullptr; }
 
     private:

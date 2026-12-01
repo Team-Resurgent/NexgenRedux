@@ -41,6 +41,7 @@ namespace nx
         u32 draws = 0;
         u32 reloads = 0;
         bool development = false;      // reloading what changes, and writing to the media: --dev, a dev folder, or a script
+        bool everyScreen = false;      // screens made for other machines too, as a tour that tests them all has them
         ScriptDebugger* debugger = nullptr;
         u32 random = 2463534242u;
     };

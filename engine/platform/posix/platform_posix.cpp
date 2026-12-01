@@ -198,6 +198,30 @@ namespace nx
         return length > 0 && static_cast<size_t>(length) < sizeof(m_saves);
     }
 
+    std::vector<std::string> PlatformPosix::keepFolder(const std::string& folder)
+    {
+        std::vector<std::string> names;
+        DIR* dir = opendir(folder.c_str());
+        if (dir == nullptr)
+        {
+            return names;
+        }
+        while (dirent* entry = readdir(dir))
+        {
+            if (entry->d_name[0] == '.' || names.size() >= 1024)
+            {
+                continue;
+            }
+            const std::string name = keepOwn((folder + "/" + entry->d_name).c_str(), false);
+            if (!name.empty())
+            {
+                names.push_back("own:" + name);
+            }
+        }
+        closedir(dir);
+        return names;
+    }
+
     std::string PlatformPosix::keepOwn(const char* from, bool dropped)
     {
         // Under names that are the same on every machine.

@@ -4,6 +4,7 @@
 #include "base/types.h"
 
 #include <string>
+#include <vector>
 #include <stdio.h>
 #include <string.h>
 
@@ -263,6 +264,9 @@ namespace nx
         virtual std::string chooseFile(const char*, const char*, bool, const char*) { return {}; }
         // Writes the whole of a file where the player last chose to save one. False if they haven't.
         virtual bool writeChosen(const void*, size_t) { return false; }
+        // The system's own dialog for a folder, waited for: each file directly in it is brought in as the player's own, as
+        // chooseFile brings one, and their names given back ("own:name"). None if nothing was chosen.
+        virtual std::vector<std::string> chooseFolder(const char*) { return {}; }
         // A notice from the system, outside the game's window.
         virtual bool notify(const char*, const char*) { return false; }
         // Keeps the screen on and the machine awake meanwhile, as a film or a long wait wants.

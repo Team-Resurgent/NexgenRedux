@@ -380,6 +380,16 @@ namespace nx
             return services().platform->chooseFile(title.c_str(), kinds.c_str(), save, suggested.c_str());
         }
         bool systemWriteChosen(const std::string& bytes) { return services().platform->writeChosen(bytes.data(), bytes.size()); }
+        CScriptArray* systemChooseFolder(const std::string& title)
+        {
+            const std::vector<std::string> names = services().platform->chooseFolder(title.c_str());
+            CScriptArray* out = CScriptArray::Create(asGetActiveContext()->GetEngine()->GetTypeInfoByDecl("array<string>"), static_cast<asUINT>(names.size()));
+            for (asUINT i = 0; i < names.size(); i++)
+            {
+                *static_cast<std::string*>(out->At(i)) = names[i];
+            }
+            return out;
+        }
         bool systemNotify(const std::string& title, const std::string& text) { return services().platform->notify(title.c_str(), text.c_str()); }
         bool g_awake = false;
         bool systemAwake() { return g_awake; }
@@ -446,6 +456,7 @@ namespace nx
         b.names("System");
         b.function("array<string>@ get_arguments() property", NX_FN(systemArguments), "What was given on the command line after \"--\", for the game itself: `nexgen -- level3 easy`.");
         b.function("string chooseFile(const string &in title, const string &in kinds = \"\", bool save = false, const string &in suggested = \"\")", NX_FN(systemChooseFile), "The system's own dialog for a file, waited for; kinds are its endings, as \"png;jpg\". To open, the file is brought in as the player's own and its name given back, as \"own:level.json\", for Assets and the rest to read. To save, its name is given back and writeChosen writes it. Empty if nothing was chosen. On Windows, Linux (with zenity or kdialog) and macOS.");
+        b.function("array<string>@ chooseFolder(const string &in title)", NX_FN(systemChooseFolder), "The system's own dialog for a folder, waited for: each file directly in it is brought in as the player's own, as chooseFile brings one, and their names given back, as \"own:level1.json\". None if nothing was chosen. On Windows, Linux (with zenity or kdialog) and macOS.");
         b.function("bool writeChosen(const string &in bytes)", NX_FN(systemWriteChosen), "Writes the whole of the file where the player last chose to save one: there, and nowhere else.");
         b.function("bool notify(const string &in title, const string &in text)", NX_FN(systemNotify), "A notice from the system, outside the window, as when something long has finished. On Linux it needs notify-send.");
         b.function("bool get_keepAwake() property", NX_FN(systemAwake), "Whether the screen is kept on.");

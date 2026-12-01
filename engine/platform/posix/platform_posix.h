@@ -36,6 +36,8 @@ namespace nx
         // Copies a file to the player's own.
         // Brings a file in as the player's own, and gives its name there; told of as dropped if it was.
         std::string keepOwn(const char* from, bool dropped = true);
+        // Each file directly in a folder, kept as keepOwn keeps one: their names, as "own:name".
+        std::vector<std::string> keepFolder(const std::string& folder);
         // Runs a program by its name, with its arguments, and doesn't wait for it. False if it couldn't be started.
         static bool runAway(const std::vector<std::string>& words);
         // Runs one and gives back what it printed, its last line ending taken off: for the system's dialogs.

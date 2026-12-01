@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <commdlg.h>
+#include <shobjidl.h>
 #include <sapi.h>
 #include <xinput.h>
 
@@ -225,6 +226,34 @@ namespace nx
                 }
                 const std::string name = keepOwn(path, false);
                 return name.empty() ? std::string() : "own:" + name;
+            }
+
+            std::vector<std::string> chooseFolder(const char* title) override
+            {
+                CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                IFileOpenDialog* dialog = nullptr;
+                if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
+                {
+                    return {};
+                }
+                DWORD how = 0;
+                dialog->GetOptions(&how);
+                dialog->SetOptions(how | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+                dialog->SetTitle(wide(title).c_str());
+                std::vector<std::string> names;
+                IShellItem* item = nullptr;
+                wchar_t* path = nullptr;
+                if (SUCCEEDED(dialog->Show(m_window)) && SUCCEEDED(dialog->GetResult(&item)) && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
+                {
+                    names = keepFolder(path);
+                    CoTaskMemFree(path);
+                }
+                if (item)
+                {
+                    item->Release();
+                }
+                dialog->Release();
+                return names;
             }
 
             bool writeChosen(const void* data, size_t size) override

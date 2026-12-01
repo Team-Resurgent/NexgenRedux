@@ -264,6 +264,35 @@ namespace nx
         return name;
     }
 
+    std::vector<std::string> PlatformWindows::keepFolder(const wchar_t* folder)
+    {
+        std::vector<std::string> names;
+        wchar_t pattern[kMaxPath], full[kMaxPath];
+        if (swprintf(pattern, kMaxPath, L"%ls\\*", folder) < 0)
+        {
+            return names;
+        }
+        WIN32_FIND_DATAW found;
+        const HANDLE search = FindFirstFileW(pattern, &found);
+        if (search == INVALID_HANDLE_VALUE)
+        {
+            return names;
+        }
+        do
+        {
+            if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && swprintf(full, kMaxPath, L"%ls\\%ls", folder, found.cFileName) >= 0)
+            {
+                const std::string name = keepOwn(full, false);
+                if (!name.empty())
+                {
+                    names.push_back("own:" + name);
+                }
+            }
+        } while (names.size() < 1024 && FindNextFileW(search, &found));
+        FindClose(search);
+        return names;
+    }
+
     std::string PlatformWindows::locale()
     {
         wchar_t name[LOCALE_NAME_MAX_LENGTH] = L"";

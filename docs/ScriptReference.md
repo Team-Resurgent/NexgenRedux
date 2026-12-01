@@ -1910,6 +1910,7 @@ What every machine can say about itself, and do, in the same way.
 |---|---|
 | `array<string>@ System::get_arguments() property` | What was given on the command line after "--", for the game itself: `nexgen -- level3 easy`. |
 | `string System::chooseFile(const string &in title, const string &in kinds = "", bool save = false, const string &in suggested = "")` | The system's own dialog for a file, waited for; kinds are its endings, as "png;jpg". To open, the file is brought in as the player's own and its name given back, as "own:level.json", for Assets and the rest to read. To save, its name is given back and writeChosen writes it. Empty if nothing was chosen. On Windows, Linux (with zenity or kdialog) and macOS. |
+| `array<string>@ System::chooseFolder(const string &in title)` | The system's own dialog for a folder, waited for: each file directly in it is brought in as the player's own, as chooseFile brings one, and their names given back, as "own:level1.json". None if nothing was chosen. On Windows, Linux (with zenity or kdialog) and macOS. |
 | `bool System::writeChosen(const string &in bytes)` | Writes the whole of the file where the player last chose to save one: there, and nowhere else. |
 | `bool System::notify(const string &in title, const string &in text)` | A notice from the system, outside the window, as when something long has finished. On Linux it needs notify-send. |
 | `bool System::get_keepAwake() property` | Whether the screen is kept on. |

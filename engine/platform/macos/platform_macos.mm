@@ -153,6 +153,19 @@ namespace nx
                 return name.empty() ? std::string() : "own:" + name;
             }
 
+            std::vector<std::string> chooseFolder(const char* title) override
+            {
+                NSOpenPanel* panel = [NSOpenPanel openPanel];
+                panel.title = [NSString stringWithUTF8String:title ? title : ""];
+                panel.canChooseDirectories = YES;
+                panel.canChooseFiles = NO;
+                if ([panel runModal] != NSModalResponseOK || panel.URL == nil)
+                {
+                    return {};
+                }
+                return keepFolder(panel.URL.path.UTF8String);
+            }
+
             bool writeChosen(const void* data, size_t size) override
             {
                 FILE* file = m_chosen.empty() ? nullptr : fopen(m_chosen.c_str(), "wb");

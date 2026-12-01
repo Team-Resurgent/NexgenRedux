@@ -451,6 +451,16 @@ namespace nx
                 return name.empty() ? std::string() : "own:" + name;
             }
 
+            std::vector<std::string> chooseFolder(const char* title) override
+            {
+                std::string path = runForText({ "zenity", "--file-selection", "--directory", std::string("--title=") + (title ? title : "") });
+                if (path.empty())
+                {
+                    path = runForText({ "kdialog", "--getexistingdirectory", ".", "--title", title ? title : "" });
+                }
+                return path.empty() ? std::vector<std::string>() : keepFolder(path);
+            }
+
             bool writeChosen(const void* data, size_t size) override
             {
                 FILE* file = m_chosen.empty() ? nullptr : fopen(m_chosen.c_str(), "wb");

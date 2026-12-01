@@ -1825,7 +1825,7 @@ Which GPU draws is picked before the window opens, so before any script runs: th
 the one chosen last time, or `--gpu NAME` on the command line. A script lists them and chooses for the next start:
 
 ```cpp
-array<string>@ all = App::gpus;      // the best first: "d3d11", "vulkan" on Windows; "vulkan", "opengl" on Linux
+array<string>@ all = App::gpus;      // the best first: "d3d11", "d3d12", "vulkan" on Windows; "vulkan", "opengl" on Linux
 string now = App::gpu;               // what is drawing
 App::gpu = "vulkan";                 // from the next start, kept with the engine's settings; "" for the best again
 ```
@@ -1836,7 +1836,10 @@ to how they start (the GPU, the window, volume, bindings, rumble and the stick p
 Vulkan, on Windows and on Linux (X11), draws all that Direct3D 11 does, the same to a few pixels: 2D, space and its
 shadows, pictures drawn into, effects, blur, bloom, grading, `Space::hdr`, a view's look, many samples to a pixel and
 particles on the GPU. It needs a GPU with Vulkan 1.3. Where the only Vulkan draws on the CPU (Mesa's lavapipe), it is
-used only when asked for by name, so that OpenGL on the real GPU comes first. `NX_VULKAN_CHECK=1` in the environment turns on Khronos' validation, where it is installed, and logs
+used only when asked for by name, so that OpenGL on the real GPU comes first.
+
+Direct3D 12, on Windows, draws the same as Direct3D 11 from the same shaders. `NX_D3D12_CHECK=1` turns on its debug layer,
+where the Graphics Tools are installed, and logs what it finds. `NX_VULKAN_CHECK=1` in the environment turns on Khronos' validation, where it is installed, and logs
 what it finds.
 
 Who keeps what the player chooses: the engine keeps the GPU, the volumes, key and button bindings, rumble, the stick

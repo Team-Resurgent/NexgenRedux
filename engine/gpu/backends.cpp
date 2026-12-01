@@ -10,6 +10,9 @@ namespace nx::gpu
 #if defined(NX_GPU_HAS_D3D11)
     Device* createD3D11Device(void* nativeWindow);
 #endif
+#if defined(NX_GPU_HAS_D3D12)
+    Device* createD3D12Device(void* nativeWindow);
+#endif
 #if defined(NX_GPU_HAS_VULKAN)
     Device* createVulkanDevice(void* nativeWindow);
 #endif
@@ -34,6 +37,9 @@ namespace nx::gpu
         const Backend kBackends[] = {
 #if defined(NX_GPU_HAS_D3D11)
             { "d3d11", createD3D11Device },
+#endif
+#if defined(NX_GPU_HAS_D3D12)
+            { "d3d12", createD3D12Device },
 #endif
 #if defined(NX_GPU_HAS_VULKAN)
             { "vulkan", createVulkanDevice },

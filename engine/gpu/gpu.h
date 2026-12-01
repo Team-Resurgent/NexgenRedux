@@ -545,7 +545,7 @@ namespace nx::gpu
         virtual void setWait(bool wait) { (void)wait; }
     };
 
-    // The GPUs this build can draw with, the best first: "d3d11", "vulkan", "opengl", "d3d9" or "d3d8", as their
+    // The GPUs this build can draw with, the best first: "d3d11", "d3d12", "vulkan", "opengl", "d3d9" or "d3d8", as their
     // devices name themselves.
     u32 backendCount();
     const char* backendName(u32 index);

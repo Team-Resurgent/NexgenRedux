@@ -7,7 +7,7 @@ cmake_minimum_required(VERSION 3.21)
 set(_problems "")
 
 # Small source libraries, each a copy kept here. No frameworks such as SDL or GLFW.
-set(_allowed angelscript ssfn stb miniaudio dr_libs miniz cgltf mbedtls ufbx pl_mpeg libogg libvorbis brotli)
+set(_allowed angelscript ssfn stb miniaudio dr_libs miniz cgltf mbedtls ufbx pl_mpeg libogg libvorbis brotli vulkan volk glslang)
 file(GLOB _third_party RELATIVE "${ROOT}/third_party" "${ROOT}/third_party/*")
 foreach(_library IN LISTS _third_party)
   if(NOT _library IN_LIST _allowed)
@@ -63,6 +63,8 @@ foreach(_file IN LISTS _sources)
         continue()
       elseif(_name MATCHES "^script/" AND EXISTS "${ROOT}/third_party/angelscript/sdk/add_on/${_header}")
         continue()
+      elseif(_name MATCHES "^gpu/vulkan/" AND (EXISTS "${ROOT}/third_party/volk/${_header}" OR EXISTS "${ROOT}/third_party/glslang/${_header}"))
+        continue()   # Vulkan's loader and its shader compiler
       elseif(_header MATCHES "^engine:")
         continue()   # a script's own include, in a script written out in a test
       elseif(_header STREQUAL "base/version.h" AND EXISTS "${ROOT}/cmake/version.h.in")

@@ -101,6 +101,8 @@ namespace nx
     struct Pixels;
     // A picture's pixels, RGBA from the top left, for other parts of the bindings to read.
     bool pixelsOf(const Pixels* p, const u8*& rgba, u32& width, u32& height);
+    // New pixels of their own, copied from RGBA rows from the top. Null if there isn't the memory.
+    Pixels* pixelsFromRgba(const u8* rgba, u32 width, u32 height);
     // Whether frames wait for the screen's refresh, as Window::vsync says; setting it only says so, and the device is told apart.
     bool windowWaits();
     void setWindowWaits(bool on);

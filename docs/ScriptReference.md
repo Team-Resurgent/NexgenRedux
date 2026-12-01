@@ -1814,6 +1814,7 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `uint Xbox::get_memoryMegabytes() property` | 64, or 128 for one with more. |
 | `uint Xbox::pciRead(uint bus, uint device, uint function, uint offset)` | Four bytes of a PCI device's configuration, as the chips' own clocks are read. |
 | `uint64 Xbox::msr(uint index)` | One of the processor's own registers, read: 0x2A says its multiplier, as engine:settings.as works out its speed. |
+| `uint Xbox::tvEncoderOption(uint option, uint parameter = 0)` | Sends an option to the chip that makes the television's picture, as the kernel does, and gives back what it answers. Nothing is checked. |
 | `bool Xbox::refurb(uint &out powerOns, uint64 &out firstSet)` | How many times the console has been turned on, and when it was first set up: the system's time, in 100 ns from 1601. |
 | `bool Xbox::get_shuttingDown() property` | Whether the power button has been pressed: there is a moment to save. |
 | `int Xbox::get_powerDownIn() property` | Minutes until it turns itself off, as the dashboard's auto off says; -1 if it won't. |
@@ -1829,6 +1830,16 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `bool Xbox::calibrateLightGun(uint pad, int middleX, int middleY, int cornerX, int cornerY)` | Where a light gun's shots fall, put right: what it said aimed at the middle of the screen, and at its top left. |
 | `int Xbox::busRead(uint address, uint command, bool word = false)` | Reads from something on the SMBus, at any address, or -1. 0x20 is the system controller, 0xA8 the console's settings. |
 | `bool Xbox::busWrite(uint address, uint command, uint value, bool word = false)` | Writes to something on the SMBus, at any address. Nothing is checked: a wrong write to the console's settings at 0xA8 can stop it starting. |
+| `XboxFile@ Xbox360::open(const string &in path, bool write = false)` | A file on a drive that is mounted, as "hdd:\Folder\File", to read; or to write, made if it isn't there. Null if it can't be. |
+| `array<string>@ Xbox360::folders(const string &in path)` | The folders in one. |
+| `array<string>@ Xbox360::files(const string &in path)` | The files in one. |
+| `bool Xbox360::remove(const string &in path)` | Deletes a file. |
+| `bool Xbox360::removeFolder(const string &in path)` | Deletes a folder that is empty. |
+| `bool Xbox360::makeFolder(const string &in path)` | Makes a folder. |
+| `bool Xbox360::rename(const string &in from, const string &in to)` | Moves or renames a file or folder, on the same drive. |
+| `bool Xbox360::exists(const string &in path)` | Whether a file or folder is there. |
+| `bool Xbox360::isFolder(const string &in path)` | Whether it is a folder. |
+| `uint64 Xbox360::fileSize(const string &in path)` | How many bytes a file has. |
 
 ## Pointer
 
@@ -1933,6 +1944,29 @@ What only the Xbox 360 has. Elsewhere `available` is false, readings are -1 or e
 | `void Xbox360::toDashboard()` | Leaves for the dashboard. |
 | `void Xbox360::restart()` | Restarts the console. |
 | `void Xbox360::powerOff()` | Turns it off. |
+| `bool Xbox360::mount(const string &in name, const string &in device)` | Gives a device a name, so that "name:\\Folder" is a path: "hdd" for "\\Device\\Harddisk0\\Partition1", "usb0" for "\\Device\\Mass0", "dvd" for "\\Device\\Cdrom0". Then Xbox360::open, files and folders reach it. |
+| `bool Xbox360::unmount(const string &in name)` | Takes the name away. |
+| `uint Xbox360::driveSize(const string &in name)` | Megabytes on a drive by its name, as "hdd", or 0 if it isn't there. |
+| `uint Xbox360::driveFree(const string &in name)` | Megabytes free. |
+| `bool Xbox360::get_guideOpen() property` | Whether the system's guide is over the game: pause it meanwhile. |
+| `uint Xbox360::get_storageChanges() property` | How many times a memory unit or USB stick has gone in or out since the title started. |
+| `uint Xbox360::get_signInChanges() property` | How many times someone has signed in or out. |
+| `bool Xbox360::askText(const string &in title, const string &in description, const string &in given = "", uint most = 64, bool password = false)` | Shows the system's keyboard, for a name or an address: `asked` says when it is done, and `answer` what was typed. One box at a time. |
+| `bool Xbox360::askChoice(const string &in title, const string &in text, const array<string> &in buttons)` | Shows the system's message, with up to three buttons: `choice` says which was pressed. |
+| `bool Xbox360::askStorage(uint megabytes = 1)` | Asks the player where to keep saves, among the devices with so much room: `storage` says which. useStorage moves the saves there. |
+| `bool Xbox360::showSignIn(uint panes = 1)` | Shows the system's sign-in, for as many players as panes. |
+| `int Xbox360::get_asked() property` | 0 while a box is up, 1 when it was answered, 2 when it was cancelled, -1 if none was asked. |
+| `string Xbox360::get_answer() property` | What was typed on the keyboard. |
+| `int Xbox360::get_choice() property` | Which button was pressed, from 0; -1 if none. |
+| `uint Xbox360::get_storage() property` | The device chosen, or 0. |
+| `bool Xbox360::useStorage(uint device)` | Keeps saves on that device from now on: those already there are kept with it. The game asks again each time it starts, as 360 games do. |
+| `bool Xbox360::signedIn(uint player)` | Whether someone is signed in as that player, 0 to 3. |
+| `string Xbox360::playerName(uint player)` | Their gamertag, or empty. |
+| `string Xbox360::playerId(uint player)` | A number the system knows them by, in hex: to tell their saves apart, kept on the console. |
+| `Pixels@ Xbox360::playerPicture(uint player, bool small = false)` | Their gamer picture, 64 a side (32 small), or null. |
+| `int Xbox360::padKind(uint pad)` | What a pad is: 1 a controller, 2 a wheel, 3 an arcade stick, 4 a flight stick, 5 a dance pad, 6 a guitar, 8 drums. -1 if none is there. |
+| `bool Xbox360::get_playerMusic() property` | Whether the player's own music is playing, from the guide: the game's own music would go under it. |
+| `string Xbox360::smc(const array<uint> &in request)` | Sixteen bytes to the system controller, and the sixteen it answers. Nothing is checked. |
 
 ## XboxOne
 

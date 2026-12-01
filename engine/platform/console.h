@@ -108,6 +108,8 @@ namespace nx
     u32 consolePciRead(u32 bus, u32 device, u32 function, u32 offset);
     // A model-specific register of the processor, read: 0x2A says its multiplier.
     u64 consoleMsr(u32 index);
+    // An option to the chip that makes the television's picture, as the kernel sends it, and what it answers.
+    u32 consoleTvEncoderOption(u32 option, u32 parameter);
     // How many times it has been turned on, and when it was first set up (the system's time, in 100 ns from 1601).
     bool consoleRefurb(u32& powerOns, u64& firstSet);
     // Whether the power button has been pressed, and minutes until the console turns itself off (-1 if it won't).

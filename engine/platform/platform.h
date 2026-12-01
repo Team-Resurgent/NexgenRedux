@@ -257,6 +257,8 @@ namespace nx
         virtual bool maximised() const { return false; }
         // How many times a second the display the window is on is drawn; 0 where it can't be said.
         virtual float refreshRate() { return 0; }
+        // Saves to another of the console's storage devices, as the player chose: a 360's device. False where it can't.
+        virtual bool moveSaves(u32) { return false; }
         // What a pad is, as the system says: on the original Xbox its subtype (1 a controller, 0x10 a wheel, 0x20 an
         // arcade stick, 0x30 a flight stick, 0x50 a light gun, 0x80 a dance pad...). -1 where it can't be told.
         virtual int padKind(u32) const { return -1; }

@@ -14,21 +14,9 @@ namespace nx
     bool consoleBusWrite(u32, u32, u32, bool) { return false; }
     std::string consoleText(ConsoleText) { return {}; }
     bool consoleDrive(char, u32&, u32&) { return false; }
-    void consoleList(const char*, bool, std::vector<std::string>&) {}
     void consoleExit(ConsoleExit) {}
     bool consoleLaunch(const char*) { return false; }
     FtpFiles* consoleFiles() { return nullptr; }
-    void* consoleOpen(const char*, bool) { return nullptr; }
-    u64 consoleFileSize(void*) { return 0; }
-    bool consoleSeek(void*, u64) { return false; }
-    size_t consoleRead(void*, void*, size_t) { return 0; }
-    size_t consoleWrite(void*, const void*, size_t) { return 0; }
-    bool consoleCut(void*) { return false; }
-    void consoleClose(void*) {}
-    bool consoleRemove(const char*, bool) { return false; }
-    bool consoleMakeFolder(const char*) { return false; }
-    bool consoleRename(const char*, const char*) { return false; }
-    bool consoleInfo(const char*, u64&, bool&) { return false; }
     bool consoleMount(char, const char*) { return false; }
     bool consoleUnmount(char) { return false; }
     std::string consoleMounted(char) { return {}; }
@@ -55,6 +43,7 @@ namespace nx
     u32 consoleMemoryMegabytes() { return 0; }
     u32 consolePciRead(u32, u32, u32, u32) { return 0xFFFFFFFF; }
     u64 consoleMsr(u32) { return 0; }
+    u32 consoleTvEncoderOption(u32, u32) { return 0; }
     bool consoleRefurb(u32&, u64&) { return false; }
     bool consoleShuttingDown() { return false; }
     int consolePowerDownMinutes() { return -1; }

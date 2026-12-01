@@ -515,6 +515,7 @@ namespace nx
         b.function("uint get_memoryMegabytes() property", NX_FN(consoleMemoryMegabytes), "64, or 128 for one with more.");
         b.function("uint pciRead(uint bus, uint device, uint function, uint offset)", NX_FN(consolePciRead), "Four bytes of a PCI device's configuration, as the chips' own clocks are read.");
         b.function("uint64 msr(uint index)", NX_FN(consoleMsr), "One of the processor's own registers, read: 0x2A says its multiplier, as engine:settings.as works out its speed.");
+        b.function("uint tvEncoderOption(uint option, uint parameter = 0)", NX_FN(consoleTvEncoderOption), "Sends an option to the chip that makes the television's picture, as the kernel does, and gives back what it answers. Nothing is checked.");
         b.function("bool refurb(uint &out powerOns, uint64 &out firstSet)", NX_FN(refurb), "How many times the console has been turned on, and when it was first set up: the system's time, in 100 ns from 1601.");
         b.function("bool get_shuttingDown() property", NX_FN(consoleShuttingDown), "Whether the power button has been pressed: there is a moment to save.");
         b.function("int get_powerDownIn() property", NX_FN(consolePowerDownMinutes), "Minutes until it turns itself off, as the dashboard's auto off says; -1 if it won't.");
@@ -530,6 +531,20 @@ namespace nx
         b.function("bool calibrateLightGun(uint pad, int middleX, int middleY, int cornerX, int cornerY)", NX_FN(calibrateGun), "Where a light gun's shots fall, put right: what it said aimed at the middle of the screen, and at its top left.");
         b.function("int busRead(uint address, uint command, bool word = false)", NX_FN(consoleBusRead), "Reads from something on the SMBus, at any address, or -1. 0x20 is the system controller, 0xA8 the console's settings.");
         b.function("bool busWrite(uint address, uint command, uint value, bool word = false)", NX_FN(consoleBusWrite), "Writes to something on the SMBus, at any address. Nothing is checked: a wrong write to the console's settings at 0xA8 can stop it starting.");
+        b.names("");
+
+        // The Xbox 360's drives, by the names they are mounted as (Xbox360::mount): the same files as the original's.
+        b.names("Xbox360");
+        b.function("XboxFile@ open(const string &in path, bool write = false)", NX_FN(openFile), "A file on a drive that is mounted, as \"hdd:\\Folder\\File\", to read; or to write, made if it isn't there. Null if it can't be.");
+        b.function("array<string>@ folders(const string &in path)", NX_FN(folders), "The folders in one.");
+        b.function("array<string>@ files(const string &in path)", NX_FN(files), "The files in one.");
+        b.function("bool remove(const string &in path)", NX_FN(removeFile), "Deletes a file.");
+        b.function("bool removeFolder(const string &in path)", NX_FN(removeFolder), "Deletes a folder that is empty.");
+        b.function("bool makeFolder(const string &in path)", NX_FN(makeFolder), "Makes a folder.");
+        b.function("bool rename(const string &in from, const string &in to)", NX_FN(renamePath), "Moves or renames a file or folder, on the same drive.");
+        b.function("bool exists(const string &in path)", NX_FN(pathExists), "Whether a file or folder is there.");
+        b.function("bool isFolder(const string &in path)", NX_FN(pathIsFolder), "Whether it is a folder.");
+        b.function("uint64 fileSize(const string &in path)", NX_FN(pathSize), "How many bytes a file has.");
         b.names("");
     }
 }

@@ -1031,6 +1031,14 @@ namespace nx
         return static_cast<u64>(high) << 32 | low;
     }
 
+    u32 consoleTvEncoderOption(u32 option, u32 parameter)
+    {
+        // The graphics chip's registers, as Direct3D gives them.
+        ULONG result = 0;
+        AvSendTVEncoderOption(reinterpret_cast<PVOID>(0xFD000000), option, parameter, &result);
+        return result;
+    }
+
     bool consoleRefurb(u32& powerOns, u64& firstSet)
     {
         XBOX_REFURB_INFO info;

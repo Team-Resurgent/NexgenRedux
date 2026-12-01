@@ -1,6 +1,8 @@
 #include "bindings/script_refs.h"
 #include "gpu/gpu.h"
 #include "platform/machines.h"
+
+#include <scriptarray/scriptarray.h>
 #include "scene/space.h"
 
 // What each kind of machine can do that others can't, beside the original Xbox's in bind_xbox.cpp. Each is a
@@ -28,6 +30,52 @@ namespace nx
         void x360Dashboard() { xbox360::toDashboard(); }
         void x360Restart() { xbox360::restart(); }
         void x360PowerOff() { xbox360::powerOff(); }
+        bool x360Mount(const std::string& name, const std::string& device) { return xbox360::mount(name.c_str(), device.c_str()); }
+        bool x360Unmount(const std::string& name) { return xbox360::unmount(name.c_str()); }
+        u32 x360DriveSize(const std::string& name)
+        {
+            u64 total = 0, free = 0;
+            return xbox360::driveSpace(name.c_str(), total, free) ? static_cast<u32>(total / (1024 * 1024)) : 0;
+        }
+        u32 x360DriveFree(const std::string& name)
+        {
+            u64 total = 0, free = 0;
+            return xbox360::driveSpace(name.c_str(), total, free) ? static_cast<u32>(free / (1024 * 1024)) : 0;
+        }
+        bool x360Guide() { return xbox360::guideOpen(); }
+        u32 x360StorageChanges() { return xbox360::storageChanges(); }
+        u32 x360SignInChanges() { return xbox360::signInChanges(); }
+        bool x360AskText(const std::string& title, const std::string& description, const std::string& given, u32 most, bool password)
+        {
+            return xbox360::askText(title.c_str(), description.c_str(), given.c_str(), most, password);
+        }
+        bool x360AskChoice(const std::string& title, const std::string& text, CScriptArray* buttons)
+        {
+            std::string list[3];
+            const u32 count = buttons ? (buttons->GetSize() < 3 ? buttons->GetSize() : 3) : 0;
+            for (u32 i = 0; i < count; i++)
+            {
+                list[i] = *static_cast<const std::string*>(buttons->At(i));
+            }
+            return xbox360::askChoice(title.c_str(), text.c_str(), list, count);
+        }
+        bool x360AskStorage(u32 megabytes) { return xbox360::askStorage(static_cast<u64>(megabytes) * 1024 * 1024); }
+        bool x360UseStorage(u32 device) { return services().platform->moveSaves(device); }
+        Pixels* x360Picture(u32 player, bool small)
+        {
+            std::string rgba;
+            u32 side = 0;
+            return xbox360::playerPicture(player, small, rgba, side) ? pixelsFromRgba(reinterpret_cast<const u8*>(rgba.data()), side, side) : nullptr;
+        }
+        std::string x360Smc(CScriptArray* request)
+        {
+            u8 sent[16] = {}, answer[16] = {};
+            for (asUINT i = 0; request && i < request->GetSize() && i < 16; i++)
+            {
+                sent[i] = static_cast<u8>(*static_cast<const u32*>(request->At(i)));
+            }
+            return xbox360::smc(sent, answer) ? std::string(reinterpret_cast<const char*>(answer), 16) : std::string();
+        }
 
         // --- Xbox One and Series ---
         bool oneAvailable() { return xboxone::available(); }
@@ -357,6 +405,29 @@ namespace nx
         b.function("void toDashboard()", NX_FN(x360Dashboard), "Leaves for the dashboard.");
         b.function("void restart()", NX_FN(x360Restart), "Restarts the console.");
         b.function("void powerOff()", NX_FN(x360PowerOff), "Turns it off.");
+        b.function("bool mount(const string &in name, const string &in device)", NX_FN(x360Mount), "Gives a device a name, so that \"name:\\\\Folder\" is a path: \"hdd\" for \"\\\\Device\\\\Harddisk0\\\\Partition1\", \"usb0\" for \"\\\\Device\\\\Mass0\", \"dvd\" for \"\\\\Device\\\\Cdrom0\". Then Xbox360::open, files and folders reach it.");
+        b.function("bool unmount(const string &in name)", NX_FN(x360Unmount), "Takes the name away.");
+        b.function("uint driveSize(const string &in name)", NX_FN(x360DriveSize), "Megabytes on a drive by its name, as \"hdd\", or 0 if it isn't there.");
+        b.function("uint driveFree(const string &in name)", NX_FN(x360DriveFree), "Megabytes free.");
+        b.function("bool get_guideOpen() property", NX_FN(x360Guide), "Whether the system's guide is over the game: pause it meanwhile.");
+        b.function("uint get_storageChanges() property", NX_FN(x360StorageChanges), "How many times a memory unit or USB stick has gone in or out since the title started.");
+        b.function("uint get_signInChanges() property", NX_FN(x360SignInChanges), "How many times someone has signed in or out.");
+        b.function("bool askText(const string &in title, const string &in description, const string &in given = \"\", uint most = 64, bool password = false)", NX_FN(x360AskText), "Shows the system's keyboard, for a name or an address: `asked` says when it is done, and `answer` what was typed. One box at a time.");
+        b.function("bool askChoice(const string &in title, const string &in text, const array<string> &in buttons)", NX_FN(x360AskChoice), "Shows the system's message, with up to three buttons: `choice` says which was pressed.");
+        b.function("bool askStorage(uint megabytes = 1)", NX_FN(x360AskStorage), "Asks the player where to keep saves, among the devices with so much room: `storage` says which. useStorage moves the saves there.");
+        b.function("bool showSignIn(uint panes = 1)", NX_FN(xbox360::showSignIn), "Shows the system's sign-in, for as many players as panes.");
+        b.function("int get_asked() property", NX_FN(xbox360::asked), "0 while a box is up, 1 when it was answered, 2 when it was cancelled, -1 if none was asked.");
+        b.function("string get_answer() property", NX_FN(xbox360::answerText), "What was typed on the keyboard.");
+        b.function("int get_choice() property", NX_FN(xbox360::answerChoice), "Which button was pressed, from 0; -1 if none.");
+        b.function("uint get_storage() property", NX_FN(xbox360::answerStorage), "The device chosen, or 0.");
+        b.function("bool useStorage(uint device)", NX_FN(x360UseStorage), "Keeps saves on that device from now on: those already there are kept with it. The game asks again each time it starts, as 360 games do.");
+        b.function("bool signedIn(uint player)", NX_FN(xbox360::signedIn), "Whether someone is signed in as that player, 0 to 3.");
+        b.function("string playerName(uint player)", NX_FN(xbox360::playerName), "Their gamertag, or empty.");
+        b.function("string playerId(uint player)", NX_FN(xbox360::playerId), "A number the system knows them by, in hex: to tell their saves apart, kept on the console.");
+        b.function("Pixels@ playerPicture(uint player, bool small = false)", NX_FN(x360Picture), "Their gamer picture, 64 a side (32 small), or null.");
+        b.function("int padKind(uint pad)", NX_FN(xbox360::padKind), "What a pad is: 1 a controller, 2 a wheel, 3 an arcade stick, 4 a flight stick, 5 a dance pad, 6 a guitar, 8 drums. -1 if none is there.");
+        b.function("bool get_playerMusic() property", NX_FN(xbox360::playerMusic), "Whether the player's own music is playing, from the guide: the game's own music would go under it.");
+        b.function("string smc(const array<uint> &in request)", NX_FN(x360Smc), "Sixteen bytes to the system controller, and the sixteen it answers. Nothing is checked.");
         b.names("");
 
         b.section("XboxOne", "What only an Xbox One or Series has, running the engine as an app. Elsewhere `available` is false and readings are empty.");

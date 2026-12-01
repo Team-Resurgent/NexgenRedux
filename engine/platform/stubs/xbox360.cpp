@@ -13,4 +13,37 @@ namespace nx::xbox360
     void toDashboard() {}
     void restart() {}
     void powerOff() {}
+    bool mount(const char*, const char*) { return false; }
+    bool unmount(const char*) { return false; }
+    bool driveSpace(const char*, u64& total, u64& free)
+    {
+        total = free = 0;
+        return false;
+    }
+    bool guideOpen() { return false; }
+    u32 storageChanges() { return 0; }
+    u32 signInChanges() { return 0; }
+    bool askText(const char*, const char*, const char*, u32, bool) { return false; }
+    bool askChoice(const char*, const char*, const std::string*, u32) { return false; }
+    bool askStorage(u64) { return false; }
+    bool showSignIn(u32) { return false; }
+    int asked() { return -1; }
+    std::string answerText() { return {}; }
+    int answerChoice() { return -1; }
+    u32 answerStorage() { return 0; }
+    bool signedIn(u32) { return false; }
+    std::string playerName(u32) { return {}; }
+    std::string playerId(u32) { return {}; }
+    bool playerPicture(u32, bool, std::string&, u32& side)
+    {
+        side = 0;
+        return false;
+    }
+    int padKind(u32) { return -1; }
+    bool playerMusic() { return false; }
+    bool smc(const u8 (&)[16], u8 (&answer)[16])
+    {
+        for (u8& a : answer) a = 0;
+        return false;
+    }
 }

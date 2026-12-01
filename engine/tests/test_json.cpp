@@ -265,6 +265,10 @@ NX_TEST(scriptsReadXboxDisks)
                 check(xboxSettings().language == 0 && xboxLanguageName(3) == "German" && xboxNetwork().address == "0.0.0.0" && xboxNetworkNow().gateway == "0.0.0.0");
                 check(xboxRevision() == "Unknown" && xboxEncoder() == "Unknown" && xboxClocks().cpu == 0 && xboxRefurb() is null);
                 check(Xbox::setting(7) == "" && !Xbox::setSetting(7, settingBytes(1)) && !Xbox::formatMemoryUnit(0, 0) && Xbox::universalTime().length() == 7);
+                // Nor on an Xbox 360's.
+                check(!Xbox360::available && !Xbox360::mount("hdd", "\Device\Harddisk0\Partition1") && Xbox360::driveSize("hdd") == 0 && Xbox360::open("hdd:\a") is null);
+                check(!Xbox360::guideOpen && Xbox360::asked == -1 && !Xbox360::askText("a", "b") && Xbox360::playerPicture(0) is null && Xbox360::padKind(0) == -1 && Xbox360::smc(array<uint>(16)) == "");
+                check(Xbox::tvEncoderOption(6) == 0);
                 check(Xbox::launchData == "" && Xbox::memoryMegabytes == 0 && Xbox::link == 0 && Xbox::netConfig == "" && !Xbox::restartNetwork() && Xbox::msr(0x2A) == 0);
                 Save::set("done", "y");
             }

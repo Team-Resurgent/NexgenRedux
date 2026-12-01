@@ -33,10 +33,27 @@ namespace nx
 
             // Saves go in a package of the title's own on the hard disk, seen as save:. Opened for the first player if
             // one is signed in, or for nobody.
+            bool moveSaves(u32 device) override
+            {
+                if (device == 0)
+                {
+                    return false;
+                }
+                if (m_mounted)
+                {
+                    XContentFlush("save", nullptr);
+                    XContentClose("save", nullptr);
+                    m_mounted = false;
+                }
+                m_device = device;
+                mountSaves();
+                return m_mounted;
+            }
+
             void mountSaves()
             {
                 XCONTENT_DATA content = {};
-                content.DeviceID = 1;  // the hard disk
+                content.DeviceID = m_device;  // the hard disk, unless the player chose another
                 content.dwContentType = XCONTENTTYPE_SAVEDGAME;
                 const wchar_t* shown = L"Nexgen";
                 for (u32 i = 0; shown[i] && i + 1 < XCONTENT_MAX_DISPLAYNAME_LENGTH; i++)
@@ -283,7 +300,12 @@ namespace nx
 
             u64 totalMemory() override { return memory().dwTotalPhys; }
             u64 freeMemory() override { return memory().dwAvailPhys; }
-            float refreshRate() override { return 60; }
+            float refreshRate() override
+            {
+                XVIDEO_MODE mode = {};
+                XGetVideoMode(&mode);
+                return mode.RefreshRate > 1 ? mode.RefreshRate : 60.0f;
+            }
             const char* name() const override { return "Xbox 360"; }
             u32 processors() override { return 6; }   // three cores of two threads
             bool localTime(u32& hour, u32& minute, u32& second) override
@@ -401,6 +423,7 @@ namespace nx
             }
 
             const char* m_saves = "game:\\saves";
+            u32 m_device = 1;
             bool m_mounted = false;
             LARGE_INTEGER m_frequency = {};
             LARGE_INTEGER m_start = {};

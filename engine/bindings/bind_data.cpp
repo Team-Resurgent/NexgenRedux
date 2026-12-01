@@ -876,6 +876,18 @@ namespace nx
         return savedName(services(), name, kept, ending);
     }
 
+    Pixels* pixelsFromRgba(const u8* rgba, u32 width, u32 height)
+    {
+        const size_t bytes = static_cast<size_t>(width) * height * 4;
+        u8* copy = static_cast<u8*>(memAlloc(bytes, MemTag::Script));
+        if (copy == nullptr)
+        {
+            return nullptr;
+        }
+        memcpy(copy, rgba, bytes);
+        return adopt(copy, width, height);
+    }
+
     bool pixelsOf(const Pixels* p, const u8*& rgba, u32& width, u32& height)
     {
         if (p == nullptr || p->rgba == nullptr)

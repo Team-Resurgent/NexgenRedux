@@ -1971,6 +1971,37 @@ same, so a command can arrive while the driver has one under way, which it then 
 showcase reads only through the driver. Writing, formatting and raw commands have been tried on pictures of disks, not yet on a
 console.
 
+### The Xbox 360
+
+`Xbox360` has the 360's own: its temperatures, tray and ring of light, as before, and now its drives, players, pads and
+the system's boxes. Drives are mounted by name, and then their files are those of `XboxFile`, as on the original:
+
+```cpp
+Xbox360::mount("hdd", "\\Device\\Harddisk0\\Partition1");     // "usb0" for "\\Device\\Mass0"
+uint free = Xbox360::driveFree("hdd");
+array<string>@ folders = Xbox360::folders("hdd:\\");
+XboxFile@ f = Xbox360::open("hdd:\\Notes\\a.txt", true);
+if (Xbox360::guideOpen) pause();                    // the system's guide is over the game
+if (Xbox360::playerMusic) music.volume = 0;         // the player's own music, from the guide
+string name = Xbox360::playerName(1);               // and signedIn, playerId, playerPicture: players 0 to 3
+int kind = Xbox360::padKind(0);                     // 1 a controller, 2 a wheel, 6 a guitar, 8 drums
+```
+
+The system's own boxes go on while the game does: one is started, and then `asked` says when it is done.
+
+```cpp
+Xbox360::askText("Your name", "As it will be shown", "Player", 24);   // its keyboard
+Xbox360::askChoice("Save?", "Keep what you have?", buttons);          // its message, up to three buttons
+Xbox360::askStorage(4);                             // where to keep saves, with 4 MB free...
+...
+if (Xbox360::asked == 1) name = Xbox360::answer;    // ...or Xbox360::choice, Xbox360::storage
+Xbox360::useStorage(Xbox360::storage);              // saves go there from now on
+```
+
+`Xbox360::smc(request)` sends sixteen bytes to the system controller and gives back its sixteen, checking nothing. The
+network is the same as everywhere else's on the 360 too. The **Xbox 360** showcase reads all of this, and shows the keyboard
+and message box.
+
 ## Saving
 
 ```cpp

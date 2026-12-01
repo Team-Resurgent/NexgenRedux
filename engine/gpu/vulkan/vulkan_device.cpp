@@ -1,4 +1,4 @@
-// Vulkan, on Windows for now: a port of the OpenGL device, its shaders GLSL compiled to SPIR-V by glslang as it
+// Vulkan, on Windows and Linux (X11): a port of the OpenGL device, its shaders GLSL compiled to SPIR-V by glslang as it
 // starts. It follows Direct3D's ways, which Vulkan shares: depth from 0 to 1, pictures top row first; the viewport is
 // turned over so that y goes up in clip space, as everywhere else. Vulkan 1.3 is asked for: drawing without render
 // passes, and nearly all state set as it is drawn, so pipelines differ only in how they blend.
@@ -14,6 +14,7 @@
 #include "gpu/effect_source.h"
 #include "gpu/gl/mesh_shaders.h"
 #include "gpu/gl/space_shaders.h"
+#include "gpu/gl/gl_window.h"
 #include "gpu/mesh_uniforms.h"
 #include "base/handle.h"
 #include "base/log.h"
@@ -34,6 +35,24 @@
 
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(__linux__)
+// X11's surface, without X11's headers (whose None and Always would undo the engine's): Window is an XID, an unsigned
+// long, and the struct is VkXlibSurfaceCreateInfoKHR's.
+namespace
+{
+    struct XlibSurfaceInfo
+    {
+        VkStructureType sType;
+        const void* pNext;
+        VkFlags flags;
+        void* dpy;
+        unsigned long window;
+    };
+    using CreateXlibSurface = VkResult(VKAPI_PTR*)(VkInstance, const XlibSurfaceInfo*, const VkAllocationCallbacks*, VkSurfaceKHR*);
+    constexpr VkStructureType kXlibSurfaceInfo = static_cast<VkStructureType>(1000004000);   // VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR
+}
+#endif
 
 #include <string>
 #include <vector>
@@ -423,6 +442,8 @@ void main()
             {
 #if defined(_WIN32)
                 m_window = static_cast<HWND>(nativeWindow);
+#elif defined(__linux__)
+                m_window = static_cast<X11Window*>(nativeWindow);
 #endif
                 if (nativeWindow == nullptr)
                 {
@@ -1848,6 +1869,8 @@ void main()
                 std::vector<const char*> extensions = { VK_KHR_SURFACE_EXTENSION_NAME };
 #if defined(_WIN32)
                 extensions.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+#elif defined(__linux__)
+                extensions.push_back("VK_KHR_xlib_surface");
 #endif
                 // NX_VULKAN_CHECK=1 turns on Khronos' checks, where they are installed, and says what they find.
                 const char* check = getenv("NX_VULKAN_CHECK");
@@ -1907,6 +1930,13 @@ void main()
                 {
                     return true;
                 }
+#elif defined(__linux__)
+                const CreateXlibSurface create = reinterpret_cast<CreateXlibSurface>(vkGetInstanceProcAddr(m_instance, "vkCreateXlibSurfaceKHR"));
+                XlibSurfaceInfo info = { kXlibSurfaceInfo, nullptr, 0, m_window->display, m_window->window };
+                if (create && create(m_instance, &info, nullptr, &m_surface) == VK_SUCCESS)
+                {
+                    return true;
+                }
 #endif
                 NX_INFO("vulkan: can't draw into this window");
                 return false;
@@ -1940,7 +1970,7 @@ void main()
                         {
                             continue;
                         }
-                        const int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
+                        const int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0 : 1;
                         if (score > best)
                         {
                             best = score;
@@ -1954,6 +1984,11 @@ void main()
                 if (m_gpu == VK_NULL_HANDLE)
                 {
                     NX_INFO("vulkan: no GPU with 1.3 that can show in the window");
+                    return false;
+                }
+                if (best == 0 && !backendAsked())
+                {
+                    NX_INFO("vulkan: only %s, drawing on the CPU: used when asked for with --gpu vulkan", m_properties.deviceName);
                     return false;
                 }
                 vkGetPhysicalDeviceMemoryProperties(m_gpu, &m_memory);
@@ -2021,6 +2056,12 @@ void main()
             void windowSize(u32& width, u32& height) const
             {
                 width = height = 0;
+#if defined(__linux__)
+                if (m_window && m_window->gl.size)
+                {
+                    m_window->gl.size(m_window->gl.user, width, height);
+                }
+#endif
 #if defined(_WIN32)
                 RECT r;
                 if (GetClientRect(m_window, &r))
@@ -3967,6 +4008,8 @@ void main()
 
 #if defined(_WIN32)
             HWND m_window = nullptr;
+#elif defined(__linux__)
+            X11Window* m_window = nullptr;
 #endif
             bool m_glslang = false;
             VkInstance m_instance = VK_NULL_HANDLE;

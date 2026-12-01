@@ -357,19 +357,30 @@ namespace nx
                     GLX_X_RENDERABLE, True, GLX_DRAWABLE_TYPE, GLX_WINDOW_BIT, GLX_RENDER_TYPE, GLX_RGBA_BIT, GLX_X_VISUAL_TYPE, GLX_TRUE_COLOR,
                     GLX_RED_SIZE, 8, GLX_GREEN_SIZE, 8, GLX_BLUE_SIZE, 8, GLX_DOUBLEBUFFER, True, 0
                 };
-                int count = 0;
-                GLXFBConfig* configs = glXChooseFBConfig(m_display, screen, attributes, &count);
+                // OpenGL's visual, where GLX has one, so that either GPU can draw in it; else the screen's own, for Vulkan.
+                int count = 0, glx = 0, error = 0;
+                GLXFBConfig* configs = glXQueryExtension(m_display, &error, &glx) ? glXChooseFBConfig(m_display, screen, attributes, &count) : nullptr;
                 XVisualInfo* visual = configs && count ? glXGetVisualFromFBConfig(m_display, configs[0]) : nullptr;
-                if (visual == nullptr)
+                if (visual)
                 {
-                    NX_ERROR("the X server has no suitable visual");
-                    if (configs)
-                    {
-                        XFree(configs);
-                    }
-                    return false;
+                    m_config = configs[0];
                 }
-                const GLXFBConfig config = configs[0];
+                else
+                {
+                    XVisualInfo wanted = {};
+                    wanted.visualid = XVisualIDFromVisual(DefaultVisual(m_display, screen));
+                    int found = 0;
+                    visual = XGetVisualInfo(m_display, VisualIDMask, &wanted, &found);
+                    if (visual == nullptr)
+                    {
+                        NX_ERROR("the X server has no suitable visual");
+                        if (configs)
+                        {
+                            XFree(configs);
+                        }
+                        return false;
+                    }
+                }
                 const Window root = RootWindow(m_display, screen);
                 m_colormap = XCreateColormap(m_display, root, visual->visual, AllocNone);
                 XSetWindowAttributes set = {};
@@ -380,7 +391,10 @@ namespace nx
                 m_unseen = desc.hidden;
                 m_window = XCreateWindow(m_display, root, 0, 0, desc.width, desc.height, 0, visual->depth, InputOutput, visual->visual, CWColormap | CWEventMask, &set);
                 XFree(visual);
-                XFree(configs);
+                if (configs)
+                {
+                    XFree(configs);
+                }
                 XStoreName(m_display, m_window, desc.title);
                 // Its icon: the size, then the pixels, each in a long as the property has them.
                 {
@@ -407,10 +421,21 @@ namespace nx
                 {
                     XMapWindow(m_display, m_window);
                 }
-                return createContext(config);
+                // OpenGL's context is made when OpenGL starts; Vulkan draws in the window as it is.
+                m_native.display = m_display;
+                m_native.window = m_window;
+                m_native.gl.user = this;
+                m_native.gl.start = [](void* self) { return static_cast<PlatformLinux*>(self)->createContext(); };
+                m_native.gl.load = [](const char* function) { return reinterpret_cast<void*>(glXGetProcAddressARB(reinterpret_cast<const GLubyte*>(function))); };
+                m_native.gl.size = [](void* self, u32& width, u32& height)
+                {
+                    width = static_cast<PlatformLinux*>(self)->m_width;
+                    height = static_cast<PlatformLinux*>(self)->m_height;
+                };
+                return true;
             }
 
-            void* nativeWindow() override { return m_context ? &m_gl : nullptr; }
+            void* nativeWindow() override { return m_window ? &m_native : nullptr; }
 
             // --- The system's own, through the programs a desktop has: zenity or kdialog, notify-send, spd-say ---
 
@@ -529,8 +554,18 @@ namespace nx
             const char* name() const override { return "Linux"; }
 
         private:
-            bool createContext(GLXFBConfig config)
+            bool createContext()
             {
+                if (m_context)
+                {
+                    return true;
+                }
+                if (m_config == nullptr)
+                {
+                    NX_ERROR("OpenGL: the X server has no GLX");
+                    return false;
+                }
+                const GLXFBConfig config = m_config;
                 using Create = GLXContext (*)(Display*, GLXFBConfig, GLXContext, Bool, const int*);
                 const Create create = reinterpret_cast<Create>(glXGetProcAddressARB(reinterpret_cast<const GLubyte*>("glXCreateContextAttribsARB")));
                 // Core profile, 3.3.
@@ -553,7 +588,7 @@ namespace nx
                     interval(m_display, m_window, 1);
                     m_interval = reinterpret_cast<void*>(interval);
                 }
-                m_gl.wait = [](void* self, bool on)
+                m_native.gl.wait = [](void* self, bool on)
                 {
                     PlatformLinux* p = static_cast<PlatformLinux*>(self);
                     if (p->m_interval)
@@ -561,14 +596,7 @@ namespace nx
                         reinterpret_cast<void (*)(Display*, GLXDrawable, int)>(p->m_interval)(p->m_display, p->m_window, on ? 1 : 0);
                     }
                 };
-                m_gl.user = this;
-                m_gl.load = [](const char* function) { return reinterpret_cast<void*>(glXGetProcAddressARB(reinterpret_cast<const GLubyte*>(function))); };
-                m_gl.size = [](void* self, u32& width, u32& height)
-                {
-                    width = static_cast<PlatformLinux*>(self)->m_width;
-                    height = static_cast<PlatformLinux*>(self)->m_height;
-                };
-                m_gl.swap = [](void* self)
+                m_native.gl.swap = [](void* self)
                 {
                     PlatformLinux& p = *static_cast<PlatformLinux*>(self);
                     glXSwapBuffers(p.m_display, p.m_window);
@@ -1173,7 +1201,8 @@ namespace nx
             bool m_unseen = false;   // opened hidden
             Atom m_drop[kDropAtoms] = {};
             Window m_dropFrom = 0;
-            GlWindow m_gl;
+            GLXFBConfig m_config = nullptr;
+            X11Window m_native;
             u32 m_width = 0;
             u32 m_height = 0;
             InputState m_input;

@@ -342,7 +342,7 @@ void main()
 
             bool init()
             {
-                if (m_window == nullptr || !gl.load(m_window->load))
+                if (m_window == nullptr || (m_window->start && !m_window->start(m_window->user)) || !gl.load(m_window->load))
                 {
                     return false;
                 }

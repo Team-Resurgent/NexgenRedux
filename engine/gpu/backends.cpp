@@ -50,7 +50,10 @@ namespace nx::gpu
             { nullptr, nullptr },
         };
         constexpr u32 kCount = static_cast<u32>(sizeof(kBackends) / sizeof(kBackends[0])) - 1;
+        bool g_asked = false;
     }
+
+    bool backendAsked() { return g_asked; }
 
     u32 backendCount() { return kCount; }
 
@@ -64,7 +67,10 @@ namespace nx::gpu
         {
             if (strcmp(kBackends[i].name, backend) == 0)
             {
-                if (Device* device = kBackends[i].make(nativeWindow))
+                g_asked = true;
+                Device* device = kBackends[i].make(nativeWindow);
+                g_asked = false;
+                if (device)
                 {
                     return device;
                 }

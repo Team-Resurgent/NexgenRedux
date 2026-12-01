@@ -553,6 +553,9 @@ namespace nx::gpu
     // One of them, on Platform::nativeWindow(): the one asked for, or "" for the best; any that won't start is passed
     // over for the next. Both return nullptr on failure, after logging why. Release with nx::destroy.
     Device* createDevice(void* nativeWindow, const char* backend = "");
+    // While createDevice makes one: whether it was asked for by name, and not only the best that starts. A GPU that is
+    // only software (Mesa's Vulkan on the CPU) starts only when asked for, so that OpenGL on the real one comes first.
+    bool backendAsked();
     Device* createNullDevice(u32 width, u32 height);
 
     inline bool validTextureSize(u32 width, u32 height)

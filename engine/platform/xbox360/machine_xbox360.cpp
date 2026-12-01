@@ -2,6 +2,9 @@
 
 #include <xtl.h>
 #include <xmp.h>
+#include <xonline.h>
+#include <xcompress.h>
+#include <nuiapi.h>
 
 #include <stdio.h>
 
@@ -454,5 +457,175 @@ namespace nx::xbox360
         memset(answer, 0, 16);
         HalSendSMCMessage(sent, answer);
         return true;
+    }
+
+    // --- Profile settings ---
+
+    bool profileSetting(u32 player, u32 id, u32& kind, std::string& bytes)
+    {
+        kind = 0;
+        bytes.clear();
+        if (player >= 4)
+        {
+            return false;
+        }
+        const DWORD ids[1] = { id };
+        DWORD size = 0;
+        if (XUserReadProfileSettings(0, player, 1, ids, &size, nullptr, nullptr) != ERROR_INSUFFICIENT_BUFFER || size == 0)
+        {
+            return false;
+        }
+        std::string room(size, '\0');
+        PXUSER_READ_PROFILE_SETTING_RESULT result = reinterpret_cast<PXUSER_READ_PROFILE_SETTING_RESULT>(&room[0]);
+        if (XUserReadProfileSettings(0, player, 1, ids, &size, result, nullptr) != ERROR_SUCCESS || result->dwSettingsLen < 1)
+        {
+            return false;
+        }
+        const XUSER_DATA& data = result->pSettings[0].data;
+        kind = data.type;
+        switch (data.type)
+        {
+        case XUSER_DATA_TYPE_INT32: bytes.assign(reinterpret_cast<const char*>(&data.nData), 4); break;
+        case XUSER_DATA_TYPE_INT64: bytes.assign(reinterpret_cast<const char*>(&data.i64Data), 8); break;
+        case XUSER_DATA_TYPE_DOUBLE: bytes.assign(reinterpret_cast<const char*>(&data.dblData), 8); break;
+        case XUSER_DATA_TYPE_FLOAT: bytes.assign(reinterpret_cast<const char*>(&data.fData), 4); break;
+        case XUSER_DATA_TYPE_UNICODE: bytes = narrow(data.string.pwszData); break;
+        case XUSER_DATA_TYPE_BINARY:
+            if (data.binary.pbData)
+            {
+                bytes.assign(reinterpret_cast<const char*>(data.binary.pbData), data.binary.cbData);
+            }
+            break;
+        default: break;
+        }
+        // The console keeps numbers with their high byte first: here, as everywhere else, the low byte first.
+        if (data.type != XUSER_DATA_TYPE_UNICODE && data.type != XUSER_DATA_TYPE_BINARY)
+        {
+            std::string turned(bytes.rbegin(), bytes.rend());
+            bytes = turned;
+        }
+        return true;
+    }
+
+    bool setProfileSetting(u32 player, u32 id, u32 kind, const std::string& bytes)
+    {
+        if (player >= 4 || bytes.size() > XPROFILE_SETTING_MAX_SIZE)
+        {
+            return false;
+        }
+        XUSER_PROFILE_SETTING setting;
+        memset(&setting, 0, sizeof(setting));
+        setting.dwSettingId = id;
+        setting.data.type = static_cast<BYTE>(kind);
+        std::string held(bytes.rbegin(), bytes.rend());   // numbers high byte first, as the console keeps them
+        if (kind == XUSER_DATA_TYPE_INT32 && bytes.size() == 4)
+        {
+            memcpy(&setting.data.nData, held.data(), 4);
+        }
+        else if (kind == XUSER_DATA_TYPE_FLOAT && bytes.size() == 4)
+        {
+            memcpy(&setting.data.fData, held.data(), 4);
+        }
+        else if (kind == XUSER_DATA_TYPE_BINARY)
+        {
+            setting.data.binary.cbData = static_cast<DWORD>(bytes.size());
+            setting.data.binary.pbData = reinterpret_cast<PBYTE>(const_cast<char*>(bytes.data()));
+        }
+        else
+        {
+            return false;
+        }
+        return XUserWriteProfileSettings(player, 1, &setting, nullptr) == ERROR_SUCCESS;
+    }
+
+    // --- LZX ---
+
+    bool compress(const std::string& in, std::string& out)
+    {
+        XMEMCOMPRESSION_CONTEXT context = nullptr;
+        if (FAILED(XMemCreateCompressionContext(XMEMCODEC_LZX, nullptr, 0, &context)))
+        {
+            return false;
+        }
+        SIZE_T size = in.size() + in.size() / 8 + 1024;
+        out.resize(size);
+        const bool fine = SUCCEEDED(XMemCompress(context, &out[0], &size, in.data(), in.size()));
+        XMemDestroyCompressionContext(context);
+        out.resize(fine ? size : 0);
+        return fine;
+    }
+
+    bool decompress(const std::string& in, u32 size, std::string& out)
+    {
+        XMEMDECOMPRESSION_CONTEXT context = nullptr;
+        if (size == 0 || size > 64u * 1024 * 1024 || FAILED(XMemCreateDecompressionContext(XMEMCODEC_LZX, nullptr, 0, &context)))
+        {
+            return false;
+        }
+        SIZE_T got = size;
+        out.resize(size);
+        const bool fine = SUCCEEDED(XMemDecompress(context, &out[0], &got, in.data(), in.size()));
+        XMemDestroyDecompressionContext(context);
+        out.resize(fine ? got : 0);
+        return fine;
+    }
+
+    // --- The Kinect ---
+
+    namespace
+    {
+        bool g_kinect = false;
+    }
+
+    bool startKinect()
+    {
+        if (!g_kinect)
+        {
+            g_kinect = SUCCEEDED(NuiInitialize(NUI_INITIALIZE_FLAG_USES_SKELETON, NUI_INITIALIZE_DEFAULT_HARDWARE_THREAD)) && SUCCEEDED(NuiSkeletonTrackingEnable(nullptr, 0));
+        }
+        return g_kinect;
+    }
+
+    void stopKinect()
+    {
+        if (g_kinect)
+        {
+            NuiSkeletonTrackingDisable();
+            NuiShutdown();
+            g_kinect = false;
+        }
+    }
+
+    u32 readKinect(float (&joints)[6][20][4])
+    {
+        if (!g_kinect)
+        {
+            return 0;
+        }
+        static NUI_SKELETON_FRAME frame;
+        if (FAILED(NuiSkeletonGetNextFrame(0, &frame)))
+        {
+            return 0;
+        }
+        u32 tracked = 0;
+        for (u32 b = 0; b < NUI_SKELETON_COUNT && b < 6; b++)
+        {
+            const NUI_SKELETON_DATA& body = frame.SkeletonData[b];
+            if (body.eTrackingState != NUI_SKELETON_TRACKED)
+            {
+                continue;
+            }
+            tracked |= 1u << b;
+            for (u32 j = 0; j < NUI_SKELETON_POSITION_COUNT && j < 20; j++)
+            {
+                float v[4];
+                memcpy(v, &body.SkeletonPositions[j], sizeof(v));
+                joints[b][j][0] = v[0];
+                joints[b][j][1] = v[1];
+                joints[b][j][2] = v[2];
+                joints[b][j][3] = static_cast<float>(body.eSkeletonPositionTrackingState[j]);
+            }
+        }
+        return tracked;
     }
 }

@@ -46,4 +46,15 @@ namespace nx::xbox360
         for (u8& a : answer) a = 0;
         return false;
     }
+    bool profileSetting(u32, u32, u32& kind, std::string&)
+    {
+        kind = 0;
+        return false;
+    }
+    bool setProfileSetting(u32, u32, u32, const std::string&) { return false; }
+    bool compress(const std::string&, std::string&) { return false; }
+    bool decompress(const std::string&, u32, std::string&) { return false; }
+    bool startKinect() { return false; }
+    void stopKinect() {}
+    u32 readKinect(float (&)[6][20][4]) { return 0; }
 }

@@ -64,6 +64,19 @@ namespace nx
         bool playerMusic();
         // Sixteen bytes to the system controller, and its sixteen back. Nothing is checked.
         bool smc(const u8 (&request)[16], u8 (&answer)[16]);
+
+        // A player's profile setting by the SDK's own id (XPROFILE_...), raw: its kind (1 a 32-bit number, 4 text, 5 a
+        // float, 6 bytes...) and its bytes, text as UTF-8. Writing is for the title's own (XPROFILE_TITLE_SPECIFIC1 to 3).
+        bool profileSetting(u32 player, u32 id, u32& kind, std::string& bytes);
+        bool setProfileSetting(u32 player, u32 id, u32 kind, const std::string& bytes);
+        // LZX, as the system's packages are squeezed: in, and back to so many bytes.
+        bool compress(const std::string& in, std::string& out);
+        bool decompress(const std::string& in, u32 size, std::string& out);
+        // The Kinect's bodies: started, then read each frame. A bit for each of six that is tracked, and for each, twenty
+        // joints: x, y and z in metres from the sensor, and how sure it is (0 not, 1 guessed, 2 seen).
+        bool startKinect();
+        void stopKinect();
+        u32 readKinect(float (&joints)[6][20][4]);
     }
 
     namespace xboxone

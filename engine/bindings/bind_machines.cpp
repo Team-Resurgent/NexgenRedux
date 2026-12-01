@@ -67,6 +67,47 @@ namespace nx
             u32 side = 0;
             return xbox360::playerPicture(player, small, rgba, side) ? pixelsFromRgba(reinterpret_cast<const u8*>(rgba.data()), side, side) : nullptr;
         }
+        std::string x360Profile(u32 player, u32 id, u32& kind)
+        {
+            std::string bytes;
+            return xbox360::profileSetting(player, id, kind, bytes) ? bytes : "";
+        }
+        bool x360SetProfile(u32 player, u32 id, const std::string& bytes, u32 kind) { return xbox360::setProfileSetting(player, id, kind, bytes); }
+        std::string x360Compress(const std::string& bytes)
+        {
+            std::string out;
+            return xbox360::compress(bytes, out) ? out : "";
+        }
+        std::string x360Decompress(const std::string& bytes, u32 size)
+        {
+            std::string out;
+            return xbox360::decompress(bytes, size, out) ? out : "";
+        }
+        float g_joints[6][20][4];
+        u32 g_bodies = 0;
+        u32 x360ReadKinect()
+        {
+            g_bodies = xbox360::readKinect(g_joints);
+            return g_bodies;
+        }
+        CScriptArray* x360Joints(u32 body)
+        {
+            CScriptArray* out = CScriptArray::Create(asGetActiveContext()->GetEngine()->GetTypeInfoByDecl("array<Vec3>"), body < 6 && (g_bodies & (1u << body)) ? 20 : 0);
+            for (asUINT j = 0; j < out->GetSize(); j++)
+            {
+                *static_cast<Vec3*>(out->At(j)) = Vec3(g_joints[body][j][0], g_joints[body][j][1], g_joints[body][j][2]);
+            }
+            return out;
+        }
+        CScriptArray* x360JointsSure(u32 body)
+        {
+            CScriptArray* out = CScriptArray::Create(asGetActiveContext()->GetEngine()->GetTypeInfoByDecl("array<uint>"), body < 6 && (g_bodies & (1u << body)) ? 20 : 0);
+            for (asUINT j = 0; j < out->GetSize(); j++)
+            {
+                *static_cast<u32*>(out->At(j)) = static_cast<u32>(g_joints[body][j][3]);
+            }
+            return out;
+        }
         std::string x360Smc(CScriptArray* request)
         {
             u8 sent[16] = {}, answer[16] = {};
@@ -468,6 +509,15 @@ namespace nx
         b.function("int padKind(uint pad)", NX_FN(xbox360::padKind), "What a pad is: 1 a controller, 2 a wheel, 3 an arcade stick, 4 a flight stick, 5 a dance pad, 6 a guitar, 8 drums. -1 if none is there.");
         b.function("bool get_playerMusic() property", NX_FN(xbox360::playerMusic), "Whether the player's own music is playing, from the guide: the game's own music would go under it.");
         b.function("string smc(const array<uint> &in request)", NX_FN(x360Smc), "Sixteen bytes to the system controller, and the sixteen it answers. Nothing is checked.");
+        b.function("string profileSetting(uint player, uint id, uint &out kind)", NX_FN(x360Profile), "A player's profile setting by the SDK's own id (XPROFILE_...), raw: its bytes, numbers low byte first and text as UTF-8, and its kind: 1 a 32-bit number, 2 a 64-bit one, 3 a double, 4 text, 5 a float, 6 bytes. Empty if there is none.");
+        b.function("bool setProfileSetting(uint player, uint id, const string &in bytes, uint kind = 6)", NX_FN(x360SetProfile), "Writes one, as it is given: the system lets a title write only its own (XPROFILE_TITLE_SPECIFIC1 to 3), about 1 KB each, which go with the profile.");
+        b.function("string compress(const string &in bytes)", NX_FN(x360Compress), "Squeezed with LZX, as the system's own packages are. Empty if it couldn't be.");
+        b.function("string decompress(const string &in bytes, uint size)", NX_FN(x360Decompress), "Back again, to so many bytes as it was.");
+        b.function("bool startKinect()", NX_FN(xbox360::startKinect), "Starts the Kinect looking for bodies. False if there is none.");
+        b.function("void stopKinect()", NX_FN(xbox360::stopKinect), "Stops it.");
+        b.function("uint readKinect()", NX_FN(x360ReadKinect), "What it sees now, each update: a bit for each of six bodies it is following.");
+        b.function("array<Vec3>@ joints(uint body)", NX_FN(x360Joints), "A body's twenty joints, as readKinect last saw them, in metres from the sensor, in the SDK's order (NUI_SKELETON_POSITION_...). Empty if it isn't followed.");
+        b.function("array<uint>@ jointsSure(uint body)", NX_FN(x360JointsSure), "How sure it is of each: 0 not at all, 1 guessed, 2 seen.");
         b.names("");
 
         b.section("XboxOne", "What only an Xbox One or Series has, running the engine as an app. Elsewhere `available` is false and readings are empty.");

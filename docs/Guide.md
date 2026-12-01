@@ -2018,6 +2018,17 @@ if (Xbox360::asked == 1) name = Xbox360::answer;    // ...or Xbox360::choice, Xb
 Xbox360::useStorage(Xbox360::storage);              // saves go there from now on
 ```
 
+More of the 360's own, raw:
+
+```cpp
+uint kind;
+string invert = Xbox360::profileSetting(0, id, kind);  // by the SDK's own id (XPROFILE_...): bytes, and their kind
+Xbox360::setProfileSetting(0, titleSpecific1, bytes);  // the title's own, about 1 KB, which go with the profile
+string packed = Xbox360::compress(bytes);           // LZX; decompress(packed, size) back
+if (Xbox360::startKinect() && Xbox360::readKinect() != 0)
+    array<Vec3>@ body = Xbox360::joints(0);         // twenty joints, in metres from the sensor; jointsSure how sure
+```
+
 `Xbox360::smc(request)` sends sixteen bytes to the system controller and gives back its sixteen, checking nothing. The
 network is the same as everywhere else's on the 360 too. The **Xbox 360** showcase reads all of this, and shows the keyboard
 and message box.

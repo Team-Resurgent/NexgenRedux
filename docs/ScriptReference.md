@@ -1976,6 +1976,15 @@ What only the Xbox 360 has. Elsewhere `available` is false, readings are -1 or e
 | `int Xbox360::padKind(uint pad)` | What a pad is: 1 a controller, 2 a wheel, 3 an arcade stick, 4 a flight stick, 5 a dance pad, 6 a guitar, 8 drums. -1 if none is there. |
 | `bool Xbox360::get_playerMusic() property` | Whether the player's own music is playing, from the guide: the game's own music would go under it. |
 | `string Xbox360::smc(const array<uint> &in request)` | Sixteen bytes to the system controller, and the sixteen it answers. Nothing is checked. |
+| `string Xbox360::profileSetting(uint player, uint id, uint &out kind)` | A player's profile setting by the SDK's own id (XPROFILE_...), raw: its bytes, numbers low byte first and text as UTF-8, and its kind: 1 a 32-bit number, 2 a 64-bit one, 3 a double, 4 text, 5 a float, 6 bytes. Empty if there is none. |
+| `bool Xbox360::setProfileSetting(uint player, uint id, const string &in bytes, uint kind = 6)` | Writes one, as it is given: the system lets a title write only its own (XPROFILE_TITLE_SPECIFIC1 to 3), about 1 KB each, which go with the profile. |
+| `string Xbox360::compress(const string &in bytes)` | Squeezed with LZX, as the system's own packages are. Empty if it couldn't be. |
+| `string Xbox360::decompress(const string &in bytes, uint size)` | Back again, to so many bytes as it was. |
+| `bool Xbox360::startKinect()` | Starts the Kinect looking for bodies. False if there is none. |
+| `void Xbox360::stopKinect()` | Stops it. |
+| `uint Xbox360::readKinect()` | What it sees now, each update: a bit for each of six bodies it is following. |
+| `array<Vec3>@ Xbox360::joints(uint body)` | A body's twenty joints, as readKinect last saw them, in metres from the sensor, in the SDK's order (NUI_SKELETON_POSITION_...). Empty if it isn't followed. |
+| `array<uint>@ Xbox360::jointsSure(uint body)` | How sure it is of each: 0 not at all, 1 guessed, 2 seen. |
 
 ## XboxOne
 

@@ -66,7 +66,7 @@ function(nx_xbox360_title target name title id media)
   <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.props\" />
   <ItemDefinitionGroup>
     <ClCompile><PreprocessorDefinitions>NDEBUG;_XBOX;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <Link><AdditionalDependencies>d3d9.lib;d3dx9.lib;xgraphics.lib;xapilib.lib;xaudio2.lib;x3daudio.lib;xmcore.lib;xmp.lib;xboxkrnl.lib;xbdm.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
+    <Link><AdditionalDependencies>d3d9.lib;d3dx9.lib;xgraphics.lib;xapilib.lib;xaudio2.lib;x3daudio.lib;xmcore.lib;xmp.lib;xonline.lib;nuiapi.lib;st.lib;xboxkrnl.lib;xbdm.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
     <ImageXex><TitleID>${id}</TitleID></ImageXex>
   </ItemDefinitionGroup>
   <ItemGroup><ClCompile Include=\"start.cpp\" /></ItemGroup>

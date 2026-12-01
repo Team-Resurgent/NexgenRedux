@@ -267,6 +267,8 @@ namespace nx
             return d;
         }
         u64 diskSectors(const XboxDiskRef* d) { return d->sectors; }
+        u32 diskNumber(const XboxDiskRef* d) { return d->which; }
+        bool partitionOf(u32 disk, u32 number, u64& start, u64& sectors) { return consolePartition(disk, number, start, sectors); }
         u32 diskSectorBytes(const XboxDiskRef* d) { return d->sectorBytes; }
         // Up to 1 MB at once, of whole sectors that are all there.
         bool diskFits(const XboxDiskRef* d, u64 sector, u64 count) { return count && count * d->sectorBytes <= 1024 * 1024 && sector < d->sectors && count <= d->sectors - sector; }
@@ -420,6 +422,7 @@ namespace nx
         b.method("string read(uint64 sector, uint count = 1) const", NX_OBJ_LAST(diskRead), "So many sectors from one, up to 1 MB: empty if they aren't all there.");
         b.method("bool write(uint64 sector, const string &in data)", NX_OBJ_LAST(diskWrite), "Whole sectors from one, up to 1 MB. On the console it needs `unsafe`; afterwards, dismount what is on them, so the system reads them again.");
         b.method("bool get_isImage() const property", NX_OBJ_LAST(diskIsImage), "Whether it is a picture in memory.");
+        b.method("uint get_number() const property", NX_OBJ_LAST(diskNumber), "Which of the console's it is, 0 or 1.");
         b.method("string get_image() const property", NX_OBJ_LAST(diskBytes), "A picture's bytes, as it is now. Empty for the console's.");
 
         b.section("Xbox", "What only the original Xbox has. Elsewhere `available` is false, readings are -1 or empty, and the rest do nothing.");
@@ -468,6 +471,7 @@ namespace nx
         b.function("bool unmountMemoryUnit(uint port, uint slot)", NX_FN(consoleUnmountMemoryUnit), "Lets it go, before it is taken out.");
         b.function("bool format(const string &in device, uint clusterBytes = 16384)", NX_FN(formatDevice), "Formats a partition as the system does, everything on it lost: 16 KB clusters, and twice as many for each 256 GB beyond the first. Needs `unsafe`.");
         b.function("XboxDisk@ disk(uint which = 0)", NX_FN(openDisk), "A whole disk, 0 or 1, as sectors of the size it says. Null if there is none.");
+        b.function("bool partition(uint disk, uint number, uint64 &out start, uint64 &out sectors)", NX_FN(partitionOf), "Where the system has a partition, 1 to 14, in sectors of 512 bytes: as the firmware set it up, whether or not a table on the disk says so. False if there is none.");
         b.function("uint portIn(uint port, uint bytes = 1)", NX_FN(portIn), "Reads a port: 1, 2 or 4 bytes. Needs `unsafe`.");
         b.function("void portOut(uint port, uint value, uint bytes = 1)", NX_FN(portOut), "Writes a port. Needs `unsafe`.");
         b.function("uint peek(uint address, uint bytes = 4)", NX_FN(peek), "Reads memory as the console maps it: 0xFF000000 on is the flash, 0xFD000000 the graphics chip, 0x80000000 on all the memory. An address that is nothing stops the console. Needs `unsafe`.");

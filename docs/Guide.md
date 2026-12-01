@@ -1907,10 +1907,14 @@ A whole disk as sectors, through the system's disk driver, and what is on it, in
 ```cpp
 XboxDisk@ disk = Xbox::disk(0);                     // sectors of the size the disk says: 512 for a hard disk
 string first = disk.read(0);
-array<XboxPartition@>@ parts = xboxPartitions(disk);   // its own table, or the usual seven
+array<XboxPartition@>@ parts = xboxPartitions(disk);   // as the system has them
 FatxInfo@ fatx = fatxInfo(disk, parts[0]);          // null if it isn't FATX
 string model = Xbox::text(XboxDiskModel);           // and XboxDiskSerial, as the system read them
 ```
+
+On the console's own disk, `xboxPartitions` asks the system where each partition is (`Xbox::partition`), as its firmware
+set them up: some firmware keeps a table at the start of the disk, and some, as Cerbios does, decides by its own settings,
+leaving none there. `xboxPartitionsOnDisk` reads only what the disk says: its table, or the usual seven.
 
 `XboxDisk(bytes, sectorSize)` is a picture of a disk in memory, on any machine: what the library reads on the console it reads
 there too, for tools and for tests. `engine:ata.as` asks a drive itself, by its registers over the ports: `ataIdentify()` its

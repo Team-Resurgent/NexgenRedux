@@ -1743,6 +1743,7 @@ A whole disk as sectors: the console's, from Xbox::disk, or a picture of one in 
 | `string read(uint64 sector, uint count = 1) const` | So many sectors from one, up to 1 MB: empty if they aren't all there. |
 | `bool write(uint64 sector, const string &in data)` | Whole sectors from one, up to 1 MB. On the console it needs `unsafe`; afterwards, dismount what is on them, so the system reads them again. |
 | `bool get_isImage() const property` | Whether it is a picture in memory. |
+| `uint get_number() const property` | Which of the console's it is, 0 or 1. |
 | `string get_image() const property` | A picture's bytes, as it is now. Empty for the console's. |
 
 ## Xbox
@@ -1795,6 +1796,7 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `bool Xbox::unmountMemoryUnit(uint port, uint slot)` | Lets it go, before it is taken out. |
 | `bool Xbox::format(const string &in device, uint clusterBytes = 16384)` | Formats a partition as the system does, everything on it lost: 16 KB clusters, and twice as many for each 256 GB beyond the first. Needs `unsafe`. |
 | `XboxDisk@ Xbox::disk(uint which = 0)` | A whole disk, 0 or 1, as sectors of the size it says. Null if there is none. |
+| `bool Xbox::partition(uint disk, uint number, uint64 &out start, uint64 &out sectors)` | Where the system has a partition, 1 to 14, in sectors of 512 bytes: as the firmware set it up, whether or not a table on the disk says so. False if there is none. |
 | `uint Xbox::portIn(uint port, uint bytes = 1)` | Reads a port: 1, 2 or 4 bytes. Needs `unsafe`. |
 | `void Xbox::portOut(uint port, uint value, uint bytes = 1)` | Writes a port. Needs `unsafe`. |
 | `uint Xbox::peek(uint address, uint bytes = 4)` | Reads memory as the console maps it: 0xFF000000 on is the flash, 0xFD000000 the graphics chip, 0x80000000 on all the memory. An address that is nothing stops the console. Needs `unsafe`. |

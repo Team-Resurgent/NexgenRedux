@@ -81,6 +81,9 @@ namespace nx
     bool consoleReadSectors(void* disk, u64 sector, u32 count, u32 sectorBytes, void* out);
     bool consoleWriteSectors(void* disk, u64 sector, u32 count, u32 sectorBytes, const void* data);
     void consoleCloseDisk(void* disk);
+    // Where the system has a partition, 1 on, in sectors of 512 bytes: as the firmware set it up, whether or not a table on
+    // the disk says so. False if there is no such partition.
+    bool consolePartition(u32 disk, u32 number, u64& start, u64& sectors);
 
     // --- Ports and memory, as the console maps them: nothing checks what they are ---
 

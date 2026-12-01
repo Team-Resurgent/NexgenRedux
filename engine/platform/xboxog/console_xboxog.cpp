@@ -731,6 +731,51 @@ namespace nx
     }
     void consoleCloseDisk(void* disk) { NtClose(disk); }
 
+    bool consolePartition(u32 disk, u32 number, u64& start, u64& sectors)
+    {
+        start = sectors = 0;
+        if (disk > 1 || number < 1 || number > 14)
+        {
+            return false;
+        }
+        // As the system's disk driver answers IOCTL_DISK_GET_PARTITION_INFO; not in the SDK's headers.
+        struct PartitionInformation
+        {
+            LARGE_INTEGER StartingOffset;
+            LARGE_INTEGER PartitionLength;
+            ULONG HiddenSectors;
+            ULONG PartitionNumber;
+            UCHAR PartitionType;
+            BOOLEAN BootIndicator;
+            BOOLEAN RecognizedPartition;
+            BOOLEAN RewritePartition;
+        };
+        constexpr ULONG kGetPartitionInfo = 0x00074004;
+        char path[48];
+        snprintf(path, sizeof(path), "\\Device\\Harddisk%u\\Partition%u", static_cast<unsigned>(disk), static_cast<unsigned>(number));
+        OBJECT_STRING name;
+        RtlInitAnsiString(reinterpret_cast<PANSI_STRING>(&name), path);
+        OBJECT_ATTRIBUTES attributes;
+        InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, nullptr);
+        IO_STATUS_BLOCK status;
+        HANDLE handle = nullptr;
+        if (!NT_SUCCESS(NtOpenFile(&handle, SYNCHRONIZE | GENERIC_READ, &attributes, &status, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_ALERT)))
+        {
+            return false;
+        }
+        PartitionInformation info;
+        memset(&info, 0, sizeof(info));
+        const bool fine = NT_SUCCESS(NtDeviceIoControlFile(handle, nullptr, nullptr, nullptr, &status, kGetPartitionInfo, nullptr, 0, &info, sizeof(info)));
+        NtClose(handle);
+        if (!fine || info.PartitionLength.QuadPart <= 0)
+        {
+            return false;
+        }
+        start = static_cast<u64>(info.StartingOffset.QuadPart) / 512;
+        sectors = static_cast<u64>(info.PartitionLength.QuadPart) / 512;
+        return true;
+    }
+
     // --- Ports and memory ---
 
     u32 consoleIn(u32 port, u32 bytes)

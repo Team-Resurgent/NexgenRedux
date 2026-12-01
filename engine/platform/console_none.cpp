@@ -42,6 +42,7 @@ namespace nx
     bool consoleReadSectors(void*, u64, u32, u32, void*) { return false; }
     bool consoleWriteSectors(void*, u64, u32, u32, const void*) { return false; }
     void consoleCloseDisk(void*) {}
+    bool consolePartition(u32, u32, u64&, u64&) { return false; }
     u32 consoleIn(u32, u32) { return 0; }
     void consoleOut(u32, u32, u32) {}
     u32 consolePeek(u32, u32) { return 0; }

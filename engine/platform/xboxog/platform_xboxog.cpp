@@ -53,8 +53,8 @@ namespace nx
                 // And the DVD kit's remote, whose receiver goes in a controller port.
                 // And a Communicator headset's microphone, for Microphone::listen.
                 XDEVICE_PREALLOC_TYPE types[] = { { XDEVICE_TYPE_GAMEPAD, kMaxPads }, { XDEVICE_TYPE_DEBUG_KEYBOARD, 1 }, { XDEVICE_TYPE_DEBUG_MOUSE, 1 }, { XDEVICE_TYPE_IR_REMOTE, 1 },
-                                                  { XDEVICE_TYPE_VOICE_MICROPHONE, 1 } };
-                XInitDevices(5, types);
+                                                  { XDEVICE_TYPE_VOICE_MICROPHONE, 1 }, { XDEVICE_TYPE_MEMORY_UNIT, 8 } };
+                XInitDevices(6, types);
                 XINPUT_DEBUG_KEYQUEUE_PARAMETERS queue = {};
                 queue.dwFlags = XINPUT_DEBUG_KEYQUEUE_FLAG_KEYDOWN | XINPUT_DEBUG_KEYQUEUE_FLAG_KEYREPEAT | XINPUT_DEBUG_KEYQUEUE_FLAG_KEYUP;
                 queue.dwQueueSize = 32;

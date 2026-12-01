@@ -212,6 +212,71 @@ NX_TEST(screensIncludeOtherFiles)
 }
 
 
+NX_TEST(scriptsReadXboxDisks)
+{
+    Rig r;
+    open(r, R"(
+        #include "engine:disk.as"
+        #include "engine:ata.as"
+        class A : Screen
+        {
+            int step = 0;
+            void check(bool good) { step++; if (!good) { Save::set("failed", "" + step); array<int> nope; nope[1] = 0; } }
+            void onEnter()
+            {
+                // A picture of a disk, its own table written, read back, and its copy in the last sector.
+                XboxDisk image(diskZeros(64 * 512));
+                check(image.isImage && image.sectors == 64 && image.sectorSize == 512 && image.read(63).length() == 512 && image.read(64) == "" && image.read(60, 8) == "");
+                array<XboxPartition@> mine = { XboxPartition("XBOX DATA E", 1, 4, 20), XboxPartition("DRIVE F", 6, 30, 30) };
+                check(xboxPartitions(image).length() == 0);   // too small to be one, without a table
+                check(writeXboxPartitions(image, mine));
+                array<XboxPartition@>@ back = xboxPartitions(image);
+                check(back.length() == 2 && back[0].name == "XBOX DATA E" && back[1].number == 6 && back[1].start == 30 && back[1].sectors == 30);
+                check(back[1].device(0) == "\\Device\\Harddisk0\\Partition6" && image.read(63) == image.read(0));
+                // A big disk: past 32 bits of sectors in the table, and the usual layout, F to the end.
+                array<XboxPartition@>@ usual = xboxUsualPartitions(uint64(0x1D1C0BEB0));
+                check(usual.length() == 6 && usual[5].start == kXboxDriveF && usual[5].sectors == uint64(0x1D1C0BEB0) - kXboxDriveF - 1);
+                string table = xboxPartitionTable(usual);
+                check(table.substr(0, 16) == "****PARTINFO****" && diskNumber(table, 48 + 5 * 32 + 30, 2) == 1);
+                check(fatxClusterBytes(1000) == 16384 && fatxClusterBytes(0x20000001) == 32768 && fatxClusterBytes(uint64(0x1D1C0BEB0)) == 262144);
+                // FATX at a partition's start; one left with no sectors a cluster, put right.
+                string head = diskZeros(512);
+                head[0] = 70; head[1] = 65; head[2] = 84; head[3] = 88;
+                head = diskPutNumber(head, 4, 4, 1234);
+                head = diskPutNumber(head, 12, 4, 1);
+                check(image.write(30, head));
+                FatxInfo@ info = fatxInfo(image, back[1]);
+                check(info !is null && info.volume == 1234 && info.sectorsPerCluster == 0);
+                check(fatxPutRightClusters(image, back[1], 65536) && fatxInfo(image, back[1]).sectorsPerCluster == 128 && !fatxPutRightClusters(image, back[1], 65536));
+                check(fatxInfo(image, back[0]) is null && image.image.length() == 64 * 512);
+                // A disc's sectors of 2 KB: read and written whole, but no Xbox partitions on it.
+                XboxDisk disc(diskZeros(8 * 2048), 2048);
+                check(disc.sectorSize == 2048 && disc.sectors == 8 && disc.read(7).length() == 2048 && !disc.write(0, diskZeros(512)) && disc.write(1, diskZeros(4096)));
+                check(xboxPartitions(disc).length() == 0 && !writeXboxPartitions(disc, mine));
+                // Not an Xbox: nothing to open, no disk, and the drive commands answer nothing.
+                check(!Xbox::available && Xbox::open("E:\\a.txt") is null && Xbox::disk(0) is null && !Xbox::exists("E:\\") && Xbox::memoryUnits == 0);
+                check(ataIdentify() is null && ataTemperature() == -1 && !Xbox::unsafe);
+                Save::set("done", "y");
+            }
+        }
+    )");
+    NX_EXPECT(!r.screens.failed() && strcmp(r.save.get("done", ""), "y") == 0);
+    if (r.screens.failed())
+    {
+        NX_ERROR("check %s failed", r.save.get("failed", "?"));
+    }
+    // What can lose what is on the console waits for Xbox::unsafe.
+    for (const char* risky : { "Xbox::peek(0x80000000);", "Xbox::portOut(0x1F7, 0xEC);", "Xbox::format(\"\\\\Device\\\\Harddisk0\\\\Partition6\");", "Xbox::open(\"C:\\\\xboxdash.xbe\", true);" })
+    {
+        Rig b;
+        open(b, (std::string("class A : Screen { void onEnter() { ") + risky + " } }").c_str());
+        NX_EXPECT(b.screens.failed() && strstr(b.screens.error(), "unsafe"));
+    }
+    Rig fine;
+    open(fine, "class A : Screen { void onEnter() { Xbox::unsafe = true; Xbox::peek(0x80000000); Xbox::portOut(0x1F7, 0xEC); Xbox::open(\"C:\\\\x\", true); Xbox::unsafe = false; } }");
+    NX_EXPECT(!fine.screens.failed());
+}
+
 NX_TEST(scriptsChangePixels)
 {
     Rig r;

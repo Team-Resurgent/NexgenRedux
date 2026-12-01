@@ -1883,6 +1883,57 @@ Xbox::startFtp("xbox", password, false);             // drives E, F and G; true 
 
 Only machines on the same network are answered. FTP hides nothing from them, so start it when it is wanted and then `Xbox::stopFtp()`.
 
+### Files, drives and disks on the original Xbox
+
+Any drive's files, by the system's own handles:
+
+```cpp
+XboxFile@ f = Xbox::open("E:\\UDATA\\notes.txt", true);   // to write: made if it isn't there
+f.seek(f.size);
+f.write("another line\n");
+f.close();
+string all = Xbox::open("E:\\UDATA\\notes.txt").read(65536);
+Xbox::makeFolder("E:\\Backups");  Xbox::rename(from, to);  Xbox::remove(path);  Xbox::removeFolder(path);
+bool there = Xbox::exists(path);  uint64 bytes = Xbox::fileSize(path);
+```
+
+More drives: `Xbox::mount("H", "\\Device\\Harddisk0\\Partition8")` gives a partition, or a second disk, a letter, and it is
+then a drive like any other; `unmount` takes it away. Memory units are mounted by the system: `Xbox::memoryUnits` has a bit for
+each that is in (port * 2 + slot), `mountMemoryUnit(port, slot)` gives one a letter and says which, and `unmountMemoryUnit`
+lets it go before it is taken out.
+
+A whole disk as sectors, through the system's disk driver, and what is on it, in script: `#include "engine:disk.as"`.
+
+```cpp
+XboxDisk@ disk = Xbox::disk(0);                     // sectors of the size the disk says: 512 for a hard disk
+string first = disk.read(0);
+array<XboxPartition@>@ parts = xboxPartitions(disk);   // its own table, or the usual seven
+FatxInfo@ fatx = fatxInfo(disk, parts[0]);          // null if it isn't FATX
+string model = Xbox::text(XboxDiskModel);           // and XboxDiskSerial, as the system read them
+```
+
+`XboxDisk(bytes, sectorSize)` is a picture of a disk in memory, on any machine: what the library reads on the console it reads
+there too, for tools and for tests. `engine:ata.as` asks a drive itself, by its registers over the ports: `ataIdentify()` its
+model, size and whether it is locked, `ataHealth()` and `ataTemperature()` its SMART, `ataStandby()` and `ataPowerMode()`.
+
+What can lose what is on the console, or stop it starting, waits for `Xbox::unsafe = true`, and stops the script with a reason
+until then: changing drive C, writing a disk's sectors, `writeXboxPartitions`, `Xbox::format`, raw ATA commands with
+`ataCommand`, and ports and memory:
+
+```cpp
+Xbox::unsafe = true;
+uint id = Xbox::portIn(0xEE);                       // ports of 1, 2 or 4 bytes; portOut to write
+uint word = Xbox::peek(0xFF000000);                 // memory as the console maps it: the flash from 0xFF000000
+string flash = Xbox::peekBytes(0xFF000000, 1048576);
+Xbox::unsafe = false;
+```
+
+`Xbox::portSteps` runs a list of port reads, writes and waits as one, with the disk's interrupt held off, so that the system's
+own driver doesn't come between them: `engine:ata.as` is made of them. Talking to a drive this way goes round the driver all the
+same, so a command can arrive while the driver has one under way, which it then has to give up and try again: the **Disks**
+showcase reads only through the driver. Writing, formatting and raw commands have been tried on pictures of disks, not yet on a
+console.
+
 ## Saving
 
 ```cpp

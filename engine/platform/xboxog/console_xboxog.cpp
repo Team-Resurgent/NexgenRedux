@@ -5,6 +5,7 @@
 #include <xtl.h>
 #include <xboxkrnl/xboxkrnl.h>
 
+#include <conio.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -42,21 +43,30 @@ namespace nx
             return false;
         }
 
+        // Where each drive is: these to begin with, and any that are mounted. Empty for a letter that isn't one.
+        char g_devices[26][64];
+        bool g_devicesSet = false;
+
+        char upper(char letter) { return static_cast<char>(letter >= 'a' && letter <= 'z' ? letter - 32 : letter); }
+
         // Where a drive is, or nullptr for a letter that isn't one.
         const char* device(char letter)
         {
-            switch (letter >= 'a' ? letter - 32 : letter)
+            if (!g_devicesSet)
             {
-            case 'C': return "\\Device\\Harddisk0\\Partition2";
-            case 'D': return "\\Device\\CdRom0";
-            case 'E': return "\\Device\\Harddisk0\\Partition1";
-            case 'F': return "\\Device\\Harddisk0\\Partition6";
-            case 'G': return "\\Device\\Harddisk0\\Partition7";
-            case 'X': return "\\Device\\Harddisk0\\Partition3";
-            case 'Y': return "\\Device\\Harddisk0\\Partition4";
-            case 'Z': return "\\Device\\Harddisk0\\Partition5";
-            default: return nullptr;
+                g_devicesSet = true;
+                memset(g_devices, 0, sizeof(g_devices));
+                const struct { char letter; const char* where; } usual[] = {
+                    { 'C', "\\Device\\Harddisk0\\Partition2" }, { 'D', "\\Device\\CdRom0" }, { 'E', "\\Device\\Harddisk0\\Partition1" },
+                    { 'F', "\\Device\\Harddisk0\\Partition6" }, { 'G', "\\Device\\Harddisk0\\Partition7" }, { 'X', "\\Device\\Harddisk0\\Partition3" },
+                    { 'Y', "\\Device\\Harddisk0\\Partition4" }, { 'Z', "\\Device\\Harddisk0\\Partition5" } };
+                for (const auto& u : usual)
+                {
+                    snprintf(g_devices[u.letter - 'A'], sizeof(g_devices[0]), "%s", u.where);
+                }
             }
+            letter = upper(letter);
+            return letter >= 'A' && letter <= 'Z' && g_devices[letter - 'A'][0] ? g_devices[letter - 'A'] : nullptr;
         }
 
         bool link(const char* name, const char* target)
@@ -91,7 +101,7 @@ namespace nx
             }
             char name[24];
             snprintf(name, sizeof(name), "\\??\\Nexgen-%c:", letter);
-            link(name, where);   // fails if it has been done, which is as good
+            link(name, where);   // fails if it has been done, which is as good: mounting makes it again
             snprintf(out, sizeof(out), "Nexgen-%c:%s", letter, path + 2);
             return true;
         }
@@ -222,6 +232,24 @@ namespace nx
             static const char* const names[] = { "SCART", "Component", "VGA", "RF", "S-Video", "", "Composite" };
             const DWORD pack = XGetAVPack();
             snprintf(text, sizeof(text), "%s", pack < 7 ? names[pack] : "Unknown");
+            break;
+        }
+        case ConsoleText::DiskModel:
+        case ConsoleText::DiskSerial:
+        {
+            // As the system read them from the disk when it started, the spaces at the end taken away.
+            const STRING& from = what == ConsoleText::DiskModel ? HalDiskModelNumber : HalDiskSerialNumber;
+            size_t length = from.Buffer ? from.Length : 0;
+            while (length && (from.Buffer[length - 1] == ' ' || from.Buffer[length - 1] == 0))
+            {
+                length--;
+            }
+            size_t start = 0;
+            while (start < length && from.Buffer[start] == ' ')
+            {
+                start++;
+            }
+            snprintf(text, sizeof(text), "%.*s", static_cast<int>(length - start), from.Buffer + start);
             break;
         }
         default: break;
@@ -464,4 +492,328 @@ namespace nx
     }
 
     FtpFiles* consoleFiles() { return &g_drives; }
+}
+
+namespace nx
+{
+    // --- Files on any drive ---
+
+    void* consoleOpen(const char* path, bool write)
+    {
+        char here[280];
+        if (!local(path, here))
+        {
+            return nullptr;
+        }
+        const HANDLE file = CreateFileA(here, write ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ, write ? 0 : FILE_SHARE_READ, nullptr, write ? OPEN_ALWAYS : OPEN_EXISTING,
+                                        FILE_ATTRIBUTE_NORMAL, nullptr);
+        return file == INVALID_HANDLE_VALUE ? nullptr : file;
+    }
+
+    u64 consoleFileSize(void* file)
+    {
+        DWORD high = 0;
+        const DWORD low = GetFileSize(file, &high);
+        return low == 0xFFFFFFFF && GetLastError() != NO_ERROR ? 0 : static_cast<u64>(high) << 32 | low;
+    }
+
+    bool consoleSeek(void* file, u64 at)
+    {
+        LONG high = static_cast<LONG>(at >> 32);
+        return SetFilePointer(file, static_cast<LONG>(at & 0xFFFFFFFF), &high, FILE_BEGIN) != 0xFFFFFFFF || GetLastError() == NO_ERROR;
+    }
+
+    size_t consoleRead(void* file, void* data, size_t size)
+    {
+        DWORD got = 0;
+        return ReadFile(file, data, static_cast<DWORD>(size), &got, nullptr) ? got : 0;
+    }
+
+    size_t consoleWrite(void* file, const void* data, size_t size)
+    {
+        DWORD put = 0;
+        return WriteFile(file, data, static_cast<DWORD>(size), &put, nullptr) ? put : 0;
+    }
+
+    bool consoleCut(void* file) { return SetEndOfFile(file) != FALSE; }
+    void consoleClose(void* file) { CloseHandle(file); }
+
+    bool consoleRemove(const char* path, bool folder)
+    {
+        char here[280];
+        return local(path, here) && strlen(path) > 3 && (folder ? RemoveDirectoryA(here) : DeleteFileA(here));
+    }
+
+    bool consoleMakeFolder(const char* path)
+    {
+        char here[280];
+        return local(path, here) && CreateDirectoryA(here, nullptr);
+    }
+
+    bool consoleRename(const char* from, const char* to)
+    {
+        char a[280], b[280];
+        return local(from, a) && local(to, b) && MoveFileA(a, b);
+    }
+
+    bool consoleInfo(const char* path, u64& size, bool& folder)
+    {
+        size = 0;
+        folder = false;
+        char here[280];
+        WIN32_FILE_ATTRIBUTE_DATA data;
+        if (!local(path, here) || !GetFileAttributesExA(here, GetFileExInfoStandard, &data))
+        {
+            return false;
+        }
+        size = static_cast<u64>(data.nFileSizeHigh) << 32 | data.nFileSizeLow;
+        folder = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        return true;
+    }
+
+    // --- Drives ---
+
+    bool consoleMount(char letter, const char* where)
+    {
+        letter = upper(letter);
+        device(letter);   // the usual ones first
+        if (letter < 'A' || letter > 'Z' || letter == 'D' || where == nullptr || strncmp(where, "\\Device\\", 8) != 0 || strlen(where) >= sizeof(g_devices[0]))
+        {
+            return false;
+        }
+        char name[24];
+        snprintf(name, sizeof(name), "\\??\\Nexgen-%c:", letter);
+        unlink(name);
+        snprintf(g_devices[letter - 'A'], sizeof(g_devices[0]), "%s", where);
+        return link(name, where);
+    }
+
+    bool consoleUnmount(char letter)
+    {
+        letter = upper(letter);
+        if (letter < 'A' || letter > 'Z' || letter == 'D' || device(letter) == nullptr)
+        {
+            return false;
+        }
+        char name[24];
+        snprintf(name, sizeof(name), "\\??\\Nexgen-%c:", letter);
+        unlink(name);
+        g_devices[letter - 'A'][0] = 0;
+        return true;
+    }
+
+    std::string consoleMounted(char letter)
+    {
+        const char* where = device(letter);
+        return where ? where : "";
+    }
+
+    bool consoleDismount(const char* where)
+    {
+        OBJECT_STRING name;
+        RtlInitAnsiString(reinterpret_cast<PANSI_STRING>(&name), where);
+        return NT_SUCCESS(IoDismountVolumeByName(&name));
+    }
+
+    u32 consoleMemoryUnits()
+    {
+        // The top slots in the low bits, the bottom ones from bit 16.
+        const DWORD in = XGetDevices(XDEVICE_TYPE_MEMORY_UNIT);
+        u32 out = 0;
+        for (u32 port = 0; port < 4; port++)
+        {
+            out |= (in & (1u << port)) ? 1u << (port * 2) : 0;
+            out |= (in & (1u << (port + 16))) ? 1u << (port * 2 + 1) : 0;
+        }
+        return out;
+    }
+
+    char consoleMountMemoryUnit(u32 port, u32 slot)
+    {
+        CHAR letter = 0;
+        if (port >= 4 || slot >= 2 || XMountMUA(port, slot == 0 ? XDEVICE_TOP_SLOT : XDEVICE_BOTTOM_SLOT, &letter) != ERROR_SUCCESS)
+        {
+            return 0;
+        }
+        return letter;
+    }
+
+    bool consoleUnmountMemoryUnit(u32 port, u32 slot)
+    {
+        return port < 4 && slot < 2 && XUnmountMU(port, slot == 0 ? XDEVICE_TOP_SLOT : XDEVICE_BOTTOM_SLOT) == ERROR_SUCCESS;
+    }
+
+    bool consoleFormat(const char* where, u32 clusterBytes)
+    {
+        if (where == nullptr || strncmp(where, "\\Device\\Harddisk", 16) != 0 || clusterBytes < 512 || (clusterBytes & (clusterBytes - 1)))
+        {
+            return false;
+        }
+        consoleDismount(where);
+        OBJECT_STRING name;
+        RtlInitAnsiString(reinterpret_cast<PANSI_STRING>(&name), where);
+        return XapiFormatFATVolumeEx(&name, clusterBytes) != FALSE;
+    }
+
+    // --- A whole disk ---
+
+    void* consoleOpenDisk(u32 which, bool write)
+    {
+        if (which > 1)
+        {
+            return nullptr;
+        }
+        char path[48];
+        snprintf(path, sizeof(path), "\\Device\\Harddisk%u\\Partition0", static_cast<unsigned>(which));
+        OBJECT_STRING name;
+        RtlInitAnsiString(reinterpret_cast<PANSI_STRING>(&name), path);
+        OBJECT_ATTRIBUTES attributes;
+        InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, nullptr);
+        IO_STATUS_BLOCK status;
+        HANDLE disk = nullptr;
+        const ACCESS_MASK access = SYNCHRONIZE | GENERIC_READ | (write ? GENERIC_WRITE : 0);
+        if (!NT_SUCCESS(NtOpenFile(&disk, access, &attributes, &status, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_ALERT | FILE_NO_INTERMEDIATE_BUFFERING)))
+        {
+            return nullptr;
+        }
+        return disk;
+    }
+
+    bool consoleDiskSize(void* disk, u64& sectors, u32& sectorBytes)
+    {
+        FILE_FS_SIZE_INFORMATION size;
+        memset(&size, 0, sizeof(size));
+        IO_STATUS_BLOCK status;
+        if (!NT_SUCCESS(NtQueryVolumeInformationFile(disk, &status, &size, sizeof(size), FileFsSizeInformation)) || size.BytesPerSector == 0)
+        {
+            return false;
+        }
+        sectorBytes = size.BytesPerSector;
+        sectors = static_cast<u64>(size.TotalAllocationUnits.QuadPart) * size.SectorsPerAllocationUnit;
+        return true;
+    }
+
+    namespace
+    {
+        // Through memory the disk can be read into straight: whole pages, a sector at a time if it must be.
+        bool sectors(void* disk, u64 sector, u32 count, u32 sectorBytes, void* data, bool write)
+        {
+            const ULONG bytes = count * sectorBytes;
+            void* page = XPhysicalAlloc(bytes, MAXULONG_PTR, 4096, PAGE_READWRITE);
+            if (page == nullptr)
+            {
+                return false;
+            }
+            if (write)
+            {
+                memcpy(page, data, bytes);
+            }
+            LARGE_INTEGER at;
+            at.QuadPart = static_cast<LONGLONG>(sector * sectorBytes);
+            IO_STATUS_BLOCK status;
+            const NTSTATUS done = write ? NtWriteFile(disk, nullptr, nullptr, nullptr, &status, page, bytes, &at) : NtReadFile(disk, nullptr, nullptr, nullptr, &status, page, bytes, &at);
+            if (NT_SUCCESS(done) && !write)
+            {
+                memcpy(data, page, bytes);
+            }
+            XPhysicalFree(page);
+            return NT_SUCCESS(done) && status.Information == bytes;
+        }
+    }
+
+    bool consoleReadSectors(void* disk, u64 sector, u32 count, u32 sectorBytes, void* out)
+    {
+        return count && sectorBytes && static_cast<u64>(count) * sectorBytes <= 1024 * 1024 && sectors(disk, sector, count, sectorBytes, out, false);
+    }
+    bool consoleWriteSectors(void* disk, u64 sector, u32 count, u32 sectorBytes, const void* data)
+    {
+        return count && sectorBytes && static_cast<u64>(count) * sectorBytes <= 1024 * 1024 && sectors(disk, sector, count, sectorBytes, const_cast<void*>(data), true);
+    }
+    void consoleCloseDisk(void* disk) { NtClose(disk); }
+
+    // --- Ports and memory ---
+
+    u32 consoleIn(u32 port, u32 bytes)
+    {
+        const unsigned short p = static_cast<unsigned short>(port);
+        return bytes == 1 ? static_cast<u32>(_inp(p)) : bytes == 2 ? static_cast<u32>(_inpw(p)) : static_cast<u32>(_inpd(p));
+    }
+
+    void consoleOut(u32 port, u32 value, u32 bytes)
+    {
+        const unsigned short p = static_cast<unsigned short>(port);
+        if (bytes == 1) _outp(p, static_cast<int>(value & 0xFF));
+        else if (bytes == 2) _outpw(p, static_cast<unsigned short>(value));
+        else _outpd(p, static_cast<unsigned long>(value));
+    }
+
+    u32 consolePeek(u32 address, u32 bytes)
+    {
+        const volatile u8* at = reinterpret_cast<const volatile u8*>(static_cast<uintptr_t>(address));
+        return bytes == 1 ? *at : bytes == 2 ? *reinterpret_cast<const volatile u16*>(at) : *reinterpret_cast<const volatile u32*>(at);
+    }
+
+    void consolePoke(u32 address, u32 value, u32 bytes)
+    {
+        volatile u8* at = reinterpret_cast<volatile u8*>(static_cast<uintptr_t>(address));
+        if (bytes == 1) *at = static_cast<u8>(value);
+        else if (bytes == 2) *reinterpret_cast<volatile u16*>(at) = static_cast<u16>(value);
+        else *reinterpret_cast<volatile u32*>(at) = value;
+    }
+
+    bool consolePortSteps(const u32* steps, u32 count, std::vector<u32>& read, const u16* words, u32 wordCount)
+    {
+        // The disk's interrupt held off meanwhile, as the system's driver would answer it.
+        KIRQL level = 0;
+        HalGetInterruptVector(0x0E, &level);
+        const KIRQL was = KfRaiseIrql(level);
+        // Every step runs, even after a wait has run out of time: the last are often what puts things back.
+        bool fine = true;
+        u32 used = 0;
+        for (u32 i = 0; i < count; i++)
+        {
+            const u32* s = steps + i * 4;
+            const unsigned short port = static_cast<unsigned short>(s[1]);
+            switch (static_cast<PortStep>(s[0]))
+            {
+            case PortStep::Out8: _outp(port, static_cast<int>(s[2] & 0xFF)); break;
+            case PortStep::Out16: _outpw(port, static_cast<unsigned short>(s[2])); break;
+            case PortStep::Out32: _outpd(port, static_cast<unsigned long>(s[2])); break;
+            case PortStep::In8: read.push_back(static_cast<u32>(_inp(port))); break;
+            case PortStep::In16: read.push_back(static_cast<u32>(_inpw(port))); break;
+            case PortStep::In32: read.push_back(static_cast<u32>(_inpd(port))); break;
+            case PortStep::WaitFor:
+            {
+                // Until (port & mask) == value, for up to two seconds.
+                bool there = false;
+                for (u32 tries = 0; tries < 200000 && !there; tries++)
+                {
+                    there = (static_cast<u32>(_inp(port)) & s[3]) == s[2];
+                    if (!there)
+                    {
+                        KeStallExecutionProcessor(10);
+                    }
+                }
+                fine = fine && there;
+                break;
+            }
+            case PortStep::Stall: KeStallExecutionProcessor(s[2] < 100000 ? s[2] : 100000); break;
+            case PortStep::ReadWords:
+                for (u32 k = 0; k < s[2] && k < 65536; k++)
+                {
+                    read.push_back(static_cast<u32>(_inpw(port)));
+                }
+                break;
+            case PortStep::WriteWords:
+                for (u32 k = 0; k < s[2] && used < wordCount; k++)
+                {
+                    _outpw(port, words[used++]);
+                }
+                break;
+            default: fine = false; break;
+            }
+        }
+        KfLowerIrql(was);
+        return fine;
+    }
 }

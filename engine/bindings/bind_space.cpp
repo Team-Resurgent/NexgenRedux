@@ -631,6 +631,14 @@ namespace nx
         void spaceSetRays(bool on) { space().setRays(on); }
         bool spaceGetRayReflections() { return space().rayReflections(); }
         void spaceSetRayReflections(bool on) { space().setRayReflections(on); }
+        u32 spaceGetRaySamples() { return space().raySamples(); }
+        void spaceSetRaySamples(u32 n) { space().setRaySamples(n); }
+        float spaceGetRaySunSize() { return space().raySunSize(); }
+        void spaceSetRaySunSize(float v) { space().setRaySunSize(v); }
+        float spaceGetRayLightSize() { return space().rayLightSize(); }
+        void spaceSetRayLightSize(float v) { space().setRayLightSize(v); }
+        float spaceGetRayOcclusion() { return space().rayOcclusion(); }
+        void spaceSetRayOcclusion(float v) { space().setRayOcclusion(v); }
         bool spaceCanTrace() { return services().device && services().device->rayTracing(); }
         bool spaceTraced() { return space().traced(); }
         void spaceSetHdr(bool on) { space().setHdr(on); }
@@ -1173,9 +1181,17 @@ namespace nx
         b.function("void shadows(float strength, float distance = 40)", NX_FN(spaceShadows), "How dark they are, 0 to 1, and how far they reach. Simple ones are drawn where the GPU can't do real ones.");
         b.function("bool get_hdr() property", NX_FN(spaceGetHdr), "Whether it is drawn in light brighter than white.");
         b.function("bool get_rayTracing() property", NX_FN(spaceGetRays), "Whether it is asked to be traced by rays.");
-        b.function("void set_rayTracing(bool) property", NX_FN(spaceSetRays), "Traces it by rays, where the GPU can (`canTrace`): the sun and every light cast sharp shadows, from what is out of view too, and with `rayReflections`, what is smooth and lit physically shows what is really around it. Elsewhere it is drawn as it was. A game that lets the player choose keeps the choice itself.");
+        b.function("void set_rayTracing(bool) property", NX_FN(spaceSetRays), "Traces it by rays, where the GPU can (`canTrace`): the sun and every light cast shadows, softened by how wide each is (`raySunSize`, `rayLightSize`), from what is out of view too, corners are darkened (`rayOcclusion`), and with `rayReflections`, what is smooth and lit physically shows what is really around it. Elsewhere it is drawn as it was. A game that lets the player choose keeps the choice itself.");
         b.function("bool get_rayReflections() property", NX_FN(spaceGetRayReflections), "Whether rays show what is around in what is smooth, with `rayTracing`. On at first.");
         b.function("void set_rayReflections(bool) property", NX_FN(spaceSetRayReflections), "Shows what is really around in what is smooth and lit physically, with `rayTracing`; off, only the shadows are traced.");
+        b.function("uint get_raySamples() property", NX_FN(spaceGetRaySamples), "Rays to the sun and each light from each place, and for how open it is, with `rayTracing`: 4 at first.");
+        b.function("void set_raySamples(uint) property", NX_FN(spaceSetRaySamples), "Rays to the sun and each light from each place, spread over how wide each is, 1 to 16: the more, the smoother shadows' soft edges and the slower. 1 is sharp.");
+        b.function("float get_raySunSize() property", NX_FN(spaceGetRaySunSize), "How wide the sun is, in degrees across, for the soft edges of its shadows with `rayTracing`: 1.5 at first.");
+        b.function("void set_raySunSize(float) property", NX_FN(spaceSetRaySunSize), "How wide the sun is, in degrees across (0 to 20): the wider, the softer its shadows' edges, the more the further they fall. The real sun is half a degree.");
+        b.function("float get_rayLightSize() property", NX_FN(spaceGetRayLightSize), "How big each light is, in metres across, for the soft edges of its shadows with `rayTracing`: 0.15 at first.");
+        b.function("void set_rayLightSize(float) property", NX_FN(spaceSetRayLightSize), "How big each light is, in metres across: the bigger, the softer its shadows' edges. 0 is a point, and sharp.");
+        b.function("float get_rayOcclusion() property", NX_FN(spaceGetRayOcclusion), "How far rays look round each place for what hides it from the light all round, in metres, with `rayTracing`: 0.8 at first.");
+        b.function("void set_rayOcclusion(float) property", NX_FN(spaceSetRayOcclusion), "How far rays look round each place for what hides it from the light all round (the sky's and the ground's), in metres: corners, creases and where things touch are darker, the nearer what hides them. 0 for none.");
         b.function("bool get_canTrace() property", NX_FN(spaceCanTrace), "Whether this GPU traces rays: Vulkan with ray queries, Direct3D 12 with DXR 1.1 (on Windows and in UWP there), or Metal with ray tracing on macOS 13 and later.");
         b.function("bool get_traced() property", NX_FN(spaceTraced), "Whether the last view drawn was traced by rays.");
         b.function("void set_hdr(bool) property", NX_FN(spaceSetHdr), "Draws it in light brighter than white, and brings that back for the screen: what is brighter than white spills light and rolls off toward white instead of being cut off. Lights, glows and colours above 1 then mean something. Where `floatPictures`; elsewhere as it was.");

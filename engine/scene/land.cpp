@@ -608,6 +608,25 @@ namespace nx
         }
     }
 
+    // The land as rays see it: each square made, at its finest, without its skirt.
+    void Space::traceLand()
+    {
+        if (!m_landOn)
+        {
+            return;
+        }
+        for (const Chunk& c : m_chunks)
+        {
+            if (c.mesh && !c.changed)
+            {
+                gpu::RayThing t;
+                t.mesh = c.mesh;
+                t.count = kChunk * kChunk * 6;
+                m_rayThings.push(t);
+            }
+        }
+    }
+
     void Space::drawWater(const gpu::View& view)
     {
         if (!m_hasWater || m_lines)

@@ -1026,7 +1026,15 @@ namespace nx::gpu
                 fillField(u, field);
                 m_fieldCb = constants(&u, sizeof(u));
                 m_cbDirty = true;
-                setShaders(shaders12::screenVs, sizeof(shaders12::screenVs), shaders12::fieldPs, sizeof(shaders12::fieldPs));
+                if (m_frames[m_frame].traced)
+                {
+                    // DXIL both: a pipeline can't have one of each.
+                    setShaders(shaders12::screenRaysVs, sizeof(shaders12::screenRaysVs), shaders12::fieldRaysPs, sizeof(shaders12::fieldRaysPs));
+                }
+                else
+                {
+                    setShaders(shaders12::screenVs, sizeof(shaders12::screenVs), shaders12::fieldPs, sizeof(shaders12::fieldPs));
+                }
                 m_state.blend = static_cast<u8>(Blend::None);
                 m_state.depth = DepthWrite;
                 return screenDraw();
@@ -1142,7 +1150,7 @@ namespace nx::gpu
                         }
                     }
                     one.InstanceID = placed;
-                    one.InstanceMask = t.glows ? 0x02 : 0x01;   // shadows are cast by the first, reflections show both
+                    one.InstanceMask = t.glows ? 0x02 : t.standIn ? 0x04 : 0x01;   // shadows are cast by the first, reflections show both
                     one.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE;
                     one.AccelerationStructure = m_blas[which[i]].structure->GetGPUVirtualAddress();
                     RayRecord& rec = records[placed];
@@ -2958,7 +2966,7 @@ namespace nx::gpu
                     m_samplerDirty = false;
                 }
                 const Frame& f = m_frames[m_frame];
-                if (m_rayRootDirty && f.traced && m_state.ps == shaders12::meshRaysPs)
+                if (m_rayRootDirty && f.traced && (m_state.ps == shaders12::meshRaysPs || m_state.ps == shaders12::fieldRaysPs))
                 {
                     m_cmd->SetGraphicsRootShaderResourceView(kCbs + 2, f.scene->GetGPUVirtualAddress());
                     m_cmd->SetGraphicsRootShaderResourceView(kCbs + 3, f.records);

@@ -1832,7 +1832,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         }
                     }
                     one.options = MTLAccelerationStructureInstanceOptionDisableTriangleCulling | MTLAccelerationStructureInstanceOptionOpaque;
-                    one.mask = t.glows ? 0x02 : 0x01;   // shadows are cast by the first, reflections show both
+                    one.mask = t.glows ? 0x02 : t.standIn ? 0x04 : 0x01;   // shadows are cast by the first, reflections show both
                     one.accelerationStructureIndex = slotOf[b];
                     one.userID = placed;
                     RayRecord& r = records[placed];

@@ -1036,12 +1036,21 @@ if (Space::canTrace)                  // Vulkan with ray queries, Direct3D 12 wi
 Space::rayReflections = true;         // on at first; off, only the shadows are traced
 ball.material(1, 0.02f);              // metal and smooth: a mirror
 floor.material(0.55f, 0.1f);          // polished stone
+Space::raySunSize = 1.5f;             // degrees across: shadows' edges soften the further they fall (0.5 is the real sun)
+Space::rayLightSize = 0.15f;          // metres across, each light
+Space::raySamples = 4;                // rays to each light from each place, 1 to 16: 1 is sharp
+Space::rayOcclusion = 0.8f;           // metres: corners and where things stand are darker; 0 for not
 ```
 
-Traced by rays, the sun and every light cast sharp shadows, from what is out of view as well, not only the sun, a spotlight
+Traced by rays, the sun and every light cast shadows, from what is out of view as well, not only the sun, a spotlight
 and one light all round as shadow maps have them; and what is smooth and lit physically shows what is really round it:
 the things themselves, lit by the sun and the lights, where shadow maps and the sky are all it showed before. Everything
-solid is traced: shapes, meshes, models and their copies, dancers as they move. What glows shows in what shines but
+solid is traced: shapes, meshes, models and their copies, dancers as they move, the land, blocks, and the shapes that
+melt (as triangles standing in for them, made again as they change; not where they repeat for ever). Shadows are as soft
+as the sun or the light is wide: sharp where something touches what it falls on, softer the further it falls. Each is
+found from `raySamples` rays spread over the sun or the light, each pixel's turned a little from its neighbours', so
+that a soft edge is fine grain rather than steps. Light from all round (the sky's and the ground's) is darker in
+corners, creases and where things stand, by short rays that find what is near. What glows shows in what shines but
 casts no shadow, so that a light's own ball doesn't hide it. `Entity::material(metal, rough)` lights a shape or mesh
 physically, as a model's parts are. Where the GPU can't, or `rayTracing` is off, it is drawn with shadow maps as before;
 `Space::traced` says how the last view was drawn. Rays are traced on Vulkan where the GPU has ray queries, and on
@@ -1051,7 +1060,8 @@ SDK's dxc (`tools/build_shaders.py`), not the GDK's. On a Mac, Metal traces them
 hardware from the M3; macOS 13 and later), from the same GLSL as Vulkan's. `NX_NO_RAYS=1` turns them off on
 any, to compare. A game that lets the player choose keeps the choice itself. The **Ray
 Tracing** showcase is a stage at dusk with a chrome ball, a gold ring, dancers and orbs of light, each casting its own
-shadow; Accept turns the rays off and on.
+shadow; Accept turns the rays off and on. **Traced Hills** is the land, a tower of blocks and melting shapes under a low
+sun; Up and Down make the sun wider or narrower, and Left and Right turn the darkened corners off and on.
 
 ### Shapes that melt
 

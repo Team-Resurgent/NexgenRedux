@@ -1740,7 +1740,7 @@ namespace nx::gpu
                         }
                     }
                     one.instanceCustomIndex = placed;
-                    one.mask = t.glows ? 0x02 : 0x01;   // shadows are cast by the first, reflections show both
+                    one.mask = t.glows ? 0x02 : t.standIn ? 0x04 : 0x01;   // shadows are cast by the first, reflections show both
                     one.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
                     one.accelerationStructureReference = m_blas[which[i]].address;
                     RayRecord& r = records[placed];

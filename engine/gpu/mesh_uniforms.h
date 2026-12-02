@@ -21,7 +21,8 @@ namespace nx::gpu
         float shadowMore[4];  // a map nearer the camera; the light whose shadow is the third layer, -1 none; the light
                               // all round whose six faces are in the fourth and fifth, -1 none
         Mat4 pointShadow[6];
-        float rayInfo[4];   // traced by rays; with reflections; -; as far as rays go
+        float rayInfo[4];   // traced by rays; with reflections; rays to each light; as far as rays go
+        float rayMore[4];   // how wide the sun is (its radius at a distance of 1); a light's radius; how far occlusion reaches
     };
 
     struct ObjectUniforms
@@ -101,7 +102,11 @@ namespace nx::gpu
         u.skyInfo[2] = v.skyDrawn ? 1.0f : 0.0f;
         u.rayInfo[0] = v.rays ? 1.0f : 0.0f;
         u.rayInfo[1] = v.rays && v.rayReflections ? 1.0f : 0.0f;
+        u.rayInfo[2] = static_cast<float>(v.raySamples);
         u.rayInfo[3] = v.rayReach;
+        u.rayMore[0] = tanf(v.raySunSize * 0.5f * 3.14159265f / 180);
+        u.rayMore[1] = v.rayLightSize * 0.5f;
+        u.rayMore[2] = v.rayOcclusion;
     }
 
     // The mips of a sky picture so big, for how rough a reflection of it is.

@@ -411,6 +411,15 @@ namespace nx
         bool rays() const { return m_rays; }
         void setRayReflections(bool on) { m_rayReflections = on; }
         bool rayReflections() const { return m_rayReflections; }
+        // Soft shadows and the dark of corners, with rays: see gpu::View.
+        void setRaySamples(u32 n) { m_raySamples = n < 1 ? 1 : n > 16 ? 16 : n; }
+        u32 raySamples() const { return m_raySamples; }
+        void setRaySunSize(float degrees) { m_raySunSize = degrees < 0 ? 0 : degrees > 20 ? 20 : degrees; }
+        float raySunSize() const { return m_raySunSize; }
+        void setRayLightSize(float metres) { m_rayLightSize = metres < 0 ? 0 : metres; }
+        float rayLightSize() const { return m_rayLightSize; }
+        void setRayOcclusion(float metres) { m_rayOcclusion = metres < 0 ? 0 : metres; }
+        float rayOcclusion() const { return m_rayOcclusion; }
         // Whether the last view drawn was traced by rays.
         bool traced() const { return m_traced; }
         gpu::Hdr& hdrLook() { return m_hdrLook; }
@@ -833,6 +842,7 @@ namespace nx
         void startLand(u32 seed, float spacing, float height, float roughness);
         bool readThing(JsonTree::Value json, const Vec3& at, bool streamed, const char* file, u32& id);
         void drawLand(const gpu::View& view, const Frustum& frustum, bool shadow);
+        void traceLand();
         void drawWater(const gpu::View& view);
         // cards.cpp: grass, and pictures that face the camera.
         struct GrassCell
@@ -884,6 +894,7 @@ namespace nx
         void voxelsChanged(int fromX, int fromY, int fromZ, int toX, int toY, int toZ);
         void buildVoxelChunk(u32 index);
         void drawVoxels(const gpu::View& view, const Frustum& frustum, bool shadow);
+        void traceVoxels();
         u32 touchVoxels(const Rigid& a, Contact (&contacts)[4]) const;
         float rayVoxels(const Vec3& from, const Vec3& way, int (&cell)[3], Vec3& normal) const;
         // nav.cpp
@@ -1017,8 +1028,13 @@ namespace nx
         float m_swarmSeconds = 0;
         bool m_hdr = false;
         bool m_rays = false, m_rayReflections = true, m_traced = false;
+        u32 m_raySamples = 4;
+        float m_raySunSize = 1.5f, m_rayLightSize = 0.15f, m_rayOcclusion = 0.8f;
         GrowArray<gpu::RayThing> m_rayThings;
         bool traceRays(gpu::Device& device);
+        // The field's shapes as triangles, but planes that join, which go on for ever: made again when they have
+        // changed (no more than about twenty times a second).
+        gpu::Mesh fieldTriangles(gpu::Device& device);
         gpu::Hdr m_hdrLook;
         gpu::Mesh m_particleMeshes[6];      // used in turn, as each can be filled once a frame
         u32 m_particleMesh = 0;
@@ -1142,6 +1158,7 @@ namespace nx
         u32 m_fieldLatest = 0;
         MeshData m_fieldData;
         float m_fieldMade = -1;
+        gpu::Field m_fieldMadeFrom;   // what the latest triangles are of
 
         GrowArray<Rigid> m_rigid;
         GrowArray<u32> m_rigidOrder, m_hitters;

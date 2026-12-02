@@ -538,6 +538,8 @@ float4 effect(float2 uv, float4 color)
         }
         m_landOn = false;
         m_field.count = 0;
+        m_fieldMade = -1;
+        m_fieldMadeFrom = {};
     }
 
     void Space::setModel(u32 id, Asset* model)
@@ -1831,7 +1833,101 @@ float4 effect(float2 uv, float4 color)
                 add(a, t);
             }
         }
+        traceLand();
+        traceVoxels();
+        // The field, as triangles standing in for it, where it isn't repeated for ever.
+        if (m_field.count && m_field.repeat <= 0)
+        {
+            gpu::RayThing t;
+            t.standIn = true;
+            t.mesh = fieldTriangles(device);
+            if (t.mesh)
+            {
+                m_rayThings.push(t);
+            }
+            for (u32 i = 0; i < m_field.count; i++)
+            {
+                const gpu::FieldShape& s = m_field.shapes[i];
+                if (s.kind == gpu::FieldKind::Plane && s.operation == gpu::FieldOperation::Join)
+                {
+                    t.mesh = m_solids->get(Solid::Plane, 0);
+                    t.world = compose({ m_from.x, s.place.y, m_from.z }, Quat(), Vec3(1, 1, 1) * (m_field.farthest * 2));
+                    t.color = s.color;
+                    m_rayThings.push(t);
+                }
+            }
+        }
         return m_rayThings.count() && device.traceScene(m_rayThings.begin(), m_rayThings.count());
+    }
+
+    gpu::Mesh Space::fieldTriangles(gpu::Device& device)
+    {
+        gpu::Field solid;
+        solid.repeat = m_field.repeat;
+        for (u32 i = 0; i < m_field.count; i++)
+        {
+            const gpu::FieldShape& s = m_field.shapes[i];
+            if (s.kind != gpu::FieldKind::Plane || s.operation != gpu::FieldOperation::Join)
+            {
+                solid.shapes[solid.count++] = s;
+            }
+        }
+        const auto same = [](const gpu::Field& a, const gpu::Field& b)
+        {
+            if (a.count != b.count || a.repeat != b.repeat)
+            {
+                return false;
+            }
+            for (u32 i = 0; i < a.count; i++)
+            {
+                const gpu::FieldShape &x = a.shapes[i], &y = b.shapes[i];
+                if (x.kind != y.kind || x.operation != y.operation || x.place.x != y.place.x || x.place.y != y.place.y || x.place.z != y.place.z ||
+                    x.size.x != y.size.x || x.size.y != y.size.y || x.size.z != y.size.z || x.soft != y.soft || x.turn != y.turn ||
+                    x.color.r != y.color.r || x.color.g != y.color.g || x.color.b != y.color.b || x.color.a != y.color.a)
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+        if (solid.count == 0 || (m_fieldMade >= 0 && same(solid, m_fieldMadeFrom)) || (m_time - m_fieldMade <= 0.045f && m_fieldMade >= 0))
+        {
+            return solid.count ? m_fieldMeshes[m_fieldLatest] : gpu::Mesh();
+        }
+        m_fieldMade = m_time;
+        m_fieldMadeFrom = solid;
+        Vec3 low(1e6f, 1e6f, 1e6f), high(-1e6f, -1e6f, -1e6f);
+        for (u32 i = 0; i < solid.count; i++)
+        {
+            const gpu::FieldShape& s = solid.shapes[i];
+            if (s.operation != gpu::FieldOperation::Join)
+            {
+                continue;
+            }
+            Vec3 reach = Vec3(1, 1, 1) * s.size.x;
+            if (s.kind == gpu::FieldKind::Box)
+            {
+                const float across = sqrtf(s.size.x * s.size.x + s.size.z * s.size.z);
+                reach = { across, s.size.y, across };
+            }
+            else if (s.kind == gpu::FieldKind::Torus)
+            {
+                reach = { s.size.x + s.size.y, s.size.y, s.size.x + s.size.y };
+            }
+            else if (s.kind != gpu::FieldKind::Sphere)
+            {
+                reach.y = s.kind == gpu::FieldKind::Capsule ? s.size.x + s.size.y : s.size.y;
+            }
+            reach = reach + Vec3(1, 1, 1) * (s.soft * 0.3f + 0.08f);
+            low = { fminf(low.x, s.place.x - reach.x), fminf(low.y, s.place.y - reach.y), fminf(low.z, s.place.z - reach.z) };
+            high = { fmaxf(high.x, s.place.x + reach.x), fmaxf(high.y, s.place.y + reach.y), fmaxf(high.z, s.place.z + reach.z) };
+        }
+        MeshData& made = m_fieldData;
+        fieldMesh(solid, (low + high) * 0.5f, largest(high - low) * 0.5f, 24, made);
+        m_fieldLatest = (m_fieldLatest + 1) % 4;
+        device.destroyMesh(m_fieldMeshes[m_fieldLatest]);
+        m_fieldMeshes[m_fieldLatest] = made.indices.count() ? device.createMesh(made.vertices.begin(), made.vertices.count(), made.indices.begin(), made.indices.count(), false) : gpu::Mesh();
+        return m_fieldMeshes[m_fieldLatest];
     }
 
     void Space::draw(Canvas& canvas, float x, float y, float w, float h)
@@ -2027,6 +2123,10 @@ float4 effect(float2 uv, float4 color)
         view.rays = rays;
         view.rayReflections = m_rayReflections;
         view.rayReach = m_far;
+        view.raySamples = m_raySamples;
+        view.raySunSize = m_raySunSize;
+        view.rayLightSize = m_rayLightSize;
+        view.rayOcclusion = m_rayOcclusion;
         if (rays)
         {
             view.shadowStrength = m_shadowStrength;
@@ -2215,8 +2315,6 @@ float4 effect(float2 uv, float4 color)
         if (m_field.count && !device.drawField(m_field))
         {
             // As triangles, made afresh as it moves. Planes go on for ever, so they are drawn as they are.
-            gpu::Field solid;
-            solid.repeat = m_field.repeat;
             for (u32 i = 0; i < m_field.count; i++)
             {
                 const gpu::FieldShape& s = m_field.shapes[i];
@@ -2228,46 +2326,8 @@ float4 effect(float2 uv, float4 color)
                     d.color = s.color;
                     device.drawMesh(d);
                 }
-                else
-                {
-                    solid.shapes[solid.count++] = s;
-                }
             }
-            if (solid.count && (m_time - m_fieldMade > 0.045f || m_fieldMade < 0))
-            {
-                m_fieldMade = m_time;
-                Vec3 low(1e6f, 1e6f, 1e6f), high(-1e6f, -1e6f, -1e6f);
-                for (u32 i = 0; i < solid.count; i++)
-                {
-                    const gpu::FieldShape& s = solid.shapes[i];
-                    if (s.operation != gpu::FieldOperation::Join)
-                    {
-                        continue;
-                    }
-                    Vec3 reach = Vec3(1, 1, 1) * s.size.x;
-                    if (s.kind == gpu::FieldKind::Box)
-                    {
-                        const float across = sqrtf(s.size.x * s.size.x + s.size.z * s.size.z);
-                        reach = { across, s.size.y, across };
-                    }
-                    else if (s.kind == gpu::FieldKind::Torus)
-                    {
-                        reach = { s.size.x + s.size.y, s.size.y, s.size.x + s.size.y };
-                    }
-                    else if (s.kind != gpu::FieldKind::Sphere)
-                    {
-                        reach.y = s.kind == gpu::FieldKind::Capsule ? s.size.x + s.size.y : s.size.y;
-                    }
-                    reach = reach + Vec3(1, 1, 1) * (s.soft * 0.3f + 0.08f);
-                    low = { fminf(low.x, s.place.x - reach.x), fminf(low.y, s.place.y - reach.y), fminf(low.z, s.place.z - reach.z) };
-                    high = { fmaxf(high.x, s.place.x + reach.x), fmaxf(high.y, s.place.y + reach.y), fmaxf(high.z, s.place.z + reach.z) };
-                }
-                MeshData& made = m_fieldData;
-                fieldMesh(solid, (low + high) * 0.5f, largest(high - low) * 0.5f, 24, made);
-                m_fieldLatest = (m_fieldLatest + 1) % 4;
-                device.destroyMesh(m_fieldMeshes[m_fieldLatest]);
-                m_fieldMeshes[m_fieldLatest] = made.indices.count() ? device.createMesh(made.vertices.begin(), made.vertices.count(), made.indices.begin(), made.indices.count(), false) : gpu::Mesh();
-            }
+            fieldTriangles(device);
             if (m_fieldMeshes[m_fieldLatest])
             {
                 gpu::MeshDraw d;

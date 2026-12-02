@@ -215,6 +215,11 @@ namespace nx::gpu
         // there, not only the sky. As far as rays go, in metres.
         bool rays = false, rayReflections = false;
         float rayReach = 500;
+        // Soft shadows: rays to each light and the sun, spread over how wide they are (the sun's in degrees across, a
+        // light's in metres); one ray, to the middle, is sharp. How far rays look for what hides a place from the light
+        // all round, in metres, 0 for not at all.
+        u32 raySamples = 4;
+        float raySunSize = 1.5f, rayLightSize = 0.15f, rayOcclusion = 0.8f;
     };
 
     // One thing rays can hit: some of a mesh's triangles (count 0: all from first), where it is, and what it looks like
@@ -228,6 +233,7 @@ namespace nx::gpu
         Color emissive = { 0, 0, 0, 1 };
         float metal = 0, rough = 1;
         bool glows = false;   // a light's own: shown in what shines, but casting no shadow, so that it doesn't hide its light
+        bool standIn = false; // a field's, as triangles: hiding all else, but not the field, which they are a little off
     };
 
     // One of many copies of a mesh drawn at once: where it is, and its tint, times the draw's.

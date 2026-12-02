@@ -29,7 +29,8 @@ cbuffer View : register(b0)
     float4 shadowMore;           // whether there is a map near the camera; the light whose shadow is the third; -1 none;
                                  // the light all round whose faces are in the fourth and fifth, -1 none
     float4x4 pointShadow[6];     // world to each face of a cube around it: +x, -x, +y, -y, +z, -z
-    float4 rayInfo;              // Vulkan's rays: see gl/mesh_shaders.h
+    float4 rayInfo;              // rays: see gl/mesh_shaders.h
+    float4 rayMore;              // the sun's width, a light's radius, how far occlusion reaches
 };
 
 cbuffer Object : register(b1)
@@ -148,6 +149,9 @@ struct RayThing
 StructuredBuffer<RayThing> rayThings : register(t11);
 ByteAddressBuffer rayBuffers[4096] : register(t0, space1);
 
+// What hides the light from where is drawn: what is solid (1), and a field's triangles (4), but for the field itself.
+static uint rayHides = 0x05;
+
 // 1 if nothing is between two places, else 0. What glows casts none.
 float rayClear(float3 from, float3 to)
 {
@@ -163,9 +167,82 @@ float rayClear(float3 from, float3 to)
     ray.TMin = 0.0;
     ray.TMax = far;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> q;
-    q.TraceRayInline(rayScene, RAY_FLAG_NONE, 0x01, ray);
+    q.TraceRayInline(rayScene, RAY_FLAG_NONE, rayHides, ray);
     q.Proceed();
     return q.CommittedStatus() == COMMITTED_NOTHING ? 1.0 : 0.0;
+}
+
+// The pixel being drawn: set by finish, for rayNoise.
+static float2 rayPixel;
+
+// A number from 0 to 1 for each pixel, the same each frame, as unlike its neighbours' as can be.
+float rayNoise()
+{
+    return frac(52.9829189 * frac(dot(rayPixel, float2(0.06711056, 0.00583715))));
+}
+
+// Two ways across a way, at right angles to it and each other.
+void rayAcross(float3 way, out float3 side, out float3 up)
+{
+    side = normalize(cross(way, abs(way.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0)));
+    up = cross(side, way);
+}
+
+// How much of something round is seen from a place, 0 to 1: rays to points spread over it, as many as rayInfo.z.
+float raySoftClear(float3 from, float3 to, float radius)
+{
+    int n = int(rayInfo.z);
+    if (n <= 1 || radius <= 0.0)
+    {
+        return rayClear(from, to);
+    }
+    float3 side, up;
+    rayAcross(normalize(to - from), side, up);
+    float turn = rayNoise() * 6.2831853;
+    float clear = 0.0;
+    for (int i = 0; i < n; i++)
+    {
+        float r = sqrt((float(i) + 0.5) / float(n)) * radius;
+        float a = float(i) * 2.3999632 + turn;
+        clear += rayClear(from, to + (side * cos(a) + up * sin(a)) * r);
+    }
+    return clear / float(n);
+}
+
+// How open a place is to what is around it, 0 to 1: short rays over the half of all ways its normal faces, each the more
+// hidden the nearer what it meets.
+float rayOpen(float3 place, float3 normal)
+{
+    float reach = rayMore.z;
+    if (rayInfo.x < 0.5 || reach <= 0.0)
+    {
+        return 1.0;
+    }
+    int n = clamp(int(rayInfo.z), 2, 16);
+    float3 side, up;
+    rayAcross(normal, side, up);
+    float turn = rayNoise() * 6.2831853;
+    float open = 0.0;
+    for (int i = 0; i < n; i++)
+    {
+        float u = (float(i) + 0.5) / float(n);
+        float a = float(i) * 2.3999632 + turn;
+        RayDesc ray;
+        ray.Origin = place + normal * 0.02;
+        ray.Direction = normalize((side * cos(a) + up * sin(a)) * sqrt(u) + normal * sqrt(1.0 - u));
+        ray.TMin = 0.0;
+        ray.TMax = reach;
+        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> q;
+        q.TraceRayInline(rayScene, RAY_FLAG_NONE, rayHides, ray);
+        q.Proceed();
+        open += q.CommittedStatus() == COMMITTED_NOTHING ? 1.0 : q.CommittedRayT() / reach;
+    }
+    return open / float(n);
+}
+#else
+float rayOpen(float3 place, float3 normal)
+{
+    return 1.0;
 }
 #endif
 
@@ -195,7 +272,7 @@ float shadowAt(float3 place, float facing)
 #ifdef NX_RAYS
     if (rayInfo.x > 0.5)
     {
-        return lerp(1.0 - sunDirection.w, 1.0, rayClear(place + sunDirection.xyz * 0.03, place + sunDirection.xyz * rayInfo.w));
+        return lerp(1.0 - sunDirection.w, 1.0, raySoftClear(place + sunDirection.xyz * 0.03, place + sunDirection.xyz * rayInfo.w, rayInfo.w * rayMore.x));
     }
 #endif
     float bias = 0.0006 + 0.0016 * (1.0 - facing);
@@ -295,7 +372,7 @@ float reachOf(int index, float3 place, float2 shadows, out float3 way)
     if (rayInfo.x > 0.5)
     {
         // Every light's shadow: a ray to it, short of it, so that what it glows in doesn't hide it.
-        return reach > 0.001 ? reach * rayClear(place + way * 0.03, lightPlace[index].xyz - way * 0.05) : reach;
+        return reach > 0.001 ? reach * raySoftClear(place + way * 0.03, lightPlace[index].xyz - way * 0.05, rayMore.y) : reach;
     }
 #endif
     reach *= index == int(shadowMore.y) ? shadows.x : index == int(shadowMore.z) ? shadows.y : 1.0;
@@ -305,7 +382,7 @@ float reachOf(int index, float3 place, float2 shadows, out float3 way)
 float3 shade(float3 albedo, float3 normal, float3 place, float shine, float shadow)
 {
     float3 toEye = normalize(eye.xyz - place);
-    float3 light = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
+    float3 light = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5) * rayOpen(place, normal);
     float facing = saturate(dot(normal, sunDirection.xyz));
     light += sunColor.rgb * (facing * shadow);
     float3 result = albedo * light;
@@ -533,6 +610,7 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
     {
         occluded = lerp(1.0, readOcclusion(uv).r, emissive.w);
     }
+    occluded *= rayOpen(place, normal);
     float3 around = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
     float3 mirrored = skyAt(reflect(-toEye, normal), rough);
 #ifdef NX_RAYS
@@ -553,6 +631,9 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
 
 float4 finish(MeshOut input, float4 base, float glow)
 {
+#ifdef NX_RAYS
+    rayPixel = input.position.xy;
+#endif
     float3 color = base.rgb;
     if (surface.z > 0.5 && material.w > 0.5)
     {
@@ -823,6 +904,13 @@ float3 fieldColor(float3 place, float3 way, Near close, out float3 normal)
 {
     normal = fieldNormal(place, close.mask);
     float shadow = fieldShadow(place + normal * 0.02, sunDirection.xyz);
+#ifdef NX_RAYS
+    // And the shadows of all else, by rays.
+    if (rayInfo.x > 0.5)
+    {
+        shadow *= raySoftClear(place + normal * 0.03, place + sunDirection.xyz * rayInfo.w, rayInfo.w * rayMore.x);
+    }
+#endif
     // Darker where other surfaces are close.
     float open = clamp(fieldDistance(place + normal * 0.25, close.mask) / 0.25, 0.0, 1.0) * 0.5 + 0.5;
     return shade(fieldAlbedo(place, close.mask), normal, place, fieldInfo2.x, shadow) * open;
@@ -837,6 +925,10 @@ struct FieldOut
 FieldOut fieldPs(ScreenOut input)
 {
     FieldOut output;
+#ifdef NX_RAYS
+    rayHides = 0x01;
+    rayPixel = input.position.xy;
+#endif
     float3 way = rayOf(input.at);
     Near close = nearTo(eye.xyz, way, fieldInfo.z);
     float t = march(eye.xyz, way, fieldInfo.z, int(fieldInfo.y), close);

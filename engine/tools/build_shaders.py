@@ -25,7 +25,8 @@ FILES = {
 
 
 # Direct3D 12's with rays: shader model 6.5, compiled by dxc.
-RAYS = [("meshRaysVs", "meshVs", "vs_6_5"), ("meshCopiesRaysVs", "meshCopiesVs", "vs_6_5"), ("meshRaysPs", "meshPs", "ps_6_5")]
+RAYS = [("meshRaysVs", "meshVs", "vs_6_5"), ("meshCopiesRaysVs", "meshCopiesVs", "vs_6_5"), ("meshRaysPs", "meshPs", "ps_6_5"),
+        ("screenRaysVs", "screenVs", "vs_6_5"), ("fieldRaysPs", "fieldPs", "ps_6_5")]
 
 
 # dxc, and dxil.dll beside it to sign what it makes: in the Windows SDK, not the GDK.

@@ -1250,9 +1250,17 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::shadows(float strength, float distance = 40)` | How dark they are, 0 to 1, and how far they reach. Simple ones are drawn where the GPU can't do real ones. |
 | `bool Space::get_hdr() property` | Whether it is drawn in light brighter than white. |
 | `bool Space::get_rayTracing() property` | Whether it is asked to be traced by rays. |
-| `void Space::set_rayTracing(bool) property` | Traces it by rays, where the GPU can (`canTrace`): the sun and every light cast sharp shadows, from what is out of view too, and with `rayReflections`, what is smooth and lit physically shows what is really around it. Elsewhere it is drawn as it was. A game that lets the player choose keeps the choice itself. |
+| `void Space::set_rayTracing(bool) property` | Traces it by rays, where the GPU can (`canTrace`): the sun and every light cast shadows, softened by how wide each is (`raySunSize`, `rayLightSize`), from what is out of view too, corners are darkened (`rayOcclusion`), and with `rayReflections`, what is smooth and lit physically shows what is really around it. Elsewhere it is drawn as it was. A game that lets the player choose keeps the choice itself. |
 | `bool Space::get_rayReflections() property` | Whether rays show what is around in what is smooth, with `rayTracing`. On at first. |
 | `void Space::set_rayReflections(bool) property` | Shows what is really around in what is smooth and lit physically, with `rayTracing`; off, only the shadows are traced. |
+| `uint Space::get_raySamples() property` | Rays to the sun and each light from each place, and for how open it is, with `rayTracing`: 4 at first. |
+| `void Space::set_raySamples(uint) property` | Rays to the sun and each light from each place, spread over how wide each is, 1 to 16: the more, the smoother shadows' soft edges and the slower. 1 is sharp. |
+| `float Space::get_raySunSize() property` | How wide the sun is, in degrees across, for the soft edges of its shadows with `rayTracing`: 1.5 at first. |
+| `void Space::set_raySunSize(float) property` | How wide the sun is, in degrees across (0 to 20): the wider, the softer its shadows' edges, the more the further they fall. The real sun is half a degree. |
+| `float Space::get_rayLightSize() property` | How big each light is, in metres across, for the soft edges of its shadows with `rayTracing`: 0.15 at first. |
+| `void Space::set_rayLightSize(float) property` | How big each light is, in metres across: the bigger, the softer its shadows' edges. 0 is a point, and sharp. |
+| `float Space::get_rayOcclusion() property` | How far rays look round each place for what hides it from the light all round, in metres, with `rayTracing`: 0.8 at first. |
+| `void Space::set_rayOcclusion(float) property` | How far rays look round each place for what hides it from the light all round (the sky's and the ground's), in metres: corners, creases and where things touch are darker, the nearer what hides them. 0 for none. |
 | `bool Space::get_canTrace() property` | Whether this GPU traces rays: Vulkan with ray queries, Direct3D 12 with DXR 1.1 (on Windows and in UWP there), or Metal with ray tracing on macOS 13 and later. |
 | `bool Space::get_traced() property` | Whether the last view drawn was traced by rays. |
 | `void Space::set_hdr(bool) property` | Draws it in light brighter than white, and brings that back for the screen: what is brighter than white spills light and rolls off toward white instead of being cut off. Lights, glows and colours above 1 then mean something. Where `floatPictures`; elsewhere as it was. |

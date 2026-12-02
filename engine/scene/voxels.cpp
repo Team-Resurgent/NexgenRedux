@@ -636,6 +636,21 @@ namespace nx
         }
     }
 
+    // Voxels as rays see them: each part made.
+    void Space::traceVoxels()
+    {
+        for (const VoxelChunk* c : m_voxelChunks)
+        {
+            if (c && c->mesh && c->indices)
+            {
+                gpu::RayThing t;
+                t.mesh = c->mesh;
+                t.count = c->indices;
+                m_rayThings.push(t);
+            }
+        }
+    }
+
     // --- Touching, and along a line ---
 
     u32 Space::touchVoxels(const Rigid& a, Contact (&contacts)[4]) const

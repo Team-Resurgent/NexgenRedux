@@ -5,7 +5,11 @@
 // made, so that the port reads as Direct3D 11 does and draws the same picture.
 //
 // One root signature for every shader: constant buffers b0 to b4 as root views, pictures t0 to t9 and samplers s0 to
-// s6 as two tables. Frames are drawn to our own picture, then copied to the swapchain's, as Direct3D 11's are.
+// s6 as two tables; and for rays, the scene (t10) and what each thing in it is (t11) as root views, and meshes' buffers
+// as a table in space 1. Frames are drawn to our own picture, then copied to the swapchain's, as Direct3D 11's are.
+//
+// Rays, where the GPU has DXR 1.1 and shader model 6.5: as Vulkan's, each mesh's triangles in an acceleration structure
+// of their own, the scene's built each frame (traceScene), read by mesh.hlsl's NX_RAYS code compiled by dxc.
 
 #include "gpu/gpu.h"
 #include "gpu/d3d12/d3d12_shaders.h"
@@ -24,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -217,6 +222,28 @@ namespace nx::gpu
             ID3D12PipelineState* pipeline;
         };
 
+        // A mesh's triangles as rays see them: some of its indices, in an acceleration structure of their own.
+        struct Blas
+        {
+            Mesh mesh;
+            u32 first = 0, count = 0;
+            ID3D12Resource* structure = nullptr;
+            UINT64 size = 0;
+            bool built = false;
+        };
+
+        // What a ray that hits one thing reads of it: see RayThing in mesh.hlsl.
+        struct RayRecord
+        {
+            float color[4];
+            float material[4];
+            float emissive[4];
+            u32 where[4];
+        };
+        static_assert(sizeof(RayRecord) == 64);
+        constexpr u32 kRayThings = 16384;
+        constexpr u32 kRayBuffers = 4096;   // meshes' buffers bound for rays in a frame, two to a mesh
+
         struct Frame
         {
             ID3D12CommandAllocator* allocator = nullptr;
@@ -227,6 +254,11 @@ namespace nx::gpu
             ID3D12Resource* stream = nullptr;
             Vertex* streamed = nullptr;
             std::vector<IUnknown*> garbage;
+            // The scene as rays see it this frame, if it was given: its structure, what each thing is, its meshes' buffers.
+            ID3D12Resource* scene = nullptr;
+            bool traced = false;
+            D3D12_GPU_VIRTUAL_ADDRESS records = 0;
+            u32 buffers = 0;   // where in the ring of descriptors
         };
 
         void complain(D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR text, void*)
@@ -259,9 +291,17 @@ namespace nx::gpu
                     destroySwarm(h);
                 }
                 releaseTargets();
+                for (Blas& b : m_blas)
+                {
+                    release(b.structure);
+                }
+                release(m_scratch);
+                release(m_list4);
+                release(m_device5);
                 for (Frame& f : m_frames)
                 {
                     collect(f);
+                    release(f.scene);
                     release(f.allocator);
                     if (f.upload)
                     {
@@ -619,6 +659,7 @@ namespace nx::gpu
                 wait(f.fence);
                 collect(f);
                 f.used = 0;
+                f.traced = false;
                 m_ringUsed = 0;
                 m_streamed = 0;
                 if (FAILED(f.allocator->Reset()) || FAILED(m_list->Reset(f.allocator, nullptr)))
@@ -765,7 +806,12 @@ namespace nx::gpu
                 m.dynamic = dynamic;
                 const size_t bytes = static_cast<size_t>(vertexCount) * sizeof(MeshVertex);
                 m.vertices = uploadBuffer(dynamic ? bytes * kFrames : bytes, nullptr);
-                m.indices = uploadBuffer(static_cast<size_t>(indexCount) * sizeof(u16), indices);
+                // In whole words, as rays read them.
+                m.indices = uploadBuffer((static_cast<size_t>(indexCount) * sizeof(u16) + 3) & ~static_cast<size_t>(3), nullptr);
+                if (m.indices)
+                {
+                    write(m.indices, 0, indices, static_cast<size_t>(indexCount) * sizeof(u16));
+                }
                 if (m.vertices)
                 {
                     write(m.vertices, 0, vertices, bytes);
@@ -800,6 +846,17 @@ namespace nx::gpu
                     throwAway(m->vertices);
                     throwAway(m->indices);
                     m_meshes.remove(handle);
+                    for (size_t i = 0; i < m_blas.size();)
+                    {
+                        if (m_blas[i].mesh == handle)
+                        {
+                            throwAway(m_blas[i].structure);
+                            m_blas[i] = m_blas.back();
+                            m_blas.pop_back();
+                            continue;
+                        }
+                        i++;
+                    }
                 }
             }
 
@@ -857,7 +914,14 @@ namespace nx::gpu
                 }
                 else
                 {
-                    setShaders(copies ? shaders12::meshCopiesVs : shaders12::meshVs, copies ? sizeof(shaders12::meshCopiesVs) : sizeof(shaders12::meshVs), shaders12::meshPs, sizeof(shaders12::meshPs));
+                    if (m_frames[m_frame].traced)
+                    {
+                        setShaders(copies ? shaders12::meshCopiesRaysVs : shaders12::meshRaysVs, copies ? sizeof(shaders12::meshCopiesRaysVs) : sizeof(shaders12::meshRaysVs), shaders12::meshRaysPs, sizeof(shaders12::meshRaysPs));
+                    }
+                    else
+                    {
+                        setShaders(copies ? shaders12::meshCopiesVs : shaders12::meshVs, copies ? sizeof(shaders12::meshCopiesVs) : sizeof(shaders12::meshVs), shaders12::meshPs, sizeof(shaders12::meshPs));
+                    }
                 }
                 m_state.layout = copies ? LayoutCopies : LayoutMesh;
                 if (effect)
@@ -970,6 +1034,141 @@ namespace nx::gpu
 
             u32 shadowLayers() const override { return 3; }
             bool pointShadows() const override { return true; }
+            bool rayTracing() const override { return m_rays; }
+
+            // The scene as rays see it this frame, as Vulkan's: each thing's triangles in a structure of their own (made
+            // once, or again each frame for a mesh that moves), and this frame's of them all, where each is.
+            bool traceScene(const RayThing* things, u32 count) override
+            {
+                if (!m_rays || !m_inFrame || m_shadowing || things == nullptr || count > kRayThings)
+                {
+                    return false;
+                }
+                Frame& f = m_frames[m_frame];
+                barriers();
+                // Each thing's structure: found, or made; and each mesh's two buffers, once, in this frame's table.
+                std::vector<u32> which(count, kNone), building;
+                std::vector<Mesh> meshes;
+                std::vector<u32> slotOf(count, kNone);
+                for (u32 i = 0; i < count; i++)
+                {
+                    const RayThing& t = things[i];
+                    const MeshSlot* m = m_meshes.get(t.mesh);
+                    if (m == nullptr || t.first >= m->indexCount)
+                    {
+                        continue;
+                    }
+                    const u32 n = t.count ? std::min(t.count, m->indexCount - t.first) : m->indexCount - t.first;
+                    if (n < 3)
+                    {
+                        continue;
+                    }
+                    u32 slot = kNone;
+                    for (u32 k = 0; k < meshes.size() && slot == kNone; k++)
+                    {
+                        slot = meshes[k] == t.mesh ? k : kNone;
+                    }
+                    if (slot == kNone)
+                    {
+                        if ((meshes.size() + 1) * 2 > kRayBuffers)
+                        {
+                            continue;
+                        }
+                        meshes.push_back(t.mesh);
+                        slot = static_cast<u32>(meshes.size() - 1);
+                    }
+                    slotOf[i] = slot;
+                    u32 at = kNone;
+                    for (u32 b = 0; b < m_blas.size() && at == kNone; b++)
+                    {
+                        at = m_blas[b].mesh == t.mesh && m_blas[b].first == t.first && m_blas[b].count == n ? b : kNone;
+                    }
+                    if (at == kNone)
+                    {
+                        Blas made;
+                        made.mesh = t.mesh;
+                        made.first = t.first;
+                        made.count = n;
+                        m_blas.push_back(made);
+                        at = static_cast<u32>(m_blas.size() - 1);
+                    }
+                    which[i] = at;
+                    if ((!m_blas[at].built || m->dynamic) && std::find(building.begin(), building.end(), at) == building.end())
+                    {
+                        building.push_back(at);
+                    }
+                }
+                if (!buildMeshes(building))
+                {
+                    return false;
+                }
+                // Meshes' buffers, raw, two to each: its vertices, its indices.
+                if (m_ringUsed + kRayBuffers > kRingDescriptors)
+                {
+                    return false;
+                }
+                f.buffers = m_frame * kRingDescriptors + m_ringUsed;
+                m_ringUsed += kRayBuffers;
+                for (u32 k = 0; k < meshes.size(); k++)
+                {
+                    const MeshSlot& m = *m_meshes.get(meshes[k]);
+                    rawView(m.vertices, m_ring.cpu(f.buffers + k * 2));
+                    rawView(m.indices, m_ring.cpu(f.buffers + k * 2 + 1));
+                }
+                // Each thing where it is, and what it is.
+                D3D12_GPU_VIRTUAL_ADDRESS instancesAt = 0, recordsAt = 0;
+                D3D12_RAYTRACING_INSTANCE_DESC* out = reinterpret_cast<D3D12_RAYTRACING_INSTANCE_DESC*>(ring(static_cast<size_t>(count) * sizeof(D3D12_RAYTRACING_INSTANCE_DESC) + 16, 16, instancesAt));
+                RayRecord* records = reinterpret_cast<RayRecord*>(ring(static_cast<size_t>(count) * sizeof(RayRecord) + 16, 16, recordsAt));
+                if (out == nullptr || records == nullptr)
+                {
+                    return false;
+                }
+                u32 placed = 0;
+                for (u32 i = 0; i < count; i++)
+                {
+                    if (which[i] == kNone || !m_blas[which[i]].built)
+                    {
+                        continue;
+                    }
+                    const RayThing& t = things[i];
+                    const MeshSlot& m = *m_meshes.get(t.mesh);
+                    D3D12_RAYTRACING_INSTANCE_DESC& one = out[placed];
+                    memset(&one, 0, sizeof(one));
+                    for (u32 row = 0; row < 3; row++)
+                    {
+                        for (u32 col = 0; col < 4; col++)
+                        {
+                            one.Transform[row][col] = t.world.m[col * 4 + row];
+                        }
+                    }
+                    one.InstanceID = placed;
+                    one.InstanceMask = t.glows ? 0x02 : 0x01;   // shadows are cast by the first, reflections show both
+                    one.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE;
+                    one.AccelerationStructure = m_blas[which[i]].structure->GetGPUVirtualAddress();
+                    RayRecord& rec = records[placed];
+                    const float color[4] = { t.color.r, t.color.g, t.color.b, t.color.a };
+                    const float emissive[4] = { t.emissive.r, t.emissive.g, t.emissive.b, 0 };
+                    memcpy(rec.color, color, sizeof(color));
+                    memcpy(rec.emissive, emissive, sizeof(emissive));
+                    rec.material[0] = t.metal;
+                    rec.material[1] = t.rough;
+                    memcpy(&rec.material[2], &t.first, 4);
+                    rec.material[3] = 0;
+                    rec.where[0] = slotOf[i] * 2;
+                    rec.where[1] = slotOf[i] * 2 + 1;
+                    rec.where[2] = m.dynamic ? m.current * m.vertexCount * static_cast<u32>(sizeof(MeshVertex)) : 0;
+                    rec.where[3] = 0;
+                    placed++;
+                }
+                if (!buildScene(f, instancesAt, placed))
+                {
+                    return false;
+                }
+                f.records = recordsAt;
+                f.traced = true;
+                m_rayRootDirty = true;
+                return true;
+            }
 
             bool beginShadows(const Mat4& sunViewProjection, u32 layer) override
             {
@@ -1684,6 +1883,17 @@ namespace nx::gpu
                         NX_INFO("d3d12: checked by its debug layer");
                     }
                 }
+                // Rays: DXR 1.1's ray queries, in shader model 6.5.
+                D3D12_FEATURE_DATA_D3D12_OPTIONS5 five = {};
+                D3D12_FEATURE_DATA_SHADER_MODEL model = { D3D_SHADER_MODEL_6_5 };
+                const char* noRays = getenv("NX_NO_RAYS");
+                m_rays = SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &five, sizeof(five))) && five.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1 &&
+                         SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &model, sizeof(model))) && model.HighestShaderModel >= D3D_SHADER_MODEL_6_5 &&
+                         SUCCEEDED(m_device->QueryInterface(IID_PPV_ARGS(&m_device5))) && !(noRays && noRays[0] == '1');
+                if (m_rays)
+                {
+                    NX_INFO("d3d12: rays can be traced");
+                }
                 D3D12_COMMAND_QUEUE_DESC queue = {};
                 queue.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
                 m_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -1731,7 +1941,7 @@ namespace nx::gpu
 
             bool createRoot()
             {
-                D3D12_ROOT_PARAMETER params[kCbs + 2] = {};
+                D3D12_ROOT_PARAMETER params[kCbs + 5] = {};
                 for (u32 i = 0; i < kCbs; i++)
                 {
                     params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
@@ -1746,8 +1956,19 @@ namespace nx::gpu
                 params[kCbs + 1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
                 params[kCbs + 1].DescriptorTable = { 1, &samplers };
                 params[kCbs + 1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+                // Rays': unread by the other shaders.
+                for (u32 i = 0; i < 2; i++)
+                {
+                    params[kCbs + 2 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+                    params[kCbs + 2 + i].Descriptor.ShaderRegister = 10 + i;
+                    params[kCbs + 2 + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+                }
+                const D3D12_DESCRIPTOR_RANGE buffers = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, kRayBuffers, 0, 1, 0 };
+                params[kCbs + 4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                params[kCbs + 4].DescriptorTable = { 1, &buffers };
+                params[kCbs + 4].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
                 D3D12_ROOT_SIGNATURE_DESC desc = {};
-                desc.NumParameters = kCbs + 2;
+                desc.NumParameters = kCbs + 5;
                 desc.pParameters = params;
                 desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
                 ID3DBlob* blob = nullptr;
@@ -1781,6 +2002,10 @@ namespace nx::gpu
                 }
                 m_list->Close();
                 m_onceList->Close();
+                if (m_rays && FAILED(m_list->QueryInterface(IID_PPV_ARGS(&m_list4))))
+                {
+                    m_rays = false;
+                }
                 return true;
             }
 
@@ -2233,6 +2458,157 @@ namespace nx::gpu
                 f.garbage.clear();
             }
 
+            // --- Rays ---
+
+            void rawView(ID3D12Resource* buffer, D3D12_CPU_DESCRIPTOR_HANDLE at)
+            {
+                D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
+                view.Format = DXGI_FORMAT_R32_TYPELESS;
+                view.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+                view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                view.Buffer.NumElements = static_cast<UINT>(buffer->GetDesc().Width / 4);
+                view.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+                m_device->CreateShaderResourceView(buffer, &view, at);
+            }
+
+            // A buffer on the GPU for structures and for building them, read and written there.
+            ID3D12Resource* gpuBuffer(UINT64 bytes, D3D12_RESOURCE_STATES state)
+            {
+                D3D12_HEAP_PROPERTIES heap = {};
+                heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+                D3D12_RESOURCE_DESC desc = {};
+                desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+                desc.Width = bytes;
+                desc.Height = 1;
+                desc.DepthOrArraySize = 1;
+                desc.MipLevels = 1;
+                desc.SampleDesc.Count = 1;
+                desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+                desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+                ID3D12Resource* buffer = nullptr;
+                return ok(m_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr, IID_PPV_ARGS(&buffer)), "rays' buffer") ? buffer : nullptr;
+            }
+
+            // Room to build in, at least so much.
+            bool scratch(UINT64 bytes)
+            {
+                if (m_scratchSize >= bytes)
+                {
+                    return true;
+                }
+                throwAway(m_scratch);
+                UINT64 size = 1u << 20;
+                while (size < bytes)
+                {
+                    size *= 2;
+                }
+                m_scratch = gpuBuffer(size, D3D12_RESOURCE_STATE_COMMON);   // used as unordered access from there, as buffers are
+                m_scratchSize = m_scratch ? size : 0;
+                return m_scratch != nullptr;
+            }
+
+            void builtBarrier()
+            {
+                D3D12_RESOURCE_BARRIER b = {};
+                b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+                m_list4->ResourceBarrier(1, &b);
+            }
+
+            // Meshes' triangles, each in a structure of its own, each with room of its own to build in.
+            bool buildMeshes(const std::vector<u32>& which)
+            {
+                if (which.empty())
+                {
+                    return true;
+                }
+                const UINT64 align = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT;
+                std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geometries(which.size());
+                std::vector<D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC> builds(which.size());
+                UINT64 scratchBytes = 0;
+                for (size_t k = 0; k < which.size(); k++)
+                {
+                    Blas& b = m_blas[which[k]];
+                    const MeshSlot& m = *m_meshes.get(b.mesh);
+                    D3D12_RAYTRACING_GEOMETRY_DESC& g = geometries[k];
+                    g = {};
+                    g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+                    g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+                    g.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+                    g.Triangles.VertexCount = m.vertexCount;
+                    g.Triangles.VertexBuffer.StartAddress = m.vertices->GetGPUVirtualAddress() + (m.dynamic ? static_cast<UINT64>(m.current) * m.vertexCount * sizeof(MeshVertex) : 0);
+                    g.Triangles.VertexBuffer.StrideInBytes = sizeof(MeshVertex);
+                    g.Triangles.IndexFormat = DXGI_FORMAT_R16_UINT;
+                    g.Triangles.IndexCount = b.count;
+                    g.Triangles.IndexBuffer = m.indices->GetGPUVirtualAddress() + static_cast<UINT64>(b.first) * sizeof(u16);
+                    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& in = builds[k].Inputs;
+                    in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+                    in.Flags = m.dynamic ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+                    in.NumDescs = 1;
+                    in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+                    in.pGeometryDescs = &g;
+                    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO sizes = {};
+                    m_device5->GetRaytracingAccelerationStructurePrebuildInfo(&in, &sizes);
+                    if (b.structure == nullptr || b.size < sizes.ResultDataMaxSizeInBytes)
+                    {
+                        throwAway(b.structure);
+                        b.structure = gpuBuffer(sizes.ResultDataMaxSizeInBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+                        b.size = b.structure ? sizes.ResultDataMaxSizeInBytes : 0;
+                        if (b.structure == nullptr)
+                        {
+                            return false;
+                        }
+                    }
+                    builds[k].DestAccelerationStructureData = b.structure->GetGPUVirtualAddress();
+                    builds[k].ScratchAccelerationStructureData = scratchBytes;   // made an address below
+                    scratchBytes += (sizes.ScratchDataSizeInBytes + align - 1) / align * align;
+                }
+                if (!scratch(scratchBytes))
+                {
+                    return false;
+                }
+                for (size_t k = 0; k < which.size(); k++)
+                {
+                    builds[k].Inputs.pGeometryDescs = &geometries[k];
+                    builds[k].ScratchAccelerationStructureData += m_scratch->GetGPUVirtualAddress();
+                    m_list4->BuildRaytracingAccelerationStructure(&builds[k], 0, nullptr);
+                }
+                builtBarrier();
+                for (u32 w : which)
+                {
+                    m_blas[w].built = true;
+                }
+                return true;
+            }
+
+            // This frame's scene: so many things placed, from instances in its upload buffer.
+            bool buildScene(Frame& f, D3D12_GPU_VIRTUAL_ADDRESS instances, u32 placed)
+            {
+                D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build = {};
+                D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& in = build.Inputs;
+                in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+                in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+                in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+                // Room for as many as there can be, so that it is made once.
+                in.NumDescs = kRayThings;
+                D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO sizes = {};
+                m_device5->GetRaytracingAccelerationStructurePrebuildInfo(&in, &sizes);
+                if (f.scene == nullptr)
+                {
+                    f.scene = gpuBuffer(sizes.ResultDataMaxSizeInBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+                }
+                if (f.scene == nullptr || !scratch(sizes.ScratchDataSizeInBytes))
+                {
+                    return false;
+                }
+                in.NumDescs = placed;
+                in.InstanceDescs = instances;
+                build.DestAccelerationStructureData = f.scene->GetGPUVirtualAddress();
+                build.ScratchAccelerationStructureData = m_scratch->GetGPUVirtualAddress();
+                m_list4->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
+                builtBarrier();
+                return true;
+            }
+
             // --- Commands ---
 
             UINT64 signal()
@@ -2303,6 +2679,7 @@ namespace nx::gpu
                 m_srvDirty = m_samplerDirty = m_cbDirty = m_outDirty = m_viewportDirty = true;
                 m_boundTopology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
                 m_boundStencilRef = kNone;
+                m_rayRootDirty = true;
             }
 
             void transition(Image& image, D3D12_RESOURCE_STATES to)
@@ -2579,6 +2956,14 @@ namespace nx::gpu
                     }
                     m_cmd->SetGraphicsRootDescriptorTable(kCbs + 1, m_samplerTables.gpu(at));
                     m_samplerDirty = false;
+                }
+                const Frame& f = m_frames[m_frame];
+                if (m_rayRootDirty && f.traced && m_state.ps == shaders12::meshRaysPs)
+                {
+                    m_cmd->SetGraphicsRootShaderResourceView(kCbs + 2, f.scene->GetGPUVirtualAddress());
+                    m_cmd->SetGraphicsRootShaderResourceView(kCbs + 3, f.records);
+                    m_cmd->SetGraphicsRootDescriptorTable(kCbs + 4, m_ring.gpu(f.buffers));
+                    m_rayRootDirty = false;
                 }
                 return true;
             }
@@ -3232,6 +3617,15 @@ namespace nx::gpu
             Stats m_current, m_last;
             size_t m_bufferBytes = 0, m_textureBytes = 0;
             bool m_wait = true;
+
+            // Rays.
+            bool m_rays = false;
+            bool m_rayRootDirty = true;
+            ID3D12Device5* m_device5 = nullptr;
+            ID3D12GraphicsCommandList4* m_list4 = nullptr;
+            std::vector<Blas> m_blas;
+            ID3D12Resource* m_scratch = nullptr;
+            UINT64 m_scratchSize = 0;
             bool m_inFrame = false;
         };
     }

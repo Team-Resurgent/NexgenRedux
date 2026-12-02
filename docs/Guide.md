@@ -1015,7 +1015,7 @@ Alternate shows the same the old way.
 ### Ray tracing
 
 ```cpp
-if (Space::canTrace)                  // Vulkan, on a GPU with ray queries
+if (Space::canTrace)                  // Vulkan with ray queries, or Direct3D 12 with DXR 1.1 (UWP too)
     Space::rayTracing = true;         // shadows and reflections traced by rays
 Space::rayReflections = true;         // on at first; off, only the shadows are traced
 ball.material(1, 0.02f);              // metal and smooth: a mirror
@@ -1028,7 +1028,10 @@ the things themselves, lit by the sun and the lights, where shadow maps and the 
 solid is traced: shapes, meshes, models and their copies, dancers as they move. What glows shows in what shines but
 casts no shadow, so that a light's own ball doesn't hide it. `Entity::material(metal, rough)` lights a shape or mesh
 physically, as a model's parts are. Where the GPU can't, or `rayTracing` is off, it is drawn with shadow maps as before;
-`Space::traced` says how the last view was drawn. A game that lets the player choose keeps the choice itself. The **Ray
+`Space::traced` says how the last view was drawn. Rays are traced on Vulkan where the GPU has ray queries, and on
+Direct3D 12 where it has DXR 1.1 and shader model 6.5: on Windows, and in the UWP build on Windows (not on the Xbox in
+Developer Mode, which is held to feature level 11_0). Direct3D 12's ray shaders are mesh.hlsl's, compiled by the Windows
+SDK's dxc (`tools/build_shaders.py`), not the GDK's. `NX_NO_RAYS=1` turns them off on either, to compare. A game that lets the player choose keeps the choice itself. The **Ray
 Tracing** showcase is a stage at dusk with a chrome ball, a gold ring, dancers and orbs of light, each casting its own
 shadow; Accept turns the rays off and on.
 

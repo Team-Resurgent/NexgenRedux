@@ -1252,7 +1252,7 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::set_rayTracing(bool) property` | Traces it by rays, where the GPU can (`canTrace`): the sun and every light cast sharp shadows, from what is out of view too, and with `rayReflections`, what is smooth and lit physically shows what is really around it. Elsewhere it is drawn as it was. A game that lets the player choose keeps the choice itself. |
 | `bool Space::get_rayReflections() property` | Whether rays show what is around in what is smooth, with `rayTracing`. On at first. |
 | `void Space::set_rayReflections(bool) property` | Shows what is really around in what is smooth and lit physically, with `rayTracing`; off, only the shadows are traced. |
-| `bool Space::get_canTrace() property` | Whether this GPU traces rays: Vulkan, on a GPU with ray queries. |
+| `bool Space::get_canTrace() property` | Whether this GPU traces rays: Vulkan with ray queries, or Direct3D 12 with DXR 1.1, on Windows and in UWP there. |
 | `bool Space::get_traced() property` | Whether the last view drawn was traced by rays. |
 | `void Space::set_hdr(bool) property` | Draws it in light brighter than white, and brings that back for the screen: what is brighter than white spills light and rolls off toward white instead of being cut off. Lights, glows and colours above 1 then mean something. Where `floatPictures`; elsewhere as it was. |
 | `float Space::get_exposure() property` | How much brighter or darker light brighter than white is made for the screen. |

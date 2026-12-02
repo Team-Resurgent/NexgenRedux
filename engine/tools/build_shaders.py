@@ -24,6 +24,19 @@ FILES = {
 }
 
 
+# Direct3D 12's with rays: shader model 6.5, compiled by dxc.
+RAYS = [("meshRaysVs", "meshVs", "vs_6_5"), ("meshCopiesRaysVs", "meshCopiesVs", "vs_6_5"), ("meshRaysPs", "meshPs", "ps_6_5")]
+
+
+# dxc, and dxil.dll beside it to sign what it makes: in the Windows SDK, not the GDK.
+def find_dxc():
+    kits = pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\bin")
+    options = [p for p in sorted(kits.glob("10.*/x64/dxc.exe")) if (p.parent / "dxil.dll").exists()]
+    if not options:
+        raise SystemExit("dxc with dxil.dll not found: install the Windows SDK")
+    return str(options[-1])
+
+
 def find_fxc():
     found = shutil.which("fxc")
     if found:
@@ -52,6 +65,13 @@ def main():
                 subprocess.run([fxc, "/nologo", "/T", profile.replace("_4_0", "_5_0"), "/E", entry, "/O3", "/WX", "/Qstrip_debug",
                                 "/Qstrip_reflect", "/Fo", str(binary), str(SHADERS / (file + ".hlsl"))], check=True)
                 twelve.append(array(name, binary.read_bytes()))
+        # And with rays (DXR 1.1's ray queries, shader model 6.5, by dxc, signed by its dxil.dll): what space draws.
+        dxc = find_dxc()
+        for name, entry, profile in RAYS:
+            binary = pathlib.Path(tmp) / (name + ".dxil")
+            subprocess.run([dxc, "-nologo", "-T", profile, "-E", entry, "-D", "NX_RAYS", "-O3", "-WX", "-Qstrip_debug", "-Qstrip_reflect",
+                            "-Fo", str(binary), str(SHADERS / "mesh.hlsl")], check=True)
+            twelve.append(array(name, binary.read_bytes()))
     twelve.append("}")
     target = SHADERS.parent.parent / "d3d12" / "d3d12_shaders.h"
     target.parent.mkdir(exist_ok=True)

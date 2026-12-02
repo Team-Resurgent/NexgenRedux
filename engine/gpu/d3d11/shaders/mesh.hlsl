@@ -29,6 +29,7 @@ cbuffer View : register(b0)
     float4 shadowMore;           // whether there is a map near the camera; the light whose shadow is the third; -1 none;
                                  // the light all round whose faces are in the fourth and fifth, -1 none
     float4x4 pointShadow[6];     // world to each face of a cube around it: +x, -x, +y, -y, +z, -z
+    float4 rayInfo;              // Vulkan's rays: see gl/mesh_shaders.h
 };
 
 cbuffer Object : register(b1)

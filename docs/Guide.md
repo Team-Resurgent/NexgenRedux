@@ -1012,6 +1012,26 @@ highlights stay coloured, and bright things spill light. Looks that read depth c
 Windows, Linux and macOS (`Space::floatPictures`); elsewhere it is drawn as before. In the **Bright Light** showcase,
 Alternate shows the same the old way.
 
+### Ray tracing
+
+```cpp
+if (Space::canTrace)                  // Vulkan, on a GPU with ray queries
+    Space::rayTracing = true;         // shadows and reflections traced by rays
+Space::rayReflections = true;         // on at first; off, only the shadows are traced
+ball.material(1, 0.02f);              // metal and smooth: a mirror
+floor.material(0.55f, 0.1f);          // polished stone
+```
+
+Traced by rays, the sun and every light cast sharp shadows, from what is out of view as well, not only the sun, a spotlight
+and one light all round as shadow maps have them; and what is smooth and lit physically shows what is really round it:
+the things themselves, lit by the sun and the lights, where shadow maps and the sky are all it showed before. Everything
+solid is traced: shapes, meshes, models and their copies, dancers as they move. What glows shows in what shines but
+casts no shadow, so that a light's own ball doesn't hide it. `Entity::material(metal, rough)` lights a shape or mesh
+physically, as a model's parts are. Where the GPU can't, or `rayTracing` is off, it is drawn with shadow maps as before;
+`Space::traced` says how the last view was drawn. A game that lets the player choose keeps the choice itself. The **Ray
+Tracing** showcase is a stage at dusk with a chrome ball, a gold ring, dancers and orbs of light, each casting its own
+shadow; Accept turns the rays off and on.
+
 ### Shapes that melt
 
 `Space::field` adds one of up to 24 shapes that are drawn by marching along rays, so that they join softly, cut each other and

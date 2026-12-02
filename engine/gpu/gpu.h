@@ -210,6 +210,24 @@ namespace nx::gpu
         // colours, where they are drawn; or else the ambient light.
         Texture skyPicture;
         bool skyDrawn = false;
+        // Traced by rays, where the GPU can (Device::rayTracing) and the scene was given it this frame (traceScene):
+        // shadows from the sun and every light; with reflections, what shiny things lit physically show is what is
+        // there, not only the sky. As far as rays go, in metres.
+        bool rays = false, rayReflections = false;
+        float rayReach = 500;
+    };
+
+    // One thing rays can hit: some of a mesh's triangles (count 0: all from first), where it is, and what it looks like
+    // to a ray that hits it.
+    struct RayThing
+    {
+        Mesh mesh;
+        u32 first = 0, count = 0;
+        Mat4 world;
+        Color color = { 1, 1, 1, 1 };
+        Color emissive = { 0, 0, 0, 1 };
+        float metal = 0, rough = 1;
+        bool glows = false;   // a light's own: shown in what shines, but casting no shadow, so that it doesn't hide its light
     };
 
     // One of many copies of a mesh drawn at once: where it is, and its tint, times the draw's.
@@ -438,6 +456,10 @@ namespace nx::gpu
         virtual u32 shadowLayers() const { return 1; }
         // Whether a light all round can cast them: its six faces are drawn as layers 3 to 8 of beginShadows.
         virtual bool pointShadows() const { return false; }
+        // Ray tracing: whether this GPU can. The scene as rays see it, once a frame, before beginView: false if it
+        // couldn't be made, and then the view is drawn as it is without.
+        virtual bool rayTracing() const { return false; }
+        virtual bool traceScene(const RayThing* things, u32 count) { (void)things; (void)count; return false; }
         virtual void endShadows() = 0;
         // How many pixels across they are.
         virtual u32 shadowSize() const { return kShadowSize; }

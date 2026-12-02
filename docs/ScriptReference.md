@@ -1125,6 +1125,7 @@ Entities that move, collide and are drawn by the engine. Each screen has its own
 | `void set_sway(float) property` | How far the wind leans it: for each metre of height, at the strongest gust. 0.03 suits a tree, 0.1 grass. |
 | `float get_shine() const property` | How much it shows a highlight from the sun. |
 | `void set_shine(float) property` | How much it shows a highlight from the sun, 0 to 1. |
+| `void material(float metal, float rough)` | Lit physically, as a model's parts are: how much of a metal it is, and how rough, each 0 to 1. Smooth and metal, it shows what is around it: the sky, and with Space::rayTracing, what is really there. |
 | `int addCopy(const Vec3 &in place, const Quat &in turn = Quat(), const Vec3 &in size = Vec3(1, 1, 1), const Color &in tint = White)` | Shows its look again, placed, turned and sized from where it is, tinted: once it has a copy, it is drawn at each of its copies instead of once, many at once where the GPU can. Rocks, trees, crowds, debris: thousands, each cheaper than an entity of its own, all moving with it. Up to 65536; which one this is. |
 | `void setCopy(uint index, const Vec3 &in place, const Quat &in turn = Quat(), const Vec3 &in size = Vec3(1, 1, 1), const Color &in tint = White)` | Moves, turns, sizes or tints one of its copies. |
 | `void clearCopies()` | Takes away its copies: it is drawn once again, where it is. |
@@ -1247,6 +1248,12 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::set_lines(bool) property` | Draws only those, to see how things are made. |
 | `void Space::shadows(float strength, float distance = 40)` | How dark they are, 0 to 1, and how far they reach. Simple ones are drawn where the GPU can't do real ones. |
 | `bool Space::get_hdr() property` | Whether it is drawn in light brighter than white. |
+| `bool Space::get_rayTracing() property` | Whether it is asked to be traced by rays. |
+| `void Space::set_rayTracing(bool) property` | Traces it by rays, where the GPU can (`canTrace`): the sun and every light cast sharp shadows, from what is out of view too, and with `rayReflections`, what is smooth and lit physically shows what is really around it. Elsewhere it is drawn as it was. A game that lets the player choose keeps the choice itself. |
+| `bool Space::get_rayReflections() property` | Whether rays show what is around in what is smooth, with `rayTracing`. On at first. |
+| `void Space::set_rayReflections(bool) property` | Shows what is really around in what is smooth and lit physically, with `rayTracing`; off, only the shadows are traced. |
+| `bool Space::get_canTrace() property` | Whether this GPU traces rays: Vulkan, on a GPU with ray queries. |
+| `bool Space::get_traced() property` | Whether the last view drawn was traced by rays. |
 | `void Space::set_hdr(bool) property` | Draws it in light brighter than white, and brings that back for the screen: what is brighter than white spills light and rolls off toward white instead of being cut off. Lights, glows and colours above 1 then mean something. Where `floatPictures`; elsewhere as it was. |
 | `float Space::get_exposure() property` | How much brighter or darker light brighter than white is made for the screen. |
 | `void Space::set_exposure(float) property` | 1 as it is; 2 twice as bright, 0.5 half. |

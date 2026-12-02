@@ -35,6 +35,7 @@ cbuffer View : register(b0)
     float4 shadowMore;           // whether there is a map near the camera; the light whose shadow is the third; -1 none;
                                  // the light all round whose faces are in the fourth and fifth, -1 none
     float4x4 pointShadow[6];     // world to each face of a cube around it: +x, -x, +y, -y, +z, -z
+    float4 rayInfo;              // Vulkan's rays: see gl/mesh_shaders.h
 };
 
 cbuffer Object : register(b1)
@@ -323,10 +324,10 @@ float3 skyAt(float3 way, float rough)
 {
     float3 around = lerp(ambientGround.rgb, ambientSky.rgb, way.y * 0.5 + 0.5);
     float3 seen = around;
-    if (skyInfo.x > 0.5)
-    {
 )"
-        R"(        seen = readSky(skyPlace(way), rough * skyInfo.y);
+        R"(    if (skyInfo.x > 0.5)
+    {
+        seen = readSky(skyPlace(way), rough * skyInfo.y);
         // A picture without smaller copies: the rougher, the wider a ring of ways round it, all together.
         if (skyInfo.y < 1.0 && rough > 0.1)
         {

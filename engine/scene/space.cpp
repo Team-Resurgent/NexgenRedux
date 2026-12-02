@@ -344,6 +344,7 @@ float4 effect(float2 uv, float4 color)
         Appearance fresh = {};
         fresh.color = kWhite;
         fresh.casts = true;
+        fresh.rough = 1;
         fresh.animation = fresh.before = -1;
         fresh.speed = 1;
         spatial(id);
@@ -1662,6 +1663,12 @@ float4 effect(float2 uv, float4 color)
         draw.color = a.color;
         draw.glow = a.glow;
         draw.shine = a.shine;
+        if (a.material)
+        {
+            draw.physical = true;
+            draw.metal = a.metal;
+            draw.rough = a.rough;
+        }
         draw.blend = a.blend;
         draw.depthWrite = a.blend == gpu::Blend::None;
         draw.cull = a.twoSided ? gpu::Cull::None : gpu::Cull::Back;
@@ -1747,6 +1754,83 @@ float4 effect(float2 uv, float4 color)
         {
             drawEach(a, draw, shadow);
         }
+    }
+
+    // Everything solid, as rays see it: each model's parts, meshes and shapes, and each of their copies, wherever they
+    // are, in view or not, as what is out of view casts shadows and shows in what shines.
+    bool Space::traceRays(gpu::Device& device)
+    {
+        m_rayThings.clear();
+        const auto add = [&](const Appearance& a, gpu::RayThing t)
+        {
+            if (a.copies == nullptr || a.copies->each.count() == 0)
+            {
+                m_rayThings.push(t);
+                return;
+            }
+            const Mat4 world = t.world;
+            const gpu::Color color = t.color;
+            for (const gpu::MeshCopy& one : a.copies->each)
+            {
+                t.world = world * one.world;
+                t.color = { color.r * one.tint.r, color.g * one.tint.g, color.b * one.tint.b, color.a * one.tint.a };
+                m_rayThings.push(t);
+            }
+        };
+        for (Appearance& a : m_appearances)
+        {
+            const World::Entity& e = m_world.m_entities[a.owner];
+            if (!a.casts || a.glowBall || a.sprite || !e.shown || e.dying || e.parts3[0] == kNone || a.blend != gpu::Blend::None || a.color.a <= 0)
+            {
+                continue;
+            }
+            gpu::RayThing t;
+            t.world = m_spatials[e.parts3[0]].world;
+            t.color = a.color;
+            t.emissive = { a.color.r * a.glow, a.color.g * a.glow, a.color.b * a.glow, 1 };
+            t.glows = a.glow > 0;
+            t.metal = a.material ? a.metal : 0;
+            t.rough = a.material ? a.rough : 1;
+            if (a.model)
+            {
+                const ModelData* model = a.model->model;
+                if (model == nullptr)
+                {
+                    continue;
+                }
+                if (model->weights.count())
+                {
+                    bend(a);
+                }
+                t.mesh = model->weights.count() ? a.bent : model->gpuMesh;
+                if (!t.mesh)
+                {
+                    continue;
+                }
+                for (const ModelPart& part : model->parts)
+                {
+                    if (part.see)
+                    {
+                        continue;
+                    }
+                    gpu::RayThing p = t;
+                    p.first = part.first[0];
+                    p.count = part.count[0];
+                    p.color = { a.color.r * part.color.r, a.color.g * part.color.g, a.color.b * part.color.b, a.color.a * part.color.a };
+                    p.emissive = { part.emissive.r, part.emissive.g, part.emissive.b, 1 };
+                    p.metal = part.metal;
+                    p.rough = part.rough;
+                    add(a, p);
+                }
+                continue;
+            }
+            t.mesh = a.custom ? a.custom->mesh : a.solid != Solid::None ? m_solids->get(a.solid, 0) : gpu::Mesh();
+            if (t.mesh)
+            {
+                add(a, t);
+            }
+        }
+        return m_rayThings.count() && device.traceScene(m_rayThings.begin(), m_rayThings.count());
     }
 
     void Space::draw(Canvas& canvas, float x, float y, float w, float h)
@@ -1935,6 +2019,18 @@ float4 effect(float2 uv, float4 color)
         }
         std::sort(m_items.begin(), m_items.end(), [](const Item& a, const Item& b) { return a.key < b.key; });
 
+        // Rays, where they are asked for and the GPU can: the scene given it, and then no shadow maps, as every light's
+        // shadows are traced.
+        const bool rays = m_rays && device.rayTracing() && traceRays(device);
+        m_traced = rays;
+        view.rays = rays;
+        view.rayReflections = m_rayReflections;
+        view.rayReach = m_far;
+        if (rays)
+        {
+            view.shadowStrength = m_shadowStrength;
+        }
+
         // Shadows: the sun's, around what the camera is looking at, and, where the GPU has room, nearer the camera
         // more sharply; and one spotlight's.
         const bool dear = device.shadowSize() < gpu::kShadowSize;
@@ -1985,7 +2081,7 @@ float4 effect(float2 uv, float4 color)
             flat.m[10] = -1 / (reach * 6);
             return flat * look;
         };
-        if (m_shadowStrength > 0)
+        if (m_shadowStrength > 0 && !rays)
         {
             const float reach = m_shadowDistance;
             const Vec3 focus = m_from + view.forward * (reach * 0.8f);
@@ -2006,7 +2102,7 @@ float4 effect(float2 uv, float4 color)
             }
         }
         // The nearest spotlight that casts them: what it sees, as far as it reaches.
-        for (u32 i = 0; i < view.lightCount && device.shadowLayers() > 2; i++)
+        for (u32 i = 0; i < view.lightCount && device.shadowLayers() > 2 && !rays; i++)
         {
             const gpu::PointLight& l = view.lights[i];
             if (!l.shadows || l.outer < -1.5f)
@@ -2025,7 +2121,7 @@ float4 effect(float2 uv, float4 color)
         }
         // And the nearest light all round that casts them: a cube around it, each face a little wider than a quarter
         // turn, so that the soft edge of one meets the next.
-        for (u32 i = 0; i < view.lightCount && device.pointShadows(); i++)
+        for (u32 i = 0; i < view.lightCount && device.pointShadows() && !rays; i++)
         {
             const gpu::PointLight& l = view.lights[i];
             if (!l.shadows || l.outer >= -1.5f)

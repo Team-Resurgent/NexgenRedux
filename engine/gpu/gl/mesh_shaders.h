@@ -28,6 +28,7 @@ layout(std140) uniform View
     mat4 spotShadow;
     vec4 shadowMore;
     mat4 pointShadow[6];
+    vec4 rayInfo;   // traced by rays; with reflections; -; as far as rays go (Vulkan's, NX_RAYS)
 };
 layout(std140) uniform Object
 {
@@ -117,6 +118,37 @@ uniform sampler2D occlusionMap;
 uniform sampler2D skyPicture;
 layout(location = 0) out vec4 result;
 
+#ifdef NX_RAYS
+// Ray tracing, on Vulkan: the scene as rays see it, and each thing in it as a ray that hits it sees it.
+layout(set = 0, binding = 19) uniform accelerationStructureEXT rayScene;
+struct RayThing
+{
+    vec4 color;
+    vec4 material;   // metal, rough, its first index, -
+    vec4 emissive;
+    uvec4 where;     // its vertices' address, its indices'
+};
+layout(std430, set = 0, binding = 20) readonly buffer RayThings { RayThing rayThings[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer RayWords { uint words[]; };
+
+// 1 if nothing is between two places, else 0.
+float rayClear(vec3 from, vec3 to)
+{
+    vec3 d = to - from;
+    float far = length(d);
+    if (far < 0.0001)
+    {
+        return 1.0;
+    }
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, rayScene, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 0x01, from, 0.0, d / far, far);   // what glows casts none
+    while (rayQueryProceedEXT(q))
+    {
+    }
+    return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
+}
+#endif
+
 // How much of a layer of the shadow maps sees a place, from 0 to 1, softened over the pixels around it.
 float shadowIn(vec3 at, float layer, float bias)
 {
@@ -138,6 +170,12 @@ float shadowAt(vec3 place, float facing)
     {
         return 1.0;
     }
+#ifdef NX_RAYS
+    if (rayInfo.x > 0.5)
+    {
+        return mix(1.0 - sunDirection.w, 1.0, rayClear(place + sunDirection.xyz * 0.03, place + sunDirection.xyz * rayInfo.w));
+    }
+#endif
     float bias = 0.0006 + 0.0016 * (1.0 - facing);
     if (shadowMore.x > 0.5)
     {
@@ -200,6 +238,12 @@ float pointShadowAt(vec3 place)
 // drawn right.
 vec2 lightShadows(vec3 place)
 {
+#ifdef NX_RAYS
+    if (rayInfo.x > 0.5)
+    {
+        return vec2(1.0);   // each light's, by a ray of its own
+    }
+#endif
     return vec2(spotShadowAt(place), pointShadowAt(place));
 }
 
@@ -223,6 +267,13 @@ float reachOf(int index, vec3 place, vec2 shadows, out vec3 way)
     {
         reach *= smoothstep(aim.w, lightColor[index].w, dot(-way, aim.xyz));
     }
+#ifdef NX_RAYS
+    if (rayInfo.x > 0.5)
+    {
+        // Every light's shadow: a ray to it, short of it, so that what it glows in doesn't hide it.
+        return reach > 0.001 ? reach * rayClear(place + way * 0.03, lightPlace[index].xyz - way * 0.05) : reach;
+    }
+#endif
     reach *= index == int(shadowMore.y) ? shadows.x : index == int(shadowMore.z) ? shadows.y : 1.0;
     return reach;
 }
@@ -349,6 +400,64 @@ vec3 shown(vec3 f0, float rough, float nv)
     return f0 * ab.x + ab.y;
 }
 
+#ifdef NX_RAYS
+// What a ray sees: what it hits, lit by the sun (by a ray of its own) and the lights; or else the sky.
+vec3 rayColor(vec3 from, vec3 way, float rough)
+{
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, rayScene, gl_RayFlagsOpaqueEXT, 0xFF, from, 0.0, way, rayInfo.w);
+    while (rayQueryProceedEXT(q))
+    {
+    }
+    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT)
+    {
+        return skyAt(way, rough);
+    }
+    RayThing thing = rayThings[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)];
+    RayWords indices = RayWords(thing.where.zw);
+    RayWords vertices = RayWords(thing.where.xy);
+    uint first = floatBitsToUint(thing.material.z) + uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true)) * 3u;
+    vec2 b = rayQueryGetIntersectionBarycentricsEXT(q, true);
+    vec3 weights = vec3(1.0 - b.x - b.y, b.x, b.y);
+    vec3 normal = vec3(0.0);
+    vec4 tint = vec4(0.0);
+    // Its three corners: each a vertex of nine words, read through its indices, two to a word.
+    for (int k = 0; k < 3; k++)
+    {
+        uint i = first + uint(k);
+        uint pair = indices.words[i >> 1];
+        uint v = ((i & 1u) == 0u ? pair & 0xFFFFu : pair >> 16) * 9u;
+        normal += vec3(uintBitsToFloat(vertices.words[v + 3u]), uintBitsToFloat(vertices.words[v + 4u]), uintBitsToFloat(vertices.words[v + 5u])) * weights[k];
+        tint += unpackUnorm4x8(vertices.words[v + 6u]) * weights[k];
+    }
+    normal = normalize(mat3(rayQueryGetIntersectionObjectToWorldEXT(q, true)) * normal);
+    normal = dot(normal, way) > 0.0 ? -normal : normal;
+    vec3 place = from + way * rayQueryGetIntersectionTEXT(q, true);
+    vec3 albedo = thing.color.rgb * tint.rgb;
+    vec3 light = mix(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
+    float facing = max(dot(normal, sunDirection.xyz), 0.0);
+    if (facing > 0.0)
+    {
+        light += sunColor.rgb * facing * mix(1.0 - max(sunDirection.w, 0.0), 1.0, rayClear(place + normal * 0.03, place + sunDirection.xyz * rayInfo.w));
+    }
+    for (int i = 0; i < 16; i++)
+    {
+        vec3 to = lightPlace[i].xyz - place;
+        float far = length(to);
+        float reach = clamp(1.0 - far * lightPlace[i].w, 0.0, 1.0);
+        reach *= reach;
+        vec3 w = to / max(far, 0.0001);
+        vec4 aim = lightAim[i];
+        if (aim.w > -1.5)
+        {
+            reach *= smoothstep(aim.w, lightColor[i].w, dot(-w, aim.xyz));
+        }
+        light += lightColor[i].rgb * (reach * max(dot(normal, w), 0.0));
+    }
+    return albedo * light + thing.emissive.rgb;
+}
+#endif
+
 vec3 physical(vec3 albedo, vec3 normal, vec3 place, vec2 uv)
 {
     if (maps.x > 0.5)
@@ -390,7 +499,15 @@ vec3 physical(vec3 albedo, vec3 normal, vec3 place, vec2 uv)
         occluded = mix(1.0, texture(occlusionMap, uv).r, emissive.w);
     }
     vec3 around = mix(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
-    color += (albedo * (1.0 - metal) * around + skyAt(reflect(-toEye, normal), rough) * shown(f0, rough, nv)) * occluded;
+    vec3 mirrored = skyAt(reflect(-toEye, normal), rough);
+#ifdef NX_RAYS
+    // What is really there, where it is smooth enough to show it: the rougher, the more only the sky.
+    if (rayInfo.y > 0.5 && rough < 0.7)
+    {
+        mirrored = mix(rayColor(place + normal * 0.03, reflect(-toEye, normal), rough), mirrored, smoothstep(0.25, 0.7, rough));
+    }
+#endif
+    color += (albedo * (1.0 - metal) * around + mirrored * shown(f0, rough, nv)) * occluded;
     vec3 own = emissive.rgb;
     if (maps.z > 0.5)
     {

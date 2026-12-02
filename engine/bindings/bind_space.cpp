@@ -298,6 +298,15 @@ namespace nx
         bool getStreamed(const EntityRef* e) { const Spatial* s = someSpatial(e); return s && s->streamed; }
         Vec3 getColliderAt(const EntityRef* e) { const Collider3* c = e->world ? e->world->space().getCollider(e->id) : nullptr; return c ? c->middle : Vec3(); }
         void setShine(float v, EntityRef* e) { if (Appearance* a = lookOf(e)) a->shine = v; }
+        void entityMaterial(float metal, float rough, EntityRef* e)
+        {
+            if (Appearance* a = lookOf(e))
+            {
+                a->material = true;
+                a->metal = std::min(std::max(metal, 0.0f), 1.0f);
+                a->rough = std::min(std::max(rough, 0.0f), 1.0f);
+            }
+        }
 
         // Copies of its look, placed from it.
         gpu::MeshCopy copyOf(const Vec3& place, const Quat& turn, const Vec3& size, const Color& tint)
@@ -607,6 +616,12 @@ namespace nx
         void spaceSetLines(bool v) { space().setLines(v); }
         void spaceShadows(float strength, float distance) { space().setShadows(strength, distance); }
         bool spaceGetHdr() { return space().hdr(); }
+        bool spaceGetRays() { return space().rays(); }
+        void spaceSetRays(bool on) { space().setRays(on); }
+        bool spaceGetRayReflections() { return space().rayReflections(); }
+        void spaceSetRayReflections(bool on) { space().setRayReflections(on); }
+        bool spaceCanTrace() { return services().device && services().device->rayTracing(); }
+        bool spaceTraced() { return space().traced(); }
         void spaceSetHdr(bool on) { space().setHdr(on); }
         float spaceGetExposure() { return space().hdrLook().exposure; }
         void spaceSetExposure(float v) { space().hdrLook().exposure = v > 0 ? v : 0.0001f; }
@@ -1033,6 +1048,7 @@ namespace nx
         b.method("void set_sway(float) property", NX_OBJ_LAST(setSway), "How far the wind leans it: for each metre of height, at the strongest gust. 0.03 suits a tree, 0.1 grass.");
         b.method("float get_shine() const property", NX_OBJ_LAST(getShine), "How much it shows a highlight from the sun.");
         b.method("void set_shine(float) property", NX_OBJ_LAST(setShine), "How much it shows a highlight from the sun, 0 to 1.");
+        b.method("void material(float metal, float rough)", NX_OBJ_LAST(entityMaterial), "Lit physically, as a model's parts are: how much of a metal it is, and how rough, each 0 to 1. Smooth and metal, it shows what is around it: the sky, and with Space::rayTracing, what is really there.");
         b.method("int addCopy(const Vec3 &in place, const Quat &in turn = Quat(), const Vec3 &in size = Vec3(1, 1, 1), const Color &in tint = White)", NX_OBJ_LAST(entityAddCopy),
                  "Shows its look again, placed, turned and sized from where it is, tinted: once it has a copy, it is drawn at each of its copies instead of once, many at once where the GPU can. Rocks, trees, crowds, debris: thousands, each cheaper than an entity of its own, all moving with it. Up to 65536; which one this is.");
         b.method("void setCopy(uint index, const Vec3 &in place, const Quat &in turn = Quat(), const Vec3 &in size = Vec3(1, 1, 1), const Color &in tint = White)", NX_OBJ_LAST(entitySetCopy), "Moves, turns, sizes or tints one of its copies.");
@@ -1144,6 +1160,12 @@ namespace nx
         b.function("void set_lines(bool) property", NX_FN(spaceSetLines), "Draws only those, to see how things are made.");
         b.function("void shadows(float strength, float distance = 40)", NX_FN(spaceShadows), "How dark they are, 0 to 1, and how far they reach. Simple ones are drawn where the GPU can't do real ones.");
         b.function("bool get_hdr() property", NX_FN(spaceGetHdr), "Whether it is drawn in light brighter than white.");
+        b.function("bool get_rayTracing() property", NX_FN(spaceGetRays), "Whether it is asked to be traced by rays.");
+        b.function("void set_rayTracing(bool) property", NX_FN(spaceSetRays), "Traces it by rays, where the GPU can (`canTrace`): the sun and every light cast sharp shadows, from what is out of view too, and with `rayReflections`, what is smooth and lit physically shows what is really around it. Elsewhere it is drawn as it was. A game that lets the player choose keeps the choice itself.");
+        b.function("bool get_rayReflections() property", NX_FN(spaceGetRayReflections), "Whether rays show what is around in what is smooth, with `rayTracing`. On at first.");
+        b.function("void set_rayReflections(bool) property", NX_FN(spaceSetRayReflections), "Shows what is really around in what is smooth and lit physically, with `rayTracing`; off, only the shadows are traced.");
+        b.function("bool get_canTrace() property", NX_FN(spaceCanTrace), "Whether this GPU traces rays: Vulkan, on a GPU with ray queries.");
+        b.function("bool get_traced() property", NX_FN(spaceTraced), "Whether the last view drawn was traced by rays.");
         b.function("void set_hdr(bool) property", NX_FN(spaceSetHdr), "Draws it in light brighter than white, and brings that back for the screen: what is brighter than white spills light and rolls off toward white instead of being cut off. Lights, glows and colours above 1 then mean something. Where `floatPictures`; elsewhere as it was.");
         b.function("float get_exposure() property", NX_FN(spaceGetExposure), "How much brighter or darker light brighter than white is made for the screen.");
         b.function("void set_exposure(float) property", NX_FN(spaceSetExposure), "1 as it is; 2 twice as bright, 0.5 half.");

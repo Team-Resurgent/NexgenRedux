@@ -181,6 +181,8 @@ namespace nx
         gpu::Blend blend;
         gpu::Color color;
         float glow, shine;
+        bool material;         // lit physically, as metal and rough say, as a model's parts are
+        float metal, rough;
         bool impostor;         // far away, a picture of it instead
         bool decal;            // laid over what is there: nothing else is laid over it
         Asset* sprite;         // held; a picture of angles across and frames down, instead of a model
@@ -400,6 +402,14 @@ namespace nx
         // --- Light brighter than white: drawn so, then brought back for the screen, where the GPU can ---
         void setHdr(bool on) { m_hdr = on; }
         bool hdr() const { return m_hdr; }
+        // Traced by rays where the GPU can: shadows from the sun and every light, and with reflections, what shiny
+        // things show of the rest.
+        void setRays(bool on) { m_rays = on; }
+        bool rays() const { return m_rays; }
+        void setRayReflections(bool on) { m_rayReflections = on; }
+        bool rayReflections() const { return m_rayReflections; }
+        // Whether the last view drawn was traced by rays.
+        bool traced() const { return m_traced; }
         gpu::Hdr& hdrLook() { return m_hdrLook; }
 
         // --- Sound ---
@@ -984,6 +994,9 @@ namespace nx
         GrowArray<gpu::SwarmStart, MemTag::General> m_fresh[16];
         float m_swarmSeconds = 0;
         bool m_hdr = false;
+        bool m_rays = false, m_rayReflections = true, m_traced = false;
+        GrowArray<gpu::RayThing> m_rayThings;
+        bool traceRays(gpu::Device& device);
         gpu::Hdr m_hdrLook;
         gpu::Mesh m_particleMeshes[6];      // used in turn, as each can be filled once a frame
         u32 m_particleMesh = 0;

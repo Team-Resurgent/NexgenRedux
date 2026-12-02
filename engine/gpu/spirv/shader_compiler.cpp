@@ -1,0 +1,200 @@
+#include "gpu/spirv/shader_compiler.h"
+
+#include "glslang/Public/ResourceLimits.h"
+#include "glslang/Public/ShaderLang.h"
+#include "SPIRV/GlslangToSpv.h"
+
+#if defined(NX_GPU_SPIRV_MSL)
+#include "spirv_msl.hpp"
+#endif
+
+#include <stdio.h>
+#include <string.h>
+
+namespace nx::gpu::spirv
+{
+    namespace
+    {
+        struct Bound
+        {
+            const char* name;
+            u32 binding;
+        };
+        const Bound kBindings[] = {
+            { "View", 0 }, { "Object", 1 }, { "Field", 2 }, { "EffectValues", 3 },
+            { "image", 4 }, { "shadowMap", 5 }, { "volumeImage", 6 }, { "normalMap", 7 }, { "materialMap", 8 },
+            { "emissiveMap", 9 }, { "occlusionMap", 10 }, { "skyPicture", 11 }, { "effectExtra1", 12 }, { "effectExtra2", 13 },
+            { "effectDepth", 14 }, { "depthImage", 14 }, { "extraImage", 15 }, { "places", 16 }, { "speeds", 17 }, { "picture", 18 },
+            { "Swarm", 2 },
+        };
+
+        u32 g_started = 0;
+    }
+
+    void replaceAll(std::string& s, const char* from, const char* to)
+    {
+        const size_t n = strlen(from);
+        for (size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + strlen(to)))
+        {
+            s.replace(at, n, to);
+        }
+    }
+
+    std::string vulkanShader(const char* const* parts, u32 count, bool rays)
+    {
+        std::string s;
+        for (u32 i = 0; i < count; i++)
+        {
+            s += parts[i];
+        }
+        replaceAll(s, "#version 330 core", "#version 450");
+        if (rays)
+        {
+            // Ray queries (which GLSL has from 4.60), and buffers read by their address: what NX_RAYS in
+            // mesh_shaders.h asks for.
+            replaceAll(s, "#version 450\n", "#version 460\n#extension GL_EXT_ray_query : require\n#extension GL_EXT_buffer_reference : require\n"
+                                             "#extension GL_EXT_buffer_reference_uvec2 : require\n#define NX_RAYS\n");
+        }
+        replaceAll(s, "gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;", "");
+        replaceAll(s, "gl_VertexID", "gl_VertexIndex");
+        // Passes over the screen: OpenGL's pictures are read bottom row first, Vulkan's and Metal's top row first.
+        replaceAll(s, "at * 0.5 + 0.5", "vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5)");
+        replaceAll(s, "vec2(p.x, 1.0 - p.y)", "p");
+        for (const Bound& b : kBindings)
+        {
+            char from[64], to[96];
+            if (b.binding < kBlocks)
+            {
+                snprintf(from, sizeof(from), "layout(std140) uniform %s\n", b.name);
+                snprintf(to, sizeof(to), "layout(std140, set = 0, binding = %u) uniform %s\n", b.binding, b.name);
+                replaceAll(s, from, to);
+                continue;
+            }
+            // "uniform sampler2D image;" and the like: whichever kind of sampler it is.
+            snprintf(from, sizeof(from), " %s;", b.name);
+            for (size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + 1))
+            {
+                const size_t line = s.rfind('\n', at) + 1;
+                if (s.compare(line, 15, "uniform sampler") == 0)
+                {
+                    snprintf(to, sizeof(to), "layout(set = 0, binding = %u) ", b.binding);
+                    s.insert(line, to);
+                    at += strlen(to);
+                }
+            }
+        }
+        return s;
+    }
+
+    bool start()
+    {
+        if (g_started == 0 && !glslang::InitializeProcess())
+        {
+            return false;
+        }
+        g_started++;
+        return true;
+    }
+
+    void stop()
+    {
+        if (g_started && --g_started == 0)
+        {
+            glslang::FinalizeProcess();
+        }
+    }
+
+    bool compile(const char* vertexSource, const char* fragmentSource, std::vector<u32>& vertex, std::vector<u32>& fragment, char* error, size_t errorSize)
+    {
+        glslang::TShader vs(EShLangVertex), fs(EShLangFragment);
+        glslang::TShader* both[2] = { &vs, &fs };
+        const char* sources[2] = { vertexSource, fragmentSource };
+        glslang::TProgram program;
+        for (u32 i = 0; i < 2; i++)
+        {
+            const EShLanguage stage = i ? EShLangFragment : EShLangVertex;
+            both[i]->setStrings(&sources[i], 1);
+            both[i]->setEnvInput(glslang::EShSourceGlsl, stage, glslang::EShClientVulkan, 100);
+            both[i]->setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_3);
+            both[i]->setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_6);
+            both[i]->setAutoMapLocations(true);
+            if (!both[i]->parse(GetDefaultResources(), 450, false, EShMsgDefault))
+            {
+                snprintf(error, errorSize, "%s: %s", i ? "fragment" : "vertex", both[i]->getInfoLog());
+                return false;
+            }
+            program.addShader(both[i]);
+        }
+        if (!program.link(EShMsgDefault) || !program.mapIO())
+        {
+            snprintf(error, errorSize, "%s", program.getInfoLog());
+            return false;
+        }
+        std::vector<unsigned int> words;
+        glslang::GlslangToSpv(*program.getIntermediate(EShLangVertex), words);
+        vertex.assign(words.begin(), words.end());
+        words.clear();
+        glslang::GlslangToSpv(*program.getIntermediate(EShLangFragment), words);
+        fragment.assign(words.begin(), words.end());
+        return !vertex.empty() && !fragment.empty();
+    }
+
+#if defined(NX_GPU_SPIRV_MSL)
+    bool toMetal(const std::vector<u32>& words, bool fragment, std::string& source, char* error, size_t errorSize)
+    {
+        // SPIRV-Cross says what it can't do by throwing: this file and it are built with exceptions, unlike the rest.
+        try
+        {
+            spirv_cross::CompilerMSL msl(words.data(), words.size());
+            spirv_cross::CompilerMSL::Options options = msl.get_msl_options();
+            options.platform = spirv_cross::CompilerMSL::Options::macOS;
+            options.set_msl_version(2, 3);   // ray queries, macOS 11 and later
+            options.enable_point_size_builtin = true;
+            options.pad_fragment_output_components = true;
+            msl.set_msl_options(options);
+            const spv::ExecutionModel stage = fragment ? spv::ExecutionModelFragment : spv::ExecutionModelVertex;
+            const auto bind = [&](u32 set, u32 binding, u32 buffer, u32 texture, u32 sampler)
+            {
+                spirv_cross::MSLResourceBinding b;
+                b.stage = stage;
+                b.desc_set = set;
+                b.binding = binding;
+                b.msl_buffer = buffer;
+                b.msl_texture = texture;
+                b.msl_sampler = sampler;
+                msl.add_msl_resource_binding(b);
+            };
+            const spirv_cross::ShaderResources resources = msl.get_shader_resources();
+            for (const spirv_cross::Resource& r : resources.uniform_buffers)
+            {
+                const u32 binding = msl.get_decoration(r.id, spv::DecorationBinding);
+                bind(0, binding, binding, 0, 0);
+            }
+            for (const spirv_cross::Resource& r : resources.sampled_images)
+            {
+                const u32 binding = msl.get_decoration(r.id, spv::DecorationBinding);
+                bind(0, binding, 0, binding, metalSampler(binding));
+            }
+            for (const spirv_cross::Resource& r : resources.storage_buffers)
+            {
+                bind(0, msl.get_decoration(r.id, spv::DecorationBinding), kMetalRecords, 0, 0);
+            }
+            for (const spirv_cross::Resource& r : resources.acceleration_structures)
+            {
+                bind(0, msl.get_decoration(r.id, spv::DecorationBinding), kMetalScene, 0, 0);
+            }
+            if (!resources.push_constant_buffers.empty())
+            {
+                bind(spirv_cross::kPushConstDescSet, spirv_cross::kPushConstBinding, kMetalPush, 0, 0);
+            }
+            source = msl.compile();
+            return !source.empty();
+        }
+        catch (const std::exception& e)
+        {
+            snprintf(error, errorSize, "SPIRV-Cross: %s", e.what());
+            return false;
+        }
+    }
+#endif
+}

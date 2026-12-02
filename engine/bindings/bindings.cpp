@@ -2207,7 +2207,7 @@ namespace nx
             b.function("string get_version() property", NX_FN(appVersion), "The engine's version, as 1.0.2.");
             b.function("string get_commit() property", NX_FN(appCommit), "The commit it was built from, short, where that is known (in a release); otherwise empty.");
             b.function("string get_platform() property", NX_FN(appPlatform), "What it is running on.");
-            b.function("string get_gpu() property", NX_FN(appGpu), "What is drawing: d3d11, vulkan, opengl, d3d9 or d3d8.");
+            b.function("string get_gpu() property", NX_FN(appGpu), "What is drawing: d3d11, d3d12, vulkan, metal, opengl, d3d9 or d3d8.");
             b.function("void set_gpu(const string &in) property", NX_FN(appSetGpu), "Chooses the GPU to draw with from the next start, one of `gpus`, or \"\" for the best: kept with the engine's settings, as the player's choice. `--gpu` on the command line goes over it.");
             b.function("array<string>@ get_gpus() property", NX_FN(appGpus), "The GPUs this build can draw with, the best first.");
             b.function("string get_gpuChosen() property", NX_FN(appGpuChosen), "The one chosen for the next start, or \"\" for the best.");

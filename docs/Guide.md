@@ -1864,7 +1864,7 @@ Which GPU draws is picked before the window opens, so before any script runs: th
 the one chosen last time, or `--gpu NAME` on the command line. A script lists them and chooses for the next start:
 
 ```cpp
-array<string>@ all = App::gpus;      // the best first: "d3d11", "d3d12", "vulkan" on Windows; "vulkan", "opengl" on Linux
+array<string>@ all = App::gpus;      // the best first: "d3d11", "d3d12", "vulkan" on Windows; "vulkan", "opengl" on Linux; "metal", "opengl" on macOS
 string now = App::gpu;               // what is drawing
 App::gpu = "vulkan";                 // from the next start, kept with the engine's settings; "" for the best again
 ```
@@ -1877,6 +1877,11 @@ shadows, pictures drawn into, effects, blur, bloom, grading, `Space::hdr`, a vie
 particles on the GPU. It needs a GPU with Vulkan 1.3. Where the only Vulkan draws on the CPU (Mesa's lavapipe), it is
 used only when asked for by name, so that OpenGL on the real GPU comes first. `NX_VULKAN_CHECK=1` in the environment turns
 on Khronos' validation, where it is installed, and logs what it finds.
+
+Metal, on macOS, draws the same as OpenGL there, from the same GLSL: glslang makes it SPIR-V, as for Vulkan, and
+SPIRV-Cross makes that Metal's own shading language as the engine starts, compiled by the Mac itself (no Xcode needed).
+It is the first choice on a Mac, with OpenGL after it, which Apple no longer improves. Rays aren't traced on Metal yet:
+`Space::canTrace` is false there, and space is drawn with shadow maps.
 
 Direct3D 12, on Windows and in the UWP build (and so on the Xbox in Developer Mode), draws the same as Direct3D 11 from the
 same shaders. `NX_D3D12_CHECK=1` turns on its debug layer, where the Graphics Tools are installed, and logs what it finds.
@@ -1899,7 +1904,7 @@ hand while the game isn't running. Runs to repeat (`--frames`, `--tour`, `--demo
 
 | Setting | As it starts | What it is |
 | --- | --- | --- |
-| `gpu` | `""` | The GPU to draw with, by name (`d3d11`, `d3d12`, `vulkan`, `opengl`); `""` for the best this build has. Read before the window opens. |
+| `gpu` | `""` | The GPU to draw with, by name (`d3d11`, `d3d12`, `vulkan`, `metal`, `opengl`); `""` for the best this build has. Read before the window opens. |
 | `volume` | `"1.00"` | All sound, 0 to 1. |
 | `volume0`, `volume1`, `volume2` | `"1.00"` | Sound effects, music, the interface's sounds, 0 to 1. |
 | `bindings` | the game's | Each action's keys and buttons: `action=key,key,button,button;`, `None` where there is none. |

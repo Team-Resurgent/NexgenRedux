@@ -317,11 +317,18 @@ namespace nx
                         [NSApp activateIgnoringOtherApps:YES];
                     }
                     m_hidden = desc.hidden;
-                    return createContext();
+                    // OpenGL's context only if OpenGL starts: otherwise the view is Metal's.
+                    m_native.gl.user = this;
+                    m_native.gl.start = [](void* self) { return static_cast<PlatformMacOS*>(self)->createContext(); };
+                    m_native.gl.load = [](const char* function) { return dlsym(RTLD_DEFAULT, function); };
+                    m_native.gl.size = [](void* self, u32& width, u32& height) { static_cast<PlatformMacOS*>(self)->pixelSize(width, height); };
+                    m_native.view = [m_window contentView];
+                    m_native.hidden = m_hidden;
+                    return true;
                 }
             }
 
-            void* nativeWindow() override { return m_context ? &m_gl : nullptr; }
+            void* nativeWindow() override { return m_window ? &m_native : nullptr; }
 
             bool pumpEvents() override
             {
@@ -671,16 +678,13 @@ namespace nx
                 [m_context makeCurrentContext];
                 const GLint interval = m_hidden ? 0 : 1;
                 [m_context setValues:&interval forParameter:NSOpenGLContextParameterSwapInterval];
-                m_gl.wait = [](void* self, bool on)
+                m_native.gl.wait = [](void* self, bool on)
                 {
                     PlatformMacOS* p = static_cast<PlatformMacOS*>(self);
                     const GLint every = on && !p->m_hidden ? 1 : 0;
                     [p->m_context setValues:&every forParameter:NSOpenGLContextParameterSwapInterval];
                 };
-                m_gl.user = this;
-                m_gl.load = [](const char* function) { return dlsym(RTLD_DEFAULT, function); };
-                m_gl.size = [](void* self, u32& width, u32& height) { static_cast<PlatformMacOS*>(self)->pixelSize(width, height); };
-                m_gl.swap = [](void* self) { [static_cast<PlatformMacOS*>(self)->m_context flushBuffer]; };
+                m_native.gl.swap = [](void* self) { [static_cast<PlatformMacOS*>(self)->m_context flushBuffer]; };
                 return true;
             }
 
@@ -963,7 +967,7 @@ namespace nx
             NSCursor* m_picture = nil;   // made of a script's picture, ours to release
             PointerShape m_shape = PointerShape::Arrow;
             void* m_library = nullptr;
-            GlWindow m_gl;
+            MacWindow m_native;
             InputState m_input;
             bool m_locked = false;
         bool m_hidden = false;

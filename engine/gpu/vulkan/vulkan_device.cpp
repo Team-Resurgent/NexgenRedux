@@ -17,6 +17,7 @@
 #include "gpu/gl/mesh_shaders.h"
 #include "gpu/gl/space_shaders.h"
 #include "gpu/gl/gl_window.h"
+#include "gpu/spirv/shader_compiler.h"
 #include "gpu/mesh_uniforms.h"
 #include "base/handle.h"
 #include "base/log.h"
@@ -31,9 +32,6 @@
 #endif
 #include "volk.h"
 
-#include "glslang/Public/ResourceLimits.h"
-#include "glslang/Public/ShaderLang.h"
-#include "SPIRV/GlslangToSpv.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -64,59 +62,9 @@ namespace nx::gpu
 {
     namespace
     {
+        using namespace spirv;
         constexpr u32 kFrames = 2;             // frames that may be in flight at once
         constexpr u32 kSetsPerPool = 4096;     // pictures bound in one pool of a frame's
-        constexpr u32 kPushBytes = 80;         // the transform, and how opaque a mask's pixels must be
-
-        const char kFlatVertex[] = R"(#version 450
-layout(location = 0) in vec3 position;
-layout(location = 1) in vec4 color;
-layout(location = 2) in vec2 uv;
-layout(push_constant) uniform Push { mat4 transform; float cut; } push;
-layout(location = 0) out vec4 vertexColor;
-layout(location = 1) out vec2 vertexUv;
-void main()
-{
-    gl_Position = push.transform * vec4(position, 1.0);
-    vertexColor = color;
-    vertexUv = uv;
-}
-)";
-
-        const char kFlatFragment[] = R"(#version 450
-layout(location = 0) in vec4 vertexColor;
-layout(location = 1) in vec2 vertexUv;
-layout(set = 0, binding = 0) uniform sampler2D image;
-layout(push_constant) uniform Push { mat4 transform; float cut; } push;
-layout(location = 0) out vec4 result;
-void main()
-{
-    result = texture(image, vertexUv) * vertexColor;
-    if (result.a < push.cut)
-    {
-        discard;  // marking a mask: only where it is more opaque than not
-    }
-}
-)";
-
-        // A drawing effect, after kFlatVertex: the image being drawn, its colour, and shade() of the two. Place is from
-        // the top left, as Vulkan's own pixels are.
-        const char kDrawingStart[] = R"(
-uniform sampler2D image;
-layout(location = 0) in vec4 vertexColor;
-layout(location = 1) in vec2 vertexUv;
-layout(location = 0) out vec4 result;
-vec4 picture(vec2 uv) { return texture(image, uv); }
-vec2 place;
-)";
-        const char kDrawingMain[] = R"(
-void main()
-{
-    place = gl_FragCoord.xy;
-    result = shade(vertexColor, vertexUv);
-}
-)";
-
         // A buffer and its own memory, mapped where the CPU writes it.
         struct Block
         {
@@ -254,117 +202,8 @@ void main()
             bool traced = false;
         };
 
-        // Where each of OpenGL's uniforms is, in the one set every shader in space shares: the blocks, then the pictures.
-        struct Bound
-        {
-            const char* name;
-            u32 binding;
-        };
-        const Bound kBindings[] = {
-            { "View", 0 }, { "Object", 1 }, { "Field", 2 }, { "EffectValues", 3 },
-            { "image", 4 }, { "shadowMap", 5 }, { "volumeImage", 6 }, { "normalMap", 7 }, { "materialMap", 8 },
-            { "emissiveMap", 9 }, { "occlusionMap", 10 }, { "skyPicture", 11 }, { "effectExtra1", 12 }, { "effectExtra2", 13 },
-            { "effectDepth", 14 }, { "depthImage", 14 }, { "extraImage", 15 }, { "places", 16 }, { "speeds", 17 }, { "picture", 18 },
-            { "Swarm", 2 },
-        };
-        constexpr u32 kBlocks = 4;      // bindings 0 to 3 are uniform blocks, each at an offset of its own
         enum class Program : u8 { Mesh, MeshCopies, Shadow, ShadowCopies, Sky, Field, Count };
         constexpr u32 kPrograms = static_cast<u32>(Program::Count);
-        constexpr u32 kSpaceBindings = 19;
-
-        void replaceAll(std::string& s, const char* from, const char* to)
-        {
-            const size_t n = strlen(from);
-            for (size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + strlen(to)))
-            {
-                s.replace(at, n, to);
-            }
-        }
-
-        // OpenGL's shader, as Vulkan takes it: GLSL 4.50; depth already 0 to 1 (OpenGL's shaders move it to -1 to 1);
-        // gl_VertexIndex; and every uniform where kBindings puts it. What passes between the stages is placed by glslang.
-        std::string vulkanShader(const char* const* parts, u32 count, bool rays = false)
-        {
-            std::string s;
-            for (u32 i = 0; i < count; i++)
-            {
-                s += parts[i];
-            }
-            replaceAll(s, "#version 330 core", "#version 450");
-            if (rays)
-            {
-                // Ray queries (which GLSL has from 4.60), and buffers read by their address: what NX_RAYS in
-                // mesh_shaders.h asks for.
-                replaceAll(s, "#version 450\n", "#version 460\n#extension GL_EXT_ray_query : require\n#extension GL_EXT_buffer_reference : require\n"
-                                                 "#extension GL_EXT_buffer_reference_uvec2 : require\n#define NX_RAYS\n");
-            }
-            replaceAll(s, "gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;", "");
-            replaceAll(s, "gl_VertexID", "gl_VertexIndex");
-            // Passes over the screen: OpenGL's pictures are read bottom row first, Vulkan's top row first.
-            replaceAll(s, "at * 0.5 + 0.5", "vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5)");
-            replaceAll(s, "vec2(p.x, 1.0 - p.y)", "p");
-            for (const Bound& b : kBindings)
-            {
-                char from[64], to[96];
-                if (b.binding < kBlocks)
-                {
-                    snprintf(from, sizeof(from), "layout(std140) uniform %s\n", b.name);
-                    snprintf(to, sizeof(to), "layout(std140, set = 0, binding = %u) uniform %s\n", b.binding, b.name);
-                    replaceAll(s, from, to);
-                    continue;
-                }
-                // "uniform sampler2D image;" and the like: whichever kind of sampler it is.
-                snprintf(from, sizeof(from), " %s;", b.name);
-                for (size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + 1))
-                {
-                    const size_t line = s.rfind('\n', at) + 1;
-                    if (s.compare(line, 15, "uniform sampler") == 0)
-                    {
-                        snprintf(to, sizeof(to), "layout(set = 0, binding = %u) ", b.binding);
-                        s.insert(line, to);
-                        at += strlen(to);
-                    }
-                }
-            }
-            return s;
-        }
-
-        // A vertex shader and a fragment shader, GLSL, to SPIR-V by glslang: linked together, so that what passes between
-        // them is placed alike. False, with why, if they can't be.
-        bool compile(const char* vertexSource, const char* fragmentSource, std::vector<u32>& vertex, std::vector<u32>& fragment, char* error, size_t errorSize)
-        {
-            glslang::TShader vs(EShLangVertex), fs(EShLangFragment);
-            glslang::TShader* both[2] = { &vs, &fs };
-            const char* sources[2] = { vertexSource, fragmentSource };
-            glslang::TProgram program;
-            for (u32 i = 0; i < 2; i++)
-            {
-                const EShLanguage stage = i ? EShLangFragment : EShLangVertex;
-                both[i]->setStrings(&sources[i], 1);
-                both[i]->setEnvInput(glslang::EShSourceGlsl, stage, glslang::EShClientVulkan, 100);
-                both[i]->setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_3);
-                both[i]->setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_6);
-                both[i]->setAutoMapLocations(true);
-                if (!both[i]->parse(GetDefaultResources(), 450, false, EShMsgDefault))
-                {
-                    snprintf(error, errorSize, "%s: %s", i ? "fragment" : "vertex", both[i]->getInfoLog());
-                    return false;
-                }
-                program.addShader(both[i]);
-            }
-            if (!program.link(EShMsgDefault) || !program.mapIO())
-            {
-                snprintf(error, errorSize, "%s", program.getInfoLog());
-                return false;
-            }
-            std::vector<unsigned int> words;
-            glslang::GlslangToSpv(*program.getIntermediate(EShLangVertex), words);
-            vertex.assign(words.begin(), words.end());
-            words.clear();
-            glslang::GlslangToSpv(*program.getIntermediate(EShLangFragment), words);
-            fragment.assign(words.begin(), words.end());
-            return !vertex.empty() && !fragment.empty();
-        }
 
         VKAPI_ATTR VkBool32 VKAPI_CALL complain(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT* data, void*)
         {
@@ -485,7 +324,7 @@ void main()
                 }
                 if (m_glslang)
                 {
-                    glslang::FinalizeProcess();
+                    spirv::stop();
                 }
             }
 
@@ -510,7 +349,7 @@ void main()
                     NX_INFO("vulkan: 1.3 is needed");
                     return false;
                 }
-                m_glslang = glslang::InitializeProcess();
+                m_glslang = spirv::start();
                 if (!m_buffers.init(4096, MemTag::Buffer) || !m_pipelines.init(256, MemTag::Buffer) || !m_textures.init(4096, MemTag::Texture) || !m_meshes.init(4096, MemTag::Buffer) || !m_effects.init(128, MemTag::Buffer))
                 {
                     return false;

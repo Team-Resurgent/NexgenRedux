@@ -24,4 +24,13 @@ namespace nx
         void* display = nullptr;     // Display*
         unsigned long window = 0;    // Window
     };
+
+    // What it points to on macOS: the window's view too (an NSView), which Metal draws into through a layer of its own.
+    // OpenGL's context is made only if OpenGL starts, so that the view's layer is Metal's otherwise.
+    struct MacWindow
+    {
+        GlWindow gl;                 // first, so that OpenGL reads it as a GlWindow
+        void* view = nullptr;
+        bool hidden = false;         // not shown: its size is exact, not the screen's pixels
+    };
 }

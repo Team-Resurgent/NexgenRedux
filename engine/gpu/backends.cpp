@@ -16,6 +16,9 @@ namespace nx::gpu
 #if defined(NX_GPU_HAS_VULKAN)
     Device* createVulkanDevice(void* nativeWindow);
 #endif
+#if defined(NX_GPU_HAS_METAL)
+    Device* createMetalDevice(void* nativeWindow);
+#endif
 #if defined(NX_GPU_HAS_GL)
     Device* createGlDevice(void* nativeWindow);
 #endif
@@ -43,6 +46,9 @@ namespace nx::gpu
 #endif
 #if defined(NX_GPU_HAS_VULKAN)
             { "vulkan", createVulkanDevice },
+#endif
+#if defined(NX_GPU_HAS_METAL)
+            { "metal", createMetalDevice },
 #endif
 #if defined(NX_GPU_HAS_GL)
             { "opengl", createGlDevice },

@@ -2182,7 +2182,7 @@ The machine and how it is doing.
 | `string App::get_version() property` | The engine's version, as 1.0.2. |
 | `string App::get_commit() property` | The commit it was built from, short, where that is known (in a release); otherwise empty. |
 | `string App::get_platform() property` | What it is running on. |
-| `string App::get_gpu() property` | What is drawing: d3d11, vulkan, opengl, d3d9 or d3d8. |
+| `string App::get_gpu() property` | What is drawing: d3d11, d3d12, vulkan, metal, opengl, d3d9 or d3d8. |
 | `void App::set_gpu(const string &in) property` | Chooses the GPU to draw with from the next start, one of `gpus`, or "" for the best: kept with the engine's settings, as the player's choice. `--gpu` on the command line goes over it. |
 | `array<string>@ App::get_gpus() property` | The GPUs this build can draw with, the best first. |
 | `string App::get_gpuChosen() property` | The one chosen for the next start, or "" for the best. |

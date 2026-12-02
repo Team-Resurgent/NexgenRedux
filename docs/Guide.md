@@ -1031,7 +1031,7 @@ Alternate shows the same the old way.
 ### Ray tracing
 
 ```cpp
-if (Space::canTrace)                  // Vulkan with ray queries, or Direct3D 12 with DXR 1.1 (UWP too)
+if (Space::canTrace)                  // Vulkan with ray queries, Direct3D 12 with DXR 1.1 (UWP too), or Metal
     Space::rayTracing = true;         // shadows and reflections traced by rays
 Space::rayReflections = true;         // on at first; off, only the shadows are traced
 ball.material(1, 0.02f);              // metal and smooth: a mirror
@@ -1047,7 +1047,9 @@ physically, as a model's parts are. Where the GPU can't, or `rayTracing` is off,
 `Space::traced` says how the last view was drawn. Rays are traced on Vulkan where the GPU has ray queries, and on
 Direct3D 12 where it has DXR 1.1 and shader model 6.5: on Windows, and in the UWP build on Windows (not on the Xbox in
 Developer Mode, which is held to feature level 11_0). Direct3D 12's ray shaders are mesh.hlsl's, compiled by the Windows
-SDK's dxc (`tools/build_shaders.py`), not the GDK's. `NX_NO_RAYS=1` turns them off on either, to compare. A game that lets the player choose keeps the choice itself. The **Ray
+SDK's dxc (`tools/build_shaders.py`), not the GDK's. On a Mac, Metal traces them where the GPU can (Apple silicon, in
+hardware from the M3; macOS 13 and later), from the same GLSL as Vulkan's. `NX_NO_RAYS=1` turns them off on
+any, to compare. A game that lets the player choose keeps the choice itself. The **Ray
 Tracing** showcase is a stage at dusk with a chrome ball, a gold ring, dancers and orbs of light, each casting its own
 shadow; Accept turns the rays off and on.
 
@@ -1880,8 +1882,8 @@ on Khronos' validation, where it is installed, and logs what it finds.
 
 Metal, on macOS, draws the same as OpenGL there, from the same GLSL: glslang makes it SPIR-V, as for Vulkan, and
 SPIRV-Cross makes that Metal's own shading language as the engine starts, compiled by the Mac itself (no Xcode needed).
-It is the first choice on a Mac, with OpenGL after it, which Apple no longer improves. Rays aren't traced on Metal yet:
-`Space::canTrace` is false there, and space is drawn with shadow maps.
+It is the first choice on a Mac, with OpenGL after it, which Apple no longer improves. It traces rays as Vulkan does,
+where the GPU can and macOS is 13 or later.
 
 Direct3D 12, on Windows and in the UWP build (and so on the Xbox in Developer Mode), draws the same as Direct3D 11 from the
 same shaders. `NX_D3D12_CHECK=1` turns on its debug layer, where the Graphics Tools are installed, and logs what it finds.

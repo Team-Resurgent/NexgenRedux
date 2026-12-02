@@ -2,11 +2,13 @@
 // glslang and made Metal's shading language by SPIRV-Cross as it starts (gpu/spirv). It follows Direct3D's ways, which
 // Metal shares: depth from 0 to 1, pictures top row first, y up in clip space with no viewport turned over.
 //
-// It draws what Vulkan does, but rays: the screen, 2D drawing (blending, scissor, stencil), textures and capture; space:
+// It draws what Vulkan does: the screen, 2D drawing (blending, scissor, stencil), textures and capture; space:
 // meshes and their copies, lit as everywhere else, shadows (the sun's, a spotlight's, a light all round's), the sky and
 // shapes by distance; many samples to a pixel; pictures drawn into; effects, blur, bloom, grading, light brighter than
-// white, how a view in space is finished, and particles on the GPU. What is drawn goes into a picture of the engine's own,
-// copied to the window's layer at the end of each frame, so that it can be read back and read by effects.
+// white, how a view in space is finished, particles on the GPU, and space traced by rays where the GPU can (macOS 13 and
+// later: each mesh's triangles in an acceleration structure of their own, the scene's each frame). What is drawn goes
+// into a picture of the engine's own, copied to the window's layer at the end of each frame, so that it can be read back
+// and read by effects.
 //
 // Built without ARC, as the rest of the engine's Objective-C++: what is made with new is released by hand. A command
 // buffer keeps what it uses until it is done, so nothing waits to be let go.
@@ -27,8 +29,10 @@
 #import <QuartzCore/CAMetalLayer.h>
 #include <dispatch/dispatch.h>
 
+#include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -97,6 +101,28 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             bool dynamic = false;
         };
 
+        // A mesh's triangles as rays see them: some of its indices, in an acceleration structure of their own.
+        struct Blas
+        {
+            Mesh mesh;
+            u32 first = 0, count = 0;
+            id<MTLAccelerationStructure> structure = nil;
+            size_t size = 0;
+            bool built = false;
+        };
+
+        // What a ray that hits one thing reads of it: see RayThing in mesh_shaders.h.
+        struct RayRecord
+        {
+            float color[4];
+            float material[4];
+            float emissive[4];
+            u32 where[4];   // its vertices' address, its indices'
+        };
+        static_assert(sizeof(RayRecord) == 64);
+        constexpr u32 kRayThings = 16384;
+        constexpr u32 kNone = 0xFFFFFFFFu;
+
         // A picture of the GPU's own, for passes: what effects read and write between.
         struct Work
         {
@@ -141,6 +167,13 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
         {
             id<MTLBuffer> stream = nil, uniforms = nil, copies = nil;
             size_t used = 0, copied = 0;
+            // The scene as rays see it: its acceleration structure, each thing's place in it and record, and what the
+            // shaders reach only through it (meshes' structures and buffers).
+            id<MTLAccelerationStructure> scene = nil;
+            size_t sceneSize = 0;
+            id<MTLBuffer> instances = nil, records = nil;
+            std::vector<id<MTLResource>> reached;
+            bool traced = false;
         };
 
         enum class Program : u8 { Mesh, MeshCopies, Shadow, ShadowCopies, Sky, Field, Count };
@@ -279,7 +312,15 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         [f.stream release];
                         [f.uniforms release];
                         [f.copies release];
+                        [f.scene release];
+                        [f.instances release];
+                        [f.records release];
                     }
+                    for (Blas& b : m_blas)
+                    {
+                        [b.structure release];
+                    }
+                    [m_scratch release];
                     for (id<MTLSamplerState> s : m_samplers)
                     {
                         [s release];
@@ -348,7 +389,13 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     [m_view setWantsLayer:YES];
                     m_inflight = dispatch_semaphore_create(kFrames);
                     m_bc = [m_device supportsBCTextureCompression];
-                    NX_INFO("metal: %s", [[m_device name] UTF8String]);
+                    // Rays where the GPU traces them from what draws, and macOS gives buffers' addresses (13 and later).
+                    if (@available(macOS 13.0, *))
+                    {
+                        const char* noRays = getenv("NX_NO_RAYS");
+                        m_rays = [m_device supportsRaytracing] && [m_device supportsRaytracingFromRender] && !(noRays && noRays[0] == '1');
+                    }
+                    NX_INFO("metal: %s%s", [[m_device name] UTF8String], m_rays ? ", rays" : "");
                     if (!createFrames() || !createFlat() || !createWhite() || !createSpace())
                     {
                         return false;
@@ -664,7 +711,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     {
                         const char* vertex[6] = { kMeshCommon, kEffectGlslWords, kEffectVertexStart, "\n#line 1\n", source, kEffectVertexMain };
                         const char* fragment[8] = { kMeshCommon, kShade, kMeshFinish, kEffectGlslWords, kEffectSurfaceStart, "\n#line 1\n", source, kEffectSurfaceMain };
-                        fine = build(vertex, 6, fragment, 8, slot.shaders, why, sizeof(why));
+                        fine = build(vertex, 6, fragment, 8, slot.shaders, why, sizeof(why), m_rays);
                     }
                 }
                 if (error && errorSize)
@@ -698,6 +745,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     i++;
                 }
                 m_bound = nil;
+                m_raysBound = false;
                 freeShaders(slot->shaders);
                 m_effects.remove(handle);
             }
@@ -1194,6 +1242,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     Frame& f = m_frames[m_frame];
                     f.used = 0;
                     f.copied = 0;
+                    f.traced = false;
                     m_inFrame = true;
                     m_viewDrawn = false;
                     drawToScreen();
@@ -1372,6 +1421,19 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 if (MeshSlot* m = m_meshes.get(handle))
                 {
                     m_bufferBytes -= m->vertexCount * sizeof(MeshVertex) + m->indexCount * sizeof(u16);
+                    for (size_t i = 0; i < m_blas.size();)
+                    {
+                        if (m_blas[i].mesh == handle)
+                        {
+                            [m_blas[i].structure release];
+                            m_blas[i] = m_blas.back();
+                            m_blas.pop_back();
+                        }
+                        else
+                        {
+                            i++;
+                        }
+                    }
                     [m->vertices release];
                     [m->indices release];
                     m_meshes.remove(handle);
@@ -1394,7 +1456,10 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     const TextureSlot* sky = view.skyPicture ? m_textures.get(view.skyPicture) : nullptr;
                     u.skyInfo[0] = sky ? 1.0f : 0.0f;
                     u.skyInfo[1] = sky ? mipsOf(sky->info.width, sky->info.height) : 0.0f;
-                    u.rayInfo[0] = u.rayInfo[1] = 0;   // no rays here
+                    if (!m_frames[m_frame].traced)
+                    {
+                        u.rayInfo[0] = u.rayInfo[1] = 0;   // nothing to trace this frame
+                    }
                     m_skyPicture = sky ? view.skyPicture : Texture();
                     m_viewOffset = uniforms(&u, sizeof(u));
                     // Nearer than all that was drawn before it: drawing begins again, its depth cleared.
@@ -1440,6 +1505,10 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     bindImages(m_encoder, spaceImagesFor(*texture, draw.repeat, draw.physical ? maps : nullptr, draw.volume, effect));
                     bindBlocks(m_encoder, m_viewOffset, object, 0, effect ? setValues(draw.values, m_viewTime, {}) : 0);
                     [m_encoder setVertexBuffer:m->vertices offset:0 atIndex:kMetalVertices];
+                    if (!m_shadowing)
+                    {
+                        bindRays();
+                    }
                     if (m_copies)
                     {
                         Frame& f = m_frames[m_frame];
@@ -1495,6 +1564,25 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
             u32 shadowLayers() const override { return 3; }
             bool pointShadows() const override { return true; }
+            bool rayTracing() const override { return m_rays; }
+
+            // The scene as rays see it this frame: each thing's triangles in a structure of their own (made once, or
+            // again each frame for a mesh that moves), and this frame's of them all, where each is.
+            bool traceScene(const RayThing* things, u32 count) override
+            {
+                if (!m_rays || !m_inFrame || m_shadowing || things == nullptr || count > kRayThings)
+                {
+                    return false;
+                }
+                if (@available(macOS 13.0, *))
+                {
+                    @autoreleasepool
+                    {
+                        return trace(things, count);
+                    }
+                }
+                return false;
+            }
 
             // Into a layer of the shadow map, or (for the faces of a light all round, layers 3 to 8) a quarter of the
             // fourth or fifth.
@@ -1524,6 +1612,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     d.depthAttachment.clearDepth = 1.0;
                     m_encoder = [[m_commands renderCommandEncoderWithDescriptor:d] retain];
                     m_bound = nil;
+                    m_raysBound = false;
                     const double size = tile < 0 ? kShadowSize : kShadowSize / 2;
                     const double x = tile < 0 ? 0.0 : (tile % 2) * (kShadowSize / 2);
                     const double y = tile < 0 ? 0.0 : (tile / 2) * (kShadowSize / 2);
@@ -1653,12 +1742,239 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 return m_screen && m_depth;
             }
 
+            // --- Rays ---
+
+            bool trace(const RayThing* things, u32 count) API_AVAILABLE(macos(13.0))
+            {
+                Frame& f = m_frames[m_frame];
+                endScreen();
+                // Each thing's: found, or made.
+                std::vector<u32> which(count, kNone);
+                std::vector<u32> building;
+                for (u32 i = 0; i < count; i++)
+                {
+                    const RayThing& t = things[i];
+                    const MeshSlot* m = m_meshes.get(t.mesh);
+                    if (m == nullptr || t.first >= m->indexCount)
+                    {
+                        continue;
+                    }
+                    const u32 n = t.count ? std::min(t.count, m->indexCount - t.first) : m->indexCount - t.first;
+                    if (n < 3)
+                    {
+                        continue;
+                    }
+                    u32 at = kNone;
+                    for (u32 b = 0; b < m_blas.size() && at == kNone; b++)
+                    {
+                        at = m_blas[b].mesh == t.mesh && m_blas[b].first == t.first && m_blas[b].count == n ? b : kNone;
+                    }
+                    if (at == kNone)
+                    {
+                        Blas made;
+                        made.mesh = t.mesh;
+                        made.first = t.first;
+                        made.count = n;
+                        m_blas.push_back(made);
+                        at = static_cast<u32>(m_blas.size() - 1);
+                    }
+                    which[i] = at;
+                    // Made once; a mesh that moves, again each frame it is traced.
+                    if ((!m_blas[at].built || m->dynamic) && std::find(building.begin(), building.end(), at) == building.end())
+                    {
+                        building.push_back(at);
+                    }
+                }
+                if (!buildMeshes(building))
+                {
+                    return false;
+                }
+                // Each thing where it is, and what it is.
+                if (f.instances == nil)
+                {
+                    f.instances = [m_device newBufferWithLength:kRayThings * sizeof(MTLAccelerationStructureUserIDInstanceDescriptor) options:MTLResourceStorageModeShared];
+                    f.records = [m_device newBufferWithLength:kRayThings * sizeof(RayRecord) options:MTLResourceStorageModeShared];
+                    if (f.instances == nil || f.records == nil)
+                    {
+                        return false;
+                    }
+                }
+                MTLAccelerationStructureUserIDInstanceDescriptor* out = static_cast<MTLAccelerationStructureUserIDInstanceDescriptor*>([f.instances contents]);
+                RayRecord* records = static_cast<RayRecord*>([f.records contents]);
+                NSMutableArray* structures = [NSMutableArray array];
+                std::vector<u32> slotOf(m_blas.size(), kNone);
+                f.reached.clear();
+                u32 placed = 0;
+                for (u32 i = 0; i < count; i++)
+                {
+                    if (which[i] == kNone || !m_blas[which[i]].built)
+                    {
+                        continue;
+                    }
+                    const RayThing& t = things[i];
+                    const MeshSlot& m = *m_meshes.get(t.mesh);
+                    const u32 b = which[i];
+                    if (slotOf[b] == kNone)
+                    {
+                        slotOf[b] = static_cast<u32>([structures count]);
+                        [structures addObject:m_blas[b].structure];
+                        f.reached.push_back(m_blas[b].structure);
+                        f.reached.push_back(m.vertices);
+                        f.reached.push_back(m.indices);
+                    }
+                    MTLAccelerationStructureUserIDInstanceDescriptor& one = out[placed];
+                    memset(&one, 0, sizeof(one));
+                    for (u32 col = 0; col < 4; col++)
+                    {
+                        for (u32 row = 0; row < 3; row++)
+                        {
+                            one.transformationMatrix.columns[col].elements[row] = t.world.m[col * 4 + row];
+                        }
+                    }
+                    one.options = MTLAccelerationStructureInstanceOptionDisableTriangleCulling | MTLAccelerationStructureInstanceOptionOpaque;
+                    one.mask = t.glows ? 0x02 : 0x01;   // shadows are cast by the first, reflections show both
+                    one.accelerationStructureIndex = slotOf[b];
+                    one.userID = placed;
+                    RayRecord& r = records[placed];
+                    const float color[4] = { t.color.r, t.color.g, t.color.b, t.color.a };
+                    const float emissive[4] = { t.emissive.r, t.emissive.g, t.emissive.b, 0 };
+                    memcpy(r.color, color, sizeof(color));
+                    memcpy(r.emissive, emissive, sizeof(emissive));
+                    r.material[0] = t.metal;
+                    r.material[1] = t.rough;
+                    memcpy(&r.material[2], &t.first, 4);
+                    r.material[3] = 0;
+                    const u64 vertices = [m.vertices gpuAddress], indices = [m.indices gpuAddress];
+                    r.where[0] = static_cast<u32>(vertices);
+                    r.where[1] = static_cast<u32>(vertices >> 32);
+                    r.where[2] = static_cast<u32>(indices);
+                    r.where[3] = static_cast<u32>(indices >> 32);
+                    placed++;
+                }
+                if (placed == 0)
+                {
+                    return false;
+                }
+                // This frame's scene, of them all.
+                MTLInstanceAccelerationStructureDescriptor* top = [MTLInstanceAccelerationStructureDescriptor descriptor];
+                top.instanceDescriptorBuffer = f.instances;
+                top.instanceCount = placed;
+                top.instancedAccelerationStructures = structures;
+                top.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeUserID;
+                const MTLAccelerationStructureSizes sizes = [m_device accelerationStructureSizesWithDescriptor:top];
+                if (f.scene == nil || f.sceneSize < sizes.accelerationStructureSize)
+                {
+                    [f.scene release];
+                    f.sceneSize = sizes.accelerationStructureSize + sizes.accelerationStructureSize / 2;
+                    f.scene = [m_device newAccelerationStructureWithSize:f.sceneSize];
+                }
+                if (f.scene == nil || !scratchOf(sizes.buildScratchBufferSize))
+                {
+                    f.sceneSize = 0;
+                    return false;
+                }
+                id<MTLAccelerationStructureCommandEncoder> e = [m_commands accelerationStructureCommandEncoder];
+                [e buildAccelerationStructure:f.scene descriptor:top scratchBuffer:m_scratch scratchBufferOffset:0];
+                [e endEncoding];
+                f.traced = true;
+                return true;
+            }
+
+            // Meshes' structures, built (again) in one go, each with scratch of its own.
+            bool buildMeshes(const std::vector<u32>& building) API_AVAILABLE(macos(13.0))
+            {
+                if (building.empty())
+                {
+                    return true;
+                }
+                std::vector<MTLPrimitiveAccelerationStructureDescriptor*> made;
+                std::vector<size_t> scratchAt;
+                size_t scratch = 0;
+                for (u32 at : building)
+                {
+                    Blas& b = m_blas[at];
+                    const MeshSlot& m = *m_meshes.get(b.mesh);
+                    MTLAccelerationStructureTriangleGeometryDescriptor* g = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
+                    g.vertexBuffer = m.vertices;
+                    g.vertexStride = sizeof(MeshVertex);
+                    g.vertexFormat = MTLAttributeFormatFloat3;
+                    g.indexBuffer = m.indices;
+                    g.indexBufferOffset = static_cast<NSUInteger>(b.first) * sizeof(u16);
+                    g.indexType = MTLIndexTypeUInt16;
+                    g.triangleCount = b.count / 3;
+                    g.opaque = YES;
+                    MTLPrimitiveAccelerationStructureDescriptor* d = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+                    d.geometryDescriptors = @[ g ];
+                    if (m.dynamic)
+                    {
+                        d.usage = MTLAccelerationStructureUsagePreferFastBuild;
+                    }
+                    const MTLAccelerationStructureSizes sizes = [m_device accelerationStructureSizesWithDescriptor:d];
+                    if (b.structure == nil || b.size < sizes.accelerationStructureSize)
+                    {
+                        [b.structure release];
+                        b.size = sizes.accelerationStructureSize;
+                        b.structure = [m_device newAccelerationStructureWithSize:b.size];
+                        b.built = false;
+                        if (b.structure == nil)
+                        {
+                            b.size = 0;
+                            return false;
+                        }
+                    }
+                    made.push_back(d);
+                    scratchAt.push_back(scratch);
+                    scratch += (sizes.buildScratchBufferSize + 255) / 256 * 256;
+                }
+                if (!scratchOf(scratch))
+                {
+                    return false;
+                }
+                id<MTLAccelerationStructureCommandEncoder> e = [m_commands accelerationStructureCommandEncoder];
+                for (size_t k = 0; k < building.size(); k++)
+                {
+                    [e buildAccelerationStructure:m_blas[building[k]].structure descriptor:made[k] scratchBuffer:m_scratch scratchBufferOffset:scratchAt[k]];
+                    m_blas[building[k]].built = true;
+                }
+                [e endEncoding];
+                return true;
+            }
+
+            bool scratchOf(size_t bytes)
+            {
+                if (m_scratch && [m_scratch length] >= bytes)
+                {
+                    return true;
+                }
+                [m_scratch release];
+                m_scratch = [m_device newBufferWithLength:std::max<size_t>(bytes + bytes / 2, 65536) options:MTLResourceStorageModePrivate];
+                return m_scratch != nil;
+            }
+
+            // The scene, each thing's record, and what they reach, for this encoder's draws: once each.
+            void bindRays()
+            {
+                const Frame& f = m_frames[m_frame];
+                if (!f.traced || m_raysBound || m_encoder == nil)
+                {
+                    return;
+                }
+                if (@available(macOS 13.0, *))
+                {
+                    [m_encoder setFragmentBuffer:f.records offset:0 atIndex:kMetalRecords];
+                    [m_encoder setFragmentAccelerationStructure:f.scene atBufferIndex:kMetalScene];
+                    [m_encoder useResources:f.reached.data() count:f.reached.size() usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+                    m_raysBound = true;
+                }
+            }
+
             // --- Shaders ---
 
             // Two shaders, OpenGL's GLSL made Metal's, compiled together.
-            bool build(const char* const* vertex, u32 vertexCount, const char* const* fragment, u32 fragmentCount, Shaders& out, char* error, size_t errorSize)
+            bool build(const char* const* vertex, u32 vertexCount, const char* const* fragment, u32 fragmentCount, Shaders& out, char* error, size_t errorSize,
+                       bool rays = false)
             {
-                const std::string vs = vulkanShader(vertex, vertexCount), fs = vulkanShader(fragment, fragmentCount);
+                const std::string vs = vulkanShader(vertex, vertexCount), fs = vulkanShader(fragment, fragmentCount, rays);
                 std::vector<u32> v, f;
                 std::string vm, fm;
                 if (!compile(vs.c_str(), fs.c_str(), v, f, error, errorSize) || !toMetal(v, false, vm, error, errorSize) || !toMetal(f, true, fm, error, errorSize))
@@ -1722,8 +2038,20 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 {
                     const char* vertex[3] = { kMeshCommon, sources[p].vertex[0], sources[p].vertex[1] };
                     const char* fragment[4] = { kMeshCommon, sources[p].shading[0], sources[p].shading[1], sources[p].fragment };
-                    if (!build(vertex, 3, fragment, 4, m_space[p], error, sizeof(error)))
+                    if (!build(vertex, 3, fragment, 4, m_space[p], error, sizeof(error), m_rays))
                     {
+                        if (m_rays)
+                        {
+                            // Without rays, then, as everywhere else.
+                            NX_WARN("metal: space's shader %u wouldn't compile with rays: %.1500s", p, error);
+                            for (Shaders& s : m_space)
+                            {
+                                freeShaders(s);
+                            }
+                            m_rays = false;
+                            p = static_cast<u32>(-1);
+                            continue;
+                        }
                         NX_ERROR("metal: space's shader %u wouldn't compile: %.1500s", p, error);
                         return false;
                     }
@@ -2226,6 +2554,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 d.stencilAttachment.clearStencil = 0;
                 m_encoder = [[m_commands renderCommandEncoderWithDescriptor:d] retain];
                 m_bound = nil;
+                m_raysBound = false;
             }
 
             void endScreen()
@@ -2236,6 +2565,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     [m_encoder release];
                     m_encoder = nil;
                     m_bound = nil;
+                    m_raysBound = false;
                 }
             }
 
@@ -2686,6 +3016,10 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             id<MTLCommandBuffer> m_commands = nil, m_lastCommands = nil;
             id<MTLRenderCommandEncoder> m_encoder = nil;
             id<MTLRenderPipelineState> m_bound = nil;
+            bool m_rays = false;           // traced by rays, where the GPU can
+            bool m_raysBound = false;      // the scene given to this encoder
+            std::vector<Blas> m_blas;
+            id<MTLBuffer> m_scratch = nil;   // what structures are built with
             bool m_inFrame = false;
             u32 m_streamed = 0;
 

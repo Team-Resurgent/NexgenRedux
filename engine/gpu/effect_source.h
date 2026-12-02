@@ -51,6 +51,11 @@ namespace nx::gpu::shaders
 #define ddx dFdx
 #define ddy dFdy
 #define saturate(x) clamp(x, 0.0, 1.0)
+// GLSL's old noise functions, which Apple's still has: an effect's own of those names are its own.
+#define noise1 nx_noise1
+#define noise2 nx_noise2
+#define noise3 nx_noise3
+#define noise4 nx_noise4
 uniform sampler2D effectExtra1;
 uniform sampler2D effectExtra2;
 vec4 extra1(vec2 uv) { return texture(effectExtra1, uv); }

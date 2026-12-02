@@ -349,7 +349,18 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     m_inflight = dispatch_semaphore_create(kFrames);
                     m_bc = [m_device supportsBCTextureCompression];
                     NX_INFO("metal: %s", [[m_device name] UTF8String]);
-                    return createFrames() && createFlat() && createWhite() && createSpace();
+                    if (!createFrames() || !createFlat() || !createWhite() || !createSpace())
+                    {
+                        return false;
+                    }
+                    // Its size from the start, as OpenGL's: what is made before the first frame (fonts among it) is
+                    // made for the screen's real pixels.
+                    u32 w = 0, h = 0;
+                    if (window->gl.size)
+                    {
+                        window->gl.size(window->gl.user, w, h);
+                    }
+                    return w == 0 || h == 0 || createScreen(w, h);
                 }
             }
 

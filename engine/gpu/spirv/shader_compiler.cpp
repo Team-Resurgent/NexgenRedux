@@ -164,6 +164,25 @@ namespace nx::gpu::spirv
                 b.msl_sampler = sampler;
                 msl.add_msl_resource_binding(b);
             };
+            // Names Metal's own library has, which a shader may use as its own (a game's effect with a "level"):
+            // renamed, where SPIRV-Cross doesn't already.
+            static const char* const kTaken[] = { "level", "bias", "gradient2d", "gradient3d", "gradientcube", "min_lod_clamp", "access",
+                                                  "texture", "sampler", "filter", "address", "coord", "compare_func", "mip_filter",
+                                                  "mag_filter", "min_filter", "s_address", "t_address", "r_address", "lod_options" };
+            for (u32 id = 1; id < msl.get_current_id_bound(); id++)
+            {
+                // A function's has its arguments after it, as glslang names them: "level(vf2;".
+                const std::string& full = msl.get_name(id);
+                const std::string name = full.substr(0, full.find('('));
+                for (const char* taken : kTaken)
+                {
+                    if (name == taken)
+                    {
+                        msl.set_name(id, name + "_");
+                        break;
+                    }
+                }
+            }
             const spirv_cross::ShaderResources resources = msl.get_shader_resources();
             for (const spirv_cross::Resource& r : resources.uniform_buffers)
             {

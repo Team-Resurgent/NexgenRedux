@@ -6,3 +6,7 @@
 	path = NexgenRedux-Media
 	url = https://github.com/Team-Resurgent/NexgenRedux-Media.git
 	branch = main
+[submodule "engine/third_party"]
+	path = engine/third_party
+	url = https://github.com/Team-Resurgent/NexgenRedux-ThirdParty.git
+	branch = main

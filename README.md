@@ -207,6 +207,7 @@ The Xbox build needs [RXDK](https://github.com/Team-Resurgent/RXDK-VSCode).
 | `docs/` | [The guide](docs/Guide.md) and [the script reference](docs/ScriptReference.md) |
 | `NexgenRedux-Docs` | The [documentation site](https://team-resurgent.github.io/NexgenRedux-Docs/) (submodule) |
 | `NexgenRedux-Media` | The demos: their scripts, pictures and sounds (submodule; needed to build) |
+| `engine/third_party` | [The libraries the engine is built with](https://github.com/Team-Resurgent/NexgenRedux-ThirdParty) (submodule; needed to build) |
 
 Clone with the submodules:
 
@@ -221,5 +222,6 @@ Nexgen Redux is by Team Resurgent: EqUiNoX, HoRnEyDvL and RetroMura.
 The engine includes unmodified copies of [AngelScript](https://www.angelcode.com/angelscript/),
 [SSFN](https://gitlab.com/bztsrc/scalable-font2), [cgltf](https://github.com/jkuhlmann/cgltf), [ufbx](https://github.com/ufbx/ufbx), [stb](https://github.com/nothings/stb),
 [miniaudio](https://miniaud.io), [dr_libs](https://github.com/mackron/dr_libs), [pl_mpeg](https://github.com/phoboslab/pl_mpeg),
-[Mbed TLS](https://github.com/Mbed-TLS/mbedtls), and [libogg](https://github.com/xiph/ogg), [libvorbis](https://github.com/xiph/vorbis) and [Brotli](https://github.com/google/brotli)'s decoder for the cook tool, under their own licences in
-`engine/third_party`.
+[Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [glslang](https://github.com/KhronosGroup/glslang), [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross),
+[Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers), [volk](https://github.com/zeux/volk), and [libogg](https://github.com/xiph/ogg), [libvorbis](https://github.com/xiph/vorbis) and [Brotli](https://github.com/google/brotli)'s decoder for the cook tool, under their own licences in
+`engine/third_party`, a submodule of its own ([NexgenRedux-ThirdParty](https://github.com/Team-Resurgent/NexgenRedux-ThirdParty)).

@@ -1,1 +1,0 @@
-vulkan-sdk-1.4.363.0, from https://github.com/KhronosGroup/Vulkan-Headers (the C headers only)

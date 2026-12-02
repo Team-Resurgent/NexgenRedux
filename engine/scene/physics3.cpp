@@ -1,4 +1,5 @@
 #include "scene/space.h"
+#include "scene/hulls.h"
 #include "scene/world.h"
 
 #include <algorithm>
@@ -88,6 +89,11 @@ namespace nx
             half = times((c.model->high - c.model->low) * 0.5f, size);
             from = (c.model->low + c.model->high) * 0.5f;
         }
+        else if (c.shape == Shape3::Hull && c.hulls)
+        {
+            half = times((c.hulls->high - c.hulls->low) * 0.5f, size);
+            from = (c.hulls->low + c.hulls->high) * 0.5f;
+        }
         middle = m_spatials[m_world.m_entities[c.owner].parts3[0]].world.transformPoint(from);
     }
 
@@ -106,6 +112,7 @@ namespace nx
         r.axes[1] = c.axes[1];
         r.axes[2] = c.axes[2];
         r.model = c.model;
+        r.hulls = c.hulls;
         r.size = c.size;
         r.together = c.together;
         r.low = c.at - c.reach;
@@ -127,11 +134,13 @@ namespace nx
         Collider3& c = const_cast<Collider3&>(collider);
         const u32 version = m_spatials[m_world.m_entities[c.owner].parts3[0]].version;
         const ModelData* model = c.shape == Shape3::Shell ? shellModel(c.owner) : nullptr;
-        if (c.version == version && c.model == model)
+        const HullSet* hulls = c.shape != Shape3::Hull ? nullptr : c.hulls ? c.hulls : hullsFor(c.owner, c.hullPoints, c.hullPieces);
+        if (c.version == version && c.model == model && c.hulls == hulls)
         {
             return;
         }
         c.model = model;
+        c.hulls = hulls;
         Rigid r = {};
         r.shape = c.shape;
         place(c, r.place, r.turn, r.half);
@@ -150,6 +159,11 @@ namespace nx
             const Vec3 half = (model->high - model->low) * 0.5f;
             c.size = { half.x > 1e-5f ? r.half.x / half.x : 1, half.y > 1e-5f ? r.half.y / half.y : 1, half.z > 1e-5f ? r.half.z / half.z : 1 };
         }
+        else if (hulls)
+        {
+            const Vec3 half = (hulls->high - hulls->low) * 0.5f;
+            c.size = { half.x > 1e-5f ? r.half.x / half.x : 1, half.y > 1e-5f ? r.half.y / half.y : 1, half.z > 1e-5f ? r.half.z / half.z : 1 };
+        }
     }
 
     void Space::shapeRigid(Rigid& r)
@@ -162,7 +176,7 @@ namespace nx
         {
             reach = Vec3(1, 1, 1) * r.half.x;
         }
-        else if (r.shape == Shape3::Box || r.shape == Shape3::Shell)
+        else if (r.shape == Shape3::Box || r.shape == Shape3::Shell || r.shape == Shape3::Hull)
         {
             reach = absolute(r.axes[0]) * r.half.x + absolute(r.axes[1]) * r.half.y + absolute(r.axes[2]) * r.half.z;
         }
@@ -205,7 +219,7 @@ namespace nx
                 }
                 else
                 {
-                    square = r.shape == Shape3::Box ? times(r.half, r.half) : Vec3(r.half.x * r.half.x * 0.8f, r.half.y * r.half.y * 0.8f, r.half.x * r.half.x * 0.8f);
+                    square = r.shape == Shape3::Box || r.shape == Shape3::Hull ? times(r.half, r.half) : Vec3(r.half.x * r.half.x * 0.8f, r.half.y * r.half.y * 0.8f, r.half.x * r.half.x * 0.8f);
                     const float third = b.mass / 3;
                     r.inverseInertia = { 1 / (third * (square.y + square.z)), 1 / (third * (square.x + square.z)), 1 / (third * (square.x + square.y)) };
                 }
@@ -293,6 +307,29 @@ namespace nx
 
     u32 Space::touchPair(const Rigid& a, const Rigid& b, Contact (&contacts)[4])
     {
+        if (a.shape == Shape3::Hull || b.shape == Shape3::Hull)
+        {
+            const bool first = a.shape == Shape3::Hull;
+            const Rigid& hull = first ? a : b;
+            const Rigid& other = first ? b : a;
+            u32 count;
+            if (hull.hulls == nullptr && other.shape != Shape3::Hull && other.shape != Shape3::Shell)
+            {
+                // Until what it looks like has come, a box.
+                Rigid box = hull;
+                box.shape = Shape3::Box;
+                return first ? touchPair(box, b, contacts) : touchPair(a, box, contacts);
+            }
+            count = other.shape == Shape3::Shell ? touchHullTriangles(hull, other, contacts) : touchHull(hull, other, contacts);
+            if (!first)
+            {
+                for (u32 i = 0; i < count; i++)
+                {
+                    contacts[i].normal = -contacts[i].normal;
+                }
+            }
+            return count;
+        }
         if (a.shape == Shape3::Shell || b.shape == Shape3::Shell)
         {
             if (a.shape == b.shape)
@@ -614,6 +651,15 @@ namespace nx
             const Vec3 reach = a.axes[1] * (a.half.y - a.half.x);
             add(a.place - reach, a.half.x);
             add(a.place + reach, a.half.x);
+        }
+        else if (a.shape == Shape3::Hull && a.hulls)
+        {
+            Vec3 corners[256];
+            const u32 found = hullCorners(a, corners, 256);
+            for (u32 i = 0; i < found; i++)
+            {
+                add(corners[i], 0);
+            }
         }
         else
         {
@@ -1355,6 +1401,10 @@ namespace nx
             {
                 t = rayShell(r, from, way, best, n);
             }
+            else if (r.shape == Shape3::Hull && r.hulls)
+            {
+                t = rayHull(r, from, way, best, n);
+            }
             else
             {
                 const Vec3 d = from - r.place;
@@ -1578,7 +1628,7 @@ namespace nx
         {
             Rigid r;
             makeRigid(*c, r);
-            const float reach = r.shape == Shape3::Box ? (r.half.x + r.half.y + r.half.z) / 3 : r.half.x;
+            const float reach = r.shape == Shape3::Box || r.shape == Shape3::Hull ? (r.half.x + r.half.y + r.half.z) / 3 : r.half.x;
             b->spin = b->spin + (*at - r.place).cross(impulse) * (1 / (0.5f * b->mass * reach * reach));
         }
     }

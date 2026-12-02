@@ -219,6 +219,12 @@ namespace nx
         }
     }
 
+    // The same, for elsewhere: convex.cpp's hulls against a shell.
+    void Space::shellTriangles(const Rigid& shell, const Vec3& low, const Vec3& high, void (*visit)(const Vec3 (&)[3], void*), void* data)
+    {
+        eachTriangle(shell, low, high, [&](const Vec3 (&p)[3]) { visit(p, data); });
+    }
+
     u32 Space::touchShell(const Rigid& a, const Rigid& shell, Contact (&contacts)[4])
     {
         if (shell.model == nullptr)

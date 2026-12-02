@@ -488,6 +488,7 @@ float4 effect(float2 uv, float4 color)
     void Space::clear()
     {
         m_decals.clear();
+        freeHulls();
         if (m_navMesh && m_solids)
         {
             m_solids->device()->destroyMesh(m_navMesh);

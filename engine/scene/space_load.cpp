@@ -1,4 +1,5 @@
 #include "scene/space.h"
+#include "scene/hulls.h"
 #include "scene/world.h"
 #include "platform/platform.h"
 
@@ -270,6 +271,24 @@ namespace nx
                     c->group = static_cast<u8>(group);
                     c->hits = static_cast<u16>(hits);
                     c->wall = json["wall"].flag();
+                }
+            }
+            else if (is("convex"))
+            {
+                // true, or [corners, pieces]
+                Collider3* c = v.flag() || v[0u].exists() ? collider(id) : nullptr;
+                if (c)
+                {
+                    const float points = v[0u].number(24), pieces = v[1u].number(8);
+                    c->shape = Shape3::Hull;
+                    c->half = { 0.5f, 0.5f, 0.5f };
+                    c->hulls = nullptr;
+                    c->hullPoints = static_cast<u8>(points < 4 ? 4 : points > kHullPointsMost ? kHullPointsMost : points);
+                    c->hullPieces = static_cast<u8>(pieces < 1 ? 1 : pieces > kHullPiecesMost ? kHullPiecesMost : pieces);
+                    c->group = static_cast<u8>(group);
+                    c->hits = static_cast<u16>(hits);
+                    c->wall = json["wall"].flag();
+                    c->middle = triple(json["colliderAt"], {});
                 }
             }
             else if (is("mass") || is("friction") || is("bounce") || is("gravity") || is("drag") || is("walker"))

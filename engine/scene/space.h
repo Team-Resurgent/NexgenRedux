@@ -134,7 +134,8 @@ namespace nx
         }
     };
 
-    enum class Shape3 : u8 { Sphere, Box, Capsule, Shell };   // a shell is the triangles of its model
+    enum class Shape3 : u8 { Sphere, Box, Capsule, Shell, Hull };   // a shell is the triangles of its model; a hull, convex round it
+    struct HullSet;
 
     // Where something is. An entity that has one is in space rather than on the plane.
     struct Spatial
@@ -274,6 +275,8 @@ namespace nx
         Vec3 axes[3];
         const ModelData* model;  // a shell's, once it has arrived
         Vec3 size;
+        const HullSet* hulls;    // a hull's, once what it looks like has arrived
+        u8 hullPoints, hullPieces;
     };
 
     struct Body3
@@ -735,7 +738,8 @@ namespace nx
             Vec3 half;
             Vec3 axes[3];
             const ModelData* model;
-            Vec3 size;         // a shell's
+            const HullSet* hulls;
+            Vec3 size;         // a shell's or a hull's
             float inverseMass;
             Vec3 inverseInertia;  // along its own axes
             float friction, bounce;
@@ -899,8 +903,25 @@ namespace nx
         template <typename F>
         static void eachTriangle(const Rigid& shell, const Vec3& low, const Vec3& high, const F& visit);
         static u32 touchShell(const Rigid& a, const Rigid& shell, Contact (&contacts)[4]);
+        static void shellTriangles(const Rigid& shell, const Vec3& low, const Vec3& high, void (*visit)(const Vec3 (&)[3], void*), void* data);
         static float rayShell(const Rigid& shell, const Vec3& from, const Vec3& way, float most, Vec3& normal);
         const ModelData* shellModel(u32 owner) const;
+
+        // convex.cpp
+        struct HullCache
+        {
+            const void* source;
+            u32 points, pieces;
+            HullSet* set;
+            gpu::Mesh mesh;
+        };
+        static u32 touchHull(const Rigid& a, const Rigid& b, Contact (&contacts)[4]);
+        static u32 touchHullTriangles(const Rigid& a, const Rigid& shell, Contact (&contacts)[4]);
+        static float rayHull(const Rigid& r, const Vec3& from, const Vec3& way, float most, Vec3& normal);
+        static u32 hullCorners(const Rigid& r, Vec3* out, u32 room);
+        const HullSet* hullsFor(u32 owner, u32 points, u32 pieces) const;
+        gpu::Mesh hullMesh(const HullSet* set) const;
+        void freeHulls();
 
         // sculpt.cpp
         struct Brush
@@ -982,6 +1003,7 @@ namespace nx
         GrowArray<Appearance> m_appearances;
         GrowArray<Light3> m_lights;
         GrowArray<Collider3> m_colliders;
+        GrowArray<HullCache> m_hullCache;
         GrowArray<Body3> m_bodies;
         GrowArray<Joint3> m_joints3;
         GrowArray<u32> m_rigidOf;     // each entity's place in m_rigid this step, for joints

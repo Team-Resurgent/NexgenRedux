@@ -759,6 +759,21 @@ A **walker** stays upright, slides along walls, climbs small steps and pushes wh
 its y so that it falls. Something with **mass** is a rigid body, as on the plane, with a `sphere`, `cube` or `capsule` collider; a
 collider with `wall` stops both. `Space::raycast` says what is on a line, including the land.
 
+For anything else, `convex` gives it a collider the shape of what it looks like, made once from its model, mesh or solid and
+kept for every other thing that looks the same:
+
+```cpp
+rock.convex(24);        // one hull round it, with 24 corners at most: fewer is quicker, more fits closer
+bowl.convex(32, 8);     // what bends inward is split into up to 8 hulls, so things fall into it
+crate.mass = 2;         // and it moves: what is flat rests flat, what is round tumbles
+```
+
+Corners are 4 to 64 for each hull, pieces 1 to 32. A bowl, an arch or a ring is split only where that makes its hulls fit much
+closer, so something round all the way, as a rock, stays one hull whatever pieces says. Hulls touch every other collider, the land
+and the blocks, and rays and `sphereCast` find them. They are made when the model has come; until then, it is a box its size. A
+model that bends keeps the hull of how it stands. `Space::showShapes` draws them. The showcase's **Convex Hulls** screen drops
+things of every shape into a ring lying down and through one standing up, with them split and not.
+
 ### A world that streams
 
 `Space::endlessLand` has no edge. Regions of 32 squares are made in the background as the camera comes near and go as it leaves. Ask
@@ -790,6 +805,7 @@ A region may come from a file, or be made up from its numbers so that it is the 
 | `sphere`, `cube`, `capsule`, `colliderAt`, `group`, `hits`, `wall` | Its collider |
 | `mass`, `friction`, `bounce`, `gravity`, `drag`, `walker` | How it moves |
 | `exact` | Every triangle of its model is its collider |
+| `convex` | `true`, or `[corners, pieces]`: hulls round what it looks like, as `convex` |
 | `moves`, `seconds`, `pathTime` | It goes that far and back again, for ever, and takes walkers along |
 | `sound`, `reach`, `volume` | Something to hear from where it is, over and over |
 | `behaviour` | A class in the script |

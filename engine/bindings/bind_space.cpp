@@ -1,5 +1,6 @@
 #include "base/json_value.h"
 #include "bindings/script_refs.h"
+#include "scene/hulls.h"
 
 #include <scriptarray/scriptarray.h>
 
@@ -545,12 +546,22 @@ namespace nx
                 c->half = { half.x > 0.001f ? half.x : 0.001f, half.y > 0.001f ? half.y : 0.001f, half.z > 0.001f ? half.z : 0.001f };
                 c->group = static_cast<u8>(group);
                 c->hits = static_cast<u16>(hits);
+                c->hulls = nullptr;
             }
         }
         void entitySphere(float radius, u32 group, u32 hits, EntityRef* e) { collide(e, Shape3::Sphere, { radius, radius, radius }, group, hits); }
         void entityCube(const Vec3& size, u32 group, u32 hits, EntityRef* e) { collide(e, Shape3::Box, size * 0.5f, group, hits); }
         void entityCapsule(float radius, float height, u32 group, u32 hits, EntityRef* e) { collide(e, Shape3::Capsule, { radius, height * 0.5f, radius }, group, hits); }
         void entityExact(u32 group, u32 hits, EntityRef* e) { collide(e, Shape3::Shell, { 0.01f, 0.01f, 0.01f }, group, hits); }
+        void entityConvex(u32 points, u32 pieces, u32 group, u32 hits, EntityRef* e)
+        {
+            collide(e, Shape3::Hull, { 0.5f, 0.5f, 0.5f }, group, hits);
+            if (Collider3* c = e->world ? e->world->space().getCollider(e->id) : nullptr)
+            {
+                c->hullPoints = static_cast<u8>(points < 4 ? 4 : points > kHullPointsMost ? kHullPointsMost : points);
+                c->hullPieces = static_cast<u8>(pieces < 1 ? 1 : pieces > kHullPiecesMost ? kHullPiecesMost : pieces);
+            }
+        }
         void setColliderAt(const Vec3& v, EntityRef* e) { if (Collider3* c = e->world ? e->world->space().getCollider(e->id) : nullptr) c->middle = v; }
 
         // --- Space:: ---
@@ -1102,6 +1113,7 @@ namespace nx
         b.method("void cube(const Vec3 &in size, uint group = 0, uint hits = 0)", NX_OBJ_LAST(entityCube), "The same with a box, which turns with it.");
         b.method("void capsule(float radius, float height, uint group = 0, uint hits = 0)", NX_OBJ_LAST(entityCapsule), "The same with an upright cylinder with round ends, included in its height.");
         b.method("void exact(uint group = 0, uint hits = 0)", NX_OBJ_LAST(entityExact), "The same with every triangle of its model, from both sides, so that what has an inside can be gone into. For walls: what moves is a box instead, as is a model with bones.");
+        b.method("void convex(uint points = 24, uint pieces = 8, uint group = 0, uint hits = 0)", NX_OBJ_LAST(entityConvex), "The same with a convex shape round its model, mesh or solid, with no more than points corners (4 to 64), made once and kept. With pieces above 1, what bends inward (a bowl, an arch, a torus) is split into up to that many, each convex, so things go into it. It moves as well as stands: what is round tumbles, what is flat rests flat.");
         b.method("Vec3 get_colliderAt() const property", NX_OBJ_LAST(getColliderAt), "Where its collider is, from its place.");
         b.method("void set_colliderAt(const Vec3 &in) property", NX_OBJ_LAST(setColliderAt), "Moves its collider from its place: up by half its height, for something whose place is at its feet.");
 

@@ -1,4 +1,5 @@
 #include "scene/space.h"
+#include "scene/hulls.h"
 #include "scene/world.h"
 
 #include <math.h>
@@ -148,6 +149,15 @@ namespace nx
                 d.world = m_spatials[e.parts3[0]].world;
                 device.drawMesh(d);
                 d.first = d.count = 0;
+            }
+            else if (r.shape == Shape3::Hull && r.hulls && (d.mesh = hullMesh(r.hulls)))
+            {
+                // Its hulls, each piece of it.
+                const Vec3 mid = (r.hulls->low + r.hulls->high) * 0.5f;
+                const Vec3 from(mid.x * r.size.x, mid.y * r.size.y, mid.z * r.size.z);
+                d.first = d.count = 0;
+                d.world = compose(r.place - r.turn.rotate(from), r.turn, r.size);
+                device.drawMesh(d);
             }
             else
             {

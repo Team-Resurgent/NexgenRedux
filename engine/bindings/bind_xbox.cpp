@@ -280,9 +280,14 @@ namespace nx
             }
         };
 
+        bool onOriginal() { return consoleAvailable(); }
+        bool on360() { return xbox360::available(); }
+
+        // Only on the console it is for: each has its own disks, by its own numbers.
+        template <bool (*On)()>
         XboxDiskRef* openDisk(u32 which)
         {
-            void* disk = consoleOpenDisk(which, false);
+            void* disk = On() ? consoleOpenDisk(which, false) : nullptr;
             u64 sectors = 0;
             u32 bytes = 0;
             if (disk == nullptr || !consoleDiskSize(disk, sectors, bytes) || bytes < 512 || bytes > 65536 || (bytes & (bytes - 1)))
@@ -423,8 +428,6 @@ namespace nx
         u32 portIn(u32 port, u32 bytes) { return consoleIn(port, bytesOf(bytes)); }
         void portOut(u32 port, u32 value, u32 bytes) { consoleOut(port, value, bytesOf(bytes)); }
         // Memory, on the console these are for: Xbox:: on the original, Xbox360:: on the 360, and nothing elsewhere.
-        bool onOriginal() { return consoleAvailable(); }
-        bool on360() { return xbox360::available(); }
 
         // An address that isn't mapped is refused, not read: reading it would stop the console.
         template <bool (*On)()>
@@ -510,6 +513,72 @@ namespace nx
         }
     }
 
+    namespace
+    {
+        // --- The Xbox 360's own ---
+
+        CScriptArray* strings(const std::vector<std::string>& names)
+        {
+            CScriptArray* out = CScriptArray::Create(asGetActiveContext()->GetEngine()->GetTypeInfoByDecl("array<string>"), static_cast<asUINT>(names.size()));
+            for (size_t i = 0; i < names.size(); i++)
+            {
+                out->SetValue(static_cast<asUINT>(i), const_cast<std::string*>(&names[i]));
+            }
+            return out;
+        }
+        std::string x360Text(xbox360::Text what) { return what < xbox360::Text::Count ? xbox360::text(what) : ""; }
+        std::string x360Setting(u32 category, u32 index)
+        {
+            std::string bytes;
+            return xbox360::setting(category, index, bytes) ? bytes : "";
+        }
+        CScriptArray* x360Time()
+        {
+            int parts[7] = {};
+            const u64 now = xbox360::clock();
+            if (now)
+            {
+                partsOfTime(now, parts);
+            }
+            CScriptArray* out = CScriptArray::Create(asGetActiveContext()->GetEngine()->GetTypeInfoByDecl("array<int>"), 7);
+            for (asUINT i = 0; i < 7; i++)
+            {
+                *static_cast<int*>(out->At(i)) = parts[i];
+            }
+            return out;
+        }
+        bool x360SetClock(int year, int month, int day, int hour, int minute, int second)
+        {
+            if (year < 1601 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59)
+            {
+                return false;
+            }
+            return xbox360::setClock(timeOfParts(year, month, day, hour, minute, second));
+        }
+        u64 x360Memory(u32 what)
+        {
+            u64 bytes[8];
+            return what < 8 && xbox360::memory(bytes) ? bytes[what] : 0;
+        }
+        u64 x360Uptime() { return xbox360::uptime(); }
+        std::string x360LaunchData() { return xbox360::launchData(); }
+        bool x360LaunchWith(const std::string& path, const std::string& data) { return xbox360::launchWith(path.c_str(), data); }
+        CScriptArray* x360Devices()
+        {
+            std::vector<std::string> names;
+            xbox360::devices(names);
+            return strings(names);
+        }
+        CScriptArray* x360Drives()
+        {
+            std::vector<std::string> names;
+            xbox360::links(names);
+            return strings(names);
+        }
+        std::string x360Mounted(const std::string& name) { return xbox360::linkTarget(name.c_str()); }
+        bool x360Volume(const std::string& name, std::string& label, u32& serial, std::string& system) { return xbox360::volume(name.c_str(), label, serial, system); }
+    }
+
     void bindXbox(Binder& b)
     {
         // Each console's own types are in its own namespace, as Xbox::File and Xbox360::File: what both have is
@@ -566,20 +635,42 @@ namespace nx
 
         file("Xbox::File", "A file on any of the original Xbox's drives, open: see Xbox::open. It is closed when it is let go.");
 
-        b.refType("Xbox::Disk", 0, "A whole disk as sectors: the original Xbox's, from Xbox::disk, or a picture of one in memory, on any machine, for tools and tests. engine:disk.as reads its partitions and FATX.");
-        b.behaviour(asBEHAVE_FACTORY, "Disk@ f(const string &in image, uint sectorSize = 512)", NX_FN(diskImage));
-        b.behaviour(asBEHAVE_ADDREF, "void f()", NX_METHOD(XboxDiskRef, addRef));
-        b.behaviour(asBEHAVE_RELEASE, "void f()", NX_METHOD(XboxDiskRef, release));
-        b.method("uint64 get_sectors() const property", NX_OBJ_LAST(diskSectors), "How many it has.");
-        b.method("uint get_sectorSize() const property", NX_OBJ_LAST(diskSectorBytes), "Bytes in each, as the disk says: 512 for a hard disk, up to 64 KB.");
-        b.method("string read(uint64 sector, uint count = 1) const", NX_OBJ_LAST(diskRead), "So many sectors from one, up to 1 MB: empty if they aren't all there.");
-        b.method("bool write(uint64 sector, const string &in data)", NX_OBJ_LAST(diskWrite), "Whole sectors from one, up to 1 MB, as they are given: nothing is checked. Afterwards, dismount what is on them, so the system reads them again.");
-        b.method("bool get_isImage() const property", NX_OBJ_LAST(diskIsImage), "Whether it is a picture in memory.");
-        b.method("uint get_number() const property", NX_OBJ_LAST(diskNumber), "Which of the console's it is, 0 or 1.");
-        b.method("string get_image() const property", NX_OBJ_LAST(diskBytes), "A picture's bytes, as it is now. Empty for the console's.");
+        auto disk = [&b](const char* name, const char* doc, const char* numbers) {
+            b.refType(name, 0, doc);
+            b.behaviour(asBEHAVE_FACTORY, "Disk@ f(const string &in image, uint sectorSize = 512)", NX_FN(diskImage));
+            b.behaviour(asBEHAVE_ADDREF, "void f()", NX_METHOD(XboxDiskRef, addRef));
+            b.behaviour(asBEHAVE_RELEASE, "void f()", NX_METHOD(XboxDiskRef, release));
+            b.method("uint64 get_sectors() const property", NX_OBJ_LAST(diskSectors), "How many it has.");
+            b.method("uint get_sectorSize() const property", NX_OBJ_LAST(diskSectorBytes), "Bytes in each, as the disk says: 512 for a hard disk, up to 64 KB.");
+            b.method("string read(uint64 sector, uint count = 1) const", NX_OBJ_LAST(diskRead), "So many sectors from one, up to 1 MB: empty if they aren't all there.");
+            b.method("bool write(uint64 sector, const string &in data)", NX_OBJ_LAST(diskWrite), "Whole sectors from one, up to 1 MB, as they are given: nothing is checked. Afterwards, dismount what is on them, so the system reads them again.");
+            b.method("bool get_isImage() const property", NX_OBJ_LAST(diskIsImage), "Whether it is a picture in memory.");
+            b.method("uint get_number() const property", NX_OBJ_LAST(diskNumber), numbers);
+            b.method("string get_image() const property", NX_OBJ_LAST(diskBytes), "A picture's bytes, as it is now. Empty for the console's.");
+        };
+        disk("Xbox::Disk", "A whole disk as sectors: the original Xbox's, from Xbox::disk, or a picture of one in memory, on any machine, for tools and tests. engine:disk.as reads its partitions and FATX.", "Which of the console's it is, 0 or 1.");
 
         tray("Xbox360::Tray");
         file("Xbox360::File", "A file on any of the Xbox 360's drives that is mounted, open: see Xbox360::open. It is closed when it is let go.");
+        disk("Xbox360::Disk", "A whole disk as sectors: the Xbox 360's, from Xbox360::disk, or a picture of one in memory, on any machine.", "Which of the console's it is: 0 the hard disk, 1 to 3 USB storage.");
+        b.enumType("Xbox360::Text", "Things the Xbox 360 can say about itself: Xbox360::text.");
+        b.enumValue("Kernel", static_cast<int>(xbox360::Text::Kernel), "The kernel's version, such as \"2.0.17559.0\".");
+        b.enumValue("Region", static_cast<int>(xbox360::Text::Region), "Where it is from: North America, Asia, Europe, the rest of the world, or a development kit.");
+        b.enumValue("Language", static_cast<int>(xbox360::Text::Language), "The language it is set to.");
+        b.enumValue("Video", static_cast<int>(xbox360::Text::Video), "What it sends to the screen, such as \"1280x720p, 60 Hz, widescreen\".");
+        b.enumValue("Player", static_cast<int>(xbox360::Text::Player), "The first player's gamertag, or empty if no one is signed in.");
+        b.enumValue("Ethernet", static_cast<int>(xbox360::Text::Ethernet), "Its network hardware address.");
+        b.enumValue("Cable", static_cast<int>(xbox360::Text::Cable), "The cable to the television.");
+        b.enumValue("Graphics", static_cast<int>(xbox360::Text::Graphics), "The graphics chip's number and its clock, which tell the boards apart.");
+        b.enumValue("Hardware", static_cast<int>(xbox360::Text::Hardware), "What the kernel says of the hardware: its flags, threads and PCI bridge.");
+        b.enumType("Xbox360::Memory", "Some of the memory: Xbox360::memory.");
+        const char* const memoryNames[8][2] = { { "Total", "All of it." }, { "Free", "What is free for the title." }, { "Physical", "The title's physical memory." },
+                                                { "Virtual", "The title's virtual memory." }, { "Pool", "The title's pool." }, { "Stacks", "Its threads' stacks." },
+                                                { "Images", "Its code." }, { "Cache", "The file cache's." } };
+        for (int i = 0; i < 8; i++)
+        {
+            b.enumValue(memoryNames[i][0], i, memoryNames[i][1]);
+        }
 
         b.section("Xbox", "What only the original Xbox has. Elsewhere `available` is false, readings are -1 or empty, and the rest do nothing.");
         b.names("Xbox");
@@ -628,7 +719,7 @@ namespace nx
         b.function("string mountMemoryUnit(uint port, uint slot)", NX_FN(mountUnit), "Gives one a letter, which this says; empty if it can't be.");
         b.function("bool unmountMemoryUnit(uint port, uint slot)", NX_FN(consoleUnmountMemoryUnit), "Lets it go, before it is taken out.");
         b.function("bool format(const string &in device, uint clusterBytes = 16384)", NX_FN(formatDevice), "Formats a partition as the system does, everything on it lost: 16 KB clusters, and twice as many for each 256 GB beyond the first. Nothing is checked: drive C too.");
-        b.function("Disk@ disk(uint which = 0)", NX_FN(openDisk), "A whole disk, 0 or 1, as sectors of the size it says. Null if there is none.");
+        b.function("Disk@ disk(uint which = 0)", NX_FN(openDisk<onOriginal>), "A whole disk, 0 or 1, as sectors of the size it says. Null if there is none.");
         b.function("bool partition(uint disk, uint number, uint64 &out start, uint64 &out sectors)", NX_FN(partitionOf), "Where the system has a partition, 1 to 14, in sectors of 512 bytes: as the firmware set it up, whether or not a table on the disk says so. False if there is none.");
         b.function("uint portIn(uint port, uint bytes = 1)", NX_FN(portIn), "Reads a port: 1, 2 or 4 bytes.");
         b.function("void portOut(uint port, uint value, uint bytes = 1)", NX_FN(portOut), "Writes a port.");
@@ -685,7 +776,7 @@ namespace nx
         b.function("bool isFolder(const string &in path)", NX_FN(pathIsFolder), "Whether it is a folder.");
         b.function("uint64 fileSize(const string &in path)", NX_FN(pathSize), "How many bytes a file has.");
         b.function("uint attributes(const string &in path)", NX_FN(pathAttributes), "A file's or folder's attributes, added together: 1 read-only, 2 hidden, 4 system, 16 a folder, 32 archive. 0 if it isn't there.");
-        b.function("bool setAttributes(const string &in path, uint attributes)", NX_FN(setPathAttributes), "Sets them: read-only, hidden, system, archive.");
+        b.function("bool setAttributes(const string &in path, uint attributes)", NX_FN(setPathAttributes), "Sets them: read-only, hidden, system, archive. The 360's FATX keeps only hidden.");
         b.function("array<int>@ fileTime(const string &in path, uint which = 1)", NX_FN(pathTime), "When a file or folder was made (0), last written (1) or last read (2), in universal time: year, month, day, hour, minute, second, and the day of the week, 0 Sunday. Empty if it isn't there or the drive doesn't keep that time.");
         b.function("bool setFileTime(const string &in path, uint which, int year, int month, int day, int hour, int minute, int second)", NX_FN(setPathTime), "Sets one of them, in universal time: 0 made, 1 written, 2 read.");
         b.function("uint peek(uint address, uint bytes = 4)", NX_FN(peek<on360>), "Reads the title's memory as the 360 maps it for a title. An address that isn't mapped gives 0, rather than stopping the console: see readable.");
@@ -694,6 +785,19 @@ namespace nx
         b.function("bool readable(uint address, uint bytes = 1)", NX_FN(readable<on360>), "Whether all those bytes are mapped, so that they can be read.");
         b.function("bool writable(uint address, uint bytes = 1)", NX_FN(writable<on360>), "Whether all those bytes are mapped to be written. It says nothing of what writing them would do.");
         b.function("uint physicalOf(uint address)", NX_FN(physicalOf<on360>), "The physical address that an address is mapped to: 0 if it isn't mapped. Physical memory can't be mapped on the 360: the hypervisor keeps it.");
+        b.function("string text(Text what)", NX_FN(x360Text), "Something about the console.");
+        b.function("string setting(uint category, uint index)", NX_FN(x360Setting), "One of the console's settings, raw, by the kernel's category and number: 3, 9 the language; 2, 1 the network address; 3, 1 the time zone's bias. Empty if it isn't there, or is a secret (the reset key, Live's credentials, the parental code).");
+        b.function("array<int>@ universalTime()", NX_FN(x360Time), "The console's clock in universal time: year, month, day, hour, minute, second, and the day of the week, 0 Sunday.");
+        b.function("bool setClock(int year, int month, int day, int hour, int minute, int second)", NX_FN(x360SetClock), "Sets it, in universal time.");
+        b.function("uint64 memory(Memory what)", NX_FN(x360Memory), "Bytes of memory, as the kernel counts them.");
+        b.function("uint64 get_uptime() property", NX_FN(x360Uptime), "Milliseconds since the console was turned on.");
+        b.function("string get_launchData() property", NX_FN(x360LaunchData), "What it was given when it was started, by another title.");
+        b.function("bool launch(const string &in path, const string &in data)", NX_FN(x360LaunchWith), "Runs another title and gives it bytes, which it finds in its own launchData.");
+        b.function("array<string>@ devices()", NX_FN(x360Devices), "The devices the system has, as \"Harddisk0\", \"Mass0\" or \"Cdrom0\": \"\\\\Device\\\\\" and one is what Xbox360::mount takes.");
+        b.function("array<string>@ drives()", NX_FN(x360Drives), "The drives that are mounted, by name, as \"hdd\" or \"game\": the system's and the title's.");
+        b.function("string mounted(const string &in name)", NX_FN(x360Mounted), "The device a drive is, or empty.");
+        b.function("bool volume(const string &in name, string &out label, uint &out serial, string &out system)", NX_FN(x360Volume), "A drive's label, serial number and file system, such as \"FATX\".");
+        b.function("Disk@ disk(uint which = 0)", NX_FN(openDisk<on360>), "A whole disk as sectors: 0 the hard disk, 1 to 3 USB storage. Null if there is none.");
         b.names("");
     }
 }

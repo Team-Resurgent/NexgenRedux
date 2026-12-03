@@ -2142,8 +2142,31 @@ string name = Xbox360::playerName(1);               // and signedIn, playerId, p
 int kind = Xbox360::padKind(0);                     // 1 a controller, 2 a wheel, 6 a guitar, 8 drums
 ```
 
+The 360's FATX keeps only one attribute, hidden: read-only, system and archive are taken and then lost.
+
 Its memory is looked at as the original's is, with `Xbox360::peek`, `poke`, `peekBytes`, `readable`, `writable` and
 `physicalOf`, in what the 360 maps for a title. Physical memory can't be mapped there: the hypervisor keeps it.
+
+The console says what it is, what it is set to and what it has, as the original does:
+
+```cpp
+string cable = Xbox360::text(Xbox360::Text::Cable);   // and Kernel, Region, Language, Video, Player, Ethernet, Graphics, Hardware
+string language = Xbox360::setting(3, 9);           // a setting, raw, by the kernel's category and number
+array<int>@ now = Xbox360::universalTime();         // and setClock(year, month, day, hour, minute, second)
+uint64 free = Xbox360::memory(Xbox360::Memory::Free);   // and Total, Physical, Virtual, Pool, Stacks, Images, Cache
+uint64 on = Xbox360::uptime;                        // milliseconds since it was turned on
+Xbox360::launch("game:\\Other\\default.xex", data);   // the other title finds data in Xbox360::launchData
+array<string>@ devices = Xbox360::devices();        // "Harddisk0", "Mass0", "CdRom0"...: what mount takes
+array<string>@ drives = Xbox360::drives();          // the title's drives by name; mounted(name) says where each goes
+string label, system;
+uint serial;
+Xbox360::volume("game", label, serial, system);     // "FATX"; "STFS" for a save package
+Xbox360::Disk@ disk = Xbox360::disk(0);             // the hard disk as sectors; 1 to 3 USB storage
+```
+
+The settings that are secrets aren't given: the reset key, Live's credentials, the parental code and its hint, and the
+media centre's keys. The console's serial number is kept with its keys, so there is none. All of this has been read on a
+360 development kit, and launching with data tried there; setting the clock and USB disks haven't been yet.
 
 What only one console has is in its own namespace, types too (`Xbox::Disk`, `Xbox::PortStep`, `Xbox::Text`); what both have
 is in each (`Xbox::File` and `Xbox360::File`, `Xbox::Tray` and `Xbox360::Tray`). Values are written with their type, as

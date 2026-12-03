@@ -21,11 +21,6 @@ namespace nx
         bool x360OpenTray() { return xbox360::moveTray(true); }
         bool x360CloseTray() { return xbox360::moveTray(false); }
         void x360Lights(u32 pattern) { xbox360::setLights(static_cast<u8>(pattern)); }
-        std::string x360Kernel() { return xbox360::text(xbox360::Text::Kernel); }
-        std::string x360Region() { return xbox360::text(xbox360::Text::Region); }
-        std::string x360Language() { return xbox360::text(xbox360::Text::Language); }
-        std::string x360Video() { return xbox360::text(xbox360::Text::Video); }
-        std::string x360Player() { return xbox360::text(xbox360::Text::Player); }
         bool x360Launch(const std::string& path) { return xbox360::launch(path.c_str()); }
         void x360Dashboard() { xbox360::toDashboard(); }
         void x360Restart() { xbox360::restart(); }
@@ -490,11 +485,6 @@ namespace nx
         b.function("bool openTray()", NX_FN(x360OpenTray), "Opens it.");
         b.function("bool closeTray()", NX_FN(x360CloseTray), "Closes it.");
         b.function("void set_lights(uint) property", NX_FN(x360Lights), "The ring of light round the power button: a bit for each quarter, green in the low four and red in the high, so 0x0F is all green, 0xF0 all red and 0xFF orange. 0 lets the console decide again.");
-        b.function("string get_kernel() property", NX_FN(x360Kernel), "The kernel's version, such as \"2.0.17559.0\".");
-        b.function("string get_region() property", NX_FN(x360Region), "Where it is from: North America, Asia, Europe, the rest of the world, or a development kit.");
-        b.function("string get_language() property", NX_FN(x360Language), "The language it is set to.");
-        b.function("string get_video() property", NX_FN(x360Video), "What it sends to the screen, such as \"1280x720p, 60 Hz, widescreen\".");
-        b.function("string get_player() property", NX_FN(x360Player), "The first player's gamertag, or empty if no one is signed in.");
         b.function("bool launch(const string &in path)", NX_FN(x360Launch), "Runs another title, such as \"game:\\\\Other\\\\default.xex\". False if it isn't there; otherwise this one ends.");
         b.function("void toDashboard()", NX_FN(x360Dashboard), "Leaves for the dashboard.");
         b.function("void restart()", NX_FN(x360Restart), "Restarts the console.");

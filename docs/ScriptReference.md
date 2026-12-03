@@ -1787,6 +1787,51 @@ A file on any of the Xbox 360's drives that is mounted, open: see Xbox360::open.
 | `void close()` | Closes it now. |
 | `bool get_open() const property` | Whether it is still open. |
 
+## Xbox360::Disk
+
+A whole disk as sectors: the Xbox 360's, from Xbox360::disk, or a picture of one in memory, on any machine.
+
+| | |
+|---|---|
+| `uint64 get_sectors() const property` | How many it has. |
+| `uint get_sectorSize() const property` | Bytes in each, as the disk says: 512 for a hard disk, up to 64 KB. |
+| `string read(uint64 sector, uint count = 1) const` | So many sectors from one, up to 1 MB: empty if they aren't all there. |
+| `bool write(uint64 sector, const string &in data)` | Whole sectors from one, up to 1 MB, as they are given: nothing is checked. Afterwards, dismount what is on them, so the system reads them again. |
+| `bool get_isImage() const property` | Whether it is a picture in memory. |
+| `uint get_number() const property` | Which of the console's it is: 0 the hard disk, 1 to 3 USB storage. |
+| `string get_image() const property` | A picture's bytes, as it is now. Empty for the console's. |
+
+## Xbox360::Text
+
+Things the Xbox 360 can say about itself: Xbox360::text.
+
+| | |
+|---|---|
+| `Kernel` | The kernel's version, such as "2.0.17559.0". |
+| `Region` | Where it is from: North America, Asia, Europe, the rest of the world, or a development kit. |
+| `Language` | The language it is set to. |
+| `Video` | What it sends to the screen, such as "1280x720p, 60 Hz, widescreen". |
+| `Player` | The first player's gamertag, or empty if no one is signed in. |
+| `Ethernet` | Its network hardware address. |
+| `Cable` | The cable to the television. |
+| `Graphics` | The graphics chip's number and its clock, which tell the boards apart. |
+| `Hardware` | What the kernel says of the hardware: its flags, threads and PCI bridge. |
+
+## Xbox360::Memory
+
+Some of the memory: Xbox360::memory.
+
+| | |
+|---|---|
+| `Total` | All of it. |
+| `Free` | What is free for the title. |
+| `Physical` | The title's physical memory. |
+| `Virtual` | The title's virtual memory. |
+| `Pool` | The title's pool. |
+| `Stacks` | Its threads' stacks. |
+| `Images` | Its code. |
+| `Cache` | The file cache's. |
+
 ## Xbox
 
 What only the original Xbox has. Elsewhere `available` is false, readings are -1 or empty, and the rest do nothing.
@@ -1891,7 +1936,7 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `bool Xbox360::isFolder(const string &in path)` | Whether it is a folder. |
 | `uint64 Xbox360::fileSize(const string &in path)` | How many bytes a file has. |
 | `uint Xbox360::attributes(const string &in path)` | A file's or folder's attributes, added together: 1 read-only, 2 hidden, 4 system, 16 a folder, 32 archive. 0 if it isn't there. |
-| `bool Xbox360::setAttributes(const string &in path, uint attributes)` | Sets them: read-only, hidden, system, archive. |
+| `bool Xbox360::setAttributes(const string &in path, uint attributes)` | Sets them: read-only, hidden, system, archive. The 360's FATX keeps only hidden. |
 | `array<int>@ Xbox360::fileTime(const string &in path, uint which = 1)` | When a file or folder was made (0), last written (1) or last read (2), in universal time: year, month, day, hour, minute, second, and the day of the week, 0 Sunday. Empty if it isn't there or the drive doesn't keep that time. |
 | `bool Xbox360::setFileTime(const string &in path, uint which, int year, int month, int day, int hour, int minute, int second)` | Sets one of them, in universal time: 0 made, 1 written, 2 read. |
 | `uint Xbox360::peek(uint address, uint bytes = 4)` | Reads the title's memory as the 360 maps it for a title. An address that isn't mapped gives 0, rather than stopping the console: see readable. |
@@ -1900,6 +1945,19 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `bool Xbox360::readable(uint address, uint bytes = 1)` | Whether all those bytes are mapped, so that they can be read. |
 | `bool Xbox360::writable(uint address, uint bytes = 1)` | Whether all those bytes are mapped to be written. It says nothing of what writing them would do. |
 | `uint Xbox360::physicalOf(uint address)` | The physical address that an address is mapped to: 0 if it isn't mapped. Physical memory can't be mapped on the 360: the hypervisor keeps it. |
+| `string Xbox360::text(Text what)` | Something about the console. |
+| `string Xbox360::setting(uint category, uint index)` | One of the console's settings, raw, by the kernel's category and number: 3, 9 the language; 2, 1 the network address; 3, 1 the time zone's bias. Empty if it isn't there, or is a secret (the reset key, Live's credentials, the parental code). |
+| `array<int>@ Xbox360::universalTime()` | The console's clock in universal time: year, month, day, hour, minute, second, and the day of the week, 0 Sunday. |
+| `bool Xbox360::setClock(int year, int month, int day, int hour, int minute, int second)` | Sets it, in universal time. |
+| `uint64 Xbox360::memory(Memory what)` | Bytes of memory, as the kernel counts them. |
+| `uint64 Xbox360::get_uptime() property` | Milliseconds since the console was turned on. |
+| `string Xbox360::get_launchData() property` | What it was given when it was started, by another title. |
+| `bool Xbox360::launch(const string &in path, const string &in data)` | Runs another title and gives it bytes, which it finds in its own launchData. |
+| `array<string>@ Xbox360::devices()` | The devices the system has, as "Harddisk0", "Mass0" or "Cdrom0": "\\Device\\" and one is what Xbox360::mount takes. |
+| `array<string>@ Xbox360::drives()` | The drives that are mounted, by name, as "hdd" or "game": the system's and the title's. |
+| `string Xbox360::mounted(const string &in name)` | The device a drive is, or empty. |
+| `bool Xbox360::volume(const string &in name, string &out label, uint &out serial, string &out system)` | A drive's label, serial number and file system, such as "FATX". |
+| `Disk@ Xbox360::disk(uint which = 0)` | A whole disk as sectors: 0 the hard disk, 1 to 3 USB storage. Null if there is none. |
 
 ## Pointer
 
@@ -2004,11 +2062,6 @@ What only the Xbox 360 has. Elsewhere `available` is false, readings are -1 or e
 | `bool Xbox360::openTray()` | Opens it. |
 | `bool Xbox360::closeTray()` | Closes it. |
 | `void Xbox360::set_lights(uint) property` | The ring of light round the power button: a bit for each quarter, green in the low four and red in the high, so 0x0F is all green, 0xF0 all red and 0xFF orange. 0 lets the console decide again. |
-| `string Xbox360::get_kernel() property` | The kernel's version, such as "2.0.17559.0". |
-| `string Xbox360::get_region() property` | Where it is from: North America, Asia, Europe, the rest of the world, or a development kit. |
-| `string Xbox360::get_language() property` | The language it is set to. |
-| `string Xbox360::get_video() property` | What it sends to the screen, such as "1280x720p, 60 Hz, widescreen". |
-| `string Xbox360::get_player() property` | The first player's gamertag, or empty if no one is signed in. |
 | `bool Xbox360::launch(const string &in path)` | Runs another title, such as "game:\\Other\\default.xex". False if it isn't there; otherwise this one ends. |
 | `void Xbox360::toDashboard()` | Leaves for the dashboard. |
 | `void Xbox360::restart()` | Restarts the console. |

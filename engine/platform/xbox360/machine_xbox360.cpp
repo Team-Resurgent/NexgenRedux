@@ -33,6 +33,47 @@ extern "C"
         unsigned short major, minor, build, qfe;
     };
     extern KernelVersion* XboxKrnlVersion;
+
+    // The kernel's own, which the XDK's headers leave out.
+    long __stdcall ExGetXConfigSetting(unsigned short category, unsigned short setting, void* buffer, unsigned short size, unsigned short* needed);
+    unsigned long __stdcall HalGetCurrentAVPack();
+    unsigned long __stdcall VdGetGraphicsAsicID();
+    extern unsigned long* VdGpuClockInMHz;
+    struct HardwareInfo
+    {
+        unsigned long flags;
+        unsigned char threads, pciBridge, reserved[6];
+        unsigned short loaderMagic, loaderFlags;
+    };
+    extern HardwareInfo* XboxHardwareInfo;
+    long __stdcall NtSetSystemTime(LARGE_INTEGER* when, LARGE_INTEGER* before);
+    struct MemoryPart
+    {
+        unsigned long available, totalVirtual, reservedVirtual, physical, pool, stack, image, heap, virtualPages, pageTable, cache;
+    };
+    struct MemoryStatistics
+    {
+        unsigned long size, totalPhysical, kernel;
+        MemoryPart title, system;
+        unsigned long highestPhysical;
+    };
+    long __stdcall MmQueryStatistics(MemoryStatistics* statistics);
+    struct ObjectAttributes
+    {
+        HANDLE root;
+        AnsiString* name;
+        unsigned long attributes;
+    };
+    struct DirectoryEntry
+    {
+        AnsiString name;
+        unsigned long type;
+    };
+    long __stdcall NtOpenDirectoryObject(HANDLE* directory, ObjectAttributes* attributes);
+    long __stdcall NtQueryDirectoryObject(HANDLE directory, void* buffer, unsigned long size, BOOLEAN restart, unsigned long* context, unsigned long* returned);
+    long __stdcall NtOpenSymbolicLinkObject(HANDLE* link, ObjectAttributes* attributes);
+    long __stdcall NtQuerySymbolicLinkObject(HANDLE link, AnsiString* target, unsigned long* returned);
+    long __stdcall NtClose(HANDLE handle);
 }
 
 namespace nx::xbox360
@@ -137,6 +178,33 @@ namespace nx::xbox360
                 out[0] = 0;
             }
             break;
+        case Text::Ethernet:
+        {
+            u8 mac[6] = {};
+            unsigned short got = 0;
+            if (ExGetXConfigSetting(2, 1, mac, sizeof(mac), &got) >= 0)
+            {
+                snprintf(out, sizeof(out), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+            }
+            break;
+        }
+        case Text::Cable:
+        {
+            // Which plug is in, by the kernel's number for it.
+            static const char* const cables[] = { "Component (SD)", "", "SCART", "Component (HD)", "HDMI and audio", "Composite or S-Video", "VGA", "TV", "HDMI" };
+            const unsigned long pack = HalGetCurrentAVPack();
+            snprintf(out, sizeof(out), "%s", pack < sizeof(cables) / sizeof(cables[0]) && cables[pack][0] ? cables[pack] : "Unknown");
+            break;
+        }
+        case Text::Graphics:
+            snprintf(out, sizeof(out), "chip 0x%lX, %lu MHz", VdGetGraphicsAsicID(), VdGpuClockInMHz ? *VdGpuClockInMHz : 0ul);
+            break;
+        case Text::Hardware:
+            if (XboxHardwareInfo)
+            {
+                snprintf(out, sizeof(out), "flags 0x%08lX, %u threads, PCI bridge %u", XboxHardwareInfo->flags, XboxHardwareInfo->threads, XboxHardwareInfo->pciBridge);
+            }
+            break;
         default:
             break;
         }
@@ -146,6 +214,89 @@ namespace nx::xbox360
     bool launch(const char* path)
     {
         if (GetFileAttributesA(path) == static_cast<DWORD>(-1))  // not there
+        {
+            return false;
+        }
+        XLaunchNewImage(path, 0);
+        return true;
+    }
+
+    bool setting(u32 category, u32 index, std::string& bytes)
+    {
+        bytes.clear();
+        // Secrets: the reset key; Live's credentials; the parental code and its hint's answer; the media centre's.
+        if (category > 0xFFFF || index > 0xFFFF || (category == 2 && index == 5) || (category == 3 && (index == 0x12 || index == 0x17 || index == 0x1C)) ||
+            (category == 6 && index >= 3 && index <= 6))
+        {
+            return false;
+        }
+        u8 buffer[0x1000];
+        unsigned short got = 0;
+        if (ExGetXConfigSetting(static_cast<unsigned short>(category), static_cast<unsigned short>(index), buffer, sizeof(buffer), &got) < 0 || got > sizeof(buffer))
+        {
+            return false;
+        }
+        bytes.assign(reinterpret_cast<const char*>(buffer), got);
+        return true;
+    }
+
+    u64 clock()
+    {
+        FILETIME now;
+        GetSystemTimeAsFileTime(&now);
+        return static_cast<u64>(now.dwHighDateTime) << 32 | now.dwLowDateTime;
+    }
+
+    bool setClock(u64 when)
+    {
+        LARGE_INTEGER to;
+        to.QuadPart = static_cast<LONGLONG>(when);
+        return NtSetSystemTime(&to, nullptr) >= 0;
+    }
+
+    bool memory(u64 (&bytes)[8])
+    {
+        for (u64& b : bytes)
+        {
+            b = 0;
+        }
+        MemoryStatistics s;
+        memset(&s, 0, sizeof(s));
+        s.size = sizeof(s);
+        if (MmQueryStatistics(&s) < 0)
+        {
+            return false;
+        }
+        const u64 page = 4096;
+        const u64 values[8] = { s.totalPhysical * page, s.title.available * page, s.title.physical * page, s.title.virtualPages * page,
+                                s.title.pool * page, s.title.stack * page, s.title.image * page, s.title.cache * page };
+        for (int i = 0; i < 8; i++)
+        {
+            bytes[i] = values[i];
+        }
+        return true;
+    }
+
+    u64 uptime() { return GetTickCount(); }
+
+    std::string launchData()
+    {
+        DWORD size = 0;
+        if (XGetLaunchDataSize(&size) != ERROR_SUCCESS || size == 0)
+        {
+            return {};
+        }
+        std::string data(size, '\0');
+        return XGetLaunchData(&data[0], size) == ERROR_SUCCESS ? data : std::string();
+    }
+
+    bool launchWith(const char* path, const std::string& data)
+    {
+        if (GetFileAttributesA(path) == static_cast<DWORD>(-1) || data.size() > MAX_LAUNCH_DATA_SIZE)
+        {
+            return false;
+        }
+        if (XSetLaunchData(data.empty() ? nullptr : const_cast<char*>(data.data()), static_cast<DWORD>(data.size())) != ERROR_SUCCESS)
         {
             return false;
         }
@@ -194,6 +345,99 @@ namespace nx::xbox360
         snprintf(link, sizeof(link), "\\??\\%s:", name);
         AnsiString from = ansi(link);
         return ObDeleteSymbolicLink(&from) >= 0;
+    }
+
+    namespace
+    {
+        // The names in one of the kernel's folders of objects, as "\Device" or "\??".
+        void objects(const char* folder, std::vector<std::string>& out)
+        {
+            AnsiString name = ansi(folder);
+            ObjectAttributes attributes = { nullptr, &name, 0x40 };   // case-insensitive
+            HANDLE directory = nullptr;
+            if (NtOpenDirectoryObject(&directory, &attributes) < 0)
+            {
+                return;
+            }
+            alignas(8) u8 buffer[512];
+            unsigned long context = 0;
+            for (bool first = true; out.size() < 256; first = false)
+            {
+                unsigned long returned = 0;
+                const unsigned long before = context;
+                if (NtQueryDirectoryObject(directory, buffer, sizeof(buffer), first ? TRUE : FALSE, &context, &returned) < 0 || returned == 0 || (!first && context == before))
+                {
+                    break;
+                }
+                const DirectoryEntry* entry = reinterpret_cast<const DirectoryEntry*>(buffer);
+                if (entry->name.buffer && entry->name.length)
+                {
+                    out.emplace_back(entry->name.buffer, entry->name.length);
+                }
+            }
+            NtClose(directory);
+        }
+    }
+
+    void devices(std::vector<std::string>& out) { objects("\\Device", out); }
+
+    void links(std::vector<std::string>& out)
+    {
+        std::vector<std::string> all;
+        objects("\\??", all);
+        for (std::string& name : all)
+        {
+            // Drives are named with a colon after them; take it away, as they are written in a path.
+            if (name.size() > 1 && name.back() == ':')
+            {
+                name.pop_back();
+                out.push_back(name);
+            }
+        }
+    }
+
+    std::string linkTarget(const char* name)
+    {
+        char path[64];
+        if (strlen(name) > 40)
+        {
+            return {};
+        }
+        snprintf(path, sizeof(path), "\\??\\%s:", name);
+        AnsiString from = ansi(path);
+        ObjectAttributes attributes = { nullptr, &from, 0x40 };
+        HANDLE link = nullptr;
+        if (NtOpenSymbolicLinkObject(&link, &attributes) < 0)
+        {
+            return {};
+        }
+        char target[260];
+        AnsiString to;
+        to.length = 0;
+        to.most = sizeof(target);
+        to.buffer = target;
+        unsigned long returned = 0;
+        const bool got = NtQuerySymbolicLinkObject(link, &to, &returned) >= 0;
+        NtClose(link);
+        return got ? std::string(target, to.length) : std::string();
+    }
+
+    bool volume(const char* name, std::string& label, u32& serial, std::string& system)
+    {
+        char root[64], labelText[64] = "", systemText[32] = "";
+        snprintf(root, sizeof(root), "%s:\\", name);
+        DWORD number = 0, longest = 0, flags = 0;
+        serial = 0;
+        if (strlen(name) > 40 || !GetVolumeInformationA(root, labelText, sizeof(labelText), &number, &longest, &flags, systemText, sizeof(systemText)))
+        {
+            label.clear();
+            system.clear();
+            return false;
+        }
+        label = labelText;
+        system = systemText;
+        serial = number;
+        return true;
     }
 
     bool driveSpace(const char* name, u64& total, u64& free)

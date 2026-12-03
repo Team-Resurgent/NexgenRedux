@@ -25,11 +25,6 @@ namespace nx
     char consoleMountMemoryUnit(u32, u32) { return 0; }
     bool consoleUnmountMemoryUnit(u32, u32) { return false; }
     bool consoleFormat(const char*, u32) { return false; }
-    void* consoleOpenDisk(u32, bool) { return nullptr; }
-    bool consoleDiskSize(void*, u64&, u32&) { return false; }
-    bool consoleReadSectors(void*, u64, u32, u32, void*) { return false; }
-    bool consoleWriteSectors(void*, u64, u32, u32, const void*) { return false; }
-    void consoleCloseDisk(void*) {}
     bool consolePartition(u32, u32, u64&, u64&) { return false; }
     bool consoleSetting(u32, std::string&, u32&) { return false; }
     bool consoleSetSetting(u32, u32, const std::string&) { return false; }

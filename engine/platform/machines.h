@@ -4,6 +4,7 @@
 #include "platform/console.h"
 
 #include <string>
+#include <vector>
 
 // What one kind of machine can do that others can't, beside the original Xbox's in console.h. Every function is
 // there on every platform, so scripts that use them run anywhere: elsewhere available() is false, readings are -1
@@ -20,8 +21,27 @@ namespace nx
         // The ring of light: a bit for each quarter, green in the low four and red in the high; 0 lets the console
         // decide again.
         bool setLights(u8 pattern);
-        enum class Text : u8 { Kernel, Region, Language, Video, Player, Count };
+        enum class Text : u8 { Kernel, Region, Language, Video, Player, Ethernet, Cable, Graphics, Hardware, Count };
         std::string text(Text what);
+        // One of the console's settings, by the kernel's category and number, raw: false for the few that are secrets
+        // (the reset key, Live's credentials, the parental code and its hint, the media centre's keys).
+        bool setting(u32 category, u32 index, std::string& bytes);
+        // The clock, in 100 ns steps since 1601, universal time; and set.
+        u64 clock();
+        bool setClock(u64 when);
+        // Memory in bytes: all of it, free, then the title's own physical, virtual, pool, stack, image and cache.
+        bool memory(u64 (&bytes)[8]);
+        // Milliseconds since the console was turned on.
+        u64 uptime();
+        // What this title was given when it was started, and running another with something given to it.
+        std::string launchData();
+        bool launchWith(const char* path, const std::string& data);
+        // Devices the system has (\Device\...), the names it links to them (as "hdd", "game") and where each goes, and
+        // a mounted drive's label, serial number and file system.
+        void devices(std::vector<std::string>& out);
+        void links(std::vector<std::string>& out);
+        std::string linkTarget(const char* name);
+        bool volume(const char* name, std::string& label, u32& serial, std::string& system);
         // "game:\\Other\\default.xex". False if it isn't there; otherwise this one ends.
         bool launch(const char* path);
         void toDashboard();

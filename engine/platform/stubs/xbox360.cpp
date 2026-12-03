@@ -9,6 +9,25 @@ namespace nx::xbox360
     bool moveTray(bool) { return false; }
     bool setLights(u8) { return false; }
     std::string text(Text) { return {}; }
+    bool setting(u32, u32, std::string&) { return false; }
+    u64 clock() { return 0; }
+    bool setClock(u64) { return false; }
+    bool memory(u64 (&bytes)[8])
+    {
+        for (u64& b : bytes) b = 0;
+        return false;
+    }
+    u64 uptime() { return 0; }
+    std::string launchData() { return {}; }
+    bool launchWith(const char*, const std::string&) { return false; }
+    void devices(std::vector<std::string>&) {}
+    void links(std::vector<std::string>&) {}
+    std::string linkTarget(const char*) { return {}; }
+    bool volume(const char*, std::string&, u32& serial, std::string&)
+    {
+        serial = 0;
+        return false;
+    }
     bool launch(const char*) { return false; }
     void toDashboard() {}
     void restart() {}

@@ -439,7 +439,7 @@ NX_TEST(eachMachineSaysWhatItHas)
                 "  int here = (Xbox::available ? 1 : 0) + (Xbox360::available ? 1 : 0) + (XboxOne::available ? 1 : 0) + (Windows::available ? 1 : 0) + (Mac::available ? 1 : 0) + (Linux::available ? 1 : 0);"
                 "  Save::set(\"here\", formatInt(here));"
                 "  Save::set(\"named\", (Windows::available ? Windows::version + Windows::computer : Mac::available ? Mac::version : Linux::available ? Linux::distribution + Linux::kernel : \"x\") != \"\" ? \"yes\" : \"no\");"
-                "  Save::set(\"elsewhere\", Xbox360::cpuTemperature == -1 && Xbox360::kernel == \"\" && XboxOne::model == \"\" && !Xbox360::launch(\"nowhere\") ? \"yes\" : \"no\");"
+                "  Save::set(\"elsewhere\", Xbox360::cpuTemperature == -1 && Xbox360::text(Xbox360::Text::Kernel) == \"\" && XboxOne::model == \"\" && !Xbox360::launch(\"nowhere\") ? \"yes\" : \"no\");"
                 "  int battery = Windows::battery + Mac::battery + Linux::battery;"
                 "  Save::set(\"battery\", battery >= -3 && battery <= 100 ? \"yes\" : \"no\"); }"
                 "void draw(Canvas@ c) {} }");

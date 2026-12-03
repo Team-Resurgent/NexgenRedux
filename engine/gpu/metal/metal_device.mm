@@ -97,6 +97,9 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
         struct MeshSlot
         {
             id<MTLBuffer> vertices = nil, indices = nil;
+            // A dynamic one's other vertices: each frame's changes go into the one the frame before isn't drawing from.
+            id<MTLBuffer> spare = nil;
+            u64 swapped = ~0ull;   // the frame they were last swapped in
             u32 vertexCount = 0, indexCount = 0;
             bool dynamic = false;
         };
@@ -286,7 +289,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         destroySwarm(Swarm{ i + 1 });
                     }
                     m_buffers.forEach([](BufferSlot& b) { [b.buffer release]; });
-                    m_meshes.forEach([](MeshSlot& m) { [m.vertices release]; [m.indices release]; });
+                    m_meshes.forEach([](MeshSlot& m) { [m.vertices release]; [m.indices release]; [m.spare release]; });
                     m_textures.forEach([](TextureSlot& t) { [t.texture release]; [t.depth release]; });
                     m_effects.forEach([](EffectSlot& e) { freeShaders(e.shaders); });
                     for (Cached& c : m_cache)
@@ -1374,6 +1377,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     m_commands = nil;
                     m_last = m_current;
                     m_frame = (m_frame + 1) % kFrames;
+                    m_frameCount++;
                 }
             }
 
@@ -1391,18 +1395,24 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 m.dynamic = dynamic;
                 m.vertices = [m_device newBufferWithBytes:vertices length:vertexCount * sizeof(MeshVertex) options:MTLResourceStorageModeShared];
                 m.indices = [m_device newBufferWithBytes:indices length:indexCount * sizeof(u16) options:MTLResourceStorageModeShared];
-                if (m.vertices == nil || m.indices == nil)
+                if (dynamic)
+                {
+                    m.spare = [m_device newBufferWithBytes:vertices length:vertexCount * sizeof(MeshVertex) options:MTLResourceStorageModeShared];
+                }
+                if (m.vertices == nil || m.indices == nil || (dynamic && m.spare == nil))
                 {
                     [m.vertices release];
                     [m.indices release];
+                    [m.spare release];
                     return {};
                 }
-                m_bufferBytes += vertexCount * sizeof(MeshVertex) + indexCount * sizeof(u16);
+                m_bufferBytes += (dynamic ? 2 : 1) * vertexCount * sizeof(MeshVertex) + indexCount * sizeof(u16);
                 const Mesh handle = m_meshes.add(m);
                 if (!handle)
                 {
                     [m.vertices release];
                     [m.indices release];
+                    [m.spare release];
                 }
                 return handle;
             }
@@ -1412,6 +1422,17 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 MeshSlot* m = m_meshes.get(handle);
                 if (m && m->dynamic && vertices && vertexCount <= m->vertexCount)
                 {
+                    // Not into what the frame still on the GPU draws from: Apple's GPUs tile, and read it late. Once a
+                    // frame; again in the same frame, into the same.
+                    if (m->spare && m->swapped != m_frameCount)
+                    {
+                        std::swap(m->vertices, m->spare);
+                        m->swapped = m_frameCount;
+                        if (vertexCount < m->vertexCount)
+                        {
+                            memcpy([m->vertices contents], [m->spare contents], m->vertexCount * sizeof(MeshVertex));
+                        }
+                    }
                     memcpy([m->vertices contents], vertices, vertexCount * sizeof(MeshVertex));
                 }
             }
@@ -1420,7 +1441,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             {
                 if (MeshSlot* m = m_meshes.get(handle))
                 {
-                    m_bufferBytes -= m->vertexCount * sizeof(MeshVertex) + m->indexCount * sizeof(u16);
+                    m_bufferBytes -= (m->spare ? 2 : 1) * m->vertexCount * sizeof(MeshVertex) + m->indexCount * sizeof(u16);
                     for (size_t i = 0; i < m_blas.size();)
                     {
                         if (m_blas[i].mesh == handle)
@@ -1436,6 +1457,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     }
                     [m->vertices release];
                     [m->indices release];
+                    [m->spare release];
                     m_meshes.remove(handle);
                 }
             }
@@ -3013,6 +3035,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
             Frame m_frames[kFrames];
             u32 m_frame = 0;
+            u64 m_frameCount = 0;   // frames ended, all told
             id<MTLCommandBuffer> m_commands = nil, m_lastCommands = nil;
             id<MTLRenderCommandEncoder> m_encoder = nil;
             id<MTLRenderPipelineState> m_bound = nil;

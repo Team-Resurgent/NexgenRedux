@@ -1586,7 +1586,9 @@ that moves takes over.
 
 Pads rumble: `Input::rumble(0.6f, 0.2f)` shakes every pad for a fifth of a second, and `Input::rumbleMotors(heavy, light, seconds,
 pad)` sets the slow, heavy motor and the quick, light one each. It stops when the engine's menu opens and when the screen changes,
-and players can turn it off in Settings (`Input::rumbleOn`, kept with the other settings).
+and players can turn it off in Settings (`Input::rumbleOn`, kept with the other settings). On a phone the first player's is the
+phone's own vibration, with the on-screen pad or without, at the stronger motor's strength; a pad connected to it shakes
+itself, where Android can drive it. It stops while the game is behind another app.
 
 Gamepads: XInput's on Windows, the kernel's gamepads on Linux and Apple's on macOS work as they are. Others, as a
 PlayStation pad on Windows or a joystick on Linux, are read as they are and turned into the engine's buttons and sticks by a

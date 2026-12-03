@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android's own NativeActivity runs libnexgen.so: there is no Java of ours. Vulkan 1.3 is needed. -->
+<!-- Android's own NativeActivity runs libnexgen.so: there is no Java of ours. Vulkan 1.1 is needed. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.teamresurgent.nexgen"
     android:versionCode="1"
     android:versionName="1.0.4">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
-    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x403000" android:required="true" />
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />

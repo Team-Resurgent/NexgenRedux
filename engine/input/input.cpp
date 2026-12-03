@@ -266,7 +266,9 @@ namespace nx
             return false;
         }
         Rumble& r = m_rumble[pad];
-        const bool on = m_rumbleOn && r.left > 0 && m_raw.pads[pad].connected;
+        // On a touch device the first player's is the device's own, with a pad drawn on it or not.
+        const bool there = m_raw.pads[pad].connected || (pad == 0 && m_touchPad.touchDevice());
+        const bool on = m_rumbleOn && r.left > 0 && there;
         heavy = on ? r.heavy : 0;
         light = on ? r.light : 0;
         if (heavy == r.sentHeavy && light == r.sentLight)

@@ -527,6 +527,14 @@ NX_TEST(inputRumble)
     input.setRumbleOn(true);
     input.stopRumble();
     NX_EXPECT(!input.rumbleChanged(1, heavy, light));
+
+    // On a touch device the first player's rumbles with no pad there: the phone's own.
+    Input phone;
+    phone.touchPad().setTouchDevice(true);
+    phone.update(InputState(), 1.0f / 60);
+    phone.rumble(-1, 0.6f, 0, 0.5f);
+    NX_EXPECT(phone.rumbleChanged(0, heavy, light) && heavy == 0.6f);
+    NX_EXPECT(!phone.rumbleChanged(1, heavy, light));   // the others still need a pad
 }
 
 NX_TEST(inputActions)

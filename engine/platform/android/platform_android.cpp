@@ -259,6 +259,113 @@ namespace nx
                     ANativeActivity_setWindowFlags(g_app->activity, 0, AWINDOW_FLAG_KEEP_SCREEN_ON);
                 }
             }
+            // A real pad in that place: its own motor, where Android can drive it. Otherwise, for the first player, the
+            // phone itself, as a phone's games do: the on-screen pad's, or a game's played by touch. One motor, so the
+            // stronger of the two.
+            void rumble(u32 pad, float heavy, float light) override
+            {
+                if (pad >= kMaxPads || (pad != 0 && m_padDevices[pad] == 0))
+                {
+                    return;
+                }
+                JNIEnv* env = nullptr;
+                if (g_app->activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK || env == nullptr)
+                {
+                    return;
+                }
+                const float strength = std::max(heavy, light);
+                if (m_padDevices[pad] != 0)
+                {
+                    jclass deviceClass = env->FindClass("android/view/InputDevice");
+                    jmethodID getDevice = deviceClass ? env->GetStaticMethodID(deviceClass, "getDevice", "(I)Landroid/view/InputDevice;") : nullptr;
+                    jobject device = getDevice ? env->CallStaticObjectMethod(deviceClass, getDevice, m_padDevices[pad]) : nullptr;
+                    jmethodID getVibrator = device ? env->GetMethodID(deviceClass, "getVibrator", "()Landroid/os/Vibrator;") : nullptr;
+                    jobject vibrator = getVibrator ? env->CallObjectMethod(device, getVibrator) : nullptr;
+                    if (vibrator)
+                    {
+                        vibrate(env, vibrator, strength);
+                        env->DeleteLocalRef(vibrator);
+                    }
+                    if (device)
+                    {
+                        env->DeleteLocalRef(device);
+                    }
+                    if (deviceClass)
+                    {
+                        env->DeleteLocalRef(deviceClass);
+                    }
+                }
+                else
+                {
+                    if (m_phoneVibrator == nullptr)
+                    {
+                        jobject activity = g_app->activity->clazz;
+                        jclass activityClass = env->GetObjectClass(activity);
+                        jmethodID service = env->GetMethodID(activityClass, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+                        jstring name = env->NewStringUTF("vibrator");
+                        jobject vibrator = service ? env->CallObjectMethod(activity, service, name) : nullptr;
+                        m_phoneVibrator = vibrator ? env->NewGlobalRef(vibrator) : nullptr;
+                        if (vibrator)
+                        {
+                            env->DeleteLocalRef(vibrator);
+                        }
+                        env->DeleteLocalRef(name);
+                        env->DeleteLocalRef(activityClass);
+                    }
+                    if (m_phoneVibrator)
+                    {
+                        vibrate(env, m_phoneVibrator, strength);
+                        m_phoneBuzzing = strength > 0;
+                    }
+                }
+                if (env->ExceptionCheck())
+                {
+                    env->ExceptionClear();
+                }
+            }
+
+            // Until told otherwise, as a pad's motors run: a minute at a time, which the engine stops long before.
+            static void vibrate(JNIEnv* env, jobject vibrator, float strength)
+            {
+                jclass vibratorClass = env->GetObjectClass(vibrator);
+                jmethodID has = env->GetMethodID(vibratorClass, "hasVibrator", "()Z");
+                if (has == nullptr || !env->CallBooleanMethod(vibrator, has))
+                {
+                    env->DeleteLocalRef(vibratorClass);
+                    return;
+                }
+                if (strength <= 0)
+                {
+                    jmethodID cancel = env->GetMethodID(vibratorClass, "cancel", "()V");
+                    if (cancel)
+                    {
+                        env->CallVoidMethod(vibrator, cancel);
+                    }
+                    env->DeleteLocalRef(vibratorClass);
+                    return;
+                }
+                jmethodID amplitudes = env->GetMethodID(vibratorClass, "hasAmplitudeControl", "()Z");
+                const bool graded = amplitudes && env->CallBooleanMethod(vibrator, amplitudes);
+                const jint amplitude = graded ? std::clamp(static_cast<jint>(strength * 255 + 0.5f), 1, 255) : -1;   // -1: the default
+                jclass effectClass = env->FindClass("android/os/VibrationEffect");
+                jmethodID oneShot = effectClass ? env->GetStaticMethodID(effectClass, "createOneShot", "(JI)Landroid/os/VibrationEffect;") : nullptr;
+                jobject effect = oneShot ? env->CallStaticObjectMethod(effectClass, oneShot, static_cast<jlong>(60000), amplitude) : nullptr;
+                jmethodID play = effect ? env->GetMethodID(vibratorClass, "vibrate", "(Landroid/os/VibrationEffect;)V") : nullptr;
+                if (play)
+                {
+                    env->CallVoidMethod(vibrator, play, effect);
+                }
+                if (effect)
+                {
+                    env->DeleteLocalRef(effect);
+                }
+                if (effectClass)
+                {
+                    env->DeleteLocalRef(effectClass);
+                }
+                env->DeleteLocalRef(vibratorClass);
+            }
+
             bool setOrientation(int way) override
             {
                 // Android's own: full user (13), sensor landscape (6), sensor portrait (7).
@@ -383,6 +490,11 @@ namespace nx
                     break;
                 case APP_CMD_PAUSE:
                     m_paused = true;
+                    // Not while behind another app: the engine tells it again when it next changes.
+                    if (m_phoneBuzzing)
+                    {
+                        rumble(0, 0, 0);
+                    }
                     if (m_sleep)
                     {
                         m_sleep(m_sleepUser, true);
@@ -553,6 +665,8 @@ namespace nx
             u32 m_hats = 0;
             bool m_focused = true;
             bool m_paused = false;
+            jobject m_phoneVibrator = nullptr;   // a global reference, kept
+            bool m_phoneBuzzing = false;
             SleepHandler m_sleep = nullptr;
             void* m_sleepUser = nullptr;
         };

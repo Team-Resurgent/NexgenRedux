@@ -397,12 +397,14 @@ NX_TEST(onScreenPadIsPadZero)
     input.setScreen(1600, 720);
     input.touchPad().setLayout(TouchLayout::Full);
     InputState s;
-    // Not before the screen is touched.
-    input.update(s, 1.0f / 60);
-    NX_EXPECT(!input.touchPad().shown() && !input.raw().pads[0].connected);
-    // A, low on the right: pad 0's A, and not a touch the game sees, nor the mouse's click a first finger makes.
+    // Not unless it is played on a touch device, touched or not.
     const TouchPad& pad = input.touchPad();
     s.touch(1, 800, 100, true);
+    input.update(s, 1.0f / 60);
+    NX_EXPECT(!pad.shown() && !pad.menuShown() && !input.raw().pads[0].connected && input.raw().touchCount == 1);
+    // On one: drawn at once. A, low on the right: pad 0's A, and not a touch the game sees, nor the mouse's click a first
+    // finger makes.
+    input.touchPad().setTouchDevice(true);
     input.update(s, 1.0f / 60);
     NX_EXPECT(pad.shown() && input.raw().touchCount == 1);
     const TouchPad::Control* a = nullptr;
@@ -440,11 +442,21 @@ NX_TEST(onScreenPadIsPadZero)
     s.pads[1].connected = true;
     input.update(s, 1.0f / 60);
     NX_EXPECT(!pad.shown() && !input.raw().pads[0].connected && input.raw().touchCount == 1);
-    // Off: never.
+    // Off: no pad, but a button for the engine's menu, top right, which is Escape; and none if the game has its own.
     s.pads[1].connected = false;
     input.touchPad().setLayout(TouchLayout::Off);
     input.update(s, 1.0f / 60);
-    NX_EXPECT(!pad.shown() && pad.count() == 0);
+    NX_EXPECT(!pad.shown() && pad.menuShown() && pad.count() == 1 && !input.raw().pads[0].connected);
+    const TouchPad::Control& menu = pad.controls()[0];
+    NX_EXPECT(menu.kind == TouchPad::Kind::Menu && menu.x > 1400 && menu.y < 100);
+    s.touch(4, menu.x, menu.y, true);
+    input.update(s, 1.0f / 60);
+    NX_EXPECT(input.raw().keys[static_cast<size_t>(Key::Escape)] && input.raw().touchCount == 0 && pad.menuShown());
+    s.touch(4, 0, 0, false);
+    input.touchPad().setMenuButton(false);
+    s.touch(5, 10, 10, true);
+    input.update(s, 1.0f / 60);
+    NX_EXPECT(!pad.menuShown() && !input.raw().keys[static_cast<size_t>(Key::Escape)] && input.raw().touchCount == 1);
 }
 
 NX_TEST(stickMovesAPointer)
@@ -587,6 +599,35 @@ NX_TEST(everyScriptCallIsDescribed)
 {
     Rig w;
     NX_EXPECT(w.ok && w.documented > 100);
+}
+
+NX_TEST(menuIsChosenWithAMouseOrFinger)
+{
+    Rig w;
+    NX_EXPECT(w.screens.init(w.services, "showcase", "main"));
+    w.step(5);
+    w.press(Action::Accept);
+    w.step(5);
+    w.press(Action::Menu);
+    NX_EXPECT(w.screens.menuOpen() && w.screens.depth() == 2);
+    InputState& s = w.platform.state;
+    s.hasMouse = true;
+    // Off the items: nothing.
+    s.mouseX = 640;
+    s.mouseY = 100;
+    s.mouseButtons[0] = true;
+    w.step(2);
+    s.mouseButtons[0] = false;
+    w.step(2);
+    NX_EXPECT(w.screens.menuOpen() && w.screens.depth() == 2);
+    // Pressed and let go on Main menu, the third of three, drawn 720 high as engine/menu.as lays them out.
+    s.mouseY = (720 - (110 + 3 * 62)) * 0.5f + 76 + 2 * 62 + 26;
+    s.mouseButtons[0] = true;
+    w.step(2);
+    s.mouseButtons[0] = false;
+    w.step(2);
+    NX_EXPECT(!w.screens.menuOpen() && w.screens.depth() == 1 && strcmp(w.screens.current(), "main") == 0);
+    s.hasMouse = false;
 }
 
 NX_TEST(screensOpenAndComeBack)

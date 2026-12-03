@@ -366,7 +366,7 @@ Moving, turning, scaling and shearing, kept to use again, as Canvas has them: fo
 
 ## TouchPad
 
-The pad drawn on a touch screen where no other is connected: which controls it has. Back and Start are in all but TouchPadOff.
+The pad drawn on a touch device, where no other is connected, on a screen that turns it on: which controls it has. Back and Start are in all but TouchPadOff.
 
 | | |
 |---|---|
@@ -374,7 +374,7 @@ The pad drawn on a touch screen where no other is connected: which controls it h
 | `TouchPadDpad` | A d-pad, A and B. |
 | `TouchPadStick` | The left stick, A, B, X and Y. |
 | `TouchPadTwinSticks` | Both sticks, and the shoulders. |
-| `TouchPadFull` | A d-pad, A, B, X, Y and the shoulders: as it starts on a phone. |
+| `TouchPadFull` | A d-pad, A, B, X, Y and the shoulders. |
 
 ## Input
 
@@ -388,9 +388,16 @@ Actions are `up`, `down`, `left`, `right`, `accept`, `cancel`, `fire`, `alternat
 | `bool Input::repeated(const string &in action)` | pressed(), then again at intervals while held. |
 | `Vec2 Input::get_move() property` | Direction from keys, d-pad and left stick: x right, y down, never longer than 1. |
 | `bool Input::get_usingPad() property` | Whether a gamepad was used last. |
-| `TouchPad Input::get_touchPad() property` | Which pad is drawn on a touch screen, where no other is connected: TouchPadFull on a phone, TouchPadOff elsewhere, until changed. |
-| `void Input::set_touchPad(TouchPad) property` | Chooses it, as the game is played: its touches become pad 0, as a real pad's presses would, and the game doesn't see them as touches. It shows once the screen is touched, and hides while a pad is connected or keys are used. |
+| `bool Input::get_touchDevice() property` | Whether the game is played on a touch screen: true on a phone, false elsewhere, until changed. Only on one is the on-screen pad, or the menu button, drawn. |
+| `void Input::set_touchDevice(bool) property` | Says so: a computer with a touch screen played by touch, or a phone played with keys. |
+| `TouchPad Input::get_touchPad() property` | Which pad this screen draws on a touch device, where no other is connected: TouchPadOff until the screen, or touchPadStart, chooses. |
+| `void Input::set_touchPad(TouchPad) property` | Chooses it for this screen: its touches become pad 0, as a real pad's presses would, and the game doesn't see them as touches. It shows once the screen is touched, and hides while a pad is connected or keys are used. A screen opened over this one starts with the pad as it starts; closing that brings this choice back. |
+| `TouchPad Input::get_touchPadStart() property` | Which pad each screen starts with: TouchPadOff until changed. |
+| `void Input::set_touchPadStart(TouchPad) property` | Chooses it for every screen opened from now on, once for the whole game; a screen may still choose its own with touchPad. |
+| `bool Input::get_touchMenuButton() property` | Whether, on a touch device where a screen draws no pad, a button in its top right corner is drawn for the engine's menu: on until changed. |
+| `void Input::set_touchMenuButton(bool) property` | Turns it off, for a game with a touch way out of its own, or on again. It is Escape: the engine's menu, from any screen. |
 | `bool Input::get_touchPadShown() property` | Whether it is drawn now: to keep what matters out from under it. |
+| `bool Input::get_touchMenuShown() property` | Whether the menu button is drawn now, in the top right corner. |
 | `bool Input::get_hasMouse() property` | Whether a mouse has moved, or the stick moves a pointer. |
 | `void Input::rumble(float strength, float seconds = 0.2f, int pad = -1)` | Shakes a gamepad: strength 0 to 1, for so long. Pad -1 is every pad. Another rumble for the same pad replaces this one; the engine's menu, and leaving the screen, stop it. |
 | `void Input::rumbleMotors(float heavy, float light, float seconds, int pad = -1)` | The same, with each motor its own strength: the heavy one is a slow thud, the light one a quick buzz. |

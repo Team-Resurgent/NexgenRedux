@@ -312,9 +312,17 @@ namespace nx
         return ok;
     }
 
-    bool ScriptHost::callWith(asIScriptFunction* function, const Argument* arguments, u32 count)
+    bool ScriptHost::callWith(asIScriptFunction* function, const Argument* arguments, u32 count, int* answer)
     {
-        return prepare(function) && setArguments(arguments, count) && run();
+        if (!prepare(function) || !setArguments(arguments, count) || !run())
+        {
+            return false;
+        }
+        if (answer)
+        {
+            *answer = static_cast<int>(m_context->GetReturnDWord());
+        }
+        return true;
     }
 
     bool ScriptHost::callMethodWith(asIScriptObject* object, asIScriptFunction* method, const Argument* arguments, u32 count, bool* answer)

@@ -88,7 +88,8 @@ namespace nx
             int number = 0;
             float fraction = 0;
         };
-        bool callWith(asIScriptFunction* function, const Argument* arguments, u32 count);
+        // What it gives back, if it is a whole number, in answer.
+        bool callWith(asIScriptFunction* function, const Argument* arguments, u32 count, int* answer = nullptr);
         // The same for a method; what it gives back, if it is a bool, in answer. Not for use inside another call.
         bool callMethodWith(asIScriptObject* object, asIScriptFunction* method, const Argument* arguments, u32 count, bool* answer = nullptr);
 

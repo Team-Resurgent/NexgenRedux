@@ -103,6 +103,10 @@ What the engine's menu does is the engine's: its items, moving between them and 
 | `void drawLoading(Canvas@ c, const string &in title, float seconds)` | While a screen's assets arrive, every frame from the first |
 | `void drawError(Canvas@ c, const string &in title, const string &in error, const array<string> &in items, int chosen)` | When a screen's script stops, with what went wrong |
 
+Two more say which item is at a point, in the same 720-high layout, so a mouse can light an item and a click or a tap can
+choose one: `int pauseItemAt(float width, uint count, float x, float y)` and `errorItemAt`, the same for the error screen's.
+Each gives the item's number, or -1. Without them the menus still work, by keys and pad.
+
 It may `#include` other files, and it is loaded again when it changes. One that is missing, doesn't compile or stops while
 drawing never leaves anyone stuck: the engine draws its menus as plain words instead, and the log says why.
 
@@ -1874,15 +1878,22 @@ it turn as the player turns it (`OrientationAny`), and the window's width and he
 System::orientation = OrientationPortrait;   // a game played upright; elsewhere nothing happens
 ```
 
-Where no pad is connected, a phone draws one on the screen once it is touched, faintly over the game: a d-pad on the left,
-A, B, X and Y on the right, the shoulders above them, and Back and Start low in the middle. What is touched on it is pad
-0, as a real pad would be, so a game played with a pad plays the same on a phone; those touches aren't touches to the game,
-nor clicks. A finger that comes down on a stick or the d-pad keeps it, wherever it slides, until it is lifted. A pad
-connected, or keys used, hides it. `Input::touchPad` chooses which controls it has, and `TouchPadOff` takes it away, for a
-game that reads the touches itself; elsewhere it is off unless a game turns it on.
+A screen played with a pad can have one drawn on a touch device where none is connected: a d-pad on the left, A, B, X
+and Y on the right, the shoulders above them, and Back and Start low in the middle, faintly over the game. What is touched
+on it is pad 0, as a real pad would be, so a game played with a pad plays the same on a phone; those touches aren't
+touches to the game, nor clicks. A finger that comes down on a stick or the d-pad keeps it, wherever it slides, until it
+is lifted. A pad connected, or keys used, hides it until the screen is touched again. `Input::touchPad` turns it on for
+the screen, with the controls it wants, and a screen opened over it starts without one, unless `Input::touchPadStart` gives
+every screen one; closing that screen brings back the choice of the one under it. `Input::touchDevice` says whether the game
+is played on a touch screen: true on a phone, and set by code for a computer with one.
+
+On a touch device a screen with no pad has a button in its top right corner instead, which is Escape, for the engine's
+menu, so every screen can be left by touch; `Input::touchMenuButton = false` takes it away, for a game with its own, and
+`Input::touchMenuShown` says whether it is drawn now, to leave the corner free. The engine's menu is chosen by a tap.
 
 ```cpp
-Input::touchPad = TouchPadTwinSticks;   // or TouchPadDpad, TouchPadStick, TouchPadFull, TouchPadOff
+Input::touchPadStart = TouchPadFull;    // every screen from now on, once for the whole game
+Input::touchPad = TouchPadTwinSticks;   // this screen: or TouchPadDpad, TouchPadStick, TouchPadFull, TouchPadOff
 if (Input::touchPadShown) hudBottom = 0.7f;   // keep what matters out from under it
 ```
 

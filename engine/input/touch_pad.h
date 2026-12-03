@@ -2,15 +2,16 @@
 
 // A pad on a touch screen, for games played with one where there is none: what is touched on it becomes pad 0's buttons
 // and sticks, as a real pad's would be, and is taken from the touches (and the mouse a first finger makes) that the game
-// sees. It shows once the screen is touched while no pad is connected; a pad connected, or a key pressed, hides it.
+// sees. Drawn on a touch device (a phone, or where code says so) on a screen that turns it on, while no pad is connected
+// and keys aren't being used. On a touch device where a screen has no pad, a button for the engine's menu is drawn
+// instead, so a screen played by touch can always be left.
 
 #include "base/types.h"
 #include "platform/platform.h"
 
 namespace nx
 {
-    // Which controls it has. Back and Start are in every layout but Off. Off at first, but Full on a phone, where there
-    // is seldom a pad.
+    // Which controls it has. Back and Start are in every layout but Off. Off until a screen chooses.
     enum class TouchLayout : u8
     {
         Off,
@@ -24,7 +25,7 @@ namespace nx
     class TouchPad
     {
     public:
-        enum class Kind : u8 { Button, Dpad, Stick };
+        enum class Kind : u8 { Button, Dpad, Stick, Menu };
         struct Control
         {
             Kind kind = Kind::Button;
@@ -38,7 +39,18 @@ namespace nx
 
         void setLayout(TouchLayout layout);
         TouchLayout layout() const { return m_layout; }
+        // What each screen opened from now on starts with: Off until a game says otherwise.
+        void setStartLayout(TouchLayout layout) { m_start = layout < TouchLayout::Count ? layout : TouchLayout::Off; }
+        TouchLayout startLayout() const { return m_start; }
         bool shown() const { return m_shown; }
+        // Whether the game is played on a touch screen: on a phone at first, elsewhere if code says so.
+        void setTouchDevice(bool on) { m_touchDevice = on; }
+        bool touchDevice() const { return m_touchDevice; }
+        // With no pad drawn, a button in the top right corner that is Escape, to the engine's menu: a way out by touch.
+        // A game with its own turns it off.
+        void setMenuButton(bool on) { if (on != m_menuButton) { m_menuButton = on; m_width = 0; m_count = 0; } }
+        bool menuButton() const { return m_menuButton; }
+        bool menuShown() const { return m_menuShown; }
 
         // Before the game sees it: pad 0 from the touches on the pad, and those touches taken away.
         void apply(InputState& state, float width, float height);
@@ -52,11 +64,12 @@ namespace nx
         void place(float width, float height);
         Control& add(Kind kind, Button button, float x, float y, float radius);
 
-        TouchLayout m_layout = TouchLayout::Off;   // Full where the platform is a phone's
+        TouchLayout m_layout = TouchLayout::Off;
+        TouchLayout m_start = TouchLayout::Off;
         Control m_controls[kMostControls];
         u32 m_count = 0;
         float m_width = 0, m_height = 0, m_unit = 0;
-        bool m_touched = false, m_keyed = false, m_shown = false;
+        bool m_touchDevice = false, m_keyed = false, m_shown = false, m_menuButton = true, m_menuShown = false;
     };
 
     const char* touchPadLabel(Button b);

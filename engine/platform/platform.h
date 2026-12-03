@@ -300,7 +300,7 @@ namespace nx
         virtual void onSleep(SleepHandler, void*) {}
         // Whether the engine draws the mouse pointer, where nothing else does, and it is to be seen now.
         virtual bool drawsPointer() const { return false; }
-        // A phone or tablet: touched more than anything else, and seldom with a pad, so the engine draws one.
+        // A phone or tablet: played by touch, seldom with a pad or keys.
         virtual bool handheld() const { return false; }
 
         // Physical memory in bytes; 0 if unknown.

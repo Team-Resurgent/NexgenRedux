@@ -1241,6 +1241,13 @@ namespace nx
         int inputTouchPad() { return static_cast<int>(services().input->touchPad().layout()); }
         void inputSetTouchPad(int layout) { services().input->touchPad().setLayout(static_cast<TouchLayout>(layout)); }
         bool inputTouchPadShown() { return services().input->touchPad().shown(); }
+        bool inputTouchMenuShown() { return services().input->touchPad().menuShown(); }
+        bool inputTouchDevice() { return services().input->touchPad().touchDevice(); }
+        void inputSetTouchDevice(bool on) { services().input->touchPad().setTouchDevice(on); }
+        bool inputTouchMenu() { return services().input->touchPad().menuButton(); }
+        void inputSetTouchMenu(bool on) { services().input->touchPad().setMenuButton(on); }
+        int inputTouchPadStart() { return static_cast<int>(services().input->touchPad().startLayout()); }
+        void inputSetTouchPadStart(int layout) { services().input->touchPad().setStartLayout(static_cast<TouchLayout>(layout)); }
         bool inputHasMouse() { return services().input->raw().hasMouse; }
         bool inputStickPointer() { return services().input->stickPointer(); }
         void inputRumble(float strength, float seconds, int pad) { services().input->rumble(pad, strength, strength, seconds); }
@@ -1948,12 +1955,12 @@ namespace nx
 
         void bindInput(Binder& b)
         {
-            b.enumType("TouchPad", "The pad drawn on a touch screen where no other is connected: which controls it has. Back and Start are in all but TouchPadOff.");
+            b.enumType("TouchPad", "The pad drawn on a touch device, where no other is connected, on a screen that turns it on: which controls it has. Back and Start are in all but TouchPadOff.");
             b.enumValue("TouchPadOff", 0, "None: the game reads the touches itself.");
             b.enumValue("TouchPadDpad", 1, "A d-pad, A and B.");
             b.enumValue("TouchPadStick", 2, "The left stick, A, B, X and Y.");
             b.enumValue("TouchPadTwinSticks", 3, "Both sticks, and the shoulders.");
-            b.enumValue("TouchPadFull", 4, "A d-pad, A, B, X, Y and the shoulders: as it starts on a phone.");
+            b.enumValue("TouchPadFull", 4, "A d-pad, A, B, X, Y and the shoulders.");
 
             b.section("Input", "Actions are `up`, `down`, `left`, `right`, `accept`, `cancel`, `fire`, `alternate` and `menu`, from a keyboard, mouse or gamepad.");
             b.names("Input");
@@ -1963,9 +1970,16 @@ namespace nx
             b.function("bool repeated(const string &in action)", NX_FN(inputRepeated), "pressed(), then again at intervals while held.");
             b.function("Vec2 get_move() property", NX_FN(inputMove), "Direction from keys, d-pad and left stick: x right, y down, never longer than 1.");
             b.function("bool get_usingPad() property", NX_FN(inputUsingPad), "Whether a gamepad was used last.");
-            b.function("TouchPad get_touchPad() property", NX_FN(inputTouchPad), "Which pad is drawn on a touch screen, where no other is connected: TouchPadFull on a phone, TouchPadOff elsewhere, until changed.");
-            b.function("void set_touchPad(TouchPad) property", NX_FN(inputSetTouchPad), "Chooses it, as the game is played: its touches become pad 0, as a real pad's presses would, and the game doesn't see them as touches. It shows once the screen is touched, and hides while a pad is connected or keys are used.");
+            b.function("bool get_touchDevice() property", NX_FN(inputTouchDevice), "Whether the game is played on a touch screen: true on a phone, false elsewhere, until changed. Only on one is the on-screen pad, or the menu button, drawn.");
+            b.function("void set_touchDevice(bool) property", NX_FN(inputSetTouchDevice), "Says so: a computer with a touch screen played by touch, or a phone played with keys.");
+            b.function("TouchPad get_touchPad() property", NX_FN(inputTouchPad), "Which pad this screen draws on a touch device, where no other is connected: TouchPadOff until the screen, or touchPadStart, chooses.");
+            b.function("void set_touchPad(TouchPad) property", NX_FN(inputSetTouchPad), "Chooses it for this screen: its touches become pad 0, as a real pad's presses would, and the game doesn't see them as touches. It shows once the screen is touched, and hides while a pad is connected or keys are used. A screen opened over this one starts with the pad as it starts; closing that brings this choice back.");
+            b.function("TouchPad get_touchPadStart() property", NX_FN(inputTouchPadStart), "Which pad each screen starts with: TouchPadOff until changed.");
+            b.function("void set_touchPadStart(TouchPad) property", NX_FN(inputSetTouchPadStart), "Chooses it for every screen opened from now on, once for the whole game; a screen may still choose its own with touchPad.");
+            b.function("bool get_touchMenuButton() property", NX_FN(inputTouchMenu), "Whether, on a touch device where a screen draws no pad, a button in its top right corner is drawn for the engine's menu: on until changed.");
+            b.function("void set_touchMenuButton(bool) property", NX_FN(inputSetTouchMenu), "Turns it off, for a game with a touch way out of its own, or on again. It is Escape: the engine's menu, from any screen.");
             b.function("bool get_touchPadShown() property", NX_FN(inputTouchPadShown), "Whether it is drawn now: to keep what matters out from under it.");
+            b.function("bool get_touchMenuShown() property", NX_FN(inputTouchMenuShown), "Whether the menu button is drawn now, in the top right corner.");
             b.function("bool get_hasMouse() property", NX_FN(inputHasMouse), "Whether a mouse has moved, or the stick moves a pointer.");
             b.function("void rumble(float strength, float seconds = 0.2f, int pad = -1)", NX_FN(inputRumble), "Shakes a gamepad: strength 0 to 1, for so long. Pad -1 is every pad. Another rumble for the same pad replaces this one; the engine's menu, and leaving the screen, stop it.");
             b.function("void rumbleMotors(float heavy, float light, float seconds, int pad = -1)", NX_FN(inputRumbleMotors), "The same, with each motor its own strength: the heavy one is a slow thud, the light one a quick buzz.");

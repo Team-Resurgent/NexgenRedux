@@ -267,6 +267,13 @@ namespace nx
 
     bool Screens::open(const ScreenInfo& info)
     {
+        // The on-screen pad as it starts, for the new screen; the one under it keeps its own choice for its return.
+        TouchPad& pad = m_services->input->touchPad();
+        if (m_depth)
+        {
+            m_stack[m_depth - 1].touchPad = pad.layout();
+        }
+        pad.setLayout(pad.startLayout());
         m_services->input->stopRumble();
         m_services->audio->clearEffects(0);
         Entry& entry = m_stack[m_depth++];
@@ -281,6 +288,8 @@ namespace nx
         m_services->audio->clearEffects(0);
         unload(m_stack[m_depth - 1], callExit);
         m_depth--;
+        TouchPad& pad = m_services->input->touchPad();
+        pad.setLayout(m_depth ? m_stack[m_depth - 1].touchPad : pad.startLayout());
     }
 
     bool Screens::load(Entry& entry)
@@ -430,6 +439,7 @@ namespace nx
             m_services->audio->pauseGroup(m_stack[m_depth - 1].group, open);
         }
         m_menuOpen = open;
+        m_menuPressed = -1;
     }
 
     void Screens::reloadChanged()
@@ -800,12 +810,35 @@ namespace nx
             m_menuChoice = (m_menuChoice + count - 1) % count;
         }
         const bool broken = m_stack[m_depth - 1].failed;
+        // A mouse that moves over an item lights it; one pressed and let go on the same item, or a finger, chooses it.
+        bool picked = false;
+        const InputState& raw = input.raw();
+        if (raw.hasMouse)
+        {
+            const int under = menuItemAt(broken, count, raw.mouseX, raw.mouseY);
+            if (under >= 0 && (raw.mouseX != m_menuMouseX || raw.mouseY != m_menuMouseY))
+            {
+                m_menuChoice = static_cast<u32>(under);
+            }
+            m_menuMouseX = raw.mouseX;
+            m_menuMouseY = raw.mouseY;
+            if (input.mousePressed(0))
+            {
+                m_menuPressed = under;
+            }
+            else if (input.mouseReleased(0))
+            {
+                picked = under >= 0 && under == m_menuPressed;
+                m_menuChoice = picked ? static_cast<u32>(under) : m_menuChoice;
+                m_menuPressed = -1;
+            }
+        }
         if (!broken && (input.pressed(Action::Menu) || input.pressed(Action::Cancel)))
         {
             setMenu(false);
             input.consume();
         }
-        else if (input.pressed(Action::Accept))
+        else if (picked || input.pressed(Action::Accept))
         {
             const char* item = items[m_menuChoice];
             setMenu(false);
@@ -825,11 +858,40 @@ namespace nx
         }
     }
 
+    int Screens::menuItemAt(bool broken, u32 count, float x, float y)
+    {
+        // The menus are drawn 720 high, as wide as the screen's shape.
+        const Canvas& canvas = *m_services->canvas;
+        const float scale = 720 / canvas.pixelHeight(), width = canvas.pixelWidth() * scale;
+        x *= scale;
+        y *= scale;
+        asIScriptFunction* function = broken ? m_errorItemAt : m_pauseItemAt;
+        if (function)
+        {
+            int at = -1;
+            const ScriptHost::Argument arguments[] = { width, static_cast<int>(count), x, y };
+            if (m_services->host->callWith(function, arguments, 4, &at))
+            {
+                return at >= 0 && static_cast<u32>(at) < count ? at : -1;
+            }
+        }
+        // As drawPlain draws them.
+        for (u32 i = 0; i < count; i++)
+        {
+            const float top = 440 + static_cast<float>(i) * 44;
+            if (x >= 60 && x < 460 && y >= top - 6 && y < top + 38)
+            {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    }
+
     void Screens::loadMenu()
     {
         ScriptHost& host = *m_services->host;
         host.discard("menu");
-        m_drawPause = m_drawLoading = m_drawError = nullptr;
+        m_drawPause = m_drawLoading = m_drawError = m_pauseItemAt = m_errorItemAt = nullptr;
         char path[192];
         FileData source;
         std::string error;
@@ -854,6 +916,8 @@ namespace nx
         m_drawPause = host.find("menu", "void drawPause(Canvas@, const string &in, const array<string> &in, int)");
         m_drawLoading = host.find("menu", "void drawLoading(Canvas@, const string &in, float)");
         m_drawError = host.find("menu", "void drawError(Canvas@, const string &in, const string &in, const array<string> &in, int)");
+        m_pauseItemAt = host.find("menu", "int pauseItemAt(float, uint, float, float)");
+        m_errorItemAt = host.find("menu", "int errorItemAt(float, uint, float, float)");
     }
 
     // kind: 0 the menu, 1 loading, 2 the error screen.

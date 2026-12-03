@@ -36,6 +36,10 @@ namespace nx
         m_count = 0;
         if (m_layout == TouchLayout::Off)
         {
+            if (m_menuButton)
+            {
+                add(Kind::Menu, Button::Start, width - 0.075f * m_unit, 0.075f * m_unit, 0.045f * m_unit);
+            }
             return;
         }
         const float u = m_unit;
@@ -70,7 +74,8 @@ namespace nx
 
     void TouchPad::apply(InputState& state, float width, float height)
     {
-        // Shown only where it is wanted: touched, with no pad there and no keys in use. Escape is the phone's Back.
+        // Shown only where it is wanted: a touch device, with no pad there and no keys in use (until touched again).
+        // Escape is the phone's Back.
         bool pad = false;
         for (const Gamepad& p : state.pads)
         {
@@ -83,27 +88,33 @@ namespace nx
         }
         if (state.touchCount)
         {
-            m_touched = true;
             m_keyed = false;
         }
         else if (keys)
         {
             m_keyed = true;
         }
-        m_shown = m_layout != TouchLayout::Off && m_touched && !m_keyed && !pad && width > 0 && height > 0;
-        if (!m_shown)
+        const bool wanted = m_touchDevice && !m_keyed && !pad && width > 0 && height > 0;
+        m_shown = wanted && m_layout != TouchLayout::Off;
+        m_menuShown = wanted && m_layout == TouchLayout::Off && m_menuButton;
+        if (!m_shown && !m_menuShown)
         {
             return;
         }
-        if (width != m_width || height != m_height)
+        if (width != m_width || height != m_height || m_count == 0)
         {
             place(width, height);
         }
 
-        Gamepad& out = state.pads[0];
-        out = Gamepad();
-        out.connected = true;
-        state.namePad(0, "On-screen pad");
+        // Pad 0, only where a pad is drawn: the menu button alone is Escape.
+        Gamepad none;
+        Gamepad& out = m_shown ? state.pads[0] : none;
+        if (m_shown)
+        {
+            out = Gamepad();
+            out.connected = true;
+            state.namePad(0, "On-screen pad");
+        }
         bool taken[InputState::kTouches] = {};
         for (u32 c = 0; c < m_count; c++)
         {
@@ -127,6 +138,21 @@ namespace nx
                 {
                     out.buttons |= 1u << static_cast<u32>(control.button);
                 }
+                continue;
+            }
+            if (control.kind == Kind::Menu)
+            {
+                for (u32 t = 0; t < state.touchCount; t++)
+                {
+                    const float dx = state.touches[t].x - control.x, dy = state.touches[t].y - control.y;
+                    const float reach = control.radius * 1.4f;
+                    if (dx * dx + dy * dy <= reach * reach)
+                    {
+                        control.held = true;
+                        taken[t] = true;
+                    }
+                }
+                state.keys[static_cast<size_t>(Key::Escape)] = state.keys[static_cast<size_t>(Key::Escape)] || control.held;
                 continue;
             }
             // A stick or d-pad: the finger that came down on it keeps it, wherever it goes, until it is lifted.

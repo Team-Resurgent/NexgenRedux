@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bindings/bindings.h"
+#include "input/touch_pad.h"
 #include "script/script_host.h"
 
 class asIScriptObject;
@@ -97,6 +98,7 @@ namespace nx
             World* world = nullptr;
             Ui* ui = nullptr;
             char error[256] = {};
+            TouchLayout touchPad = TouchLayout::Off;   // its choice, kept while another screen is over it
         };
 
         void request(Change change, const char* id);
@@ -119,6 +121,8 @@ namespace nx
         const ScreenInfo* findInfo(const char* id) const;
         u32 menuItems(const char** items) const;
         void updateMenu();
+        // Which item a mouse or finger is on, at x, y in pixels, or -1: as engine/menu.as places them, or the plain menu.
+        int menuItemAt(bool broken, u32 count, float x, float y);
         // engine/menu.as draws the menu, the loading screen and the error screen; a game may give its own.
         void loadMenu();
         void drawMenu(const Entry& entry, u32 kind);
@@ -141,9 +145,13 @@ namespace nx
         asIScriptFunction* m_drawPause = nullptr;
         asIScriptFunction* m_drawLoading = nullptr;
         asIScriptFunction* m_drawError = nullptr;
+        asIScriptFunction* m_pauseItemAt = nullptr;
+        asIScriptFunction* m_errorItemAt = nullptr;
         u64 m_menuTime = 0;
         bool m_menuOpen = false;
         u32 m_menuChoice = 0;
+        int m_menuPressed = -1;   // the item a mouse or finger went down on
+        float m_menuMouseX = -1, m_menuMouseY = -1;
         bool m_canQuit = true;
         bool m_quit = false;
         u32 m_width = 0, m_height = 0;

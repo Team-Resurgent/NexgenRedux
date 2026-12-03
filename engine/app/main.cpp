@@ -66,6 +66,18 @@ namespace
                 canvas.circle(c.x + c.knobX * c.radius * 0.55f, c.y + c.knobY * c.radius * 0.55f, c.radius * 0.45f, c.held ? held : edge);
                 continue;
             }
+            if (c.kind == TouchPad::Kind::Menu)
+            {
+                // Three lines: the engine's menu.
+                canvas.circle(c.x, c.y, c.radius, c.held ? held : gpu::Color{ 0, 0, 0, 0.35f });
+                canvas.ring(c.x, c.y, c.radius, line, edge);
+                const float w = c.radius * 0.95f, t = c.radius * 0.13f;
+                for (int k = -1; k <= 1; k++)
+                {
+                    canvas.rect(c.x - w * 0.5f, c.y + static_cast<float>(k) * c.radius * 0.32f - t * 0.5f, w, t, { 1, 1, 1, 0.85f });
+                }
+                continue;
+            }
             if (c.kind == TouchPad::Kind::Dpad)
             {
                 canvas.circle(c.x, c.y, c.radius, fill);
@@ -650,7 +662,7 @@ namespace
             Input input;
             if (platform.handheld())
             {
-                input.touchPad().setLayout(TouchLayout::Full);
+                input.touchPad().setTouchDevice(true);
             }
             Audio audio;
             Save save;
@@ -856,7 +868,10 @@ namespace
                     {
                         canvas.begin();
                         screens.draw();
-                        if (input.touchPad().shown())
+                        // What is drawn over it is laid out in pixels; the screen's own size is put back after, as a
+                        // press is read in it until the next frame.
+                        const float designWidth = canvas.width(), designHeight = canvas.height();
+                        if (input.touchPad().shown() || input.touchPad().menuShown())
                         {
                             u32 w = 0, h = 0;
                             device->size(w, h);
@@ -889,6 +904,7 @@ namespace
                         {
                             demo.caption(services);
                         }
+                        canvas.design(designWidth, designHeight);
                         canvas.end();
                         drawing += platform.seconds() - updated;
                         device->endFrame();

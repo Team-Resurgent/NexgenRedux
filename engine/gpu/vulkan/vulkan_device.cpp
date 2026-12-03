@@ -146,6 +146,9 @@ namespace nx::gpu
         struct MeshSlot
         {
             Block vertices, indices;
+            // A dynamic one's other vertices: each frame's changes go into the one the frame before isn't drawing from.
+            Block spare;
+            u64 swapped = ~0ull;   // the frame they were last swapped in
             u32 vertexCount = 0, indexCount = 0;
             bool dynamic = false;
         };
@@ -1517,6 +1520,7 @@ namespace nx::gpu
                 m_stale = m_stale || shown == VK_ERROR_OUT_OF_DATE_KHR || (shown == VK_SUBOPTIMAL_KHR && !m_turned);
                 m_last = m_current;
                 m_frame = (m_frame + 1) % kFrames;
+                m_frameCount++;
             }
 
             // --- Three dimensions: meshes are kept, and drawn once space is ported ---
@@ -1531,20 +1535,27 @@ namespace nx::gpu
                 m.vertexCount = vertexCount;
                 m.indexCount = indexCount;
                 m.dynamic = dynamic;
-                if (!makeBlock(m.vertices, vertexCount * sizeof(MeshVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) || !makeBlock(m.indices, indexCount * sizeof(u16), VK_BUFFER_USAGE_INDEX_BUFFER_BIT))
+                if (!makeBlock(m.vertices, vertexCount * sizeof(MeshVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) || !makeBlock(m.indices, indexCount * sizeof(u16), VK_BUFFER_USAGE_INDEX_BUFFER_BIT) ||
+                    (dynamic && !makeBlock(m.spare, vertexCount * sizeof(MeshVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)))
                 {
                     freeBlock(m.vertices);
                     freeBlock(m.indices);
+                    freeBlock(m.spare);
                     return {};
                 }
                 memcpy(m.vertices.mapped, vertices, vertexCount * sizeof(MeshVertex));
                 memcpy(m.indices.mapped, indices, indexCount * sizeof(u16));
-                m_bufferBytes += m.vertices.size + m.indices.size;
+                if (dynamic)
+                {
+                    memcpy(m.spare.mapped, vertices, vertexCount * sizeof(MeshVertex));
+                }
+                m_bufferBytes += m.vertices.size + m.indices.size + m.spare.size;
                 const Mesh handle = m_meshes.add(m);
                 if (!handle)
                 {
                     freeBlock(m.vertices);
                     freeBlock(m.indices);
+                    freeBlock(m.spare);
                 }
                 return handle;
             }
@@ -1554,6 +1565,17 @@ namespace nx::gpu
                 MeshSlot* m = m_meshes.get(handle);
                 if (m && m->dynamic && vertices && vertexCount <= m->vertexCount)
                 {
+                    // Not into what the frame still on the GPU draws from: a tiling GPU (a phone's) reads it late, and
+                    // would draw some of the next frame's. Once a frame; again in the same frame, into the same.
+                    if (m->swapped != m_frameCount)
+                    {
+                        std::swap(m->vertices, m->spare);
+                        m->swapped = m_frameCount;
+                        if (vertexCount < m->vertexCount)
+                        {
+                            memcpy(m->vertices.mapped, m->spare.mapped, m->vertexCount * sizeof(MeshVertex));
+                        }
+                    }
                     memcpy(m->vertices.mapped, vertices, vertexCount * sizeof(MeshVertex));
                 }
             }
@@ -1562,9 +1584,10 @@ namespace nx::gpu
             {
                 if (MeshSlot* m = m_meshes.get(handle))
                 {
-                    m_bufferBytes -= m->vertices.size + m->indices.size;
+                    m_bufferBytes -= m->vertices.size + m->indices.size + m->spare.size;
                     throwAway(m->vertices);
                     throwAway(m->indices);
+                    throwAway(m->spare);
                     m_meshes.remove(handle);
                     for (size_t i = 0; i < m_blas.size();)
                     {
@@ -4683,6 +4706,7 @@ namespace nx::gpu
 
             Frame m_frames[kFrames];
             u32 m_frame = 0;
+            u64 m_frameCount = 0;   // frames ended, all told
             u32 m_image = 0;
             VkCommandBuffer m_commands = VK_NULL_HANDLE;
             bool m_inFrame = false;

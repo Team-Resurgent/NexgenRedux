@@ -327,9 +327,10 @@ jobs:
 
     - name: Build
       working-directory: engine
-      env:
-        ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+      # The runner's newest NDK is in its own environment, which env. here doesn't see.
       run: |
+        export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+        test -f "$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
         cmake --preset android
         cmake --build --preset android --parallel 4 --target showcase
 

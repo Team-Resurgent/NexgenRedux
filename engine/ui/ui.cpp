@@ -464,7 +464,7 @@ namespace nx
     {
         corner(w, x, y);
         x += m_x;
-        y += m_y;
+        y += m_y - m_lift;
     }
 
     bool Ui::inside(const Widget& w, const Widget& root) const
@@ -1158,7 +1158,7 @@ namespace nx
             return;
         }
         const Vec2 at = m_canvas.toDesign(raw.mouseX, raw.mouseY);
-        const float mx = at.x - m_x, my = at.y - m_y;
+        const float mx = at.x - m_x, my = at.y - m_y + m_lift;
         const bool moved = mx != m_mouseX || my != m_mouseY;
         const float movedY = my - m_mouseY;
         m_mouseX = mx;
@@ -1277,6 +1277,20 @@ namespace nx
     bool Ui::update(float dt)
     {
         m_time += dt;
+        // The system's keyboard on the screen covers the bottom of it: what is typed into is moved up above it, and
+        // down again when it goes.
+        float lift = 0;
+        const float cover = m_platform.keyboardCover();
+        if (m_editing && cover > 0)
+        {
+            const float top = m_canvas.toDesign(0, m_canvas.pixelHeight() - cover).y;
+            float x, y;
+            corner(*m_editing, x, y);
+            const float bottom = m_y + y + m_editing->h + 16;
+            lift = bottom > top ? bottom - top : 0;
+        }
+        const float ease = dt * 12 < 1 ? dt * 12 : 1;
+        m_lift = fabsf(lift - m_lift) < 0.5f ? lift : m_lift + (lift - m_lift) * ease;
         for (u32 i = 0; i < m_toastCount;)
         {
             Toast& toast = m_toasts[i];

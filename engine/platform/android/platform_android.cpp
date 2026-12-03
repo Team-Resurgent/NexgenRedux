@@ -26,12 +26,15 @@
 #include <string.h>
 
 #include <algorithm>
+#include <atomic>
 #include <string>
 #include <vector>
 
 int nxAppMain(int argc, char** argv);
 // The system's keyboard shown or hidden, by Android's own thread: below.
 void nxSoftKeyboard(bool show);
+// How many pixels at the bottom of the window it covers now, as last measured; and asks for it to be measured again.
+int nxKeyboardCover();
 
 namespace nx
 {
@@ -433,6 +436,10 @@ namespace nx
             void showKeyboard(bool show) override
             {
                 nxSoftKeyboard(show);
+            }
+            float keyboardCover() override
+            {
+                return static_cast<float>(nxKeyboardCover());
             }
             bool fullscreen() const override { return true; }
             float dpiScale() override
@@ -858,6 +865,8 @@ namespace
     void (*g_glueDestroy)(ANativeActivity*) = nullptr;
     ANativeActivity* g_uiActivity = nullptr;   // while there is one
     int g_toUi[2] = { -1, -1 };                // the engine's thread writes, Android's reads
+    std::atomic<int> g_keyboardCover{ 0 };     // pixels, measured on Android's thread
+    bool g_keyboardWanted = false;             // the engine's thread's
 
     // The keyboard on the screen: Android's InputMethodManager, as ANativeActivity_showSoftInput is ignored now. Typing
     // on it comes as key presses, as a real keyboard's.
@@ -915,18 +924,90 @@ namespace
         }
     }
 
-    // On Android's thread, when the engine's has written: 1 to show the keyboard, 0 to hide it; the last one counts.
+    // How much of the window the keyboard covers, from the bottom: its insets (Android 11 on; before, none is said).
+    int measureKeyboard(ANativeActivity* activity)
+    {
+        JNIEnv* env = activity->env;
+        int cover = 0;
+        jclass activityClass = env->GetObjectClass(activity->clazz);
+        jmethodID getWindow = env->GetMethodID(activityClass, "getWindow", "()Landroid/view/Window;");
+        jobject window = getWindow ? env->CallObjectMethod(activity->clazz, getWindow) : nullptr;
+        jclass windowClass = window ? env->GetObjectClass(window) : nullptr;
+        jmethodID getDecorView = windowClass ? env->GetMethodID(windowClass, "getDecorView", "()Landroid/view/View;") : nullptr;
+        jobject view = getDecorView ? env->CallObjectMethod(window, getDecorView) : nullptr;
+        jclass typeClass = env->FindClass("android/view/WindowInsets$Type");
+        if (env->ExceptionCheck())
+        {
+            env->ExceptionClear();
+            typeClass = nullptr;
+        }
+        jmethodID ime = typeClass ? env->GetStaticMethodID(typeClass, "ime", "()I") : nullptr;
+        if (view && ime)
+        {
+            jclass viewClass = env->GetObjectClass(view);
+            jmethodID getInsets = env->GetMethodID(viewClass, "getRootWindowInsets", "()Landroid/view/WindowInsets;");
+            jobject insets = getInsets ? env->CallObjectMethod(view, getInsets) : nullptr;
+            if (insets)
+            {
+                jclass insetsClass = env->GetObjectClass(insets);
+                jmethodID of = env->GetMethodID(insetsClass, "getInsets", "(I)Landroid/graphics/Insets;");
+                jobject sides = of ? env->CallObjectMethod(insets, of, env->CallStaticIntMethod(typeClass, ime)) : nullptr;
+                if (sides)
+                {
+                    jclass sidesClass = env->GetObjectClass(sides);
+                    jfieldID bottom = env->GetFieldID(sidesClass, "bottom", "I");
+                    cover = bottom ? env->GetIntField(sides, bottom) : 0;
+                    env->DeleteLocalRef(sidesClass);
+                    env->DeleteLocalRef(sides);
+                }
+                env->DeleteLocalRef(insetsClass);
+                env->DeleteLocalRef(insets);
+            }
+            env->DeleteLocalRef(viewClass);
+        }
+        for (jobject o : { static_cast<jobject>(typeClass), view, static_cast<jobject>(windowClass), window, static_cast<jobject>(activityClass) })
+        {
+            if (o)
+            {
+                env->DeleteLocalRef(o);
+            }
+        }
+        if (env->ExceptionCheck())
+        {
+            env->ExceptionClear();
+            cover = 0;
+        }
+        return cover > 0 ? cover : 0;
+    }
+
+    // On Android's thread, when the engine's has written: 1 to show the keyboard, 0 to hide it (the last one counts), 2
+    // to measure it.
     int fromEngine(int fd, int, void*)
     {
         char said[16];
         int last = -1;
+        bool measure = false;
         for (ssize_t n; (n = read(fd, said, sizeof(said))) > 0;)
         {
-            last = said[n - 1];
+            for (ssize_t i = 0; i < n; i++)
+            {
+                if (said[i] == 2)
+                {
+                    measure = true;
+                }
+                else
+                {
+                    last = said[i];
+                }
+            }
         }
         if (last >= 0 && g_uiActivity)
         {
             softKeyboard(g_uiActivity, last != 0);
+        }
+        if (measure && g_uiActivity)
+        {
+            g_keyboardCover = measureKeyboard(g_uiActivity);
         }
         return 1;
     }
@@ -1022,8 +1103,21 @@ extern "C" JNIEXPORT void ANativeActivity_onCreate(ANativeActivity* activity, vo
 void nxSoftKeyboard(bool show)
 {
     const char said = show ? 1 : 0;
+    g_keyboardWanted = show;
     if (g_toUi[1] >= 0)
     {
         (void)write(g_toUi[1], &said, 1);
     }
+}
+
+int nxKeyboardCover()
+{
+    // Measured again each frame while it is wanted or still there, as it slides in and out.
+    const int cover = g_keyboardCover;
+    if ((g_keyboardWanted || cover > 0) && g_toUi[1] >= 0)
+    {
+        const char said = 2;
+        (void)write(g_toUi[1], &said, 1);
+    }
+    return cover;
 }

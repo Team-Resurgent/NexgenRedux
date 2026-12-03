@@ -296,6 +296,8 @@ namespace nx
         // The system's own keyboard on the screen, while something is typed into without a pad: what is typed on it
         // comes as typing from keys does. Where there is none, or it isn't wanted, nothing.
         virtual void showKeyboard(bool) {}
+        // How much of the window, in pixels from its bottom, that keyboard covers now: 0 where it covers none.
+        virtual float keyboardCover() { return 0; }
         // Called when the system is about to put the app to sleep (true), and when it has woken it (false), from inside
         // pumpEvents: the app is frozen as soon as it returns, so what must be kept is written then. Where the system
         // never does, it is never called.

@@ -348,7 +348,7 @@ namespace nx
             layout();
         }
         c.push();
-        c.translate(x, y);
+        c.translate(x, y - m_lift);
         drawWidget(c, *m_root, 0, 0, 1);
         for (u32 i = 0; i < m_layerCount; i++)
         {

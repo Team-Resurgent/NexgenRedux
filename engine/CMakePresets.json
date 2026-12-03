@@ -32,6 +32,13 @@
       }
     },
     {
+      "name": "web", "inherits": "base", "displayName": "Web (WebAssembly, Emscripten 7.0.1)", "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
       "name": "uwp", "inherits": "base", "displayName": "UWP: Xbox One, Series and Windows",
       "architecture": "x64",
       "cacheVariables": { "CMAKE_SYSTEM_NAME": "WindowsStore", "CMAKE_SYSTEM_VERSION": "10.0" }
@@ -44,6 +51,7 @@
     { "name": "xboxog-debug", "configurePreset": "xboxog-debug" },
     { "name": "xbox360", "configurePreset": "xbox360" },
     { "name": "android", "configurePreset": "android" },
+    { "name": "web", "configurePreset": "web" },
     { "name": "uwp", "configurePreset": "uwp", "configuration": "Release" }
   ],
   "testPresets": [

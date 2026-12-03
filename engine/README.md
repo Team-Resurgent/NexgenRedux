@@ -14,6 +14,7 @@ From this folder:
 | Original Xbox | `cmake --preset xboxog-release`, `cmake --build --preset xboxog-release`, then run `build/xboxog-release/XISO/showcase.iso` |
 | Xbox 360 | `cmake --preset xbox360 -DRXDK360_CC=<RXDK-360 source tree>/build/llvm/bin/clang.exe`, `cmake --build --preset xbox360`, then run `build/xbox360/nexgen/default.xex` in Xenia |
 | UWP: Xbox One, Series and Windows | `cmake --preset uwp`, `cmake --build --preset uwp`; the package is in `build/uwp/AppPackages` |
+| Web | `cmake --preset web`, `cmake --build --preset web --target showcase`, then serve `build/web/showcase` (`python -m http.server -d build/web/showcase`) and open `nexgen.html` |
 | Android (arm64) | `cmake --preset android`, `cmake --build --preset android --target showcase`, then `python tools/make_apk.py build/android/libnexgen.so ../NexgenRedux-Media/media build/android/nexgen.apk --install` |
 
 Needs CMake 3.21 and, for the Xbox targets, Ninja on the path (it comes with Visual Studio).
@@ -36,7 +37,15 @@ Needs CMake 3.21 and, for the Xbox targets, Ninja on the path (it comes with Vis
   `NX_VULKAN_OLD=1` draws so on a desktop GPU too, to try it with Khronos' checks. It draws with Vulkan only. Its log is in `adb logcat -s nexgen`. To start it with options: `adb shell am start -n
   com.teamresurgent.nexgen/android.app.NativeActivity -e args "--screen space"`.
 
-`.github/workflows/engine.yml` builds, tests and packages Windows, Linux, macOS, UWP, Android and the original Xbox, and
+- **Web:** Emscripten 7.0.1 (the version the `web` preset and CI name), from [emsdk](https://github.com/emscripten-core/emsdk):
+  `emsdk install 7.0.1`, `emsdk activate 7.0.1`, then its `emsdk_env` in the shell, and Ninja. It is a page: `nexgen.html`,
+  `.js`, `.wasm`, and `.data`, the media. It must be served, as a browser won't run WebAssembly from a file. The command line comes
+  from the address: `nexgen.html?--screen&space`. Its log is the browser's console. It needs WebGL 2. It runs on one thread, so
+  no special headers are needed from the server. The canvas fills the window; in `platform/web/shell.html`,
+  `data-aspect="16/9"` on it keeps that shape, as large as fits, with bars round it, and `data-size="1280x720"` keeps that
+  size, smaller where the window is.
+
+`.github/workflows/engine.yml` builds, tests and packages Windows, Linux, macOS, UWP, Android, the web and the original Xbox, and
 publishes the packages from `main` in the `latest` release.
 
 ## Run

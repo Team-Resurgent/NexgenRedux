@@ -5,7 +5,15 @@
 #include "script/script_host.h"
 
 #include <angelscript.h>
+#ifdef __EMSCRIPTEN__
+// The contexts running on this thread, which each thread that takes turns on it keeps for itself.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wmacro-redefined"
+#include "third_party/angelscript/sdk/angelscript/source/as_thread.h"
+#pragma clang diagnostic pop
+#endif
 #include <atomic>
+#include <chrono>
 #include <string.h>
 #include <string>
 #include <vector>
@@ -17,6 +25,12 @@ namespace nx
 {
     namespace
     {
+        // The real time, for a thread's naps and waits: not the game's, which a test may hold still.
+        double clockSeconds()
+        {
+            return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+
         // --- Channels ---
 
         struct Channel
@@ -163,6 +177,9 @@ namespace nx
             std::string error;
             std::string file;
             double began = 0;
+#ifdef __EMSCRIPTEN__
+            asCArray<asIScriptContext*> contexts;   // its own, while it is put aside to take turns
+#endif
 
             void addRef() { refs++; }
             void release();
@@ -277,6 +294,21 @@ namespace nx
             t->running.store(true);
             t->began = services().time;
             t->handle = startThread(runThread, t, ThreadPriority::Normal);
+#ifdef __EMSCRIPTEN__
+            if (!t->handle)
+            {
+                // Taking turns with the frame, where there are no threads. AngelScript's running contexts are kept per
+                // thread, and the turns all run on the one: each has its own, swapped in and out with it.
+                t->handle = startTurns(runThread, t, [](void* user)
+                {
+                    asCArray<asIScriptContext*>& own = static_cast<ScriptThread*>(user)->contexts;
+                    asCArray<asIScriptContext*>& running = asCThreadManager::GetLocalData()->activeContexts;
+                    asCArray<asIScriptContext*> was = running;
+                    running = own;
+                    own = was;
+                });
+            }
+#endif
             if (!t->handle)
             {
                 // Where there are no threads, it runs here, now, to its end.
@@ -313,9 +345,10 @@ namespace nx
                 scriptError("only a thread may sleep: the screen would stop");
                 return;
             }
-            // In short naps, so that being asked to stop is heard.
+            // In short naps, so that being asked to stop is heard; by the clock, as a nap may be longer than asked.
             const double wake = seconds > 0 ? seconds : 0;
-            for (double slept = 0; slept < wake && !t->stop.load(); slept += 0.005)
+            const double until = clockSeconds() + wake;
+            while (clockSeconds() < until && !t->stop.load())
             {
                 sleepMilliseconds(5);
             }
@@ -347,7 +380,8 @@ namespace nx
                 scriptError("only a thread may wait on a channel: the screen would stop; use pop()");
                 return out;
             }
-            for (double waited = 0; !t->stop.load() && (seconds < 0 || waited < seconds); waited += 0.001)
+            const double until = clockSeconds() + seconds;
+            while (!t->stop.load() && (seconds < 0 || clockSeconds() < until))
             {
                 sleepMilliseconds(1);
                 if (takeFirst(c, out))

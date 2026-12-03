@@ -40,9 +40,67 @@ static ma_context* contextOf(void)
     return g_contextMade == 1 ? &g_context : NULL;
 }
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+
+/* In a browser miniaudio has only the browser's own speaker and microphone. The others are the browser's: listed as
+   it lists them (named once the player has let the page hear the microphone), and chosen by giving each AudioContext
+   the speaker as it is made (setSinkId) and getUserMedia the microphone. As miniaudio makes both again when one is
+   chosen, the choice is heard at once. */
+EM_JS(void, nxWebAudioStart, (void), {
+    if (Module.nxAudio) return;
+    var a = Module.nxAudio = { out: [], in: [], speaker: '', mic: '' };
+    function list() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+        navigator.mediaDevices.enumerateDevices().then(function(all) {
+            a.out = all.filter(function(d) { return d.kind === 'audiooutput' && d.deviceId !== 'default' && d.label; });
+            a.in = all.filter(function(d) { return d.kind === 'audioinput' && d.deviceId !== 'default' && d.label; });
+        });
+    }
+    list();
+    if (navigator.mediaDevices) {
+        navigator.mediaDevices.addEventListener('devicechange', list);
+        var ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = function(wanted) {
+            if (wanted && wanted.audio && a.mic) wanted = Object.assign({}, wanted, { audio: { deviceId: { exact: a.mic } } });
+            return ask(wanted).then(function(stream) { list(); return stream; });
+        };
+    }
+    var Made = window.AudioContext || window.webkitAudioContext;
+    if (Made && Made.prototype.setSinkId) {
+        var Speaking = function(options) {
+            var context = new Made(options);
+            if (a.speaker) context.setSinkId(a.speaker).catch(function() {});
+            return context;
+        };
+        Speaking.prototype = Made.prototype;
+        window.AudioContext = Speaking;
+    }
+});
+
+EM_JS(int, nxWebAudioList, (int capture, char* names, int size, int most), {
+    var a = Module.nxAudio;
+    var list = a ? (capture ? a.in : a.out) : [];
+    for (var i = 0; i < list.length && i < most; i++) stringToUTF8(list[i].label, names + i * size, size);
+    return list.length;
+});
+
+EM_JS(void, nxWebAudioChoose, (int capture, const char* name), {
+    var a = Module.nxAudio;
+    if (!a) return;
+    var label = UTF8ToString(name);
+    var found = (capture ? a.in : a.out).filter(function(d) { return d.label === label; })[0];
+    if (capture) a.mic = found ? found.deviceId : ''; else a.speaker = found ? found.deviceId : '';
+});
+#endif
+
 /* Up to most names, each in size bytes: of those to play on (0), or listen to (1). How many there are. */
 unsigned int nx_device_list(int capture, char* names, unsigned int size, unsigned int most)
 {
+#ifdef __EMSCRIPTEN__
+    nxWebAudioStart();
+    return (unsigned int)nxWebAudioList(capture, names, (int)size, (int)most);
+#endif
     ma_device_info* playback = NULL;
     ma_device_info* microphones = NULL;
     ma_uint32 playbackCount = 0, microphoneCount = 0, i;
@@ -65,6 +123,10 @@ unsigned int nx_device_list(int capture, char* names, unsigned int size, unsigne
 void nx_device_choose(int capture, const char* name)
 {
     ma_strncpy_s(g_chosen[capture ? 1 : 0], sizeof(g_chosen[0]), name ? name : "", (size_t)-1);
+#ifdef __EMSCRIPTEN__
+    nxWebAudioStart();
+    nxWebAudioChoose(capture, g_chosen[capture ? 1 : 0]);
+#endif
 }
 
 const char* nx_device_chosen(int capture)
@@ -80,6 +142,11 @@ static const ma_device_id* chosenId(int capture, ma_device_id* id)
     ma_uint32 playbackCount = 0, microphoneCount = 0, i;
     ma_context* context = contextOf();
     const char* name = g_chosen[capture ? 1 : 0];
+#ifdef __EMSCRIPTEN__
+    /* The browser's own, which the page has been told to use. */
+    (void)playback; (void)microphones; (void)playbackCount; (void)microphoneCount; (void)i; (void)context; (void)name; (void)id;
+    return NULL;
+#endif
     if (name[0] == 0 || context == NULL || ma_context_get_devices(context, &playback, &playbackCount, &microphones, &microphoneCount) != MA_SUCCESS)
     {
         return NULL;
@@ -99,6 +166,9 @@ static const ma_device_id* chosenId(int capture, ma_device_id* id)
 /* steady: more held ready, for a tool on a busy computer rather than a game, which wants it heard at once. */
 int nx_device_start(NxMix mix, void* user, unsigned int rate, int steady)
 {
+#ifdef __EMSCRIPTEN__
+    nxWebAudioStart();
+#endif
     ma_device_config config = ma_device_config_init(ma_device_type_playback);
     if (steady)
     {
@@ -155,6 +225,9 @@ static void hear(ma_device* device, void* output, const void* input, ma_uint32 f
 
 int nx_capture_start(unsigned int rate)
 {
+#ifdef __EMSCRIPTEN__
+    nxWebAudioStart();
+#endif
     ma_device_config config;
     ma_device_id id;
     if (g_capturing)

@@ -1,4 +1,5 @@
 #include "assets/assets.h"
+#include "base/thread.h"
 #include "base/endian.h"
 #include "base/json.h"
 #include "base/version.h"
@@ -853,6 +854,8 @@ namespace
                             platform.rumbleTriggers(i, heavy, light);
                         }
                     }
+                    // Script threads taking turns with the frame, where there are no threads (the web): a few milliseconds.
+                    takeTurns(0.006);
                     if (input.touchPad().takeClick())
                     {
                         platform.click();

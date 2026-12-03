@@ -1899,6 +1899,18 @@ it turn as the player turns it (`OrientationAny`), and the window's width and he
 System::orientation = OrientationPortrait;   // a game played upright; elsewhere nothing happens
 ```
 
+In a browser, the game is a page: WebAssembly drawing with WebGL 2, one canvas filling the page, as sharp as the screen's
+pixels. Its media come with it, and its saves are kept in the browser's own storage for the site, so they stay between
+visits. Keys, the mouse, a pad (as the browser has it, with the standard layout) and fingers on a touch screen are as
+anywhere else. On a phone, a `field` tapped brings up the phone's keyboard. `Window::fullscreen` asks the browser, which allows it only
+just after the player has clicked or pressed something, so it happens at the next press if not at once.
+`System::keepAwake` keeps the screen on where the browser can, and a pad's motors rumble where it has them. The browser's
+Back is Escape, as a phone's is. Choosing a file or a folder opens the browser's own picker, and a file written where the
+player chose is downloaded; files dropped on the page, notices and the clipboard work as on a desktop. The speakers and
+microphones listed are the browser's, by their names once the player has let the page use the microphone. A page runs
+on one thread, so the script's threads take turns with the game, a few milliseconds each frame: a thread that loops or
+sleeps lets the game draw between its turns, and `join` waits as before.
+
 A screen played with a pad can have one drawn on a touch device where none is connected: a d-pad on the left, A, B, X
 and Y on the right, the shoulders above them, and Back and Start low in the middle, faintly over the game. What is touched
 on it is pad 0, as a real pad would be, so a game played with a pad plays the same on a phone; those touches aren't

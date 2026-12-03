@@ -21,13 +21,13 @@ namespace nx
         const char kQuit[] = "Quit";
     }
 
-    // Whether a list of machines, as a screen.json gives it, has this one: windows, linux, macos, uwp, xboxone, xbox360,
+    // Whether a list of machines, as a screen.json gives it, has this one: windows, linux, macos, uwp, xboxone, xbox360, web,
     // xboxog, or desktop for the first three.
     bool Screens::madeFor(const char* list, const char* platform)
     {
         const char* mine = strcmp(platform, "Windows") == 0 ? "windows" : strcmp(platform, "Linux") == 0 ? "linux" : strcmp(platform, "macOS") == 0 ? "macos"
                          : strcmp(platform, "Original Xbox") == 0 ? "xboxog" : strcmp(platform, "Xbox 360") == 0 ? "xbox360" : strcmp(platform, "Xbox") == 0 ? "xboxone"
-                         : strcmp(platform, "Windows UWP") == 0 ? "uwp" : platform;
+                         : strcmp(platform, "Windows UWP") == 0 ? "uwp" : strcmp(platform, "Web") == 0 ? "web" : platform;
         const bool desktop = strcmp(mine, "windows") == 0 || strcmp(mine, "linux") == 0 || strcmp(mine, "macos") == 0;
         char word[24];
         for (const char* c = list; *c;)

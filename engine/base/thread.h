@@ -54,6 +54,15 @@ namespace nx
     void joinThread(ThreadHandle thread);
     void sleepMilliseconds(u32 milliseconds);
 
+    // Where there are no threads but work can take turns with the frame (the web, as fibers): started as a thread would
+    // be, and joined with joinThread; each runs a little of every frame, in takeTurns, stepping aside when its time is
+    // spent (turnDue, then yieldTurn) or when it sleeps. Null from startTurns where there are no turns either.
+    // onSwitch is called as the turn's work goes in and comes out again, with its user: for what a thread keeps for itself.
+    ThreadHandle startTurns(ThreadFunction function, void* user, ThreadFunction onSwitch = nullptr);
+    void takeTurns(double seconds);
+    bool turnDue();
+    void yieldTurn();
+
     // One worker that runs jobs in order, away from the frame. Jobs are plain functions: the caller
     // keeps the data alive until the job says it is done.
     class JobQueue : NonCopyable

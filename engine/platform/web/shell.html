@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0d1220">
+<title>Nexgen Redux</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d1220; overflow: hidden; touch-action: none; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; outline: none; -webkit-user-select: none; user-select: none; }
+  #loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+             color: #a8b2cb; font: 15px system-ui, sans-serif; pointer-events: none; }
+  #bar { width: 260px; height: 6px; border-radius: 3px; background: #27304a; overflow: hidden; }
+  #fill { width: 0; height: 100%; background: #5296ff; transition: width 0.2s; }
+</style>
+</head>
+<body>
+<!-- Its shape: the whole window, as it is; data-aspect="16/9" for that shape, as large as fits, with bars round it; or
+     data-size="1280x720" for that size, made smaller where the window is. -->
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<div id="loading"><div id="what">Loading</div><div id="bar"><div id="fill"></div></div></div>
+<script>
+  var Module = {
+    canvas: document.getElementById('canvas'),
+    // The command line, from the address: nexgen.html?--screen&rays
+    arguments: location.search.length > 1 ? location.search.slice(1).split('&').map(decodeURIComponent) : [],
+    // "Downloading data... (5/16)": how much of the media and the program have come.
+    setStatus: function(text) {
+      var m = text.match(/\((\d+(\.\d+)?)\/(\d+)\)/);
+      if (m) document.getElementById('fill').style.width = (100 * m[1] / m[3]) + '%';
+      if (!text) document.getElementById('loading').style.display = 'none';
+    },
+    print: function(text) { console.log(text); },
+    printErr: function(text) { console.warn(text); },
+    onAbort: function(what) { document.getElementById('what').textContent = 'It stopped: ' + what; document.getElementById('loading').style.display = 'flex'; },
+  };
+  // A shape of its own, kept as the window changes.
+  (function() {
+    var canvas = Module.canvas, d = canvas.dataset;
+    var size = (d.size || '').split('x').map(Number), ratio = (d.aspect || '').split('/').map(Number);
+    var aspect = ratio[0] ? ratio[0] / (ratio[1] || 1) : size[1] ? size[0] / size[1] : 0;
+    if (!aspect) return;
+    function fit() {
+      var w = window.innerWidth, h = window.innerHeight;
+      if (size[0]) { w = Math.min(w, size[0]); h = Math.min(h, size[1]); }
+      if (w / h > aspect) w = h * aspect; else h = w / aspect;
+      canvas.style.width = Math.floor(w) + 'px';
+      canvas.style.height = Math.floor(h) + 'px';
+    }
+    addEventListener('resize', fit);
+    fit();
+  })();
+  // The keyboard goes to the game once the page is clicked or touched.
+  addEventListener('pointerdown', function() { Module.canvas.focus(); });
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

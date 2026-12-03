@@ -134,6 +134,7 @@ a compiler and the platform's SDK, downloads nothing, and uses no SDL or GLFW.
 | Xbox 360 | Working in Xenia, built with RXDK-360's clang; not yet tried on a console | Direct3D 9 | XAudio2 |
 | UWP: Xbox One, Series and Windows | Working on Windows; not yet tried on a console | Direct3D 11 | miniaudio |
 | Android 10 and later (arm64) | Runs on a phone (Galaxy S22 Ultra) | Vulkan 1.3, or 1.1 with render passes | miniaudio |
+| Web (WebAssembly) | Runs in Chromium: every demo opens | WebGL 2 | Web Audio, through miniaudio |
 
 ## Download
 

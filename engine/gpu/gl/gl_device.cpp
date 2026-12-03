@@ -162,8 +162,40 @@ namespace nx::gpu
                 }
                 NX_GL_FUNCTIONS(NX_GL_LOAD)
 #undef NX_GL_LOAD
+#ifdef __EMSCRIPTEN__
+                realShaderSource() = ShaderSource;
+                ShaderSource = esShaderSource;
+#endif
                 return ok;
             }
+
+#ifdef __EMSCRIPTEN__
+            // WebGL 2 is OpenGL ES 3.0: the same GLSL, but its own version line, and how precise each kind is said first.
+            using ShaderSourceFunction = void (*)(GLuint, GLsizei, const char* const*, const GLint*);
+            static ShaderSourceFunction& realShaderSource()
+            {
+                static ShaderSourceFunction real = nullptr;
+                return real;
+            }
+
+            static void esShaderSource(GLuint shader, GLsizei count, const char* const* source, const GLint* lengths)
+            {
+                static const char kDesktop[] = "#version 330 core";
+                static const char kEs[] = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
+                    "precision highp sampler3D;\nprecision highp sampler2DArray;\nprecision highp sampler2DShadow;\nprecision highp sampler2DArrayShadow;\n";
+                if (count < 1 || lengths != nullptr || strncmp(source[0], kDesktop, sizeof(kDesktop) - 1) != 0 || count > 15)
+                {
+                    realShaderSource()(shader, count, source, lengths);
+                    return;
+                }
+                const char* parts[16] = { kEs, source[0] + sizeof(kDesktop) - 1 };
+                for (GLsizei i = 1; i < count; i++)
+                {
+                    parts[i + 1] = source[i];
+                }
+                realShaderSource()(shader, count + 1, parts, nullptr);
+            }
+#endif
         };
 
         // Depth runs from 0 to 1 in our clip space, and from -1 to 1 in OpenGL's.
@@ -2279,7 +2311,7 @@ void main()
                 gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
                 gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
                 gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                gl.TexImage2D(GL_TEXTURE_2D, 0, format, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0, type == GL_UNSIGNED_BYTE ? GL_RGBA : GL_RGB, type, nullptr);
+                gl.TexImage2D(GL_TEXTURE_2D, 0, format, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0, format == GL_R11F_G11F_B10F ? GL_RGB : GL_RGBA, type, nullptr);
                 gl.GenFramebuffers(1, &target);
                 gl.BindFramebuffer(GL_FRAMEBUFFER, target);
                 gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);

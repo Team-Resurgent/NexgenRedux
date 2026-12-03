@@ -346,6 +346,44 @@ jobs:
         path: dist/*.apk
         if-no-files-found: error
 
+  # A browser: the engine as WebAssembly drawing with WebGL 2, built by Emscripten (the version the web preset names),
+  # the media packed beside it. Served from any web server: nexgen.html, .js, .wasm and .data.
+  web:
+    name: web
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        submodules: true
+
+    - name: Install Ninja and Emscripten
+      run: |
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+        git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+        "$RUNNER_TEMP/emsdk/emsdk" install 7.0.1
+        "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.1
+
+    - name: Build
+      working-directory: engine
+      run: |
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        cmake --preset web
+        cmake --build --preset web --parallel 4 --target showcase
+
+    - name: Package
+      run: |
+        mkdir -p dist/Nexgen-web
+        cp engine/build/web/showcase/nexgen.{html,js,wasm,data} dist/Nexgen-web/
+        cd dist && zip -qr Nexgen-web.zip Nexgen-web
+        test "$(stat -c %s Nexgen-web/nexgen.data)" -gt 1000000
+
+    - uses: actions/upload-artifact@v5
+      with:
+        name: Nexgen-web
+        path: dist/*.zip
+        if-no-files-found: error
+
   # The extension that debugs scripts in VS Code, packed to be installed.
   vscode:
     name: vscode

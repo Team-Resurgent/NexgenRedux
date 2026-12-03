@@ -1,4 +1,5 @@
 #include "script/script_host.h"
+#include "base/thread.h"
 #include "base/log.h"
 #include "base/memory.h"
 #include "script/bind.h"
@@ -376,6 +377,11 @@ namespace nx
         if (host->m_watcher)
         {
             host->m_watcher->line(context);
+        }
+        // A thread taking turns with the frame (the web) steps aside once its time is spent.
+        if (turnDue())
+        {
+            yieldTurn();
         }
     }
 

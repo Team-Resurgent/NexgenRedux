@@ -160,6 +160,24 @@ namespace nx::gpu
             VkPipeline pipeline = VK_NULL_HANDLE;
             VkShaderModule module = VK_NULL_HANDLE;
             VkAccelerationStructureKHR structure = VK_NULL_HANDLE;
+            VkFramebuffer framebuffer = VK_NULL_HANDLE;
+        };
+
+        // Before 1.3, a render pass for what is drawn into, by its formats, samples and each attachment's load and store.
+        constexpr u32 kMostColors = 2;
+        struct PassKey
+        {
+            u32 colors;
+            VkFormat formats[kMostColors];
+            VkFormat depth;
+            u32 samples;
+            VkAttachmentLoadOp loads[kMostColors + 1];
+            VkAttachmentStoreOp stores[kMostColors + 1];
+        };
+        struct RenderPass
+        {
+            PassKey key;
+            VkRenderPass pass;
         };
 
         // A mesh's triangles as rays see them: some of its indices, in an acceleration structure of their own.
@@ -309,6 +327,10 @@ namespace nx::gpu
                     vkDestroyShaderModule(m_device, m_flatVs, nullptr);
                     vkDestroyShaderModule(m_device, m_flatFs, nullptr);
                     freeSwapchain();
+                    for (const RenderPass& p : m_renderPasses)
+                    {
+                        vkDestroyRenderPass(m_device, p.pass, nullptr);
+                    }
                     vkDestroyCommandPool(m_device, m_commandPool, nullptr);
                     vkDestroyDevice(m_device, nullptr);
                 }
@@ -349,9 +371,9 @@ namespace nx::gpu
                     NX_INFO("vulkan: there is none on this machine");
                     return false;
                 }
-                if (volkGetInstanceVersion() < VK_API_VERSION_1_3)
+                if (volkGetInstanceVersion() < VK_API_VERSION_1_1)
                 {
-                    NX_INFO("vulkan: 1.3 is needed");
+                    NX_INFO("vulkan: 1.1 at least is needed");
                     return false;
                 }
                 m_glslang = spirv::start();
@@ -1008,7 +1030,7 @@ namespace nx::gpu
                     rendering.layerCount = 1;
                     rendering.colorAttachmentCount = 1;
                     rendering.pColorAttachments = &color;
-                    vkCmdBeginRendering(m_commands, &rendering);
+                    beginRendering(rendering, &m_colorFormat, VK_FORMAT_UNDEFINED, m_samples);
                     const VkViewport viewport = { 0, static_cast<float>(m_height), static_cast<float>(m_width), -static_cast<float>(m_height), 0, 1 };
                     vkCmdSetViewport(m_commands, 0, 1, &viewport);
                     const VkRect2D all = { { 0, 0 }, { m_width, m_height } };
@@ -1017,7 +1039,7 @@ namespace nx::gpu
                     const u32 offsets[kBlocks] = {};
                     vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
                     vkCmdDraw(m_commands, 3, 1, 0, 0);
-                    vkCmdEndRendering(m_commands);
+                    endRendering();
                 }
                 barrier(m_colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                 m_smoothWasImage = m_colorImage;
@@ -1175,7 +1197,8 @@ namespace nx::gpu
                 rendering.layerCount = 1;
                 rendering.colorAttachmentCount = 2;
                 rendering.pColorAttachments = colors;
-                vkCmdBeginRendering(m_commands, &rendering);
+                const VkFormat states[2] = { VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT };
+                beginRendering(rendering, states, VK_FORMAT_UNDEFINED, 1);
                 // Rows go down here, as the pictures' do, and stay so throughout: the viewport isn't turned over.
                 const VkViewport viewport = { 0, 0, static_cast<float>(s->side), static_cast<float>(s->side), 0, 1 };
                 vkCmdSetViewport(m_commands, 0, 1, &viewport);
@@ -1200,7 +1223,7 @@ namespace nx::gpu
                     vkCmdDraw(m_commands, count, 1, 0, 0);
                     s->next = (s->next + count) % (s->side * s->side);
                 }
-                vkCmdEndRendering(m_commands);
+                endRendering();
                 for (u32 k = 0; k < 2; k++)
                 {
                     barrier(s->state[other][k].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -1490,7 +1513,8 @@ namespace nx::gpu
                 present.pSwapchains = &m_swapchain;
                 present.pImageIndices = &m_image;
                 const VkResult shown = vkQueuePresentKHR(m_queue, &present);
-                m_stale = m_stale || shown == VK_ERROR_OUT_OF_DATE_KHR || shown == VK_SUBOPTIMAL_KHR;
+                // Suboptimal only as it is turned by Android, as asked, isn't made again: a new size is seen by the window's.
+                m_stale = m_stale || shown == VK_ERROR_OUT_OF_DATE_KHR || (shown == VK_SUBOPTIMAL_KHR && !m_turned);
                 m_last = m_current;
                 m_frame = (m_frame + 1) % kFrames;
             }
@@ -1817,7 +1841,7 @@ namespace nx::gpu
                 rendering.renderArea = { { 0, 0 }, { kShadowSize, kShadowSize } };
                 rendering.layerCount = 1;
                 rendering.pDepthAttachment = &depth;
-                vkCmdBeginRendering(m_commands, &rendering);
+                beginRendering(rendering, nullptr, VK_FORMAT_D32_SFLOAT, 1);
                 m_rendering = true;
                 const float size = static_cast<float>(tile < 0 ? kShadowSize : kShadowSize / 2);
                 const float x = tile < 0 ? 0.0f : static_cast<float>((tile % 2) * (kShadowSize / 2));
@@ -1993,7 +2017,8 @@ namespace nx::gpu
                 {
                     VkPhysicalDeviceProperties p;
                     vkGetPhysicalDeviceProperties(gpu, &p);
-                    if (p.apiVersion < VK_API_VERSION_1_3)
+                    if (p.apiVersion < VK_API_VERSION_1_3 && !(p.apiVersion >= VK_API_VERSION_1_1 && hasDeviceExtension(gpu, VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME) &&
+                                                               hasDeviceExtension(gpu, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME)))
                     {
                         continue;
                     }
@@ -2022,7 +2047,7 @@ namespace nx::gpu
                 }
                 if (m_gpu == VK_NULL_HANDLE)
                 {
-                    NX_INFO("vulkan: no GPU with 1.3 that can show in the window");
+                    NX_INFO("vulkan: no GPU with 1.3, or 1.1 with what 1.3 added, that can show in the window");
                     return false;
                 }
                 if (best == 0 && !backendAsked())
@@ -2037,21 +2062,49 @@ namespace nx::gpu
 
             bool createDevice()
             {
+                // Before 1.3 (phones, mostly): what 1.3 made its own, from the extensions that came first, and render
+                // passes in place of dynamic rendering; the shaders are SPIR-V 1.3, as 1.1 takes.
+                // NX_VULKAN_OLD=1 draws so on a GPU with 1.3 too, to try it where Khronos' checks are.
+                const char* old = getenv("NX_VULKAN_OLD");
+                m_old = m_properties.apiVersion < VK_API_VERSION_1_3 || (old && old[0] == '1' && hasDeviceExtension(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME) &&
+                                                                        hasDeviceExtension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME));
                 VkPhysicalDeviceFeatures2 features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
                 VkPhysicalDeviceVulkan13Features v13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
-                features.pNext = &v13;
-                vkGetPhysicalDeviceFeatures2(m_gpu, &features);
-                if (!v13.dynamicRendering || !v13.synchronization2)
+                VkPhysicalDeviceExtendedDynamicStateFeaturesEXT hasDynamic = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT };
+                VkPhysicalDeviceSynchronization2FeaturesKHR hasSync = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR };
+                if (m_old)
                 {
-                    NX_INFO("vulkan: the GPU can't draw without render passes");
+                    features.pNext = &hasDynamic;
+                    hasDynamic.pNext = &hasSync;
+                }
+                else
+                {
+                    features.pNext = &v13;
+                }
+                vkGetPhysicalDeviceFeatures2(m_gpu, &features);
+                if (m_old ? !hasDynamic.extendedDynamicState || !hasSync.synchronization2 : !v13.dynamicRendering || !v13.synchronization2)
+                {
+                    NX_INFO("vulkan: the GPU lacks dynamic state or synchronization2");
                     return false;
                 }
                 VkPhysicalDeviceFeatures2 wanted = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
                 VkPhysicalDeviceVulkan13Features want13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
-                want13.dynamicRendering = VK_TRUE;
-                want13.synchronization2 = VK_TRUE;
-                want13.shaderDemoteToHelperInvocation = v13.shaderDemoteToHelperInvocation;   // what discard becomes
-                wanted.pNext = &want13;
+                VkPhysicalDeviceExtendedDynamicStateFeaturesEXT wantDynamic = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT };
+                VkPhysicalDeviceSynchronization2FeaturesKHR wantSync = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR };
+                if (m_old)
+                {
+                    wantDynamic.extendedDynamicState = VK_TRUE;
+                    wantSync.synchronization2 = VK_TRUE;
+                    wantDynamic.pNext = &wantSync;
+                    wanted.pNext = &wantDynamic;
+                }
+                else
+                {
+                    want13.dynamicRendering = VK_TRUE;
+                    want13.synchronization2 = VK_TRUE;
+                    want13.shaderDemoteToHelperInvocation = v13.shaderDemoteToHelperInvocation;   // what discard becomes
+                    wanted.pNext = &want13;
+                }
                 wanted.features.samplerAnisotropy = features.features.samplerAnisotropy;
                 wanted.features.textureCompressionBC = features.features.textureCompressionBC;
                 wanted.features.fillModeNonSolid = features.features.fillModeNonSolid;   // meshes drawn as lines
@@ -2061,6 +2114,12 @@ namespace nx::gpu
                 VkPhysicalDeviceAccelerationStructureFeaturesKHR wantStructures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
                 VkPhysicalDeviceRayQueryFeaturesKHR wantQueries = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
                 std::vector<const char*> extensions = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+                if (m_old)
+                {
+                    extensions.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
+                    extensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+                }
+                else   // rays only with 1.3
                 {
                     VkPhysicalDeviceVulkan12Features has12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
                     VkPhysicalDeviceAccelerationStructureFeaturesKHR hasStructures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
@@ -2113,6 +2172,20 @@ namespace nx::gpu
                     return false;
                 }
                 volkLoadDevice(m_device);
+                if (m_old)
+                {
+                    // 1.3's own calls, by the extensions' names for them.
+                    vkCmdPipelineBarrier2 = vkCmdPipelineBarrier2KHR;
+                    vkCmdSetCullMode = vkCmdSetCullModeEXT;
+                    vkCmdSetFrontFace = vkCmdSetFrontFaceEXT;
+                    vkCmdSetPrimitiveTopology = vkCmdSetPrimitiveTopologyEXT;
+                    vkCmdSetDepthTestEnable = vkCmdSetDepthTestEnableEXT;
+                    vkCmdSetDepthWriteEnable = vkCmdSetDepthWriteEnableEXT;
+                    vkCmdSetDepthCompareOp = vkCmdSetDepthCompareOpEXT;
+                    vkCmdSetStencilTestEnable = vkCmdSetStencilTestEnableEXT;
+                    vkCmdSetStencilOp = vkCmdSetStencilOpEXT;
+                    NX_INFO("vulkan: before 1.3, so drawing with render passes");
+                }
                 vkGetDeviceQueue(m_device, m_family, 0, &m_queue);
                 VkCommandPoolCreateInfo pool = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
                 pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -2128,12 +2201,14 @@ namespace nx::gpu
                 return true;
             }
 
-            bool hasDeviceExtension(const char* name) const
+            bool hasDeviceExtension(const char* name) const { return hasDeviceExtension(m_gpu, name); }
+
+            static bool hasDeviceExtension(VkPhysicalDevice gpu, const char* name)
             {
                 u32 count = 0;
-                vkEnumerateDeviceExtensionProperties(m_gpu, nullptr, &count, nullptr);
+                vkEnumerateDeviceExtensionProperties(gpu, nullptr, &count, nullptr);
                 std::vector<VkExtensionProperties> all(count);
-                vkEnumerateDeviceExtensionProperties(m_gpu, nullptr, &count, all.data());
+                vkEnumerateDeviceExtensionProperties(gpu, nullptr, &count, all.data());
                 for (const VkExtensionProperties& e : all)
                 {
                     if (strcmp(e.extensionName, name) == 0)
@@ -2170,10 +2245,33 @@ namespace nx::gpu
                 vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_gpu, m_surface, &caps);
                 u32 w = 0, h = 0;
                 windowSize(w, h);
+                VkSurfaceTransformFlagBitsKHR transform = caps.currentTransform;
+                m_turned = false;
                 if (caps.currentExtent.width != 0xFFFFFFFFu)
                 {
                     w = caps.currentExtent.width;
                     h = caps.currentExtent.height;
+                }
+                // A phone turned on its side: a hint to turn its surface, which some say the size it is upright and some
+                // the window's. Drawn the window's size and way round instead, and turned by Android as it shows it.
+                if ((transform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR)) &&
+                    (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR))
+                {
+                    u32 ww = 0, wh = 0;
+                    windowSize(ww, wh);
+                    if ((ww > wh) != (w > h))
+                    {
+                        const u32 t = w;
+                        w = h;
+                        h = t;
+                    }
+                    transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+                    m_turned = true;
+                }
+                else if (transform & VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR && (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR))
+                {
+                    transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+                    m_turned = true;
                 }
                 if (w == 0 || h == 0)
                 {
@@ -2213,7 +2311,7 @@ namespace nx::gpu
                 info.imageArrayLayers = 1;
                 info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
                 info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-                info.preTransform = caps.currentTransform;
+                info.preTransform = transform;
                 info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
                 info.presentMode = mode;
                 info.clipped = VK_TRUE;
@@ -2317,7 +2415,7 @@ namespace nx::gpu
             {
                 char error[2048] = "";
                 std::vector<u32> vs, fs;
-                if (!compile(kFlatVertex, kFlatFragment, vs, fs, error, sizeof(error)))
+                if (!compile(kFlatVertex, kFlatFragment, vs, fs, error, sizeof(error), m_old))
                 {
                     NX_ERROR("vulkan: a shader wouldn't compile: %s", error);
                     return false;
@@ -2439,6 +2537,7 @@ namespace nx::gpu
                 info.pColorBlendState = &blending;
                 info.pDynamicState = &dynamics;
                 info.layout = m_layout;
+                forRenderPass(info);
                 if (vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &info, nullptr, &m_flat[key]) != VK_SUCCESS)
                 {
                     NX_ERROR("vulkan: a pipeline wouldn't be made");
@@ -2677,6 +2776,7 @@ namespace nx::gpu
                     vkFreeMemory(m_device, g.memory, nullptr);
                     vkDestroyPipeline(m_device, g.pipeline, nullptr);
                     vkDestroyShaderModule(m_device, g.module, nullptr);
+                    vkDestroyFramebuffer(m_device, g.framebuffer, nullptr);
                 }
                 f.garbage.clear();
             }
@@ -2847,6 +2947,161 @@ namespace nx::gpu
                 return fine;
             }
 
+            // --- Render passes, before 1.3 ---
+
+            // Made once for each set of formats, samples and what is done with each attachment at the start and end, and
+            // kept while the device is. Layouts don't change in them: the barriers around them do that, as with
+            // dynamic rendering. Writes before one are waited for, as one drawing often goes on from another.
+            VkRenderPass renderPass(u32 colors, const VkFormat* formats, VkFormat depth, u32 samples, const VkAttachmentLoadOp* loads, const VkAttachmentStoreOp* stores)
+            {
+                PassKey key = {};
+                key.colors = colors;
+                key.depth = depth;
+                key.samples = samples;
+                for (u32 i = 0; i < colors + (depth ? 1 : 0); i++)
+                {
+                    if (i < colors)
+                    {
+                        key.formats[i] = formats[i];
+                    }
+                    key.loads[i] = loads[i];
+                    key.stores[i] = stores[i];
+                }
+                for (const RenderPass& p : m_renderPasses)
+                {
+                    if (memcmp(&p.key, &key, sizeof(key)) == 0)
+                    {
+                        return p.pass;
+                    }
+                }
+                VkAttachmentDescription a[kMostColors + 1] = {};
+                VkAttachmentReference refs[kMostColors] = {};
+                VkAttachmentReference depthRef = {};
+                const VkSampleCountFlagBits count = static_cast<VkSampleCountFlagBits>(samples);
+                for (u32 i = 0; i < colors; i++)
+                {
+                    a[i] = { 0, formats[i], count, loads[i], stores[i], VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                             VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+                    refs[i] = { i, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+                }
+                VkSubpassDescription subpass = {};
+                subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+                subpass.colorAttachmentCount = colors;
+                subpass.pColorAttachments = refs;
+                if (depth)
+                {
+                    const bool stencil = depth != VK_FORMAT_D32_SFLOAT && depth != VK_FORMAT_D16_UNORM;
+                    a[colors] = { 0, depth, count, loads[colors], stores[colors], stencil ? loads[colors] : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                                  stencil ? stores[colors] : VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+                    depthRef = { colors, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+                    subpass.pDepthStencilAttachment = &depthRef;
+                }
+                VkSubpassDependency before = {};
+                before.srcSubpass = VK_SUBPASS_EXTERNAL;
+                before.dstSubpass = 0;
+                before.srcStageMask = before.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+                before.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                before.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                                       VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                VkRenderPassCreateInfo info = { VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO };
+                info.attachmentCount = colors + (depth ? 1 : 0);
+                info.pAttachments = a;
+                info.subpassCount = 1;
+                info.pSubpasses = &subpass;
+                info.dependencyCount = 1;
+                info.pDependencies = &before;
+                RenderPass made = { key, VK_NULL_HANDLE };
+                if (vkCreateRenderPass(m_device, &info, nullptr, &made.pass) != VK_SUCCESS)
+                {
+                    NX_ERROR("vulkan: no render pass");
+                    return VK_NULL_HANDLE;
+                }
+                m_renderPasses.push_back(made);
+                return made.pass;
+            }
+
+            // A pipeline, before 1.3, for a render pass like those it is drawn in: only formats and samples matter.
+            void forRenderPass(VkGraphicsPipelineCreateInfo& info)
+            {
+                if (!m_old)
+                {
+                    return;
+                }
+                const VkPipelineRenderingCreateInfo* r = static_cast<const VkPipelineRenderingCreateInfo*>(info.pNext);
+                const VkAttachmentLoadOp loads[kMostColors + 1] = { VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_LOAD_OP_LOAD };
+                const VkAttachmentStoreOp stores[kMostColors + 1] = { VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_STORE_OP_STORE };
+                info.renderPass = renderPass(r->colorAttachmentCount, r->pColorAttachmentFormats, r->depthAttachmentFormat, info.pMultisampleState->rasterizationSamples, loads, stores);
+                info.subpass = 0;
+                info.pNext = r->pNext;
+            }
+
+            // Drawing into what rendering says begins: dynamic rendering, or before 1.3 a render pass and a framebuffer
+            // for this once, thrown away when the frame is done. The formats are the attachments' own.
+            void beginRendering(const VkRenderingInfo& rendering, const VkFormat* formats, VkFormat depth, u32 samples)
+            {
+                if (!m_old)
+                {
+                    vkCmdBeginRendering(m_commands, &rendering);
+                    return;
+                }
+                VkAttachmentLoadOp loads[kMostColors + 1];
+                VkAttachmentStoreOp stores[kMostColors + 1];
+                VkImageView views[kMostColors + 1];
+                VkClearValue clears[kMostColors + 1];
+                u32 n = 0;
+                for (u32 i = 0; i < rendering.colorAttachmentCount; i++, n++)
+                {
+                    const VkRenderingAttachmentInfo& c = rendering.pColorAttachments[i];
+                    loads[n] = c.loadOp;
+                    stores[n] = c.storeOp;
+                    views[n] = c.imageView;
+                    clears[n] = c.clearValue;
+                }
+                if (rendering.pDepthAttachment)
+                {
+                    const VkRenderingAttachmentInfo& d = *rendering.pDepthAttachment;
+                    loads[n] = d.loadOp;
+                    stores[n] = d.storeOp;
+                    views[n] = d.imageView;
+                    clears[n] = d.clearValue;
+                    n++;
+                }
+                VkFramebufferCreateInfo frame = { VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
+                frame.renderPass = renderPass(rendering.colorAttachmentCount, formats, rendering.pDepthAttachment ? depth : VK_FORMAT_UNDEFINED, samples, loads, stores);
+                frame.attachmentCount = n;
+                frame.pAttachments = views;
+                frame.width = rendering.renderArea.offset.x + rendering.renderArea.extent.width;
+                frame.height = rendering.renderArea.offset.y + rendering.renderArea.extent.height;
+                frame.layers = 1;
+                Garbage g;
+                if (frame.renderPass == VK_NULL_HANDLE || vkCreateFramebuffer(m_device, &frame, nullptr, &g.framebuffer) != VK_SUCCESS)
+                {
+                    NX_ERROR("vulkan: no framebuffer");
+                    return;
+                }
+                m_frames[m_frame].garbage.push_back(g);
+                VkRenderPassBeginInfo begin = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
+                begin.renderPass = frame.renderPass;
+                begin.framebuffer = g.framebuffer;
+                begin.renderArea = rendering.renderArea;
+                begin.clearValueCount = n;
+                begin.pClearValues = clears;
+                vkCmdBeginRenderPass(m_commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
+            }
+
+            void endRendering()
+            {
+                if (m_old)
+                {
+                    vkCmdEndRenderPass(m_commands);
+                }
+                else
+                {
+                    vkCmdEndRendering(m_commands);
+                }
+            }
+
             // --- The screen's drawing, stopped and begun again around what is drawn elsewhere ---
 
             // Into the screen, or the picture being drawn into. clear: the colour to clear it to; otherwise it goes on
@@ -2875,7 +3130,7 @@ namespace nx::gpu
                 rendering.pColorAttachments = &color;
                 rendering.pDepthAttachment = &depth;
                 rendering.pStencilAttachment = &depth;
-                vkCmdBeginRendering(m_commands, &rendering);
+                beginRendering(rendering, &m_colorFormat, m_depthFormat, m_samples);
                 m_rendering = true;
                 m_bound = VK_NULL_HANDLE;
                 m_space = true;   // so that the next 2D draw sets the whole screen's viewport
@@ -2886,7 +3141,7 @@ namespace nx::gpu
             {
                 if (m_rendering)
                 {
-                    vkCmdEndRendering(m_commands);
+                    endRendering();
                     m_rendering = false;
                 }
             }
@@ -3179,7 +3434,7 @@ namespace nx::gpu
                     const char* fragment[4] = { kMeshCommon, sources[p].shading[0], sources[p].shading[1], sources[p].fragment };
                     const std::string vs = vulkanShader(vertex, 3), fs = vulkanShader(fragment, 4, m_rays);
                     std::vector<u32> v, f;
-                    if (!compile(vs.c_str(), fs.c_str(), v, f, error, sizeof(error)))
+                    if (!compile(vs.c_str(), fs.c_str(), v, f, error, sizeof(error), m_old))
                     {
                         NX_ERROR("vulkan: space's shader %u wouldn't compile: %.1500s", p, error);
                         return false;
@@ -3401,6 +3656,7 @@ namespace nx::gpu
                 info.pColorBlendState = &blending;
                 info.pDynamicState = &dynamics;
                 info.layout = m_spaceLayout;
+                forRenderPass(info);
                 if (vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &info, nullptr, &m_spacePipelines[key]) != VK_SUCCESS)
                 {
                     NX_ERROR("vulkan: a pipeline in space wouldn't be made");
@@ -3639,7 +3895,7 @@ namespace nx::gpu
             {
                 const std::string vs = vulkanShader(vertex, vertexCount), fs = vulkanShader(fragment, fragmentCount, rays);
                 std::vector<u32> v, f;
-                if (!compile(vs.c_str(), fs.c_str(), v, f, error, errorSize))
+                if (!compile(vs.c_str(), fs.c_str(), v, f, error, errorSize, m_old))
                 {
                     return false;
                 }
@@ -3765,6 +4021,7 @@ namespace nx::gpu
                 info.pDynamicState = &dynamics;
                 info.layout = m_spaceLayout;
                 VkPipeline p = VK_NULL_HANDLE;
+                forRenderPass(info);
                 if (vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &info, nullptr, &p) != VK_SUCCESS)
                 {
                     NX_ERROR("vulkan: an effect's pipeline wouldn't be made");
@@ -3935,7 +4192,7 @@ namespace nx::gpu
                 rendering.layerCount = 1;
                 rendering.colorAttachmentCount = 1;
                 rendering.pColorAttachments = &color;
-                vkCmdBeginRendering(m_commands, &rendering);
+                beginRendering(rendering, &format, VK_FORMAT_UNDEFINED, m_samples);
                 const Scissor a = area.enabled ? area : Scissor{ true, 0, 0, static_cast<i32>(width), static_cast<i32>(height) };
                 const VkViewport viewport = { static_cast<float>(a.x), static_cast<float>(a.y + a.height), static_cast<float>(a.width), -static_cast<float>(a.height), 0, 1 };
                 vkCmdSetViewport(m_commands, 0, 1, &viewport);
@@ -3953,7 +4210,7 @@ namespace nx::gpu
                 const u32 offsets[kBlocks] = { 0, 0, 0, values };
                 vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
                 vkCmdDraw(m_commands, 3, 1, 0, 0);
-                vkCmdEndRendering(m_commands);
+                endRendering();
                 if (to)
                 {
                     barrier(to->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -4415,6 +4672,9 @@ namespace nx::gpu
             VkImageView m_drawDepthView = VK_NULL_HANDLE;
             VkFormat m_colorFormat = kScreenFormat;
             bool m_rendering = false;   // between vkCmdBeginRendering and its end
+            bool m_turned = false;      // shown turned by Android, its surface being the other way round
+            bool m_old = false;         // before 1.3: render passes, and SPIR-V 1.3
+            std::vector<RenderPass> m_renderPasses;
             Texture m_drawing;
             u32 m_screenWidth = 0, m_screenHeight = 0;
             u32 m_width = 0, m_height = 0;

@@ -138,7 +138,8 @@ namespace nx
                 }
                 std::sort(m_index.begin(), m_index.end());
                 const char* own = g_app->activity->internalDataPath;
-                return setFolders("", own ? own : "/data/local/tmp");
+                // The media folder is only a name here: the media come from the package, not the file system.
+                return setFolders("assets", own ? own : "/data/local/tmp");
             }
 
             bool openWindow(const WindowDesc&) override
@@ -239,6 +240,7 @@ namespace nx
             // --- The rest ---
 
             const char* name() const override { return "Android"; }
+            bool handheld() const override { return true; }
             bool focused() const override { return m_focused; }
             bool visible() const override { return m_native.window != nullptr && !m_paused; }
             void onSleep(SleepHandler handler, void* user) override
@@ -256,6 +258,30 @@ namespace nx
                 {
                     ANativeActivity_setWindowFlags(g_app->activity, 0, AWINDOW_FLAG_KEEP_SCREEN_ON);
                 }
+            }
+            bool setOrientation(int way) override
+            {
+                // Android's own: full user (13), sensor landscape (6), sensor portrait (7).
+                const int android = way == 1 ? 6 : way == 2 ? 7 : 13;
+                JNIEnv* env = nullptr;
+                if (g_app->activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK || env == nullptr)
+                {
+                    return false;
+                }
+                jobject activity = g_app->activity->clazz;
+                jclass activityClass = env->GetObjectClass(activity);
+                jmethodID set = env->GetMethodID(activityClass, "setRequestedOrientation", "(I)V");
+                if (set)
+                {
+                    env->CallVoidMethod(activity, set, android);
+                }
+                env->DeleteLocalRef(activityClass);
+                if (env->ExceptionCheck())
+                {
+                    env->ExceptionClear();
+                    return false;
+                }
+                return set != nullptr;
             }
             void showKeyboard(bool show) override
             {
@@ -628,4 +654,91 @@ void android_main(android_app* app)
         }
     }
     exit(code);
+}
+
+// --- On Android's own thread ---
+
+// The activity starts here, through the glue, which then calls on its own thread when it resumes and when it has the
+// screen: the bars along the screen's edges hidden then (immersive: a swipe from an edge shows them a while), and drawn
+// under the camera's cut-out too. Android lets only that thread change the window, and the engine's isn't it.
+extern "C" void nxGlueOnCreate(ANativeActivity* activity, void* savedState, size_t savedStateSize);
+
+namespace
+{
+    void (*g_glueResume)(ANativeActivity*) = nullptr;
+    void (*g_glueFocus)(ANativeActivity*, int) = nullptr;
+
+    void immerse(ANativeActivity* activity)
+    {
+        JNIEnv* env = activity->env;
+        jclass activityClass = env->GetObjectClass(activity->clazz);
+        jmethodID getWindow = env->GetMethodID(activityClass, "getWindow", "()Landroid/view/Window;");
+        jobject window = getWindow ? env->CallObjectMethod(activity->clazz, getWindow) : nullptr;
+        if (window)
+        {
+            jclass windowClass = env->GetObjectClass(window);
+            // Under the cut-out, on the short edges (LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES, 1).
+            jmethodID getAttributes = env->GetMethodID(windowClass, "getAttributes", "()Landroid/view/WindowManager$LayoutParams;");
+            jobject attributes = getAttributes ? env->CallObjectMethod(window, getAttributes) : nullptr;
+            if (attributes)
+            {
+                jclass attributesClass = env->GetObjectClass(attributes);
+                jfieldID cutout = env->GetFieldID(attributesClass, "layoutInDisplayCutoutMode", "I");
+                jmethodID setAttributes = env->GetMethodID(windowClass, "setAttributes", "(Landroid/view/WindowManager$LayoutParams;)V");
+                if (cutout && setAttributes && env->GetIntField(attributes, cutout) != 1)
+                {
+                    env->SetIntField(attributes, cutout, 1);
+                    env->CallVoidMethod(window, setAttributes, attributes);
+                }
+                env->DeleteLocalRef(attributesClass);
+                env->DeleteLocalRef(attributes);
+            }
+            // IMMERSIVE_STICKY, HIDE_NAVIGATION, FULLSCREEN and the layouts that go with them.
+            jmethodID getDecorView = env->GetMethodID(windowClass, "getDecorView", "()Landroid/view/View;");
+            jobject view = getDecorView ? env->CallObjectMethod(window, getDecorView) : nullptr;
+            if (view)
+            {
+                jclass viewClass = env->GetObjectClass(view);
+                jmethodID setVisibility = env->GetMethodID(viewClass, "setSystemUiVisibility", "(I)V");
+                if (setVisibility)
+                {
+                    env->CallVoidMethod(view, setVisibility, 0x1000 | 0x400 | 0x200 | 0x100 | 0x4 | 0x2);
+                }
+                env->DeleteLocalRef(viewClass);
+                env->DeleteLocalRef(view);
+            }
+            env->DeleteLocalRef(windowClass);
+            env->DeleteLocalRef(window);
+        }
+        env->DeleteLocalRef(activityClass);
+        if (env->ExceptionCheck())
+        {
+            env->ExceptionClear();
+        }
+    }
+
+    void onResume(ANativeActivity* activity)
+    {
+        immerse(activity);
+        g_glueResume(activity);
+    }
+
+    void onFocus(ANativeActivity* activity, int focused)
+    {
+        if (focused)
+        {
+            immerse(activity);
+        }
+        g_glueFocus(activity, focused);
+    }
+}
+
+extern "C" JNIEXPORT void ANativeActivity_onCreate(ANativeActivity* activity, void* savedState, size_t savedStateSize)
+{
+    nxGlueOnCreate(activity, savedState, savedStateSize);
+    g_glueResume = activity->callbacks->onResume;
+    g_glueFocus = activity->callbacks->onWindowFocusChanged;
+    activity->callbacks->onResume = onResume;
+    activity->callbacks->onWindowFocusChanged = onFocus;
+    immerse(activity);
 }

@@ -2,6 +2,7 @@
 
 #include "base/math.h"
 #include "platform/platform.h"
+#include "input/touch_pad.h"
 
 #include <string>
 
@@ -85,6 +86,9 @@ namespace nx
 
         // The last device used, so prompts can match it.
         bool usingPad() const { return m_usingPad; }
+        // The pad on a touch screen, where there is no other.
+        TouchPad& touchPad() { return m_touchPad; }
+        const TouchPad& touchPad() const { return m_touchPad; }
 
         // Forgets what is held, so a button that opened a screen doesn't also act in it.
         // Each action counts again once it has been let go.
@@ -214,6 +218,7 @@ namespace nx
         bool m_stickPointer = false, m_wantsPointer = false, m_stickPointing = false;
         float m_pointerX = -1, m_pointerY = -1, m_screenWidth = 1280, m_screenHeight = 720, m_mouseWasX = -1, m_mouseWasY = -1;
         bool m_usingPad = false;
+        TouchPad m_touchPad;
         bool m_usedKeys = false;
         bool m_typing = false;
         bool m_simulatedTyping = false;

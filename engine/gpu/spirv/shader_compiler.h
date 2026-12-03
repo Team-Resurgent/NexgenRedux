@@ -81,8 +81,8 @@ void main()
     void stop();
 
     // A vertex shader and a fragment shader to SPIR-V, linked together so that what passes between them is placed alike.
-    // False, with why, if they can't be.
-    bool compile(const char* vertexSource, const char* fragmentSource, std::vector<u32>& vertex, std::vector<u32>& fragment, char* error, size_t errorSize);
+    // False, with why, if they can't be. SPIR-V 1.6 for Vulkan 1.3, or 1.3 for Vulkan 1.1 (old).
+    bool compile(const char* vertexSource, const char* fragmentSource, std::vector<u32>& vertex, std::vector<u32>& fragment, char* error, size_t errorSize, bool old = false);
 
     // Metal's buffers: the blocks at their bindings (0 to 3), what is pushed at 4, the rays' records at 5; vertices at
     // kMetalVertices, copies (one each) at kMetalCopies, particles' fresh at kMetalVertices too. Pictures are textures at

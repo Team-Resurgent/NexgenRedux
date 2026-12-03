@@ -47,6 +47,62 @@ namespace
 
     constexpr float kStep = 1.0f / 60.0f;
 
+    // The pad on a touch screen, over everything the game draws: faint, and brighter where it is held. A, B, X and Y in
+    // their usual colours.
+    void drawTouchPad(Canvas& canvas, Assets& assets, const TouchPad& pad, float width, float height)
+    {
+        canvas.design(width, height);
+        const float u = pad.unit(), line = 0.006f * u;
+        const Asset* font = assets.font("engine/freesans.sfn", static_cast<u32>(0.04f * u));
+        const Asset* small = assets.font("engine/freesans.sfn", static_cast<u32>(0.026f * u));
+        const gpu::Color edge = { 1, 1, 1, 0.4f }, fill = { 1, 1, 1, 0.1f }, held = { 1, 1, 1, 0.35f };
+        for (u32 i = 0; i < pad.count(); i++)
+        {
+            const TouchPad::Control& c = pad.controls()[i];
+            if (c.kind == TouchPad::Kind::Stick)
+            {
+                canvas.circle(c.x, c.y, c.radius, fill);
+                canvas.ring(c.x, c.y, c.radius, line, edge);
+                canvas.circle(c.x + c.knobX * c.radius * 0.55f, c.y + c.knobY * c.radius * 0.55f, c.radius * 0.45f, c.held ? held : edge);
+                continue;
+            }
+            if (c.kind == TouchPad::Kind::Dpad)
+            {
+                canvas.circle(c.x, c.y, c.radius, fill);
+                canvas.ring(c.x, c.y, c.radius, line, edge);
+                // An arrow each way, lit while that way is held.
+                const float dirs[4][2] = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };
+                for (const float (&d)[2] : dirs)
+                {
+                    const bool on = (d[0] != 0 && d[0] == c.knobX) || (d[1] != 0 && d[1] == c.knobY);
+                    const gpu::Color color = on ? gpu::Color{ 1, 1, 1, 0.85f } : edge;
+                    const float tipX = c.x + d[0] * c.radius * 0.8f, tipY = c.y + d[1] * c.radius * 0.8f;
+                    const float baseX = c.x + d[0] * c.radius * 0.45f, baseY = c.y + d[1] * c.radius * 0.45f, w = c.radius * 0.28f;
+                    canvas.triangle({ tipX, tipY }, { baseX - d[1] * w, baseY + d[0] * w }, { baseX + d[1] * w, baseY - d[0] * w }, color, color, color);
+                }
+                continue;
+            }
+            gpu::Color tint = { 1, 1, 1, 1 };
+            switch (c.button)
+            {
+            case Button::A: tint = { 0.35f, 0.85f, 0.35f, 1 }; break;
+            case Button::B: tint = { 0.95f, 0.35f, 0.3f, 1 }; break;
+            case Button::X: tint = { 0.3f, 0.55f, 1, 1 }; break;
+            case Button::Y: tint = { 1, 0.85f, 0.25f, 1 }; break;
+            default: break;
+            }
+            canvas.circle(c.x, c.y, c.radius, { tint.r, tint.g, tint.b, c.held ? 0.55f : 0.14f });
+            canvas.ring(c.x, c.y, c.radius, line, { tint.r, tint.g, tint.b, 0.6f });
+            const char* label = touchPadLabel(c.button);
+            const Asset* f = label[1] && label[2] ? small : font;
+            if (f && f->ready)
+            {
+                const float size = label[1] && label[2] ? 0.026f * u : 0.04f * u;
+                canvas.text(*f, label, c.x, c.y - size * 0.62f, { 1, 1, 1, c.held ? 1.0f : 0.7f }, Align::Center);
+            }
+        }
+    }
+
     struct Options
     {
         const char* screen = nullptr;
@@ -592,6 +648,10 @@ namespace
             Canvas canvas;
             SolidMeshes solids;
             Input input;
+            if (platform.handheld())
+            {
+                input.touchPad().setLayout(TouchLayout::Full);
+            }
             Audio audio;
             Save save;
             Net net;
@@ -796,6 +856,12 @@ namespace
                     {
                         canvas.begin();
                         screens.draw();
+                        if (input.touchPad().shown())
+                        {
+                            u32 w = 0, h = 0;
+                            device->size(w, h);
+                            drawTouchPad(canvas, assets, input.touchPad(), static_cast<float>(w), static_cast<float>(h));
+                        }
                         // Where nothing else shows the pointer, it is drawn here: a script's picture, or an arrow, outlined.
                         i32 hotX = 0, hotY = 0;
                         const Asset* picture = drawnPointer(hotX, hotY);

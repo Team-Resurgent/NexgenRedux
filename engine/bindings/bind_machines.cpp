@@ -412,6 +412,16 @@ namespace nx
             g_awake = on;
             services().platform->keepAwake(on);
         }
+        int g_orientation = 1;   // as the Android package starts: on its side
+        int systemOrientation() { return g_orientation; }
+        void systemSetOrientation(int way)
+        {
+            if (way >= 0 && way <= 2)
+            {
+                g_orientation = way;
+                services().platform->setOrientation(way);
+            }
+        }
         bool systemSay(const std::string& text) { return services().platform->say(text.c_str()); }
         void systemStopSaying() { services().platform->stopSaying(); }
     }
@@ -434,6 +444,11 @@ namespace nx
         b.enumValue("AntialiasOff", 0, "Not at all: the sharpest, and the quickest.");
         b.enumValue("AntialiasFxaa", 1, "By a pass over each view once it is drawn: cheap, on every GPU with effects, and with every look. A little softer.");
         b.enumValue("AntialiasMsaa", 2, "With four samples to a pixel, on Windows, Linux and macOS: the cleanest. Where a view's look reads its depth (occlusion, reflections, focus, exposure), or the GPU can't, that view is smoothed as by AntialiasFxaa instead. A screen effect after it that asks depthAt sees the sky.");
+
+        b.enumType("Orientation", "Which way round a phone or tablet is held for the game.");
+        b.enumValue("OrientationAny", 0, "Either, turning as the player turns it, where their phone lets it turn.");
+        b.enumValue("OrientationLandscape", 1, "On its side, either way up: as it starts.");
+        b.enumValue("OrientationPortrait", 2, "Upright, either way up.");
 
         b.section("Window", "The window, on a computer: full-screen or not, its size, title and pointer, and messages. On a console there is only the screen: `available` is false, and changing it does nothing.");
         b.names("Window");
@@ -475,6 +490,8 @@ namespace nx
         b.function("bool notify(const string &in title, const string &in text)", NX_FN(systemNotify), "A notice from the system, outside the window, as when something long has finished. On Linux it needs notify-send.");
         b.function("bool get_keepAwake() property", NX_FN(systemAwake), "Whether the screen is kept on.");
         b.function("void set_keepAwake(bool) property", NX_FN(systemSetAwake), "Keeps the screen on and the machine awake meanwhile, for a film or a long wait.");
+        b.function("Orientation get_orientation() property", NX_FN(systemOrientation), "Which way round the screen is held for the game, on Android: OrientationLandscape until changed.");
+        b.function("void set_orientation(Orientation) property", NX_FN(systemSetOrientation), "Turns it so, and keeps it so; elsewhere nothing happens. The window's width and height follow once it has turned.");
         b.function("bool say(const string &in text)", NX_FN(systemSay), "Says words aloud in the system's own voice, over any it was saying. On Linux it needs spd-say or espeak-ng.");
         b.function("void stopSaying()", NX_FN(systemStopSaying), "Stops it.");
         b.function("string get_clipboard() property", NX_FN(systemClipboard), "The text that was copied. Where the system has no clipboard, as on a console, the game keeps its own.");

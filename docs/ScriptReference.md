@@ -364,6 +364,18 @@ Moving, turning, scaling and shearing, kept to use again, as Canvas has them: fo
 | `float rich(const Font@+ font, const string &in text, float x, float y, float width, const Color &in color = White, Align align = AlignLeft)` | A paragraph with parts of it marked: `[color=#ff8000]` or `[color=orange]` ... `[/color]`, `[b]` bold `[/b]`, `[u]` underlined `[/u]`, `[s]` struck through `[/s]`; `[[` is a [ itself. The colours are white, black, red, green, blue, yellow, orange, pink, purple, cyan and gray, or #rrggbb and #rrggbbaa. Returns its height. |
 | `float richHeight(const Font@+ font, const string &in text, float width)` | How tall that would be, with nothing drawn. |
 
+## TouchPad
+
+The pad drawn on a touch screen where no other is connected: which controls it has. Back and Start are in all but TouchPadOff.
+
+| | |
+|---|---|
+| `TouchPadOff` | None: the game reads the touches itself. |
+| `TouchPadDpad` | A d-pad, A and B. |
+| `TouchPadStick` | The left stick, A, B, X and Y. |
+| `TouchPadTwinSticks` | Both sticks, and the shoulders. |
+| `TouchPadFull` | A d-pad, A, B, X, Y and the shoulders: as it starts on a phone. |
+
 ## Input
 
 Actions are `up`, `down`, `left`, `right`, `accept`, `cancel`, `fire`, `alternate` and `menu`, from a keyboard, mouse or gamepad.
@@ -376,6 +388,9 @@ Actions are `up`, `down`, `left`, `right`, `accept`, `cancel`, `fire`, `alternat
 | `bool Input::repeated(const string &in action)` | pressed(), then again at intervals while held. |
 | `Vec2 Input::get_move() property` | Direction from keys, d-pad and left stick: x right, y down, never longer than 1. |
 | `bool Input::get_usingPad() property` | Whether a gamepad was used last. |
+| `TouchPad Input::get_touchPad() property` | Which pad is drawn on a touch screen, where no other is connected: TouchPadFull on a phone, TouchPadOff elsewhere, until changed. |
+| `void Input::set_touchPad(TouchPad) property` | Chooses it, as the game is played: its touches become pad 0, as a real pad's presses would, and the game doesn't see them as touches. It shows once the screen is touched, and hides while a pad is connected or keys are used. |
+| `bool Input::get_touchPadShown() property` | Whether it is drawn now: to keep what matters out from under it. |
 | `bool Input::get_hasMouse() property` | Whether a mouse has moved, or the stick moves a pointer. |
 | `void Input::rumble(float strength, float seconds = 0.2f, int pad = -1)` | Shakes a gamepad: strength 0 to 1, for so long. Pad -1 is every pad. Another rumble for the same pad replaces this one; the engine's menu, and leaving the screen, stop it. |
 | `void Input::rumbleMotors(float heavy, float light, float seconds, int pad = -1)` | The same, with each motor its own strength: the heavy one is a slow thud, the light one a quick buzz. |
@@ -2013,6 +2028,16 @@ How the edges of things in space are smoothed.
 | `AntialiasFxaa` | By a pass over each view once it is drawn: cheap, on every GPU with effects, and with every look. A little softer. |
 | `AntialiasMsaa` | With four samples to a pixel, on Windows, Linux and macOS: the cleanest. Where a view's look reads its depth (occlusion, reflections, focus, exposure), or the GPU can't, that view is smoothed as by AntialiasFxaa instead. A screen effect after it that asks depthAt sees the sky. |
 
+## Orientation
+
+Which way round a phone or tablet is held for the game.
+
+| | |
+|---|---|
+| `OrientationAny` | Either, turning as the player turns it, where their phone lets it turn. |
+| `OrientationLandscape` | On its side, either way up: as it starts. |
+| `OrientationPortrait` | Upright, either way up. |
+
 ## Window
 
 The window, on a computer: full-screen or not, its size, title and pointer, and messages. On a console there is only the screen: `available` is false, and changing it does nothing.
@@ -2060,6 +2085,8 @@ What every machine can say about itself, and do, in the same way.
 | `bool System::notify(const string &in title, const string &in text)` | A notice from the system, outside the window, as when something long has finished. On Linux it needs notify-send. |
 | `bool System::get_keepAwake() property` | Whether the screen is kept on. |
 | `void System::set_keepAwake(bool) property` | Keeps the screen on and the machine awake meanwhile, for a film or a long wait. |
+| `Orientation System::get_orientation() property` | Which way round the screen is held for the game, on Android: OrientationLandscape until changed. |
+| `void System::set_orientation(Orientation) property` | Turns it so, and keeps it so; elsewhere nothing happens. The window's width and height follow once it has turned. |
 | `bool System::say(const string &in text)` | Says words aloud in the system's own voice, over any it was saying. On Linux it needs spd-say or espeak-ng. |
 | `void System::stopSaying()` | Stops it. |
 | `string System::get_clipboard() property` | The text that was copied. Where the system has no clipboard, as on a console, the game keeps its own. |

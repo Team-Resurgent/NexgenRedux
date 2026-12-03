@@ -31,8 +31,9 @@ Needs CMake 3.21 and, for the Xbox targets, Ninja on the path (it comes with Vis
   empty. The log is in Xenia's `xenia.log`, or a dev kit's debug output.
 - **Android:** the Android SDK (build tools and a platform) with its NDK, `ANDROID_NDK_HOME` set to the NDK, Ninja, and Java.
   No Gradle: the package is Android's own NativeActivity running `libnexgen.so`, made by `tools/make_apk.py` with `aapt2`,
-  `zipalign` and `apksigner` and signed with the debug key. It needs Vulkan 1.3 and Android 10 or later, and draws with Vulkan
-  only. Its log is in `adb logcat -s nexgen`. To start it with options: `adb shell am start -n
+  `zipalign` and `apksigner` and signed with the debug key. It needs Android 10 or later and Vulkan 1.3, or 1.1 with
+  `VK_EXT_extended_dynamic_state` and `VK_KHR_synchronization2` (most phones' drivers), where it draws with render passes;
+  `NX_VULKAN_OLD=1` draws so on a desktop GPU too, to try it with Khronos' checks. It draws with Vulkan only. Its log is in `adb logcat -s nexgen`. To start it with options: `adb shell am start -n
   com.teamresurgent.nexgen/android.app.NativeActivity -e args "--screen space"`.
 
 `.github/workflows/engine.yml` builds, tests and packages Windows, Linux, macOS, UWP, Android and the original Xbox, and

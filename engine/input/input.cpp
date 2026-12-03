@@ -424,6 +424,7 @@ namespace nx
         }
         // The stick moves a pointer, if it is to: faster the further it is pushed. A mouse that moves takes over.
         InputState state = given;
+        m_touchPad.apply(state, m_screenWidth, m_screenHeight);
         m_stickPointing = false;
         if (m_pointerX < 0)
         {

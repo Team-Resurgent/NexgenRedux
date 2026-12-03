@@ -391,6 +391,62 @@ NX_TEST(designFitsAnyScreen)
     NX_EXPECT(corner.x == 0 && corner.y == 0);
 }
 
+NX_TEST(onScreenPadIsPadZero)
+{
+    Input input;
+    input.setScreen(1600, 720);
+    input.touchPad().setLayout(TouchLayout::Full);
+    InputState s;
+    // Not before the screen is touched.
+    input.update(s, 1.0f / 60);
+    NX_EXPECT(!input.touchPad().shown() && !input.raw().pads[0].connected);
+    // A, low on the right: pad 0's A, and not a touch the game sees, nor the mouse's click a first finger makes.
+    const TouchPad& pad = input.touchPad();
+    s.touch(1, 800, 100, true);
+    input.update(s, 1.0f / 60);
+    NX_EXPECT(pad.shown() && input.raw().touchCount == 1);
+    const TouchPad::Control* a = nullptr;
+    const TouchPad::Control* dpad = nullptr;
+    for (u32 i = 0; i < pad.count(); i++)
+    {
+        a = pad.controls()[i].button == Button::A ? &pad.controls()[i] : a;
+        dpad = pad.controls()[i].kind == TouchPad::Kind::Dpad ? &pad.controls()[i] : dpad;
+    }
+    NX_EXPECT(a && dpad && a->x > 800 && dpad->x < 800);
+    s.touch(1, 800, 100, false);
+    s.touch(2, a->x, a->y, true);
+    s.mouseX = a->x;
+    s.mouseY = a->y;
+    s.mouseButtons[0] = true;
+    s.hasMouse = true;
+    input.update(s, 1.0f / 60);
+    NX_EXPECT(input.raw().pads[0].connected && input.raw().pads[0].down(Button::A) && input.raw().touchCount == 0 && !input.raw().mouseButtons[0]);
+    NX_EXPECT(input.held(Action::Accept) && input.usingPad());
+    // The d-pad, held above its middle and slid off it: still up, as the thumb keeps it.
+    s.touch(2, a->x, a->y, false);
+    s.touch(3, dpad->x, dpad->y - dpad->radius * 0.8f, true);
+    input.update(s, 1.0f / 60);
+    NX_EXPECT(input.raw().pads[0].down(Button::Up) && !input.raw().pads[0].down(Button::A));
+    s.touch(3, dpad->x, dpad->y - dpad->radius * 3, true);
+    input.update(s, 1.0f / 60);
+    NX_EXPECT(input.raw().pads[0].down(Button::Up) && input.raw().touchCount == 0);
+    // A key hides it; a real pad does too, and is pad 0 itself.
+    s.touch(3, 0, 0, false);
+    s.keys[static_cast<size_t>(Key::Space)] = true;
+    input.update(s, 1.0f / 60);
+    NX_EXPECT(!pad.shown());
+    s.keys[static_cast<size_t>(Key::Space)] = false;
+    s.touch(4, 10, 10, true);
+    s.pads[1].connected = true;
+    input.update(s, 1.0f / 60);
+    NX_EXPECT(!pad.shown() && !input.raw().pads[0].connected && input.raw().touchCount == 1);
+    // Off: never.
+    s.pads[1].connected = false;
+    input.touchPad().setLayout(TouchLayout::Off);
+    input.update(s, 1.0f / 60);
+    NX_EXPECT(!pad.shown() && pad.count() == 0);
+}
+
 NX_TEST(stickMovesAPointer)
 {
     Input input;

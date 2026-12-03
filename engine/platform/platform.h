@@ -271,6 +271,9 @@ namespace nx
         virtual bool notify(const char*, const char*) { return false; }
         // Keeps the screen on and the machine awake meanwhile, as a film or a long wait wants.
         virtual void keepAwake(bool) {}
+        // Which way round a phone or tablet is held for the game: 0 either, as the player lets it turn; 1 on its side
+        // (landscape); 2 upright (portrait); each either way up. False where the screen doesn't turn.
+        virtual bool setOrientation(int) { return false; }
         // Words said aloud by the system's own voice, over any said before; and stopped.
         virtual bool say(const char*) { return false; }
         virtual void stopSaying() {}
@@ -297,6 +300,8 @@ namespace nx
         virtual void onSleep(SleepHandler, void*) {}
         // Whether the engine draws the mouse pointer, where nothing else does, and it is to be seen now.
         virtual bool drawsPointer() const { return false; }
+        // A phone or tablet: touched more than anything else, and seldom with a pad, so the engine draws one.
+        virtual bool handheld() const { return false; }
 
         // Physical memory in bytes; 0 if unknown.
         virtual u64 totalMemory() = 0;

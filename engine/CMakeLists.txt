@@ -173,7 +173,7 @@ add_library(nx_script STATIC script/binder.cpp script/coroutines.cpp script/scri
 target_link_libraries(nx_script PUBLIC nx_base nx_angelscript)
 nx_options(nx_script)
 
-add_library(nx_input STATIC input/input.cpp input/pad_mapping.cpp)
+add_library(nx_input STATIC input/input.cpp input/pad_mapping.cpp input/touch_pad.cpp)
 target_link_libraries(nx_input PUBLIC nx_base)
 nx_options(nx_input)
 
@@ -300,6 +300,8 @@ if(NX_PLATFORM)
     # The NDK's glue: the activity's events, handed to the engine's own thread.
     list(APPEND _platform platform/posix/platform_posix.cpp third_party/android_native_app_glue/android_native_app_glue.c)
     nx_no_warnings(third_party/android_native_app_glue/android_native_app_glue.c)
+    # Its start, renamed: platform_android.cpp starts the activity, through it.
+    set_property(SOURCE third_party/android_native_app_glue/android_native_app_glue.c APPEND PROPERTY COMPILE_DEFINITIONS ANativeActivity_onCreate=nxGlueOnCreate)
   elseif(NX_PLATFORM STREQUAL "macos")
     set(_platform platform/macos/platform_macos.mm platform/posix/platform_posix.cpp)
   endif()

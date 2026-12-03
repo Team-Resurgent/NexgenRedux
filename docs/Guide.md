@@ -1863,9 +1863,28 @@ Window::icon(Assets::pixels("asset:icon.png"));   // on its title and in the tas
 float hz = Window::refreshRate;            // how often the display it is on refreshes: 60, 144; 0 where it can't be said
 ```
 
-On Android the game fills the screen, turned sideways, and is drawn with Vulkan. The Back button is Escape, and a pad
-connected to the phone is a pad as anywhere else. While another app is in front, the game waits, and `onSleep` and
-`onWake` are called. Its media are in its package and its saves in the app's own storage.
+On Android the game fills the screen, under the camera's cut-out too, with the system's bars hidden until a swipe from an
+edge shows them for a while. It is drawn with Vulkan: 1.3, or 1.1 with the extensions most phones have, where it draws with
+render passes. The Back button is Escape, and a pad connected to the phone is a pad as anywhere else. While another app is
+in front, the game waits, and `onSleep` and `onWake` are called. Its media are in its package and its saves in the app's
+own storage. It starts on its side, either way up; `System::orientation` turns it upright (`OrientationPortrait`), or lets
+it turn as the player turns it (`OrientationAny`), and the window's width and height follow once it has turned.
+
+```cpp
+System::orientation = OrientationPortrait;   // a game played upright; elsewhere nothing happens
+```
+
+Where no pad is connected, a phone draws one on the screen once it is touched, faintly over the game: a d-pad on the left,
+A, B, X and Y on the right, the shoulders above them, and Back and Start low in the middle. What is touched on it is pad
+0, as a real pad would be, so a game played with a pad plays the same on a phone; those touches aren't touches to the game,
+nor clicks. A finger that comes down on a stick or the d-pad keeps it, wherever it slides, until it is lifted. A pad
+connected, or keys used, hides it. `Input::touchPad` chooses which controls it has, and `TouchPadOff` takes it away, for a
+game that reads the touches itself; elsewhere it is off unless a game turns it on.
+
+```cpp
+Input::touchPad = TouchPadTwinSticks;   // or TouchPadDpad, TouchPadStick, TouchPadFull, TouchPadOff
+if (Input::touchPadShown) hudBottom = 0.7f;   // keep what matters out from under it
+```
 
 `Window::antialias` smooths the edges of things in space, for every view; a game that lets the player choose keeps the choice itself, with `Save::set`: `AntialiasFxaa` by a
 pass over each view once it is drawn, cheap and on every GPU with effects; `AntialiasMsaa` with four samples to a pixel on

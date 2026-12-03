@@ -1875,7 +1875,9 @@ float hz = Window::refreshRate;            // how often the display it is on ref
 
 On Android the game fills the screen, under the camera's cut-out too, with the system's bars hidden until a swipe from an
 edge shows them for a while. It is drawn with Vulkan: 1.3, or 1.1 with the extensions most phones have, where it draws with
-render passes. The Back button is Escape, and a pad connected to the phone is a pad as anywhere else. While another app is
+render passes. The Back button is Escape, and a pad connected to the phone is a pad as anywhere else. A `field` tapped
+brings up the phone's own keyboard, and what is typed on it is typed into the field, as on keys; a keyboard connected to
+the phone types too. While another app is
 in front, the game waits, and `onSleep` and `onWake` are called. Its media are in its package and its saves in the app's
 own storage. It starts on its side, either way up; `System::orientation` turns it upright (`OrientationPortrait`), or lets
 it turn as the player turns it (`OrientationAny`), and the window's width and height follow once it has turned.

@@ -19,6 +19,8 @@
 #include <android/native_window.h>
 #include <android/window.h>
 #include <android_native_app_glue.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <jni.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +30,8 @@
 #include <vector>
 
 int nxAppMain(int argc, char** argv);
+// The system's keyboard shown or hidden, by Android's own thread: below.
+void nxSoftKeyboard(bool show);
 
 namespace nx
 {
@@ -428,14 +432,7 @@ namespace nx
             }
             void showKeyboard(bool show) override
             {
-                if (show)
-                {
-                    ANativeActivity_showSoftInput(g_app->activity, ANATIVEACTIVITY_SHOW_SOFT_INPUT_FORCED);
-                }
-                else
-                {
-                    ANativeActivity_hideSoftInput(g_app->activity, 0);
-                }
+                nxSoftKeyboard(show);
             }
             bool fullscreen() const override { return true; }
             float dpiScale() override
@@ -637,32 +634,70 @@ namespace nx
                 {
                     m_input.keys[static_cast<size_t>(key)] = down;
                 }
+                bool typed = false;
                 if (down)
                 {
-                    const bool shift = (AKeyEvent_getMetaState(event) & AMETA_SHIFT_ON) != 0;
-                    if (code >= AKEYCODE_A && code <= AKEYCODE_Z)
-                    {
-                        m_input.type(static_cast<u32>((shift ? 'A' : 'a') + (code - AKEYCODE_A)));
-                    }
-                    else if (code >= AKEYCODE_0 && code <= AKEYCODE_9)
-                    {
-                        m_input.type(static_cast<u32>('0' + (code - AKEYCODE_0)));
-                    }
-                    else if (code == AKEYCODE_SPACE)
-                    {
-                        m_input.type(' ');
-                    }
-                    else if (code == AKEYCODE_DEL)
+                    typed = true;
+                    if (code == AKEYCODE_DEL)
                     {
                         m_input.type(8);
                     }
-                    else if (code == AKEYCODE_ENTER)
+                    else if (code == AKEYCODE_ENTER || code == AKEYCODE_NUMPAD_ENTER)
                     {
                         m_input.type(13);
                     }
+                    else if (const u32 c = characterOf(code, AKeyEvent_getMetaState(event)); c >= 32)
+                    {
+                        m_input.type(c);
+                    }
+                    else
+                    {
+                        typed = false;
+                    }
                 }
                 // Back is the game's Escape, not the system's leaving the app.
-                return key != Key::None ? 1 : 0;
+                return key != Key::None || typed ? 1 : 0;
+            }
+
+            // What a key types, with shift and the rest as they were: the phone's keyboard and a real one alike, by
+            // Android's own KeyEvent, as the NDK doesn't say. 0 for none, or an accent that waits for the next key.
+            u32 characterOf(int32_t code, int32_t meta)
+            {
+                JNIEnv* env = nullptr;
+                if (g_app->activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK || env == nullptr)
+                {
+                    return 0;
+                }
+                if (m_keyEventClass == nullptr)
+                {
+                    jclass found = env->FindClass("android/view/KeyEvent");
+                    if (found == nullptr)
+                    {
+                        env->ExceptionClear();
+                        return 0;
+                    }
+                    m_keyEventClass = static_cast<jclass>(env->NewGlobalRef(found));
+                    env->DeleteLocalRef(found);
+                    m_keyEventMake = env->GetMethodID(m_keyEventClass, "<init>", "(JJIIII)V");
+                    m_keyEventChar = env->GetMethodID(m_keyEventClass, "getUnicodeChar", "(I)I");
+                }
+                if (m_keyEventMake == nullptr || m_keyEventChar == nullptr)
+                {
+                    env->ExceptionClear();
+                    return 0;
+                }
+                jobject key = env->NewObject(m_keyEventClass, m_keyEventMake, static_cast<jlong>(0), static_cast<jlong>(0), AKEY_EVENT_ACTION_DOWN, code, 0, meta);
+                const jint c = key ? env->CallIntMethod(key, m_keyEventChar, meta) : 0;
+                if (key)
+                {
+                    env->DeleteLocalRef(key);
+                }
+                if (env->ExceptionCheck())
+                {
+                    env->ExceptionClear();
+                    return 0;
+                }
+                return c > 0 && (c & 0x80000000) == 0 ? static_cast<u32>(c) : 0;   // the top bit: an accent, combined later
             }
 
             // Pads in the order they were first heard from; up to four.
@@ -704,6 +739,8 @@ namespace nx
             jobject m_phoneVibrator = nullptr;   // a global reference, kept
             bool m_phoneBuzzing = false;
             bool m_askedToListen = false;   // the player, for the microphone: once a run
+            jclass m_keyEventClass = nullptr;   // a global reference, kept
+            jmethodID m_keyEventMake = nullptr, m_keyEventChar = nullptr;
             SleepHandler m_sleep = nullptr;
             void* m_sleepUser = nullptr;
         };
@@ -818,6 +855,87 @@ namespace
 {
     void (*g_glueResume)(ANativeActivity*) = nullptr;
     void (*g_glueFocus)(ANativeActivity*, int) = nullptr;
+    void (*g_glueDestroy)(ANativeActivity*) = nullptr;
+    ANativeActivity* g_uiActivity = nullptr;   // while there is one
+    int g_toUi[2] = { -1, -1 };                // the engine's thread writes, Android's reads
+
+    // The keyboard on the screen: Android's InputMethodManager, as ANativeActivity_showSoftInput is ignored now. Typing
+    // on it comes as key presses, as a real keyboard's.
+    void softKeyboard(ANativeActivity* activity, bool show)
+    {
+        JNIEnv* env = activity->env;
+        jclass activityClass = env->GetObjectClass(activity->clazz);
+        jmethodID service = env->GetMethodID(activityClass, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+        jstring name = env->NewStringUTF("input_method");
+        jobject manager = service ? env->CallObjectMethod(activity->clazz, service, name) : nullptr;
+        jmethodID getWindow = env->GetMethodID(activityClass, "getWindow", "()Landroid/view/Window;");
+        jobject window = getWindow ? env->CallObjectMethod(activity->clazz, getWindow) : nullptr;
+        jclass windowClass = window ? env->GetObjectClass(window) : nullptr;
+        jmethodID getDecorView = windowClass ? env->GetMethodID(windowClass, "getDecorView", "()Landroid/view/View;") : nullptr;
+        jobject view = getDecorView ? env->CallObjectMethod(window, getDecorView) : nullptr;
+        if (manager && view)
+        {
+            jclass managerClass = env->GetObjectClass(manager);
+            if (show)
+            {
+                jmethodID showIt = env->GetMethodID(managerClass, "showSoftInput", "(Landroid/view/View;I)Z");
+                if (showIt)
+                {
+                    env->CallBooleanMethod(manager, showIt, view, 0);
+                }
+            }
+            else
+            {
+                jclass viewClass = env->GetObjectClass(view);
+                jmethodID token = env->GetMethodID(viewClass, "getWindowToken", "()Landroid/os/IBinder;");
+                jobject windowToken = token ? env->CallObjectMethod(view, token) : nullptr;
+                jmethodID hideIt = env->GetMethodID(managerClass, "hideSoftInputFromWindow", "(Landroid/os/IBinder;I)Z");
+                if (hideIt && windowToken)
+                {
+                    env->CallBooleanMethod(manager, hideIt, windowToken, 0);
+                }
+                if (windowToken)
+                {
+                    env->DeleteLocalRef(windowToken);
+                }
+                env->DeleteLocalRef(viewClass);
+            }
+            env->DeleteLocalRef(managerClass);
+        }
+        for (jobject o : { static_cast<jobject>(view), static_cast<jobject>(windowClass), window, manager, static_cast<jobject>(name), static_cast<jobject>(activityClass) })
+        {
+            if (o)
+            {
+                env->DeleteLocalRef(o);
+            }
+        }
+        if (env->ExceptionCheck())
+        {
+            env->ExceptionClear();
+        }
+    }
+
+    // On Android's thread, when the engine's has written: 1 to show the keyboard, 0 to hide it; the last one counts.
+    int fromEngine(int fd, int, void*)
+    {
+        char said[16];
+        int last = -1;
+        for (ssize_t n; (n = read(fd, said, sizeof(said))) > 0;)
+        {
+            last = said[n - 1];
+        }
+        if (last >= 0 && g_uiActivity)
+        {
+            softKeyboard(g_uiActivity, last != 0);
+        }
+        return 1;
+    }
+
+    void onDestroy(ANativeActivity* activity)
+    {
+        g_uiActivity = nullptr;
+        g_glueDestroy(activity);
+    }
 
     void immerse(ANativeActivity* activity)
     {
@@ -889,7 +1007,23 @@ extern "C" JNIEXPORT void ANativeActivity_onCreate(ANativeActivity* activity, vo
     nxGlueOnCreate(activity, savedState, savedStateSize);
     g_glueResume = activity->callbacks->onResume;
     g_glueFocus = activity->callbacks->onWindowFocusChanged;
+    g_glueDestroy = activity->callbacks->onDestroy;
     activity->callbacks->onResume = onResume;
     activity->callbacks->onWindowFocusChanged = onFocus;
+    activity->callbacks->onDestroy = onDestroy;
+    g_uiActivity = activity;
+    if (g_toUi[0] < 0 && pipe2(g_toUi, O_CLOEXEC | O_NONBLOCK) == 0)
+    {
+        ALooper_addFd(ALooper_forThread(), g_toUi[0], ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, fromEngine, nullptr);
+    }
     immerse(activity);
+}
+
+void nxSoftKeyboard(bool show)
+{
+    const char said = show ? 1 : 0;
+    if (g_toUi[1] >= 0)
+    {
+        (void)write(g_toUi[1], &said, 1);
+    }
 }

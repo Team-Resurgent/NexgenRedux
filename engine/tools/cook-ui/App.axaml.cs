@@ -12,7 +12,23 @@ public class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = new MainWindow();
+            MainWindow main = new();
+            desktop.MainWindow = main;
+            // --theme, with a theme.json or without: the Theme window open as it starts.
+            string[] args = desktop.Args ?? [];
+            int at = Array.IndexOf(args, "--theme");
+            if (at >= 0)
+            {
+                main.Opened += (_, _) =>
+                {
+                    ThemeWindow theme = new();
+                    if (at + 1 < args.Length)
+                    {
+                        theme.Open(args[at + 1]);
+                    }
+                    theme.Show(main);
+                };
+            }
         }
         base.OnFrameworkInitializationCompleted();
     }

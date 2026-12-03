@@ -1,0 +1,66 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:n="using:NexgenCook"
+        x:Class="NexgenCook.ThemeWindow" Title="Nexgen Cook: theme" Icon="avares://nexgen-cook/cook.ico" Width="1320" Height="860" MinWidth="1060" MinHeight="640"
+        Background="#10141F" WindowStartupLocation="CenterOwner">
+  <Window.Styles>
+    <Style Selector="TextBlock.label"><Setter Property="Foreground" Value="#8A94AE" /><Setter Property="FontSize" Value="13" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
+    <Style Selector="Border.card"><Setter Property="Background" Value="#182032" /><Setter Property="CornerRadius" Value="10" /><Setter Property="Padding" Value="14" /></Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="20" RowSpacing="12">
+    <StackPanel Spacing="4">
+      <TextBlock Text="Theme" FontSize="24" FontWeight="SemiBold" />
+      <TextBlock Classes="label" TextWrapping="Wrap"
+                 Text="The colours of a game's buttons, pages and text, as its theme.json names them (shared/theme.json for the whole game, a screen's asset folder for one screen), seen on a page as the engine draws one. Then how they look to eyes that see colour differently, and whether text can be read on them. Saved into the same file: its comments and styles stay as they are." />
+    </StackPanel>
+
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="10">
+      <Button x:Name="OpenButton" Content="Open…" ToolTip.Tip="A theme.json, or any theme a screen loads" />
+      <Button x:Name="NewButton" Grid.Column="1" Content="New" ToolTip.Tip="The engine's own colours, to change and save as a new theme" />
+      <Button x:Name="SaveButton" Grid.Column="2" Content="Save" Classes="accent" ToolTip.Tip="Into the file it came from: only the colours change" />
+      <Button x:Name="SaveAsButton" Grid.Column="3" Content="Save as…" />
+      <TextBlock x:Name="FileText" Grid.Column="4" Classes="label" TextTrimming="PrefixCharacterEllipsis" Margin="8,0,0,0" />
+      <TextBlock Grid.Column="5" Classes="label" Text="Seen with" />
+      <ComboBox x:Name="SightBox" Grid.Column="6" Width="230" ToolTip.Tip="The page, and its checks, as someone with this sees them" />
+    </Grid>
+
+    <Grid Grid.Row="2" ColumnDefinitions="350,*,360" ColumnSpacing="12">
+      <Border Classes="card" Padding="8">
+        <ScrollViewer>
+          <StackPanel x:Name="Swatches" Spacing="6" Margin="4,4,14,4" />
+        </ScrollViewer>
+      </Border>
+      <Border Grid.Column="1" Classes="card" Padding="0" ClipToBounds="True">
+        <Grid RowDefinitions="Auto,*">
+          <TextBlock x:Name="SightAbout" Classes="label" Margin="14,10,14,6" TextWrapping="Wrap" />
+          <Border x:Name="Behind" Grid.Row="1" CornerRadius="0,0,10,10">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                <GradientStop Offset="0" Color="#2b3a55" />
+                <GradientStop Offset="0.5" Color="#0d1220" />
+                <GradientStop Offset="1" Color="#3a2433" />
+              </LinearGradientBrush>
+            </Border.Background>
+            <Viewbox Stretch="Uniform" Margin="16">
+              <Border x:Name="Page" Width="1180" />
+            </Viewbox>
+          </Border>
+        </Grid>
+      </Border>
+      <Border Grid.Column="2" Classes="card">
+        <ScrollViewer>
+          <StackPanel Spacing="4" Margin="0,0,12,0">
+            <TextBlock Text="Can it be read?" FontSize="16" FontWeight="SemiBold" />
+            <TextBlock Classes="label" TextWrapping="Wrap" FontSize="12"
+                       Text="Contrast, as WCAG 2 measures it, with the sight chosen: text needs 4.5 to 1, titles and what isn't text 3 to 1. From the colours by name: a style's own colours aren't checked." />
+            <StackPanel x:Name="ContrastRows" Spacing="2" Margin="0,6,0,10" />
+            <TextBlock Text="Told apart?" FontSize="16" FontWeight="SemiBold" />
+            <TextBlock Classes="label" TextWrapping="Wrap" FontSize="12"
+                       Text="Colours that mean different things, with each kind of sight: under 12 apart they are easily taken for each other. Choose one to see the page that way." />
+            <StackPanel x:Name="SightRows" Spacing="2" Margin="0,6,0,0" />
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+
+    <n:StatusBar x:Name="Status" Grid.Row="3" Margin="-20,0,-20,-20" />
+  </Grid>
+</Window>

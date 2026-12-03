@@ -1146,6 +1146,12 @@ A style has `back`, `text`, `line`, `track`, `lineWidth`, `radius`, `scale` and 
 `hovered`, `checked`, `focused`, `pressed` and `disabled`; and `font`, `size`, `image` and `slice`, `padding`, `gap`, `minWidth`,
 `minHeight`, `align` and `seconds`.
 
+Nexgen Cook's "Theme…" changes a theme's colours while a page drawn in them is seen, and checks them: whether text can be
+read on what it is drawn on (contrast as WCAG 2 measures it), and whether what is chosen still stands out from what isn't,
+and from a warning, for eyes that see colour differently: without red, green or blue cones or with weak ones, without colour
+at all, blurred or cloudy. The page is shown as each sees it. It writes only the colours into the file, so its comments and
+styles stay. `nexgen-cook --theme shared/theme.json` opens it at once.
+
 ## Shaders, bloom and grading
 
 ```cpp

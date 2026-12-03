@@ -87,6 +87,7 @@ namespace nx
         bool drawXmv(void* film, u32 width, u32 height, float& next);
         bool xmvDone(void* film);
         float xmvDuration(void* film);
+        float xmvFramerate(void* film);   // frames a second, as the film says
 
         // A player's avatar, drawn by the system's own renderer over the whole picture this frame, in a rectangle of the
         // screen in pixels: its whole body (0), head (1), or head and shoulders (2). Asked for each frame it is to be

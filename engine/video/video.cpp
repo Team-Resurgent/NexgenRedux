@@ -426,7 +426,7 @@ namespace nx
 
     float Video::time() const { return m_xmv ? m_xmvTime : m_plm ? static_cast<float>(plm_get_time(m_plm)) : 0; }
     float Video::duration() const { return m_xmv ? xbox360::xmvDuration(m_xmv) : m_plm ? static_cast<float>(plm_get_duration(m_plm)) : 0; }
-    float Video::framerate() const { return m_plm ? static_cast<float>(plm_get_framerate(m_plm)) : 0; }
+    float Video::framerate() const { return m_xmv ? xbox360::xmvFramerate(m_xmv) : m_plm ? static_cast<float>(plm_get_framerate(m_plm)) : 0; }
 
     void Video::update(float dt)
     {

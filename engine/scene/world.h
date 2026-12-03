@@ -667,6 +667,7 @@ namespace nx
         int m_lightLayer = 32767;
         Asset* m_lightMap = nullptr;            // a picture the size of the screen, made when first wanted
         GrowArray<Vec2> m_lightEdges;           // pairs: what is in the way of a light, found again each frame
+        GrowArray<u32> m_lightShapes;           // for each pair: 0 for a wall, otherwise which occluder it is round
         GrowArray<float> m_lightAngles;
         void drawLights(Canvas& canvas, const float (&view)[4]);
         void lightEdges(const float (&box)[4]);

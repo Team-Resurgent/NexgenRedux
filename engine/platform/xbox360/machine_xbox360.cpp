@@ -745,6 +745,14 @@ namespace nx::xbox360
         return film && SUCCEEDED(film->player->GetVideoDescriptor(&video)) ? static_cast<float>(video.dwClipDuration) / 1000.0f : 0;
     }
 
+    float xmvFramerate(void* f)
+    {
+        Film* film = static_cast<Film*>(f);
+        XMEDIA_VIDEO_DESCRIPTOR video;
+        memset(&video, 0, sizeof(video));
+        return film && SUCCEEDED(film->player->GetVideoDescriptor(&video)) && video.fFrameRate > 0 ? video.fFrameRate : 0;
+    }
+
     // --- Avatars, drawn by the system's own renderer over the frame ---
 
     namespace

@@ -46,10 +46,13 @@ namespace nx
     void World::lightEdges(const float (&box)[4])
     {
         m_lightEdges.clear();
+        m_lightShapes.clear();
+        u32 shape = 0;
         const auto add = [&](const Vec2& a, const Vec2& b)
         {
             m_lightEdges.push(a);
             m_lightEdges.push(b);
+            m_lightShapes.push(shape);
         };
         for (const Box& w : m_walls)
         {
@@ -105,6 +108,7 @@ namespace nx
             {
                 continue;
             }
+            shape++;
             for (u32 i = 0; i < count; i++)
             {
                 add(corners[i], corners[(i + 1) % count]);
@@ -172,16 +176,45 @@ namespace nx
                 a = a < 0 ? a + 6.2831853f : a;
             }
             std::sort(m_lightAngles.begin(), m_lightAngles.end());
-            // As far as each ray goes, and a little into what stops it, so that the face of a wall is lit too.
+            // As far as each ray goes: a little into a wall, so that its face is lit too, and through an occluder to its
+            // far side, so that all of it is lit and only what is behind it is in its shadow.
+            const u32 edges = m_lightEdges.count() / 2;
             const auto reach = [&](float a, Color& color)
             {
                 const Vec2 way(cosf(a) * r, sinf(a) * r);
                 float nearest = 1;
-                for (u32 i = 0; i + 1 < m_lightEdges.count(); i += 2)
+                u32 hit = 0;
+                for (u32 i = 0; i < edges; i++)
                 {
-                    nearest = fminf(nearest, meets(at, way, m_lightEdges[i], m_lightEdges[i + 1]));
+                    const float t = meets(at, way, m_lightEdges[i * 2], m_lightEdges[i * 2 + 1]);
+                    if (t < nearest)
+                    {
+                        nearest = t;
+                        hit = m_lightShapes[i];
+                    }
                 }
-                nearest = fminf(1, nearest + (nearest < 1 ? kInto / r : 0));
+                if (nearest < 1 && hit != 0)
+                {
+                    // Out of the far side of the occluder it met, unless something else is in the way first.
+                    float through = nearest, other = 2;
+                    for (u32 i = 0; i < edges; i++)
+                    {
+                        const float t = meets(at, way, m_lightEdges[i * 2], m_lightEdges[i * 2 + 1]);
+                        if (m_lightShapes[i] == hit)
+                        {
+                            through = t < 2 ? fmaxf(through, t) : through;
+                        }
+                        else if (t > nearest)
+                        {
+                            other = fminf(other, t);
+                        }
+                    }
+                    nearest = fminf(1, fminf(through, other));
+                }
+                else
+                {
+                    nearest = fminf(1, nearest + (nearest < 1 ? kInto / r : 0));
+                }
                 const float left = 1 - nearest;
                 color = { l.color.r * left, l.color.g * left, l.color.b * left, 1 };
                 return at + way * nearest;

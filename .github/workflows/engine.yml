@@ -4,7 +4,9 @@ name: Engine
 # far, and tests it. Each package is an artifact of the run. A push to main also puts them in the
 # rolling "latest" release, and a v* tag makes a release of its own. The version is said once, in
 # VERSION, at the top: a push to main that brings a version with no release yet tags it (v1.0.2) and makes
-# its release, with the commits since the version before as its notes.
+# its release, with the commits since the version before as its notes. A push to main with the same version
+# again moves its tag to the new build and replaces its packages, as does a tag pushed for a version
+# whose release is already made.
 
 on:
   push:
@@ -407,6 +409,13 @@ jobs:
         EOF
         version="$(head -n1 VERSION | tr -d '\r')"
         echo "Nexgen ${version}, built from ${GITHUB_SHA}." >> notes.md
+        # A release made already gets this build's packages: those no longer made go, the rest are replaced.
+        refresh() {
+          for name in $(gh release view "$1" --json assets --jq '.assets[].name | select(startswith("Nexgen-"))'); do
+            [ -f "dist/$name" ] || gh release delete-asset "$1" "$name" --yes
+          done
+          gh release upload "$1" dist/* --clobber
+        }
         if [[ "$GITHUB_REF" == refs/heads/main ]] && ! git rev-parse -q --verify "refs/tags/v${version}" > /dev/null; then
           # A version with no release yet: its own, tagged, with what changed since the one before.
           cp notes.md version.md
@@ -419,12 +428,16 @@ jobs:
             echo "The first version." >> version.md
           fi
           gh release create "v${version}" dist/* --target "$GITHUB_SHA" --title "Nexgen ${version}" --notes-file version.md
+        elif [[ "$GITHUB_REF" == refs/heads/main ]] && gh release view "v${version}" > /dev/null 2>&1; then
+          # The same version again: its release follows, its tag moved to this build and its packages replaced. Its
+          # notes stay.
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/v${version}" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          refresh "v${version}"
         fi
         if [[ "$GITHUB_REF" == refs/tags/* ]]; then
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            # Made already, by the push to main that tagged it, and the tag moved since: its packages from this build,
-            # its notes kept.
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            # Made already, and the tag pushed again: its packages from this build, its notes kept.
+            refresh "$GITHUB_REF_NAME"
           else
             gh release create "$GITHUB_REF_NAME" dist/* --title "Nexgen $GITHUB_REF_NAME" --notes-file notes.md
           fi
@@ -432,11 +445,7 @@ jobs:
           # Moved rather than made again, so what else is in the release stays.
           if gh release view latest > /dev/null 2>&1; then
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null
-            # Packages that are no longer made, or were renamed.
-            for name in $(gh release view latest --json assets --jq '.assets[].name | select(startswith("Nexgen-"))'); do
-              [ -f "dist/$name" ] || gh release delete-asset latest "$name" --yes
-            done
-            gh release upload latest dist/* --clobber
+            refresh latest
             gh release edit latest --title "Nexgen Redux latest (${version})" --notes-file notes.md --latest
           else
             # A tag left behind would point at an old build.

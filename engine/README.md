@@ -14,6 +14,7 @@ From this folder:
 | Original Xbox | `cmake --preset xboxog-release`, `cmake --build --preset xboxog-release`, then run `build/xboxog-release/XISO/showcase.iso` |
 | Xbox 360 | `cmake --preset xbox360 -DRXDK360_CC=<RXDK-360 source tree>/build/llvm/bin/clang.exe`, `cmake --build --preset xbox360`, then run `build/xbox360/nexgen/default.xex` in Xenia |
 | UWP: Xbox One, Series and Windows | `cmake --preset uwp`, `cmake --build --preset uwp`; the package is in `build/uwp/AppPackages` |
+| Android (arm64) | `cmake --preset android`, `cmake --build --preset android --target showcase`, then `python tools/make_apk.py build/android/libnexgen.so ../NexgenRedux-Media/media build/android/nexgen.apk --install` |
 
 Needs CMake 3.21 and, for the Xbox targets, Ninja on the path (it comes with Visual Studio).
 
@@ -28,8 +29,13 @@ Needs CMake 3.21 and, for the Xbox targets, Ninja on the path (it comes with Vis
   platform: the libraries are compiled with its clang, and the title is linked by its MSBuild toolset into `default.xex`, with
   the media beside it. Rebuild its `libcpp.a` (`tools/build_libcpp.py`) whenever its LLVM is: an old one leaves `std::stringstream`
   empty. The log is in Xenia's `xenia.log`, or a dev kit's debug output.
+- **Android:** the Android SDK (build tools and a platform) with its NDK, `ANDROID_NDK_HOME` set to the NDK, Ninja, and Java.
+  No Gradle: the package is Android's own NativeActivity running `libnexgen.so`, made by `tools/make_apk.py` with `aapt2`,
+  `zipalign` and `apksigner` and signed with the debug key. It needs Vulkan 1.3 and Android 10 or later, and draws with Vulkan
+  only. Its log is in `adb logcat -s nexgen`. To start it with options: `adb shell am start -n
+  com.teamresurgent.nexgen/android.app.NativeActivity -e args "--screen space"`.
 
-`.github/workflows/engine.yml` builds, tests and packages Windows, Linux, macOS, UWP and the original Xbox, and
+`.github/workflows/engine.yml` builds, tests and packages Windows, Linux, macOS, UWP, Android and the original Xbox, and
 publishes the packages from `main` in the `latest` release.
 
 ## Run
@@ -54,7 +60,7 @@ For an OG Xbox self-test, configure with `-DNX_TOUR=ON`: that disc shows each sc
 twice more to check that nothing leaks, and stops.
 
 Saves are in `%LOCALAPPDATA%\Nexgen` (Windows), `~/.local/share/nexgen` (Linux), `~/Library/Application Support/Nexgen`
-(macOS), the app's LocalState (UWP) and the title's own folder (Xbox).
+(macOS), the app's LocalState (UWP), the app's own storage (Android) and the title's own folder (Xbox).
 
 ## Record a video
 
@@ -78,8 +84,8 @@ cook tool that was built. Both are a download of their own, for Windows, Linux a
 | Folder | What | May use |
 |---|---|---|
 | `base/` | Memory, handles, maths, logging, JSON, threads | nothing |
-| `gpu/` | GPU interface; `d3d11` (Windows, UWP), `d3d8` (original Xbox), `gl` (Linux, macOS), `null` (tests) | base |
-| `platform/` | Window, input devices, time, files; `win32`, `uwp`, `xboxog`, `linux`, `macos`, and what some share in `windows` and `posix` | base |
+| `gpu/` | GPU interface; `d3d11` (Windows, UWP), `d3d8` (original Xbox), `gl` (Linux, macOS), `vulkan` (Windows, Linux, Android), `null` (tests) | base |
+| `platform/` | Window, input devices, time, files; `win32`, `uwp`, `xboxog`, `linux`, `macos`, `android`, and what some share in `windows` and `posix` | base |
 | `input/` | Actions, from any device, and their bindings | base |
 | `audio/` | Decoding, mixing and output | base |
 | `assets/` | Cache of images, fonts, sounds and models; meshes being made | gpu, audio |

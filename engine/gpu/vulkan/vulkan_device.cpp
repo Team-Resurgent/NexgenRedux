@@ -1,4 +1,4 @@
-// Vulkan, on Windows and Linux (X11): a port of the OpenGL device, its shaders GLSL compiled to SPIR-V by glslang as it
+// Vulkan, on Windows, Linux (X11) and Android: a port of the OpenGL device, its shaders GLSL compiled to SPIR-V by glslang as it
 // starts. It follows Direct3D's ways, which Vulkan shares: depth from 0 to 1, pictures top row first; the viewport is
 // turned over so that y goes up in clip space, as everywhere else. Vulkan 1.3 is asked for: drawing without render
 // passes, and nearly all state set as it is drawn, so pipelines differ only in how they blend.
@@ -36,7 +36,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__linux__)
+#if defined(__ANDROID__)
+#include <android/native_window.h>
+#elif defined(__linux__)
 // X11's surface, without X11's headers (whose None and Always would undo the engine's): Window is an XID, an unsigned
 // long, and the struct is VkXlibSurfaceCreateInfoKHR's.
 namespace
@@ -332,6 +334,9 @@ namespace nx::gpu
             {
 #if defined(_WIN32)
                 m_window = static_cast<HWND>(nativeWindow);
+#elif defined(__ANDROID__)
+                m_window = static_cast<AndroidWindow*>(nativeWindow);
+                m_generation = m_window ? m_window->generation : 0;
 #elif defined(__linux__)
                 m_window = static_cast<X11Window*>(nativeWindow);
 #endif
@@ -1263,6 +1268,22 @@ namespace nx::gpu
                 {
                     return false;   // minimised
                 }
+#if defined(__ANDROID__)
+                // A new window from Android, after the app was behind another: a new surface for it.
+                if (m_window->generation != m_generation)
+                {
+                    vkDeviceWaitIdle(m_device);
+                    freeSwapchain();
+                    vkDestroySurfaceKHR(m_instance, m_surface, nullptr);
+                    m_surface = VK_NULL_HANDLE;
+                    m_generation = m_window->generation;
+                    if (!createSurface())
+                    {
+                        return false;
+                    }
+                    m_stale = true;
+                }
+#endif
                 if (w != m_width || h != m_height || m_stale)
                 {
                     vkDeviceWaitIdle(m_device);
@@ -1878,6 +1899,8 @@ namespace nx::gpu
                 std::vector<const char*> extensions = { VK_KHR_SURFACE_EXTENSION_NAME };
 #if defined(_WIN32)
                 extensions.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+#elif defined(__ANDROID__)
+                extensions.push_back("VK_KHR_android_surface");
 #elif defined(__linux__)
                 extensions.push_back("VK_KHR_xlib_surface");
 #endif
@@ -1936,6 +1959,13 @@ namespace nx::gpu
                 info.hinstance = GetModuleHandleW(nullptr);
                 info.hwnd = m_window;
                 if (vkCreateWin32SurfaceKHR(m_instance, &info, nullptr, &m_surface) == VK_SUCCESS)
+                {
+                    return true;
+                }
+#elif defined(__ANDROID__)
+                VkAndroidSurfaceCreateInfoKHR info = { VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR };
+                info.window = static_cast<ANativeWindow*>(m_window->window);
+                if (info.window && vkCreateAndroidSurfaceKHR(m_instance, &info, nullptr, &m_surface) == VK_SUCCESS)
                 {
                     return true;
                 }
@@ -2117,7 +2147,7 @@ namespace nx::gpu
             void windowSize(u32& width, u32& height) const
             {
                 width = height = 0;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__ANDROID__)
                 if (m_window && m_window->gl.size)
                 {
                     m_window->gl.size(m_window->gl.user, width, height);
@@ -4344,6 +4374,9 @@ namespace nx::gpu
 
 #if defined(_WIN32)
             HWND m_window = nullptr;
+#elif defined(__ANDROID__)
+            AndroidWindow* m_window = nullptr;
+            u32 m_generation = 0;
 #elif defined(__linux__)
             X11Window* m_window = nullptr;
 #endif

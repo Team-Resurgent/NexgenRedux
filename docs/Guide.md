@@ -1590,7 +1590,7 @@ line of SDL's gamecontrollerdb.txt. The engine knows PlayStation 4 and 5 pads it
 shared folder (the community's, or lines of your own) adds the rest as the engine starts, and `Input::addPadMapping(line)`
 one at a time. A pad nothing knows is taken as the common layout: buttons 0 to 3 the four on its face, its first axes the sticks.
 
-A touch screen's fingers, on Windows so far: `Input::touches` is how many are down, `Input::touch(i)` where each is in design
+A touch screen's fingers, on Windows and Android: `Input::touches` is how many are down, `Input::touch(i)` where each is in design
 units, in the order they came, `Input::touchId(i)` a number that stays with a finger while it is down, and
 `Input::touchStarted(i)` whether it has just come down. The first finger is a mouse too, so menus and buttons work by touch.
 
@@ -1862,6 +1862,10 @@ Window::smallest(800, 450);                // the player can't make its inside s
 Window::icon(Assets::pixels("asset:icon.png"));   // on its title and in the task bar; the Dock on macOS
 float hz = Window::refreshRate;            // how often the display it is on refreshes: 60, 144; 0 where it can't be said
 ```
+
+On Android the game fills the screen, turned sideways, and is drawn with Vulkan. The Back button is Escape, and a pad
+connected to the phone is a pad as anywhere else. While another app is in front, the game waits, and `onSleep` and
+`onWake` are called. Its media are in its package and its saves in the app's own storage.
 
 `Window::antialias` smooths the edges of things in space, for every view; a game that lets the player choose keeps the choice itself, with `Save::set`: `AntialiasFxaa` by a
 pass over each view once it is drawn, cheap and on every GPU with effects; `AntialiasMsaa` with four samples to a pixel on

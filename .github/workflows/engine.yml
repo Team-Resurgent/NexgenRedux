@@ -309,6 +309,40 @@ jobs:
         path: dist/*.zip
         if-no-files-found: error
 
+  # Android, for arm64 phones with Vulkan 1.3: the engine as a library that Android's own NativeActivity runs, packed
+  # with the media into an APK signed with a debug key made for this build.
+  android:
+    name: android-arm64
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        submodules: true
+
+    - name: Install Ninja
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+
+    - name: Build
+      working-directory: engine
+      env:
+        ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+      run: |
+        cmake --preset android
+        cmake --build --preset android --parallel 4 --target showcase
+
+    - name: Package
+      run: |
+        mkdir -p dist
+        python3 engine/tools/make_apk.py engine/build/android/libnexgen.so NexgenRedux-Media/media dist/Nexgen-android-arm64.apk
+        test "$(python3 -c "import zipfile; print(sum(1 for n in zipfile.ZipFile('dist/Nexgen-android-arm64.apk').namelist() if n.startswith('assets/media/showcase/') and n.endswith('/main.as')))")" -ge 20
+
+    - uses: actions/upload-artifact@v5
+      with:
+        name: Nexgen-android-arm64
+        path: dist/*.apk
+        if-no-files-found: error
+
   # The extension that debugs scripts in VS Code, packed to be installed.
   vscode:
     name: vscode
@@ -334,7 +368,7 @@ jobs:
 
   release:
     name: Release
-    needs: [ desktop, cook, variants, xboxog, uwp, vscode ]
+    needs: [ desktop, cook, variants, xboxog, uwp, android, vscode ]
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
@@ -366,6 +400,7 @@ jobs:
         | `macos-arm64`, `macos-x64` | Unzip and open the app. It is not notarised: the first time, right-click it and choose Open |
         | `uwp-x64` | Xbox One, Xbox Series or Windows, in Developer Mode: install the `.cer` and then the package, or upload the package in the Xbox Device Portal |
         | `xbox-og` | Copy the folder to the console, or run the `.iso` in xemu or from an ODE |
+        | `android-arm64` | An arm64 phone or tablet with Vulkan 1.3 (Android 10 or later): allow installing unknown apps and open the `.apk`, or `adb install Nexgen-android-arm64.apk` |
         | `vscode` | Debugs scripts in VS Code: `code --install-extension Nexgen-vscode.vsix`, then Run > Add Configuration > Nexgen Redux |
         | `cook-*` | The cook tool by itself, for x64 and arm64: `cook` is the command, `nexgen-cook` the window. On macOS, right-click the app and choose Open the first time |
 

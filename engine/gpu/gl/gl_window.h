@@ -25,6 +25,16 @@ namespace nx
         unsigned long window = 0;    // Window
     };
 
+    // What it points to on Android: the activity's window (an ANativeWindow), which Vulkan draws into. Android takes it
+    // away when the app goes behind another and gives a new one back: generation counts them, so that the surface is
+    // made again; window is null meanwhile.
+    struct AndroidWindow
+    {
+        GlWindow gl;                 // first, as on the others; only size is given
+        void* window = nullptr;
+        u32 generation = 0;
+    };
+
     // What it points to on macOS: the window's view too (an NSView), which Metal draws into through a layer of its own.
     // OpenGL's context is made only if OpenGL starts, so that the view's layer is Metal's otherwise.
     struct MacWindow

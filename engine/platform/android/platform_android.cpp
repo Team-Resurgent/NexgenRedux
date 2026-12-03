@@ -1,0 +1,631 @@
+// Android: a native activity, through the NDK's glue (third_party/android_native_app_glue), which runs android_main on a
+// thread of its own and hands it the activity's events. The engine's main runs there as nxAppMain, as on UWP. Vulkan
+// draws into the activity's window, which Android takes away while the app is behind another and gives back after;
+// the media are in the package's assets, under media/, with media.index listing them (Android lists no folders there);
+// saves are in the app's own storage. The first finger on the screen is the mouse too, so that what is pressed with a
+// mouse is pressed with a finger.
+
+#include "platform/posix/platform_posix.h"
+#include "gpu/gl/gl_window.h"
+#include "base/log.h"
+#include "base/memory.h"
+
+#include <android/configuration.h>
+#include <android/input.h>
+#include <android/keycodes.h>
+#include <android/log.h>
+#include <android/looper.h>
+#include <android/native_activity.h>
+#include <android/native_window.h>
+#include <android/window.h>
+#include <android_native_app_glue.h>
+#include <jni.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+int nxAppMain(int argc, char** argv);
+
+namespace nx
+{
+    namespace
+    {
+        android_app* g_app = nullptr;
+
+        // Android has nowhere for printf to go: its log instead, which adb logcat shows under "nexgen".
+        void logcatSink(LogLevel level, const char* message)
+        {
+            static const int priorities[] = { ANDROID_LOG_INFO, ANDROID_LOG_WARN, ANDROID_LOG_ERROR };
+            __android_log_write(priorities[static_cast<int>(level)], "nexgen", message);
+        }
+
+        Key keyOf(int32_t code)
+        {
+            if (code >= AKEYCODE_A && code <= AKEYCODE_Z)
+            {
+                return static_cast<Key>(static_cast<u32>(Key::A) + static_cast<u32>(code - AKEYCODE_A));
+            }
+            if (code >= AKEYCODE_0 && code <= AKEYCODE_9)
+            {
+                return static_cast<Key>(static_cast<u32>(Key::Num0) + static_cast<u32>(code - AKEYCODE_0));
+            }
+            switch (code)
+            {
+            case AKEYCODE_DPAD_UP: return Key::Up;
+            case AKEYCODE_DPAD_DOWN: return Key::Down;
+            case AKEYCODE_DPAD_LEFT: return Key::Left;
+            case AKEYCODE_DPAD_RIGHT: return Key::Right;
+            case AKEYCODE_SPACE: return Key::Space;
+            case AKEYCODE_ENTER: case AKEYCODE_NUMPAD_ENTER: case AKEYCODE_DPAD_CENTER: return Key::Enter;
+            case AKEYCODE_ESCAPE: case AKEYCODE_BACK: return Key::Escape;
+            case AKEYCODE_TAB: return Key::Tab;
+            case AKEYCODE_DEL: return Key::Backspace;
+            case AKEYCODE_SHIFT_LEFT: case AKEYCODE_SHIFT_RIGHT: return Key::Shift;
+            case AKEYCODE_CTRL_LEFT: case AKEYCODE_CTRL_RIGHT: return Key::Control;
+            default: return Key::None;
+            }
+        }
+
+        // A pad's button by Android's key code; Count if it isn't one.
+        Button buttonOf(int32_t code)
+        {
+            switch (code)
+            {
+            case AKEYCODE_BUTTON_A: return Button::A;
+            case AKEYCODE_BUTTON_B: return Button::B;
+            case AKEYCODE_BUTTON_X: return Button::X;
+            case AKEYCODE_BUTTON_Y: return Button::Y;
+            case AKEYCODE_BUTTON_L1: return Button::LeftShoulder;
+            case AKEYCODE_BUTTON_R1: return Button::RightShoulder;
+            case AKEYCODE_BUTTON_THUMBL: return Button::LeftStick;
+            case AKEYCODE_BUTTON_THUMBR: return Button::RightStick;
+            case AKEYCODE_BUTTON_START: return Button::Start;
+            case AKEYCODE_BUTTON_SELECT: case AKEYCODE_BACK: return Button::Back;
+            case AKEYCODE_DPAD_UP: return Button::Up;
+            case AKEYCODE_DPAD_DOWN: return Button::Down;
+            case AKEYCODE_DPAD_LEFT: return Button::Left;
+            case AKEYCODE_DPAD_RIGHT: return Button::Right;
+            default: return Button::Count;
+            }
+        }
+
+        bool fromPad(int32_t source)
+        {
+            return (source & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD || (source & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK;
+        }
+
+        class PlatformAndroid final : public PlatformPosix
+        {
+        public:
+            bool init()
+            {
+                g_app->userData = this;
+                g_app->onAppCmd = [](android_app* app, int32_t command) { static_cast<PlatformAndroid*>(app->userData)->command(command); };
+                g_app->onInputEvent = [](android_app* app, AInputEvent* event) { return static_cast<PlatformAndroid*>(app->userData)->inputEvent(event); };
+                m_native.gl.user = this;
+                m_native.gl.size = [](void* self, u32& width, u32& height)
+                {
+                    const AndroidWindow& w = static_cast<PlatformAndroid*>(self)->m_native;
+                    ANativeWindow* window = static_cast<ANativeWindow*>(w.window);
+                    width = window ? static_cast<u32>(ANativeWindow_getWidth(window)) : 0;
+                    height = window ? static_cast<u32>(ANativeWindow_getHeight(window)) : 0;
+                };
+                // What is in the package's media: one path to a line.
+                if (AAsset* index = AAssetManager_open(g_app->activity->assetManager, "media.index", AASSET_MODE_BUFFER))
+                {
+                    const char* text = static_cast<const char*>(AAsset_getBuffer(index));
+                    const size_t size = static_cast<size_t>(AAsset_getLength(index));
+                    size_t start = 0;
+                    for (size_t i = 0; text && i <= size; i++)
+                    {
+                        if (i == size || text[i] == '\n' || text[i] == '\r')
+                        {
+                            if (i > start)
+                            {
+                                m_index.emplace_back(text + start, i - start);
+                            }
+                            start = i + 1;
+                        }
+                    }
+                    AAsset_close(index);
+                }
+                else
+                {
+                    NX_ERROR("the package has no media.index");
+                }
+                std::sort(m_index.begin(), m_index.end());
+                const char* own = g_app->activity->internalDataPath;
+                return setFolders("", own ? own : "/data/local/tmp");
+            }
+
+            bool openWindow(const WindowDesc&) override
+            {
+                // Android gives the window when the activity is shown: waited for.
+                while (m_native.window == nullptr && !g_app->destroyRequested)
+                {
+                    poll(-1);
+                }
+                return m_native.window != nullptr;
+            }
+
+            void* nativeWindow() override { return &m_native; }
+
+            bool pumpEvents() override
+            {
+                // While there is nothing to draw into, or the app is behind another, it waits for Android.
+                while (!g_app->destroyRequested && (m_native.window == nullptr || m_paused))
+                {
+                    poll(-1);
+                }
+                while (!g_app->destroyRequested && poll(0))
+                {
+                }
+                return !g_app->destroyRequested;
+            }
+
+            const InputState& input() const override { return m_input; }
+
+            // --- Media from the package; "own" from the app's own storage, as elsewhere ---
+
+            bool readFile(const char* path, FileData& out, MemTag tag) override
+            {
+                if (isOwn(path))
+                {
+                    return PlatformPosix::readFile(path, out, tag);
+                }
+                AAsset* asset = AAssetManager_open(g_app->activity->assetManager, assetPath(path).c_str(), AASSET_MODE_BUFFER);
+                if (asset == nullptr)
+                {
+                    NX_ERROR("cannot read %s", path);
+                    return false;
+                }
+                const size_t size = static_cast<size_t>(AAsset_getLength64(asset));
+                u8* data = static_cast<u8*>(memAlloc(size + 1, tag));
+                const bool ok = data && AAsset_read(asset, data, size) == static_cast<int>(size);
+                AAsset_close(asset);
+                if (!ok)
+                {
+                    memFree(data);
+                    NX_ERROR("cannot read %s", path);
+                    return false;
+                }
+                out.take(data, size);
+                return true;
+            }
+
+            u64 fileTime(const char* path) override
+            {
+                if (isOwn(path))
+                {
+                    return PlatformPosix::fileTime(path);
+                }
+                // The package's files don't change while it runs.
+                return std::binary_search(m_index.begin(), m_index.end(), plain(path)) ? 1 : 0;
+            }
+
+            void list(const char* path, bool folders, FolderCallback callback, void* user) override
+            {
+                if (isOwn(path))
+                {
+                    PlatformPosix::list(path, folders, callback, user);
+                    return;
+                }
+                std::string prefix = plain(path);
+                if (!prefix.empty())
+                {
+                    prefix += '/';
+                }
+                std::string last;
+                for (auto i = std::lower_bound(m_index.begin(), m_index.end(), prefix); i != m_index.end() && i->compare(0, prefix.size(), prefix) == 0; ++i)
+                {
+                    const std::string rest = i->substr(prefix.size());
+                    const size_t slash = rest.find('/');
+                    if ((slash != std::string::npos) != folders)
+                    {
+                        continue;
+                    }
+                    const std::string name = folders ? rest.substr(0, slash) : rest;
+                    if (name != last)
+                    {
+                        last = name;
+                        callback(name.c_str(), user);
+                    }
+                }
+            }
+
+            // --- The rest ---
+
+            const char* name() const override { return "Android"; }
+            bool focused() const override { return m_focused; }
+            bool visible() const override { return m_native.window != nullptr && !m_paused; }
+            void onSleep(SleepHandler handler, void* user) override
+            {
+                m_sleep = handler;
+                m_sleepUser = user;
+            }
+            void keepAwake(bool on) override
+            {
+                if (on)
+                {
+                    ANativeActivity_setWindowFlags(g_app->activity, AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
+                }
+                else
+                {
+                    ANativeActivity_setWindowFlags(g_app->activity, 0, AWINDOW_FLAG_KEEP_SCREEN_ON);
+                }
+            }
+            void showKeyboard(bool show) override
+            {
+                if (show)
+                {
+                    ANativeActivity_showSoftInput(g_app->activity, ANATIVEACTIVITY_SHOW_SOFT_INPUT_FORCED);
+                }
+                else
+                {
+                    ANativeActivity_hideSoftInput(g_app->activity, 0);
+                }
+            }
+            bool fullscreen() const override { return true; }
+            float dpiScale() override
+            {
+                const int32_t density = g_app->config ? AConfiguration_getDensity(g_app->config) : 0;
+                return density > 0 ? static_cast<float>(density) / 160.0f : 1.0f;
+            }
+            bool displaySize(u32 index, u32& width, u32& height) override
+            {
+                ANativeWindow* window = static_cast<ANativeWindow*>(m_native.window);
+                if (index > 0 || window == nullptr)
+                {
+                    return false;
+                }
+                width = static_cast<u32>(ANativeWindow_getWidth(window));
+                height = static_cast<u32>(ANativeWindow_getHeight(window));
+                return true;
+            }
+            std::string locale() override
+            {
+                char language[3] = {}, country[3] = {};
+                if (g_app->config)
+                {
+                    AConfiguration_getLanguage(g_app->config, language);
+                    AConfiguration_getCountry(g_app->config, country);
+                }
+                return language[0] ? std::string(language) + (country[0] ? "-" + std::string(country) : std::string()) : PlatformPosix::locale();
+            }
+
+        private:
+            static bool isOwn(const char* path) { return strncmp(path, "own", 3) == 0 && (path[3] == '/' || path[3] == 0); }
+
+            // A path as the index has it: no "./", no slash at either end.
+            static std::string plain(const char* path)
+            {
+                std::string p = path ? path : "";
+                while (p.compare(0, 2, "./") == 0)
+                {
+                    p.erase(0, 2);
+                }
+                while (!p.empty() && p.front() == '/')
+                {
+                    p.erase(0, 1);
+                }
+                while (!p.empty() && p.back() == '/')
+                {
+                    p.pop_back();
+                }
+                return p == "." ? std::string() : p;
+            }
+
+            static std::string assetPath(const char* path) { return "media/" + plain(path); }
+
+            // One of Android's events, waiting so long (-1 for as long as it takes): false if there was none.
+            bool poll(int timeout)
+            {
+                int events = 0;
+                android_poll_source* source = nullptr;
+                const int id = ALooper_pollOnce(timeout, nullptr, &events, reinterpret_cast<void**>(&source));
+                if (id < 0 && id != ALOOPER_POLL_CALLBACK)
+                {
+                    return false;
+                }
+                if (source)
+                {
+                    source->process(g_app, source);
+                }
+                return true;
+            }
+
+            void command(int32_t command)
+            {
+                switch (command)
+                {
+                case APP_CMD_INIT_WINDOW:
+                    m_native.window = g_app->window;
+                    m_native.generation++;
+                    NX_INFO("android: a window, %dx%d", ANativeWindow_getWidth(g_app->window), ANativeWindow_getHeight(g_app->window));
+                    break;
+                case APP_CMD_TERM_WINDOW:
+                    m_native.window = nullptr;
+                    break;
+                case APP_CMD_GAINED_FOCUS:
+                    m_focused = true;
+                    break;
+                case APP_CMD_LOST_FOCUS:
+                    m_focused = false;
+                    break;
+                case APP_CMD_PAUSE:
+                    m_paused = true;
+                    if (m_sleep)
+                    {
+                        m_sleep(m_sleepUser, true);
+                    }
+                    break;
+                case APP_CMD_RESUME:
+                    m_paused = false;
+                    if (m_sleep)
+                    {
+                        m_sleep(m_sleepUser, false);
+                    }
+                    break;
+                default:
+                    break;
+                }
+            }
+
+            int32_t inputEvent(AInputEvent* event)
+            {
+                const int32_t source = AInputEvent_getSource(event);
+                if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY)
+                {
+                    return keyEvent(event, source);
+                }
+                if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_MOTION)
+                {
+                    return 0;
+                }
+                if (fromPad(source))
+                {
+                    Gamepad* pad = padOf(AInputEvent_getDeviceId(event));
+                    if (pad == nullptr)
+                    {
+                        return 0;
+                    }
+                    pad->leftX = removeDeadZone(AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_X, 0));
+                    pad->leftY = -removeDeadZone(AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_Y, 0));
+                    pad->rightX = removeDeadZone(AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_Z, 0));
+                    pad->rightY = -removeDeadZone(AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_RZ, 0));
+                    pad->leftTrigger = std::max(AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_LTRIGGER, 0), AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_BRAKE, 0));
+                    pad->rightTrigger = std::max(AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_RTRIGGER, 0), AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_GAS, 0));
+                    // The d-pad, where a pad gives it as a hat.
+                    const float hatX = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HAT_X, 0);
+                    const float hatY = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HAT_Y, 0);
+                    setButton(*pad, Button::Left, hatX < -0.5f, m_hats);
+                    setButton(*pad, Button::Right, hatX > 0.5f, m_hats);
+                    setButton(*pad, Button::Up, hatY < -0.5f, m_hats);
+                    setButton(*pad, Button::Down, hatY > 0.5f, m_hats);
+                    return 1;
+                }
+                if ((source & AINPUT_SOURCE_TOUCHSCREEN) != AINPUT_SOURCE_TOUCHSCREEN && (source & AINPUT_SOURCE_MOUSE) != AINPUT_SOURCE_MOUSE)
+                {
+                    return 0;
+                }
+                const int32_t action = AMotionEvent_getAction(event);
+                const int32_t kind = action & AMOTION_EVENT_ACTION_MASK;
+                const size_t which = static_cast<size_t>((action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
+                const size_t count = AMotionEvent_getPointerCount(event);
+                for (size_t i = 0; i < count; i++)
+                {
+                    const u32 id = static_cast<u32>(AMotionEvent_getPointerId(event, i));
+                    const bool lifted = kind == AMOTION_EVENT_ACTION_CANCEL || kind == AMOTION_EVENT_ACTION_UP || (kind == AMOTION_EVENT_ACTION_POINTER_UP && i == which);
+                    m_input.touch(id, AMotionEvent_getX(event, i), AMotionEvent_getY(event, i), !lifted);
+                }
+                // The first finger is the mouse too.
+                if (m_input.touchCount > 0)
+                {
+                    m_input.mouseX = m_input.touches[0].x;
+                    m_input.mouseY = m_input.touches[0].y;
+                }
+                m_input.mouseButtons[0] = m_input.touchCount > 0;
+                m_input.hasMouse = true;
+                return 1;
+            }
+
+            int32_t keyEvent(AInputEvent* event, int32_t source)
+            {
+                const int32_t code = AKeyEvent_getKeyCode(event);
+                const int32_t action = AKeyEvent_getAction(event);
+                if (action == AKEY_EVENT_ACTION_MULTIPLE)
+                {
+                    return 0;
+                }
+                const bool down = action == AKEY_EVENT_ACTION_DOWN;
+                if (fromPad(source) || (code >= AKEYCODE_BUTTON_A && code <= AKEYCODE_BUTTON_MODE))
+                {
+                    const Button button = buttonOf(code);
+                    Gamepad* pad = padOf(AInputEvent_getDeviceId(event));
+                    if (button == Button::Count || pad == nullptr)
+                    {
+                        return 0;
+                    }
+                    u32 none = 0;
+                    setButton(*pad, button, down, none);
+                    return 1;
+                }
+                // Volume keys stay the system's.
+                if (code == AKEYCODE_VOLUME_UP || code == AKEYCODE_VOLUME_DOWN || code == AKEYCODE_VOLUME_MUTE)
+                {
+                    return 0;
+                }
+                const Key key = keyOf(code);
+                if (key != Key::None)
+                {
+                    m_input.keys[static_cast<size_t>(key)] = down;
+                }
+                if (down)
+                {
+                    const bool shift = (AKeyEvent_getMetaState(event) & AMETA_SHIFT_ON) != 0;
+                    if (code >= AKEYCODE_A && code <= AKEYCODE_Z)
+                    {
+                        m_input.type(static_cast<u32>((shift ? 'A' : 'a') + (code - AKEYCODE_A)));
+                    }
+                    else if (code >= AKEYCODE_0 && code <= AKEYCODE_9)
+                    {
+                        m_input.type(static_cast<u32>('0' + (code - AKEYCODE_0)));
+                    }
+                    else if (code == AKEYCODE_SPACE)
+                    {
+                        m_input.type(' ');
+                    }
+                    else if (code == AKEYCODE_DEL)
+                    {
+                        m_input.type(8);
+                    }
+                    else if (code == AKEYCODE_ENTER)
+                    {
+                        m_input.type(13);
+                    }
+                }
+                // Back is the game's Escape, not the system's leaving the app.
+                return key != Key::None ? 1 : 0;
+            }
+
+            // Pads in the order they were first heard from; up to four.
+            Gamepad* padOf(int32_t device)
+            {
+                for (u32 i = 0; i < kMaxPads; i++)
+                {
+                    if (m_padDevices[i] == device)
+                    {
+                        return &m_input.pads[i];
+                    }
+                }
+                for (u32 i = 0; i < kMaxPads; i++)
+                {
+                    if (m_padDevices[i] == 0)
+                    {
+                        m_padDevices[i] = device;
+                        m_input.pads[i].connected = true;
+                        m_input.namePad(i, "Android pad");
+                        return &m_input.pads[i];
+                    }
+                }
+                return nullptr;
+            }
+
+            static void setButton(Gamepad& pad, Button button, bool down, u32&)
+            {
+                const u32 bit = 1u << static_cast<u32>(button);
+                pad.buttons = down ? pad.buttons | bit : pad.buttons & ~bit;
+            }
+
+            AndroidWindow m_native;
+            InputState m_input;
+            std::vector<std::string> m_index;
+            int32_t m_padDevices[kMaxPads] = {};
+            u32 m_hats = 0;
+            bool m_focused = true;
+            bool m_paused = false;
+            SleepHandler m_sleep = nullptr;
+            void* m_sleepUser = nullptr;
+        };
+
+        // What the activity was started with: `adb shell am start -n com.teamresurgent.nexgen/android.app.NativeActivity
+        // -e args "--screen space"` gives the engine those words, as a command line would.
+        std::vector<std::string> startArguments(android_app* app)
+        {
+            std::vector<std::string> words;
+            JNIEnv* env = nullptr;
+            if (app->activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK || env == nullptr)
+            {
+                return words;
+            }
+            jobject activity = app->activity->clazz;
+            jclass activityClass = env->GetObjectClass(activity);
+            jmethodID getIntent = env->GetMethodID(activityClass, "getIntent", "()Landroid/content/Intent;");
+            jobject intent = getIntent ? env->CallObjectMethod(activity, getIntent) : nullptr;
+            if (intent)
+            {
+                jclass intentClass = env->GetObjectClass(intent);
+                jmethodID getString = env->GetMethodID(intentClass, "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;");
+                jstring key = env->NewStringUTF("args");
+                jstring value = getString ? static_cast<jstring>(env->CallObjectMethod(intent, getString, key)) : nullptr;
+                if (value)
+                {
+                    const char* text = env->GetStringUTFChars(value, nullptr);
+                    std::string word;
+                    for (const char* c = text; ; c++)
+                    {
+                        if (*c == ' ' || *c == 0)
+                        {
+                            if (!word.empty())
+                            {
+                                words.push_back(word);
+                                word.clear();
+                            }
+                            if (*c == 0)
+                            {
+                                break;
+                            }
+                        }
+                        else
+                        {
+                            word += *c;
+                        }
+                    }
+                    env->ReleaseStringUTFChars(value, text);
+                }
+            }
+            if (env->ExceptionCheck())
+            {
+                env->ExceptionClear();
+            }
+            app->activity->vm->DetachCurrentThread();
+            return words;
+        }
+    }
+
+    Platform* createPlatform()
+    {
+        if (g_app == nullptr)
+        {
+            return nullptr;
+        }
+        PlatformAndroid* platform = create<PlatformAndroid>(MemTag::General);
+        if (platform && !platform->init())
+        {
+            destroy(platform);
+            return nullptr;
+        }
+        return platform;
+    }
+}
+
+void android_main(android_app* app)
+{
+    nx::g_app = app;
+    nx::setLogSink(nx::logcatSink);
+    std::vector<std::string> words = nx::startArguments(app);
+    std::vector<char*> argv;
+    static char program[] = "nexgen";
+    argv.push_back(program);
+    for (std::string& w : words)
+    {
+        argv.push_back(&w[0]);
+    }
+    argv.push_back(nullptr);
+    const int code = nxAppMain(static_cast<int>(argv.size() - 1), argv.data());
+    // The engine has ended: the activity too, and the process with it, so that a new start begins afresh.
+    ANativeActivity_finish(app->activity);
+    while (!app->destroyRequested)
+    {
+        int events = 0;
+        android_poll_source* source = nullptr;
+        if (ALooper_pollOnce(-1, nullptr, &events, reinterpret_cast<void**>(&source)) >= 0 && source)
+        {
+            source->process(app, source);
+        }
+    }
+    exit(code);
+}

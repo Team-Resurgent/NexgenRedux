@@ -41,6 +41,30 @@ namespace nx
     u32 consoleTvEncoderOption(u32, u32) { return 0; }
     bool consoleRefurb(u32&, u64&) { return false; }
     bool consoleShuttingDown() { return false; }
+    void consoleDevices(std::vector<std::string>&) {}
+    void consoleDriveLetters(std::vector<std::string>&) {}
+    bool consoleVolume(char, std::string&, u32& serial, std::string&)
+    {
+        serial = 0;
+        return false;
+    }
+    bool consoleMemoryStats(u64 (&bytes)[8])
+    {
+        for (u64& b : bytes) b = 0;
+        return false;
+    }
+    u64 consoleUptime() { return 0; }
+    bool consoleProcessStats(u32& threads, u32& handles)
+    {
+        threads = handles = 0;
+        return false;
+    }
+    bool consoleSetScratch(u32) { return false; }
+    void consoleSecureTrayEject() {}
+    u32 consoleKeepMemory(u32) { return 0; }
+    void consoleReleaseMemory(u32) {}
+    u32 consoleFileCache() { return 0; }
+    bool consoleSetFileCache(u32) { return false; }
     int consolePowerDownMinutes() { return -1; }
     u32 consoleLink() { return 0; }
     std::string consoleNetConfig() { return {}; }

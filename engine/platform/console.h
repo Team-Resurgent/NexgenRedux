@@ -122,6 +122,26 @@ namespace nx
     bool consoleRefurb(u32& powerOns, u64& firstSet);
     // Whether the power button has been pressed, and minutes until the console turns itself off (-1 if it won't).
     bool consoleShuttingDown();
+
+    // The kernel's own: the devices it has (as "Harddisk0"), the drive letters it links, and a drive's label, serial number
+    // and file system.
+    void consoleDevices(std::vector<std::string>& out);
+    void consoleDriveLetters(std::vector<std::string>& out);
+    bool consoleVolume(char letter, std::string& label, u32& serial, std::string& system);
+    // Memory in bytes: all of it, free, then committed, reserved, pool, stacks, code and the file cache. Milliseconds
+    // since it was turned on; threads and handles.
+    bool consoleMemoryStats(u64 (&bytes)[8]);
+    u64 consoleUptime();
+    bool consoleProcessStats(u32& threads, u32& handles);
+    // The system controller's scratch bits, which the firmware reads when it starts again; and the tray, so that opening
+    // it restarts the console.
+    bool consoleSetScratch(u32 bits);
+    void consoleSecureTrayEject();
+    // Memory kept when another title is launched: its address (0 if it can't be), and let go. The file cache, in pages.
+    u32 consoleKeepMemory(u32 bytes);
+    void consoleReleaseMemory(u32 address);
+    u32 consoleFileCache();
+    bool consoleSetFileCache(u32 pages);
     int consolePowerDownMinutes();
 
     // --- The network as the system keeps it ---

@@ -526,6 +526,48 @@ namespace nx
             }
             return out;
         }
+        // --- What the original's kernel has, and keeps ---
+
+        u64 ogMemory(u32 what)
+        {
+            u64 bytes[8];
+            return what < 8 && consoleMemoryStats(bytes) ? bytes[what] : 0;
+        }
+        u64 ogUptime() { return consoleUptime(); }
+        u32 ogThreads()
+        {
+            u32 threads = 0, handles = 0;
+            consoleProcessStats(threads, handles);
+            return threads;
+        }
+        u32 ogHandles()
+        {
+            u32 threads = 0, handles = 0;
+            consoleProcessStats(threads, handles);
+            return handles;
+        }
+        CScriptArray* ogDevices()
+        {
+            std::vector<std::string> names;
+            consoleDevices(names);
+            return strings(names);
+        }
+        CScriptArray* ogDrives()
+        {
+            std::vector<std::string> names;
+            consoleDriveLetters(names);
+            return strings(names);
+        }
+        bool ogVolume(const std::string& letter, std::string& label, u32& serial, std::string& system)
+        {
+            serial = 0;
+            return !letter.empty() && consoleVolume(letter[0], label, serial, system);
+        }
+        u32 ogKeepMemory(u32 bytes) { return consoleKeepMemory(bytes); }
+        void ogReleaseMemory(u32 address) { consoleReleaseMemory(address); }
+        u32 ogFileCache() { return consoleFileCache() * 4; }
+        bool ogSetFileCache(u32 kilobytes) { return consoleSetFileCache((kilobytes + 3) / 4); }
+
         std::string x360Text(xbox360::Text what) { return what < xbox360::Text::Count ? xbox360::text(what) : ""; }
         std::string x360Setting(u32 category, u32 index)
         {
@@ -621,6 +663,14 @@ namespace nx
         b.enumValue("DiskModel", static_cast<int>(ConsoleText::DiskModel), "The hard disk's model, as the system read it when it started.");
         b.enumValue("DiskSerial", static_cast<int>(ConsoleText::DiskSerial), "The hard disk's serial number.");
 
+        b.enumType("Xbox::Memory", "Some of the memory: Xbox::memory.");
+        const char* const ogMemoryNames[8][2] = { { "Total", "All of it." }, { "Free", "What is free." }, { "Committed", "What has been given out." },
+                                                  { "Reserved", "What has been set aside, given out or not." }, { "Pool", "The kernel's pool." },
+                                                  { "Stacks", "Threads' stacks." }, { "Images", "Code." }, { "Cache", "The file cache's." } };
+        for (int i = 0; i < 8; i++)
+        {
+            b.enumValue(ogMemoryNames[i][0], i, ogMemoryNames[i][1]);
+        }
         b.enumType("Xbox::PortStep", "One step of Xbox::portSteps.");
         b.enumValue("Out8", static_cast<int>(PortStep::Out8), "Writes the value, a byte.");
         b.enumValue("Out16", static_cast<int>(PortStep::Out16), "Writes the value, two bytes.");
@@ -742,6 +792,19 @@ namespace nx
         b.function("string get_launchData() property", NX_FN(consoleLaunchData), "What it was given when it was started: 3072 bytes, which another title put there.");
         b.function("bool launch(const string &in path, const string &in data)", NX_FN(launchData), "Runs another title and gives it up to 3072 bytes, which it finds in its own launchData.");
         b.function("void toDashboard(uint page, uint which = 0)", NX_FN(dashboardAt), "Leaves for the dashboard at a page: 2 memory, 3 settings, 4 music, 6 the network. For settings, which: 1 the clock, 2 the time zone, 4 the language, 8 video, 16 audio.");
+        b.function("array<string>@ devices()", NX_FN(ogDevices), "The devices the kernel has, as \"Harddisk0\", \"CdRom0\" or \"MU_0\".");
+        b.function("array<string>@ drives()", NX_FN(ogDrives), "The drive letters the kernel links, whoever mounted them: mounted(letter) says where each goes.");
+        b.function("bool volume(const string &in letter, string &out label, uint &out serial, string &out system)", NX_FN(ogVolume), "A drive's label, serial number and file system, such as \"FATX\".");
+        b.function("uint64 memory(Memory what)", NX_FN(ogMemory), "Bytes of memory, as the kernel counts them.");
+        b.function("uint64 get_uptime() property", NX_FN(ogUptime), "Milliseconds since the console was turned on.");
+        b.function("uint get_threads() property", NX_FN(ogThreads), "How many threads there are.");
+        b.function("uint get_handles() property", NX_FN(ogHandles), "How many handles are open.");
+        b.function("bool setScratch(uint bits)", NX_FN(consoleSetScratch), "Sets the system controller's scratch bits, as the kernel does, raw: the firmware reads them when it starts again.");
+        b.function("void secureTrayEject()", NX_FN(consoleSecureTrayEject), "From now on, opening the tray restarts the console, as it does for a game from a disc.");
+        b.function("uint keepMemory(uint bytes)", NX_FN(ogKeepMemory), "Memory that stays when another title is launched, up to 32 MB, at an address peek and poke use: 0 if it can't be. Give the title physicalOf it, in its launch data; it reads it with mapPhysical.");
+        b.function("void releaseMemory(uint address)", NX_FN(ogReleaseMemory), "Lets go of what keepMemory kept.");
+        b.function("uint get_fileCache() property", NX_FN(ogFileCache), "Kilobytes the system keeps of files it has read.");
+        b.function("bool setFileCache(uint kilobytes)", NX_FN(ogSetFileCache), "Sets it, up to 32 MB: more for a game that reads its files again and again, less for more memory.");
         b.function("uint get_memoryMegabytes() property", NX_FN(consoleMemoryMegabytes), "64, or 128 for one with more.");
         b.function("uint pciRead(uint bus, uint device, uint function, uint offset)", NX_FN(consolePciRead), "Four bytes of a PCI device's configuration, as the chips' own clocks are read.");
         b.function("uint64 msr(uint index)", NX_FN(consoleMsr), "One of the processor's own registers, read: 0x2A says its multiplier, as engine:settings.as works out its speed.");

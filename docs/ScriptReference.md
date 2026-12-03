@@ -1712,6 +1712,21 @@ Things the original Xbox can say about itself: Xbox::text.
 | `DiskModel` | The hard disk's model, as the system read it when it started. |
 | `DiskSerial` | The hard disk's serial number. |
 
+## Xbox::Memory
+
+Some of the memory: Xbox::memory.
+
+| | |
+|---|---|
+| `Total` | All of it. |
+| `Free` | What is free. |
+| `Committed` | What has been given out. |
+| `Reserved` | What has been set aside, given out or not. |
+| `Pool` | The kernel's pool. |
+| `Stacks` | Threads' stacks. |
+| `Images` | Code. |
+| `Cache` | The file cache's. |
+
 ## Xbox::PortStep
 
 One step of Xbox::portSteps.
@@ -1906,6 +1921,19 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `string Xbox::get_launchData() property` | What it was given when it was started: 3072 bytes, which another title put there. |
 | `bool Xbox::launch(const string &in path, const string &in data)` | Runs another title and gives it up to 3072 bytes, which it finds in its own launchData. |
 | `void Xbox::toDashboard(uint page, uint which = 0)` | Leaves for the dashboard at a page: 2 memory, 3 settings, 4 music, 6 the network. For settings, which: 1 the clock, 2 the time zone, 4 the language, 8 video, 16 audio. |
+| `array<string>@ Xbox::devices()` | The devices the kernel has, as "Harddisk0", "CdRom0" or "MU_0". |
+| `array<string>@ Xbox::drives()` | The drive letters the kernel links, whoever mounted them: mounted(letter) says where each goes. |
+| `bool Xbox::volume(const string &in letter, string &out label, uint &out serial, string &out system)` | A drive's label, serial number and file system, such as "FATX". |
+| `uint64 Xbox::memory(Memory what)` | Bytes of memory, as the kernel counts them. |
+| `uint64 Xbox::get_uptime() property` | Milliseconds since the console was turned on. |
+| `uint Xbox::get_threads() property` | How many threads there are. |
+| `uint Xbox::get_handles() property` | How many handles are open. |
+| `bool Xbox::setScratch(uint bits)` | Sets the system controller's scratch bits, as the kernel does, raw: the firmware reads them when it starts again. |
+| `void Xbox::secureTrayEject()` | From now on, opening the tray restarts the console, as it does for a game from a disc. |
+| `uint Xbox::keepMemory(uint bytes)` | Memory that stays when another title is launched, up to 32 MB, at an address peek and poke use: 0 if it can't be. Give the title physicalOf it, in its launch data; it reads it with mapPhysical. |
+| `void Xbox::releaseMemory(uint address)` | Lets go of what keepMemory kept. |
+| `uint Xbox::get_fileCache() property` | Kilobytes the system keeps of files it has read. |
+| `bool Xbox::setFileCache(uint kilobytes)` | Sets it, up to 32 MB: more for a game that reads its files again and again, less for more memory. |
 | `uint Xbox::get_memoryMegabytes() property` | 64, or 128 for one with more. |
 | `uint Xbox::pciRead(uint bus, uint device, uint function, uint offset)` | Four bytes of a PCI device's configuration, as the chips' own clocks are read. |
 | `uint64 Xbox::msr(uint index)` | One of the processor's own registers, read: 0x2A says its multiplier, as engine:settings.as works out its speed. |

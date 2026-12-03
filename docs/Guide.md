@@ -2119,6 +2119,26 @@ setXboxVideoMode(xboxVideoModes()[1]);              // those the dashboard allow
 these are made of. Sound follows the dashboard's own speaker setting, as DirectSound does by itself. The **Console** showcase
 reads all of this and changes nothing.
 
+What the kernel itself has, as the 360 says it too:
+
+```cpp
+array<string>@ devices = Xbox::devices();           // "Harddisk0", "CdRom0", "MU_0"...
+array<string>@ letters = Xbox::drives();            // the letters the kernel links, whoever mounted them
+string where = Xbox::mounted("Z");                  // "\\Device\\Harddisk0\\Partition4"
+string label, system;
+uint serial;
+Xbox::volume("E", label, serial, system);           // "FATX"; "GDFX" for a game disc
+uint64 free = Xbox::memory(Xbox::Memory::Free);     // and Total, Committed, Reserved, Pool, Stacks, Images, Cache
+uint64 on = Xbox::uptime;                           // milliseconds; and Xbox::threads, Xbox::handles
+Xbox::setFileCache(1024);                           // kilobytes of files kept; Xbox::fileCache says
+uint kept = Xbox::keepMemory(65536);                // stays when another title is launched
+Xbox::launch("E:\\Games\\Next\\default.xbe", formatUInt(Xbox::physicalOf(kept)));   // which maps it with mapPhysical
+```
+
+`Xbox::setScratch(bits)` sets the system controller's scratch bits, raw, which the firmware reads when it starts again, and
+`Xbox::secureTrayEject()` makes opening the tray restart the console. These were tried in xemu; memory kept across a
+launch has been read back through its physical address there, though not yet from another title.
+
 `Xbox::portSteps` runs a list of port reads, writes and waits as one, with the disk's interrupt held off, so that the system's
 own driver doesn't come between them: `engine:ata.as` is made of them. Talking to a drive this way goes round the driver all the
 same, so a command can arrive while the driver has one under way, which it then has to give up and try again: the **Disks**

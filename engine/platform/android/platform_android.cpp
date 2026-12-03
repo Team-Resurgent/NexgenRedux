@@ -35,6 +35,8 @@ int nxAppMain(int argc, char** argv);
 void nxSoftKeyboard(bool show);
 // How many pixels at the bottom of the window it covers now, as last measured; and asks for it to be measured again.
 int nxKeyboardCover();
+// A click under the thumb, by Android's own thread.
+void nxClick();
 
 namespace nx
 {
@@ -440,6 +442,10 @@ namespace nx
             float keyboardCover() override
             {
                 return static_cast<float>(nxKeyboardCover());
+            }
+            void click() override
+            {
+                nxClick();
             }
             bool fullscreen() const override { return true; }
             float dpiScale() override
@@ -980,13 +986,46 @@ namespace
         return cover > 0 ? cover : 0;
     }
 
+    // The window's view's own click (HapticFeedbackConstants.VIRTUAL_KEY), which follows the system's touch feedback setting.
+    void hapticClick(ANativeActivity* activity)
+    {
+        JNIEnv* env = activity->env;
+        jclass activityClass = env->GetObjectClass(activity->clazz);
+        jmethodID getWindow = env->GetMethodID(activityClass, "getWindow", "()Landroid/view/Window;");
+        jobject window = getWindow ? env->CallObjectMethod(activity->clazz, getWindow) : nullptr;
+        jclass windowClass = window ? env->GetObjectClass(window) : nullptr;
+        jmethodID getDecorView = windowClass ? env->GetMethodID(windowClass, "getDecorView", "()Landroid/view/View;") : nullptr;
+        jobject view = getDecorView ? env->CallObjectMethod(window, getDecorView) : nullptr;
+        if (view)
+        {
+            jclass viewClass = env->GetObjectClass(view);
+            jmethodID feedback = env->GetMethodID(viewClass, "performHapticFeedback", "(I)Z");
+            if (feedback)
+            {
+                env->CallBooleanMethod(view, feedback, 1);
+            }
+            env->DeleteLocalRef(viewClass);
+        }
+        for (jobject o : { view, static_cast<jobject>(windowClass), window, static_cast<jobject>(activityClass) })
+        {
+            if (o)
+            {
+                env->DeleteLocalRef(o);
+            }
+        }
+        if (env->ExceptionCheck())
+        {
+            env->ExceptionClear();
+        }
+    }
+
     // On Android's thread, when the engine's has written: 1 to show the keyboard, 0 to hide it (the last one counts), 2
-    // to measure it.
+    // to measure it, 3 to click.
     int fromEngine(int fd, int, void*)
     {
         char said[16];
         int last = -1;
-        bool measure = false;
+        bool measure = false, click = false;
         for (ssize_t n; (n = read(fd, said, sizeof(said))) > 0;)
         {
             for (ssize_t i = 0; i < n; i++)
@@ -994,6 +1033,10 @@ namespace
                 if (said[i] == 2)
                 {
                     measure = true;
+                }
+                else if (said[i] == 3)
+                {
+                    click = true;
                 }
                 else
                 {
@@ -1008,6 +1051,10 @@ namespace
         if (measure && g_uiActivity)
         {
             g_keyboardCover = measureKeyboard(g_uiActivity);
+        }
+        if (click && g_uiActivity)
+        {
+            hapticClick(g_uiActivity);
         }
         return 1;
     }
@@ -1120,4 +1167,13 @@ int nxKeyboardCover()
         (void)write(g_toUi[1], &said, 1);
     }
     return cover;
+}
+
+void nxClick()
+{
+    const char said = 3;
+    if (g_toUi[1] >= 0)
+    {
+        (void)write(g_toUi[1], &said, 1);
+    }
 }

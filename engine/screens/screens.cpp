@@ -831,6 +831,10 @@ namespace nx
             {
                 picked = under >= 0 && under == m_menuPressed;
                 m_menuChoice = picked ? static_cast<u32>(under) : m_menuChoice;
+                if (picked)
+                {
+                    input.touchPad().click();
+                }
                 m_menuPressed = -1;
             }
         }

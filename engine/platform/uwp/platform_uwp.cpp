@@ -250,6 +250,22 @@ namespace nx
                     m_edit.NotifyFocusLeave();
                 }
             }
+            // What it covers, from the bottom of the window, in pixels: the pane's own rectangle is in the view's units.
+            float keyboardCover() override
+            {
+                if (!m_window || !m_edit)
+                {
+                    return 0;
+                }
+                const auto covered = InputPane::GetForCurrentView().OccludedRect();
+                if (covered.Height <= 0)
+                {
+                    return 0;
+                }
+                const float bottom = m_window.Bounds().Height, top = covered.Y < bottom ? covered.Y : bottom;
+                const double scale = winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView().RawPixelsPerViewPixel();
+                return static_cast<float>((bottom - top) * scale);
+            }
 
             // --- Sleep ---
 

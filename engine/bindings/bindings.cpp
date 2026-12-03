@@ -1248,6 +1248,12 @@ namespace nx
         void inputSetTouchMenu(bool on) { services().input->touchPad().setMenuButton(on); }
         int inputTouchPadStart() { return static_cast<int>(services().input->touchPad().startLayout()); }
         void inputSetTouchPadStart(int layout) { services().input->touchPad().setStartLayout(static_cast<TouchLayout>(layout)); }
+        float inputTouchPadSize() { return services().input->touchPad().size(); }
+        void inputSetTouchPadSize(float size) { services().input->touchPad().setSize(size); }
+        float inputTouchPadOpacity() { return services().input->touchPad().opacity(); }
+        void inputSetTouchPadOpacity(float opacity) { services().input->touchPad().setOpacity(opacity); }
+        bool inputTouchClicks() { return services().input->touchPad().clicks(); }
+        void inputSetTouchClicks(bool on) { services().input->touchPad().setClicks(on); }
         bool inputHasMouse() { return services().input->raw().hasMouse; }
         bool inputStickPointer() { return services().input->stickPointer(); }
         void inputRumble(float strength, float seconds, int pad) { services().input->rumble(pad, strength, strength, seconds); }
@@ -1980,6 +1986,12 @@ namespace nx
             b.function("bool get_touchMenuButton() property", NX_FN(inputTouchMenu), "Whether, on a touch device where a screen draws no pad, a button in its top right corner is drawn for the engine's menu: on until changed.");
             b.function("void set_touchMenuButton(bool) property", NX_FN(inputSetTouchMenu), "Turns it off, for a game with a touch way out of its own, or on again. It is Escape: the engine's menu, from any screen.");
             b.function("bool get_touchPadShown() property", NX_FN(inputTouchPadShown), "Whether it is drawn now: to keep what matters out from under it.");
+            b.function("float get_touchPadSize() property", NX_FN(inputTouchPadSize), "The player's choice: how big the pad is, 0.75 to 1.5 of how it starts. Kept with the settings.");
+            b.function("void set_touchPadSize(float) property", NX_FN(inputSetTouchPadSize), "The player's choice: how big the pad is, 0.75 to 1.5 of how it starts. Kept with the settings.");
+            b.function("float get_touchPadOpacity() property", NX_FN(inputTouchPadOpacity), "The player's choice: how much of the pad shows, 0.2 to 1. Kept with the settings.");
+            b.function("void set_touchPadOpacity(float) property", NX_FN(inputSetTouchPadOpacity), "The player's choice: how much of the pad shows, 0.2 to 1. Kept with the settings.");
+            b.function("bool get_touchClicks() property", NX_FN(inputTouchClicks), "The player's choice: whether a touch device clicks under the thumb as the pad's controls are pressed, or something on the screen is tapped, where the system's touch feedback is on. Kept with the settings.");
+            b.function("void set_touchClicks(bool) property", NX_FN(inputSetTouchClicks), "The player's choice: whether a touch device clicks under the thumb as the pad's controls are pressed, or something on the screen is tapped, where the system's touch feedback is on. Kept with the settings.");
             b.function("bool get_touchMenuShown() property", NX_FN(inputTouchMenuShown), "Whether the menu button is drawn now, in the top right corner.");
             b.function("bool get_hasMouse() property", NX_FN(inputHasMouse), "Whether a mouse has moved, or the stick moves a pointer.");
             b.function("void rumble(float strength, float seconds = 0.2f, int pad = -1)", NX_FN(inputRumble), "Shakes a gamepad: strength 0 to 1, for so long. Pad -1 is every pad. Another rumble for the same pad replaces this one; the engine's menu, and leaving the screen, stop it.");
@@ -2369,6 +2381,9 @@ namespace nx
         s.audio->setMasterVolume(static_cast<float>(atof(s.save->get("volume", "1"))));
         s.input->setStickPointer(strcmp(s.save->get("stickPointer", "0"), "1") == 0);
         s.input->setRumbleOn(strcmp(s.save->get("rumble", "1"), "1") == 0);
+        s.input->touchPad().setSize(static_cast<float>(atof(s.save->get("touchPad.size", "1"))));
+        s.input->touchPad().setOpacity(static_cast<float>(atof(s.save->get("touchPad.opacity", "1"))));
+        s.input->touchPad().setClicks(strcmp(s.save->get("touchPad.clicks", "1"), "1") == 0);
         if (window && hasWindow(s))
         {
             // As it was left: its size and place while it was neither maximised nor full-screen, then those.
@@ -2430,6 +2445,9 @@ namespace nx
         put("bindings", s.input->saveBindings().c_str());
         put("stickPointer", s.input->stickPointer() ? "1" : "0");
         put("rumble", s.input->rumbleOn() ? "1" : "0");
+        volume("touchPad.size", s.input->touchPad().size());
+        volume("touchPad.opacity", s.input->touchPad().opacity());
+        put("touchPad.clicks", s.input->touchPad().clicks() ? "1" : "0");
         if (window && hasWindow(s))
         {
             const bool full = s.platform->fullscreen(), big = s.platform->maximised();

@@ -14,6 +14,17 @@ namespace nx
         }
     }
 
+    void TouchPad::setSize(float size)
+    {
+        size = size < 0.75f ? 0.75f : size > 1.5f ? 1.5f : size;
+        if (size != m_size)
+        {
+            m_size = size;
+            m_width = 0;   // placed again
+            m_count = 0;
+        }
+    }
+
     TouchPad::Control& TouchPad::add(Kind kind, Button button, float x, float y, float radius)
     {
         Control& c = m_controls[m_count++];
@@ -32,7 +43,7 @@ namespace nx
     {
         m_width = width;
         m_height = height;
-        m_unit = width < height ? width : height;
+        m_unit = (width < height ? width : height) * m_size;
         m_count = 0;
         if (m_layout == TouchLayout::Off)
         {
@@ -81,6 +92,7 @@ namespace nx
         {
             pad = pad || p.connected;
         }
+        m_padConnected = pad;
         bool keys = false;
         for (size_t k = 0; k < static_cast<size_t>(Key::Count); k++)
         {
@@ -119,6 +131,8 @@ namespace nx
         for (u32 c = 0; c < m_count; c++)
         {
             Control& control = m_controls[c];
+            const bool was = control.held;
+            const float wasX = control.knobX, wasY = control.knobY;
             control.held = false;
             control.knobX = control.knobY = 0;
             if (control.kind == Kind::Button)
@@ -137,6 +151,10 @@ namespace nx
                 if (control.held)
                 {
                     out.buttons |= 1u << static_cast<u32>(control.button);
+                    if (!was)
+                    {
+                        click();
+                    }
                 }
                 continue;
             }
@@ -153,6 +171,10 @@ namespace nx
                     }
                 }
                 state.keys[static_cast<size_t>(Key::Escape)] = state.keys[static_cast<size_t>(Key::Escape)] || control.held;
+                if (control.held && !was)
+                {
+                    click();
+                }
                 continue;
             }
             // A stick or d-pad: the finger that came down on it keeps it, wherever it goes, until it is lifted.
@@ -213,6 +235,10 @@ namespace nx
                 const float k = 0.38f * (length < 1 ? length : 1);
                 control.knobX = x > k ? 1.0f : x < -k ? -1.0f : 0.0f;
                 control.knobY = y > k ? 1.0f : y < -k ? -1.0f : 0.0f;
+                if ((control.knobX != 0 || control.knobY != 0) && (control.knobX != wasX || control.knobY != wasY))
+                {
+                    click();   // each new way the d-pad is pushed, as a real one clicks
+                }
                 out.buttons |= (control.knobX > 0 ? 1u << static_cast<u32>(Button::Right) : 0) | (control.knobX < 0 ? 1u << static_cast<u32>(Button::Left) : 0) |
                                (control.knobY > 0 ? 1u << static_cast<u32>(Button::Down) : 0) | (control.knobY < 0 ? 1u << static_cast<u32>(Button::Up) : 0);
             }

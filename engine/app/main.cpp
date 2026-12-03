@@ -14,6 +14,7 @@
 #include "platform/platform.h"
 #include "screens/screens.h"
 #include "script/debugger.h"
+#include "video/video.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,6 +53,8 @@ namespace
     void drawTouchPad(Canvas& canvas, Assets& assets, const TouchPad& pad, float width, float height)
     {
         canvas.design(width, height);
+        canvas.push();
+        canvas.setAlpha(canvas.alpha() * pad.opacity());
         const float u = pad.unit(), line = 0.006f * u;
         const Asset* font = assets.font("engine/freesans.sfn", static_cast<u32>(0.04f * u));
         const Asset* small = assets.font("engine/freesans.sfn", static_cast<u32>(0.026f * u));
@@ -109,10 +112,12 @@ namespace
             const Asset* f = label[1] && label[2] ? small : font;
             if (f && f->ready)
             {
+                // From the top of the line, which has room above the capitals: these put them in the middle.
                 const float size = label[1] && label[2] ? 0.026f * u : 0.04f * u;
-                canvas.text(*f, label, c.x, c.y - size * 0.62f, { 1, 1, 1, c.held ? 1.0f : 0.7f }, Align::Center);
+                canvas.text(*f, label, c.x, c.y - size * 0.41f, { 1, 1, 1, c.held ? 1.0f : 0.7f }, Align::Center);
             }
         }
+        canvas.pop();
     }
 
     struct Options
@@ -771,7 +776,7 @@ namespace
                         s.save->flush();
                     }
                 }, &sleeper);
-                bool keyboardShown = false;
+                bool keyboardShown = false, awake = false;
                 int frame = 0;
                 while (!done && platform.pumpEvents() && !screens.quitRequested())
                 {
@@ -848,11 +853,21 @@ namespace
                             platform.rumbleTriggers(i, heavy, light);
                         }
                     }
+                    if (input.touchPad().takeClick())
+                    {
+                        platform.click();
+                    }
                     // The system's keyboard while something is typed into without a pad.
                     if (input.typing() != keyboardShown)
                     {
                         keyboardShown = input.typing();
                         platform.showKeyboard(keyboardShown);
+                    }
+                    // The screen kept on while the game asks, or a film plays: the system's own sleep otherwise.
+                    if ((services.keepAwake || Video::anyPlaying()) != awake)
+                    {
+                        awake = !awake;
+                        platform.keepAwake(awake);
                     }
 
                     const double updated = platform.seconds();

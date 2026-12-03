@@ -44,6 +44,8 @@ namespace nx
 
         // Every video made while a screen's sounds were set to a group, that plays: once a frame, for the screen on top.
         static void updateGroup(u32 group, float dt);
+        // Whether any film is playing, which keeps the screen awake.
+        static bool anyPlaying();
 
         void addRef() { m_refs++; }
         void release();

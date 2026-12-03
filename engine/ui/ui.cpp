@@ -411,6 +411,10 @@ namespace nx
 
     void Ui::play(Theme::Sound which)
     {
+        if (which == Theme::Accept)
+        {
+            m_input.touchPad().click();   // felt too, when it was a tap
+        }
         Asset* sound = m_theme.sound(which);
         if (sound && sound->sound)
         {

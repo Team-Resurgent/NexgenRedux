@@ -51,6 +51,17 @@ namespace nx
         void setMenuButton(bool on) { if (on != m_menuButton) { m_menuButton = on; m_width = 0; m_count = 0; } }
         bool menuButton() const { return m_menuButton; }
         bool menuShown() const { return m_menuShown; }
+        // The player's choices, kept with the settings: how big it is (0.75 to 1.5 of how it starts), how much of it
+        // shows (0.2 to 1), and whether the phone clicks under a thumb as a control is pressed or something is tapped.
+        void setSize(float size);
+        float size() const { return m_size; }
+        void setOpacity(float opacity) { m_opacity = opacity < 0.2f ? 0.2f : opacity > 1 ? 1 : opacity; }
+        float opacity() const { return m_opacity; }
+        void setClicks(bool on) { m_clicks = on; }
+        bool clicks() const { return m_clicks; }
+        // A tap that should be felt: a control pressed, or (from elsewhere) something on the screen chosen by touch.
+        void click() { m_clicked = m_clicked || (m_clicks && m_touchDevice && !m_padConnected && !m_keyed); }
+        bool takeClick() { const bool was = m_clicked; m_clicked = false; return was; }
 
         // Before the game sees it: pad 0 from the touches on the pad, and those touches taken away.
         void apply(InputState& state, float width, float height);
@@ -69,6 +80,8 @@ namespace nx
         Control m_controls[kMostControls];
         u32 m_count = 0;
         float m_width = 0, m_height = 0, m_unit = 0;
+        float m_size = 1, m_opacity = 1;
+        bool m_clicks = true, m_clicked = false, m_padConnected = false;
         bool m_touchDevice = false, m_keyed = false, m_shown = false, m_menuButton = true, m_menuShown = false;
     };
 

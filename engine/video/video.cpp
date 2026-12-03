@@ -221,6 +221,18 @@ namespace nx
         return true;
     }
 
+    bool Video::anyPlaying()
+    {
+        for (Video* v = g_videos; v; v = v->m_next)
+        {
+            if (v->m_playing)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void Video::drawFilms()
     {
         for (Video* v = g_videos; v; v = v->m_next)

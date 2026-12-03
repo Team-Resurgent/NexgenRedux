@@ -405,13 +405,8 @@ namespace nx
             return out;
         }
         bool systemNotify(const std::string& title, const std::string& text) { return services().platform->notify(title.c_str(), text.c_str()); }
-        bool g_awake = false;
-        bool systemAwake() { return g_awake; }
-        void systemSetAwake(bool on)
-        {
-            g_awake = on;
-            services().platform->keepAwake(on);
-        }
+        bool systemAwake() { return services().keepAwake; }
+        void systemSetAwake(bool on) { services().keepAwake = on; }   // given to the system by the app, each frame
         int g_orientation = 1;   // as the Android package starts: on its side
         int systemOrientation() { return g_orientation; }
         void systemSetOrientation(int way)

@@ -1899,6 +1899,11 @@ On a touch device a screen with no pad has a button in its top right corner inst
 menu, so every screen can be left by touch; `Input::touchMenuButton = false` takes it away, for a game with its own, and
 `Input::touchMenuShown` says whether it is drawn now, to leave the corner free. The engine's menu is chosen by a tap.
 
+How the pad looks is the player's, kept with the other settings: `Input::touchPadSize` (0.75 to 1.5 of how it starts) and
+`Input::touchPadOpacity` (0.2 to 1, how much of it shows), and `Input::touchClicks`, a click felt under the thumb as one
+of its controls is pressed, a thing on the page is chosen by a tap, or the engine's menu is, where the phone's own touch
+feedback is on. The **Settings** showcase has them, on a touch device.
+
 ```cpp
 Input::touchPadStart = TouchPadFull;    // every screen from now on, once for the whole game
 Input::touchPad = TouchPadTwinSticks;   // this screen: or TouchPadDpad, TouchPadStick, TouchPadFull, TouchPadOff
@@ -2007,8 +2012,9 @@ icon beside the clock, and the voice SAPI's; on macOS its panels, notices and vo
 notify-send, and spd-say or espeak-ng, if they are there. On UWP and the Xbox One they are its pickers, its toasts and
 its voice. Pad batteries are told for Xbox pads on Windows and on UWP, and the triggers' motors turn there only. UWP
 puts a game to sleep when it is left, and onSleep is the last chance to write: the engine writes its settings and saves
-straight after it. While something is typed into there without a pad, the system's own keyboard is shown. The
-**Desktop** showcase tries each, as its cards are pressed.
+straight after it. While something is typed into there without a pad, the system's own keyboard is shown, and the page
+moves up while what is typed into would be under it. `System::keepAwake` keeps the screen on, and so does a film playing,
+anywhere. The **Desktop** showcase tries each, as its cards are pressed.
 
 `System` is the same on every machine:
 

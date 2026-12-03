@@ -59,6 +59,27 @@ namespace nx::xbox360
         return false;
     }
     int padKind(u32) { return -1; }
+    int padFlags(u32) { return -1; }
+    u32 keyLocks() { return 0; }
+    void noteKeystroke(u32) {}
+    void screenSaver(bool) {}
+    u32 speakerConfig() { return 0; }
+    int cameraState() { return -1; }
+    bool startCamera(u32, u32, u32) { return false; }
+    void stopCamera() {}
+    bool cameraFrame(std::string&, u32& width, u32& height)
+    {
+        width = height = 0;
+        return false;
+    }
+    bool cameraSnapshot(u32, u32, std::string&) { return false; }
+    bool cameraSetting(u32, int& value)
+    {
+        value = 0;
+        return false;
+    }
+    bool setCameraSetting(u32, int) { return false; }
+    bool cameraView(u32, int, int) { return false; }
     bool playerMusic() { return false; }
     bool smc(const u8 (&)[16], u8 (&answer)[16])
     {

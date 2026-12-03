@@ -80,6 +80,33 @@ namespace nx
         bool playerPicture(u32 player, bool small, std::string& rgba, u32& side);
         // What a pad is: 1 a controller, 2 a wheel, 3 an arcade stick, 4 a flight stick, 5 a dance pad, 6 a guitar...
         int padKind(u32 pad);
+        // A pad's flags as the system gives them (XINPUT_CAPS_...: 0x1 force feedback, 0x2 wireless, 0x4 a headset port,
+        // 0x8 a port for an add-on such as a chatpad, 0x10 no navigation buttons), raw; -1 if none is there.
+        int padFlags(u32 pad);
+        // The lock keys on a chatpad or keyboard, as the last key typed had them: 1 caps lock, 2 num lock. The
+        // platform's keyboard reading passes each stroke's flags on.
+        u32 keyLocks();
+        void noteKeystroke(u32 flags);
+        // The system's screen saver, which dims the picture after a while with no input; on by default.
+        void screenSaver(bool on);
+        // How the speakers are set up, as the system has it (XAUDIOSPEAKERCONFIG): the low 16 bits analogue (1
+        // surround, 2 mono, 3 stereo), the high ones digital (0x10000 Dolby Digital, 0x20000 WMA Pro). 0 if not known.
+        u32 speakerConfig();
+
+        // The Xbox Live Vision camera. Its state (-1 if the camera library won't start, 0 not there, 1 in, 2 ready, 3 failed, 4 on a full-speed port).
+        int cameraState();
+        // Frames at a size the camera has (160x120, 176x144, 320x240, 352x288, 640x480) and so many a second (0 as
+        // fast as it can); the newest as RGBA once one has come, false meanwhile.
+        bool startCamera(u32 width, u32 height, u32 rate);
+        void stopCamera();
+        bool cameraFrame(std::string& rgba, u32& width, u32& height);
+        // One still, waited for: up to 1280x960.
+        bool cameraSnapshot(u32 width, u32 height, std::string& rgba);
+        // Its settings by the SDK's id (XCAMCONFIGID_...: 102 brightness, 103 contrast...), raw; and its zoom (1, 2 or
+        // 4) and where it looks, from the middle.
+        bool cameraSetting(u32 id, int& value);
+        bool setCameraSetting(u32 id, int value);
+        bool cameraView(u32 zoom, int x, int y);
         // Whether the player's own music is playing, from the guide, over the game's.
         bool playerMusic();
         // Sixteen bytes to the system controller, and its sixteen back. Nothing is checked.

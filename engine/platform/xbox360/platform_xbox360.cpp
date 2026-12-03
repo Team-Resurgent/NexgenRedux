@@ -1,6 +1,8 @@
 #include "platform/platform.h"
 #include "base/log.h"
 
+#include "platform/machines.h"
+
 #include <xtl.h>
 
 #include <stdio.h>
@@ -137,6 +139,7 @@ namespace nx
                 for (u32 n = 0; n < 32 && XInputGetKeystroke(XUSER_INDEX_ANY, XINPUT_FLAG_KEYBOARD, &stroke) == ERROR_SUCCESS; n++)
                 {
                     const bool up = (stroke.Flags & XINPUT_KEYSTROKE_KEYUP) != 0;
+                    xbox360::noteKeystroke(stroke.Flags);
                     const Key key = keyOf(stroke.VirtualKey);
                     if (key != Key::None)
                     {

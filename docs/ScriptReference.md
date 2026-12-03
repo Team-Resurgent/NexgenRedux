@@ -2115,6 +2115,18 @@ What only the Xbox 360 has. Elsewhere `available` is false, readings are -1 or e
 | `string Xbox360::playerId(uint player)` | A number the system knows them by, in hex: to tell their saves apart, kept on the console. |
 | `Pixels@ Xbox360::playerPicture(uint player, bool small = false)` | Their gamer picture, 64 a side (32 small), or null. |
 | `int Xbox360::padKind(uint pad)` | What a pad is: 1 a controller, 2 a wheel, 3 an arcade stick, 4 a flight stick, 5 a dance pad, 6 a guitar, 8 drums. -1 if none is there. |
+| `int Xbox360::padFlags(uint pad)` | A pad's flags as the system gives them (XINPUT_CAPS_...), raw: 0x1 force feedback, 0x2 wireless, 0x4 a headset port, 0x8 a port for an add-on such as a chatpad, 0x10 no navigation buttons. -1 if none is there. |
+| `uint Xbox360::get_keyLocks() property` | The lock keys on a chatpad or keyboard, as the last key typed had them: 1 caps lock, 2 num lock. |
+| `void Xbox360::set_screenSaver(bool) property` | The system's screen saver, which dims the picture after a while with nothing pressed: on unless turned off, as for a film or a dance game. |
+| `uint Xbox360::get_speakers() property` | How the speakers are set up, as the system has it (XAUDIOSPEAKERCONFIG): the low 16 bits analogue, 1 surround, 2 mono, 3 stereo; the high ones digital, 0x10000 Dolby Digital, 0x20000 WMA Pro. 0 if not known. |
+| `int Xbox360::get_cameraState() property` | The Xbox Live Vision camera: -1 if its library won't start (and elsewhere), 0 not there, 1 plugged in, 2 ready, 3 failed, 4 on a port too slow for it. |
+| `bool Xbox360::startCamera(uint width = 320, uint height = 240, uint rate = 0)` | Starts it sending frames, at 160x120, 176x144, 320x240, 352x288 or 640x480, so many a second (5 to 60, or 0 as fast as it can). |
+| `void Xbox360::stopCamera()` | Stops it. |
+| `Pixels@ Xbox360::cameraFrame()` | The newest frame since this was last asked, or null if none has come: ask each update. |
+| `Pixels@ Xbox360::cameraSnapshot(uint width = 640, uint height = 480)` | One still, up to 1280x960, waited for (up to five seconds). Null if it couldn't be taken. |
+| `int Xbox360::cameraSetting(uint id)` | One of its settings by the SDK's id (XCAMCONFIGID_...: 102 brightness, 103 contrast, 104 gain, 107 saturation, 110 white balance...), raw. -1 if it can't be read. |
+| `bool Xbox360::setCameraSetting(uint id, int value)` | Sets one, raw. |
+| `bool Xbox360::cameraView(uint zoom, int x = 0, int y = 0)` | Zooms in 1, 2 or 4 times, looking so far from the middle (up to 480 across and 360 down at 4 times). |
 | `bool Xbox360::get_playerMusic() property` | Whether the player's own music is playing, from the guide: the game's own music would go under it. |
 | `string Xbox360::smc(const array<uint> &in request)` | Sixteen bytes to the system controller, and the sixteen it answers. Nothing is checked. |
 | `string Xbox360::profileSetting(uint player, uint id, uint &out kind)` | A player's profile setting by the SDK's own id (XPROFILE_...), raw: its bytes, numbers low byte first and text as UTF-8, and its kind: 1 a 32-bit number, 2 a 64-bit one, 3 a double, 4 text, 5 a float, 6 bytes. Empty if there is none. |

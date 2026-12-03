@@ -2216,7 +2216,26 @@ Xbox360::showAvatar(0, 40, 40, 200, 400);           // player 1's avatar, by the
 Xbox360::animateAvatar(0, 8);                       // waving, one of the system's own
 if (Xbox360::startVoice())                          // chat voice through headsets
     send(Xbox360::xuid(0), Xbox360::voiceData(0));  // what was said, to send; the other console calls hearVoice(xuid, data)
+bool wireless = (Xbox360::padFlags(0) & 0x2) != 0;  // and 0x4 a headset port, 0x8 a chatpad's
+bool caps = (Xbox360::keyLocks & 1) != 0;           // the chatpad's caps lock; 2 num lock
+Xbox360::screenSaver = false;                       // while a film plays, or a dance game is danced
+uint speakers = Xbox360::speakers;                  // 0x10001: surround, and Dolby Digital
 ```
+
+The Xbox Live Vision camera sends frames, takes stills, and is set up raw:
+
+```cpp
+if (Xbox360::cameraState == 2 && Xbox360::startCamera(320, 240))
+    ...
+Pixels@ frame = Xbox360::cameraFrame();             // each update: the newest, or null
+Pixels@ still = Xbox360::cameraSnapshot(1280, 960);
+Xbox360::setCameraSetting(102, 40);                 // by the SDK's id: 102 brightness, 103 contrast...
+Xbox360::cameraView(2, 100, 0);                     // twice as near, looking right of the middle
+```
+
+Pad flags and speakers have been read on a 360 development kit. Its camera library starts there, but no camera has been
+plugged in yet, nor a chatpad. A pad's battery, the voice-chat ducker and turning the picture off have no call in the
+SDK, only kernel entries no header describes, so they're left out.
 
 An XMV or WMV film is opened as any other, with `Assets::video`, and its own player draws each frame into the picture;
 its sound goes out by itself. Films play on a 360 development kit, 1280 by 720 at 24 a second, as does the system's

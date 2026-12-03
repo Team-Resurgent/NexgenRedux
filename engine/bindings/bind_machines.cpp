@@ -105,6 +105,23 @@ namespace nx
             }
             return out;
         }
+        Pixels* x360CameraFrame()
+        {
+            std::string rgba;
+            u32 width = 0, height = 0;
+            return xbox360::cameraFrame(rgba, width, height) ? pixelsFromRgba(reinterpret_cast<const u8*>(rgba.data()), width, height) : nullptr;
+        }
+        Pixels* x360CameraSnapshot(u32 width, u32 height)
+        {
+            std::string rgba;
+            return xbox360::cameraSnapshot(width, height, rgba) ? pixelsFromRgba(reinterpret_cast<const u8*>(rgba.data()), width, height) : nullptr;
+        }
+        int x360CameraSetting(u32 id)
+        {
+            int value = 0;
+            return xbox360::cameraSetting(id, value) ? value : -1;
+        }
+        void x360ScreenSaver(bool on) { xbox360::screenSaver(on); }
         std::string x360Smc(CScriptArray* request)
         {
             u8 sent[16] = {}, answer[16] = {};
@@ -510,6 +527,18 @@ namespace nx
         b.function("string playerId(uint player)", NX_FN(xbox360::playerId), "A number the system knows them by, in hex: to tell their saves apart, kept on the console.");
         b.function("Pixels@ playerPicture(uint player, bool small = false)", NX_FN(x360Picture), "Their gamer picture, 64 a side (32 small), or null.");
         b.function("int padKind(uint pad)", NX_FN(xbox360::padKind), "What a pad is: 1 a controller, 2 a wheel, 3 an arcade stick, 4 a flight stick, 5 a dance pad, 6 a guitar, 8 drums. -1 if none is there.");
+        b.function("int padFlags(uint pad)", NX_FN(xbox360::padFlags), "A pad's flags as the system gives them (XINPUT_CAPS_...), raw: 0x1 force feedback, 0x2 wireless, 0x4 a headset port, 0x8 a port for an add-on such as a chatpad, 0x10 no navigation buttons. -1 if none is there.");
+        b.function("uint get_keyLocks() property", NX_FN(xbox360::keyLocks), "The lock keys on a chatpad or keyboard, as the last key typed had them: 1 caps lock, 2 num lock.");
+        b.function("void set_screenSaver(bool) property", NX_FN(x360ScreenSaver), "The system's screen saver, which dims the picture after a while with nothing pressed: on unless turned off, as for a film or a dance game.");
+        b.function("uint get_speakers() property", NX_FN(xbox360::speakerConfig), "How the speakers are set up, as the system has it (XAUDIOSPEAKERCONFIG): the low 16 bits analogue, 1 surround, 2 mono, 3 stereo; the high ones digital, 0x10000 Dolby Digital, 0x20000 WMA Pro. 0 if not known.");
+        b.function("int get_cameraState() property", NX_FN(xbox360::cameraState), "The Xbox Live Vision camera: -1 if its library won't start (and elsewhere), 0 not there, 1 plugged in, 2 ready, 3 failed, 4 on a port too slow for it.");
+        b.function("bool startCamera(uint width = 320, uint height = 240, uint rate = 0)", NX_FN(xbox360::startCamera), "Starts it sending frames, at 160x120, 176x144, 320x240, 352x288 or 640x480, so many a second (5 to 60, or 0 as fast as it can).");
+        b.function("void stopCamera()", NX_FN(xbox360::stopCamera), "Stops it.");
+        b.function("Pixels@ cameraFrame()", NX_FN(x360CameraFrame), "The newest frame since this was last asked, or null if none has come: ask each update.");
+        b.function("Pixels@ cameraSnapshot(uint width = 640, uint height = 480)", NX_FN(x360CameraSnapshot), "One still, up to 1280x960, waited for (up to five seconds). Null if it couldn't be taken.");
+        b.function("int cameraSetting(uint id)", NX_FN(x360CameraSetting), "One of its settings by the SDK's id (XCAMCONFIGID_...: 102 brightness, 103 contrast, 104 gain, 107 saturation, 110 white balance...), raw. -1 if it can't be read.");
+        b.function("bool setCameraSetting(uint id, int value)", NX_FN(xbox360::setCameraSetting), "Sets one, raw.");
+        b.function("bool cameraView(uint zoom, int x = 0, int y = 0)", NX_FN(xbox360::cameraView), "Zooms in 1, 2 or 4 times, looking so far from the middle (up to 480 across and 360 down at 4 times).");
         b.function("bool get_playerMusic() property", NX_FN(xbox360::playerMusic), "Whether the player's own music is playing, from the guide: the game's own music would go under it.");
         b.function("string smc(const array<uint> &in request)", NX_FN(x360Smc), "Sixteen bytes to the system controller, and the sixteen it answers. Nothing is checked.");
         b.function("string profileSetting(uint player, uint id, uint &out kind)", NX_FN(x360Profile), "A player's profile setting by the SDK's own id (XPROFILE_...), raw: its bytes, numbers low byte first and text as UTF-8, and its kind: 1 a 32-bit number, 2 a 64-bit one, 3 a double, 4 text, 5 a float, 6 bytes. Empty if there is none.");

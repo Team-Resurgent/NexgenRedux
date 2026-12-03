@@ -386,10 +386,11 @@ public static class Sight
         }
         else if (kind.Cloudy)
         {
-            // Towards a dim yellow-grey: the lens scatters light and takes away blue.
-            nr = 0.65 * r + 0.35 * 0.30;
-            ng = 0.65 * g + 0.35 * 0.28;
-            nb = 0.55 * b + 0.35 * 0.16;
+            // A fifth of a dim yellow-grey over it: the lens scatters light and takes away some blue. White on black
+            // comes to about 8 to 1, so what is plainly readable stays so and what was only just enough isn't.
+            nr = 0.8 * r + 0.2 * 0.30;
+            ng = 0.8 * g + 0.2 * 0.28;
+            nb = 0.7 * b + 0.2 * 0.16;
         }
         else
         {

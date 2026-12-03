@@ -56,11 +56,13 @@ namespace nx
         void cased(const char* name, size_t length, bool capital);
         void casedName(const char* declaration, bool capital);
         void entry(const char* declaration, const char* doc);
+        void typeName(const char* name);
 
         ScriptHost& m_host;
         asIScriptEngine* m_engine;
         std::string m_text;
         std::string m_type;
+        std::string m_typeSpace;
         std::string m_namespace;
         u32 m_count = 0;
         bool m_ok = true;

@@ -53,7 +53,5 @@ namespace nx
     std::string consoleNetStatus() { return {}; }
     u32 consoleIn(u32, u32) { return 0; }
     void consoleOut(u32, u32, u32) {}
-    u32 consolePeek(u32, u32) { return 0; }
-    void consolePoke(u32, u32, u32) {}
     bool consolePortSteps(const u32*, u32, std::vector<u32>&, const u16*, u32) { return false; }
 }

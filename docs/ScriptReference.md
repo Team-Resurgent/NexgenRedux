@@ -575,12 +575,11 @@ Volumes, and what is being heard. A screen's sounds pause while it is covered an
 | `uint Audio::get_voiceLimit() property` | How many can. |
 | `string Audio::get_output() property` | What is playing it. |
 
-## void Coroutine()
+## Coroutine
+
+`void Coroutine()`
 
 A function that can wait. It may be a method: `Coroutine(this.intro)`.
-
-| | |
-|---|---|
 
 ## Coroutines
 
@@ -1373,33 +1372,29 @@ Something on a page: a button, some text, or a container of others. It belongs t
 | | |
 |---|---|
 
-## void WidgetEvent(Widget@)
+## WidgetEvent
+
+`void WidgetEvent(Widget@)`
 
 What to do when something happens to a widget, such as `WidgetEvent(this.onPlay)`.
 
-| | |
-|---|---|
+## WidgetRow
 
-## void WidgetRow(Widget@, int)
+`void WidgetRow(Widget@, int)`
 
 Fills a row of a list: it is given the row, which is empty, and which it is.
 
-| | |
-|---|---|
+## WidgetDraw
 
-## void WidgetDraw(Canvas@, Widget@)
+`void WidgetDraw(Canvas@, Widget@)`
 
 Draws a widget of your own, at its place and size.
 
-| | |
-|---|---|
+## WidgetAnswer
 
-## void WidgetAnswer(int)
+`void WidgetAnswer(int)`
 
 Is told which of a dialog's buttons was pressed, or -1.
-
-| | |
-|---|---|
 
 ### Widget
 
@@ -1571,12 +1566,11 @@ How a room is getting on.
 | `RoomIn` | In it, or hosting it. |
 | `RoomLost` | It couldn't be joined, or the host has gone. |
 
-## Entity@ Copy(const string &in kind, int player)
+## Copy
+
+`Entity@ Copy(const string &in kind, int player)`
 
 Makes this game's copy of something another player shares, of the kind they named: an entity that looks like theirs, or null not to have one. It may be a method: `Copy(this.make)`.
-
-| | |
-|---|---|
 
 ## Room
 
@@ -1690,54 +1684,54 @@ The network: rooms for games on the same one or met on the internet, the web, an
 | `Request@ Net::get(const string &in url)` | Asks for a web page, or anything else. |
 | `Request@ Net::post(const string &in url, const string &in body, const string &in type = "application/x-www-form-urlencoded")` | Sends something, and waits for the answer. |
 
-## Tray
+## Xbox::Tray
 
 What the disc tray is doing.
 
 | | |
 |---|---|
-| `TrayClosed` | Closed, with a disc in it. |
-| `TrayOpen` | Open. |
-| `TrayMoving` | On its way. |
-| `TrayEmpty` | Closed, with nothing in it. |
-| `TrayUnknown` | It can't be told. |
+| `Closed` | Closed, with a disc in it. |
+| `Open` | Open. |
+| `Moving` | On its way. |
+| `Empty` | Closed, with nothing in it. |
+| `Unknown` | It can't be told. |
 
-## XboxText
+## Xbox::Text
 
-Things a console can say about itself.
+Things the original Xbox can say about itself: Xbox::text.
 
 | | |
 |---|---|
-| `XboxKernel` | The version of its kernel. |
-| `XboxHardware` | Which chips it has. |
-| `XboxSerial` | Its serial number. |
-| `XboxEthernet` | Its network hardware address. |
-| `XboxRegion` | Where it was sold. |
-| `XboxVideo` | Its kind of picture. |
-| `XboxCable` | The cable to the television. |
-| `XboxDiskModel` | The hard disk's model, as the system read it when it started. |
-| `XboxDiskSerial` | The hard disk's serial number. |
+| `Kernel` | The version of its kernel. |
+| `Hardware` | Which chips it has. |
+| `Serial` | Its serial number. |
+| `Ethernet` | Its network hardware address. |
+| `Region` | Where it was sold. |
+| `Video` | Its kind of picture. |
+| `Cable` | The cable to the television. |
+| `DiskModel` | The hard disk's model, as the system read it when it started. |
+| `DiskSerial` | The hard disk's serial number. |
 
-## PortStep
+## Xbox::PortStep
 
 One step of Xbox::portSteps.
 
 | | |
 |---|---|
-| `PortOut8` | Writes the value, a byte. |
-| `PortOut16` | Writes the value, two bytes. |
-| `PortOut32` | Writes the value, four bytes. |
-| `PortIn8` | Reads a byte into `read`. |
-| `PortIn16` | Reads two bytes. |
-| `PortIn32` | Reads four bytes. |
-| `PortWaitFor` | Waits until the byte read, and the mask, is the value: up to two seconds, then all of it is false. |
-| `PortStall` | Waits the value in microseconds, up to 100,000. |
-| `PortReadWords` | Reads the value's number of two-byte words into `read`: a sector is 256. |
-| `PortWriteWords` | Writes the value's number of words from `words`. |
+| `Out8` | Writes the value, a byte. |
+| `Out16` | Writes the value, two bytes. |
+| `Out32` | Writes the value, four bytes. |
+| `In8` | Reads a byte into `read`. |
+| `In16` | Reads two bytes. |
+| `In32` | Reads four bytes. |
+| `WaitFor` | Waits until the byte read, and the mask, is the value: up to two seconds, then all of it is false. |
+| `Stall` | Waits the value in microseconds, up to 100,000. |
+| `ReadWords` | Reads the value's number of two-byte words into `read`: a sector is 256. |
+| `WriteWords` | Writes the value's number of words from `words`. |
 
-## XboxFile
+## Xbox::File
 
-A file on any drive, open: see Xbox::open. It is closed when it is let go.
+A file on any of the original Xbox's drives, open: see Xbox::open. It is closed when it is let go.
 
 | | |
 |---|---|
@@ -1747,12 +1741,13 @@ A file on any drive, open: see Xbox::open. It is closed when it is let go.
 | `uint64 get_at() const property` | Which byte it is at. |
 | `uint64 get_size() const property` | How many bytes it has. |
 | `bool cut()` | Ends it where it is. |
+| `bool flush()` | What has been written to it goes to the disk now, not when the system gets to it: before a save is said to be done, or the power may go. |
 | `void close()` | Closes it now. |
 | `bool get_open() const property` | Whether it is still open. |
 
-## XboxDisk
+## Xbox::Disk
 
-A whole disk as sectors: the console's, from Xbox::disk, or a picture of one in memory, on any machine, for tools and tests. engine:disk.as reads its partitions and FATX.
+A whole disk as sectors: the original Xbox's, from Xbox::disk, or a picture of one in memory, on any machine, for tools and tests. engine:disk.as reads its partitions and FATX.
 
 | | |
 |---|---|
@@ -1763,6 +1758,34 @@ A whole disk as sectors: the console's, from Xbox::disk, or a picture of one in 
 | `bool get_isImage() const property` | Whether it is a picture in memory. |
 | `uint get_number() const property` | Which of the console's it is, 0 or 1. |
 | `string get_image() const property` | A picture's bytes, as it is now. Empty for the console's. |
+
+## Xbox360::Tray
+
+What the disc tray is doing.
+
+| | |
+|---|---|
+| `Closed` | Closed, with a disc in it. |
+| `Open` | Open. |
+| `Moving` | On its way. |
+| `Empty` | Closed, with nothing in it. |
+| `Unknown` | It can't be told. |
+
+## Xbox360::File
+
+A file on any of the Xbox 360's drives that is mounted, open: see Xbox360::open. It is closed when it is let go.
+
+| | |
+|---|---|
+| `string read(uint bytes)` | Up to so many bytes, from where it is: fewer at the end. Up to 16 MB at once. |
+| `uint write(const string &in bytes)` | Bytes where it is, over what is there, then beyond. How many went. |
+| `bool seek(uint64 at)` | Goes to a byte. |
+| `uint64 get_at() const property` | Which byte it is at. |
+| `uint64 get_size() const property` | How many bytes it has. |
+| `bool cut()` | Ends it where it is. |
+| `bool flush()` | What has been written to it goes to the disk now, not when the system gets to it: before a save is said to be done, or the power may go. |
+| `void close()` | Closes it now. |
+| `bool get_open() const property` | Whether it is still open. |
 
 ## Xbox
 
@@ -1779,7 +1802,7 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `Tray Xbox::get_tray() property` | What it is doing. |
 | `bool Xbox::openTray()` | Opens it. |
 | `bool Xbox::closeTray()` | Closes it. |
-| `string Xbox::text(XboxText what)` | Something about the console. |
+| `string Xbox::text(Text what)` | Something about the console. |
 | `uint Xbox::driveSize(const string &in letter)` | Megabytes on a drive: C, E, F, G, X, Y, Z or any that is mounted. 0 if it isn't there. |
 | `uint Xbox::driveFree(const string &in letter)` | Megabytes free. |
 | `array<string>@ Xbox::folders(const string &in path)` | The folders in one, such as "E:\\Games". |
@@ -1795,7 +1818,7 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `void Xbox::toFirmware()` | Leaves for the firmware, as if it had just been turned on. |
 | `void Xbox::restart()` | Restarts, without the start-up animation. |
 | `void Xbox::powerOff()` | Turns the console off. |
-| `XboxFile@ Xbox::open(const string &in path, bool write = false)` | A file on any drive that is mounted, to read; or to write, made if it isn't there and kept as it is if it is. Null if it can't be. |
+| `File@ Xbox::open(const string &in path, bool write = false)` | A file on any drive that is mounted, to read; or to write, made if it isn't there and kept as it is if it is. Null if it can't be. |
 | `bool Xbox::remove(const string &in path)` | Deletes a file. |
 | `bool Xbox::removeFolder(const string &in path)` | Deletes a folder that is empty. |
 | `bool Xbox::makeFolder(const string &in path)` | Makes a folder, in one that is there. |
@@ -1803,6 +1826,10 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `bool Xbox::exists(const string &in path)` | Whether a file or folder is there. |
 | `bool Xbox::isFolder(const string &in path)` | Whether it is a folder. |
 | `uint64 Xbox::fileSize(const string &in path)` | How many bytes a file has. |
+| `uint Xbox::attributes(const string &in path)` | A file's or folder's attributes, added together: 1 read-only, 2 hidden, 4 system, 16 a folder, 32 archive. 0 if it isn't there. |
+| `bool Xbox::setAttributes(const string &in path, uint attributes)` | Sets them: read-only, hidden, system, archive. |
+| `array<int>@ Xbox::fileTime(const string &in path, uint which = 1)` | When a file or folder was made (0), last written (1) or last read (2), in universal time: year, month, day, hour, minute, second, and the day of the week, 0 Sunday. Empty if it isn't there or the drive doesn't keep that time. |
+| `bool Xbox::setFileTime(const string &in path, uint which, int year, int month, int day, int hour, int minute, int second)` | Sets one of them, in universal time: 0 made, 1 written, 2 read. |
 | `bool Xbox::mount(const string &in letter, const string &in device)` | Gives a device a letter, as "H" for "\\Device\\Harddisk0\\Partition8" or "\\Device\\Harddisk1\\Partition1": then it is a drive like any other. D is the title's own drive, which its files are read from: what it loads after another is mounted there comes from that, until unmount("D") puts its own back. |
 | `bool Xbox::unmount(const string &in letter)` | Takes the letter away; for D, puts back the title's own. |
 | `string Xbox::mounted(const string &in letter)` | The device a letter is, or empty. |
@@ -1811,13 +1838,18 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `string Xbox::mountMemoryUnit(uint port, uint slot)` | Gives one a letter, which this says; empty if it can't be. |
 | `bool Xbox::unmountMemoryUnit(uint port, uint slot)` | Lets it go, before it is taken out. |
 | `bool Xbox::format(const string &in device, uint clusterBytes = 16384)` | Formats a partition as the system does, everything on it lost: 16 KB clusters, and twice as many for each 256 GB beyond the first. Nothing is checked: drive C too. |
-| `XboxDisk@ Xbox::disk(uint which = 0)` | A whole disk, 0 or 1, as sectors of the size it says. Null if there is none. |
+| `Disk@ Xbox::disk(uint which = 0)` | A whole disk, 0 or 1, as sectors of the size it says. Null if there is none. |
 | `bool Xbox::partition(uint disk, uint number, uint64 &out start, uint64 &out sectors)` | Where the system has a partition, 1 to 14, in sectors of 512 bytes: as the firmware set it up, whether or not a table on the disk says so. False if there is none. |
 | `uint Xbox::portIn(uint port, uint bytes = 1)` | Reads a port: 1, 2 or 4 bytes. |
 | `void Xbox::portOut(uint port, uint value, uint bytes = 1)` | Writes a port. |
-| `uint Xbox::peek(uint address, uint bytes = 4)` | Reads memory as the console maps it: 0xFF000000 on is the flash, 0xFD000000 the graphics chip, 0x80000000 on all the memory. An address that is nothing stops the console. |
-| `void Xbox::poke(uint address, uint value, uint bytes = 4)` | Writes memory. |
-| `string Xbox::peekBytes(uint address, uint count)` | Many bytes of memory, as a flash's are read. Up to 16 MB. |
+| `uint Xbox::peek(uint address, uint bytes = 4)` | Reads memory as the console maps it: 0xFF000000 on is the flash, 0xFD000000 the graphics chip, 0x80000000 on all the memory. An address that isn't mapped gives 0, rather than stopping the console: see readable. |
+| `bool Xbox::poke(uint address, uint value, uint bytes = 4)` | Writes memory. False, and nothing written, if the address isn't mapped to be written. |
+| `string Xbox::peekBytes(uint address, uint count)` | Many bytes of memory, as a flash's are read. Up to 16 MB, and only as far as it is mapped. |
+| `bool Xbox::readable(uint address, uint bytes = 1)` | Whether all those bytes are mapped, so that they can be read. |
+| `bool Xbox::writable(uint address, uint bytes = 1)` | Whether all those bytes are mapped to be written. It says nothing of what writing them would do. |
+| `uint Xbox::mapPhysical(uint physical, uint bytes)` | Maps physical memory, or a chip's registers, uncached, to an address peek and poke use: 0 if it can't be. Unmap it when done. |
+| `void Xbox::unmapPhysical(uint address, uint bytes)` | Unmaps what mapPhysical mapped, with the same size. |
+| `uint Xbox::physicalOf(uint address)` | The physical address that an address is mapped to: 0 if it isn't mapped. |
 | `bool Xbox::portSteps(const array<uint> &in steps, array<uint>@+ read, const array<uint>@+ words = null)` | Steps over ports run as one, with the disk's interrupt held off so that the system's own driver doesn't come between them: four numbers each, a PortStep, a port, a value and a mask. What is read goes into `read`, in order; what WriteWords writes comes from `words`. False if a wait ran out of time, though the steps after it run all the same, so that the last can put things back. |
 | `string Xbox::setting(uint index)` | One of the console's settings, as the dashboard keeps them, raw: 7 the language, 8 video, 9 audio, 0 to 6 the time zone, 10 to 12 parental control, 13 to 16 the network's addresses, 17 more flags, 18 the DVD region; 0x100 on what the factory set; 0xFFFF all 256 bytes, 0xFFFE the part that is enciphered. Empty if there is none. engine:settings.as reads them. |
 | `uint Xbox::settingType(uint index)` | How the system keeps one: 3 bytes, 4 a number. |
@@ -1848,7 +1880,7 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `bool Xbox::calibrateLightGun(uint pad, int middleX, int middleY, int cornerX, int cornerY)` | Where a light gun's shots fall, put right: what it said aimed at the middle of the screen, and at its top left. |
 | `int Xbox::busRead(uint address, uint command, bool word = false)` | Reads from something on the SMBus, at any address, or -1. 0x20 is the system controller, 0xA8 the console's settings. |
 | `bool Xbox::busWrite(uint address, uint command, uint value, bool word = false)` | Writes to something on the SMBus, at any address. Nothing is checked: a wrong write to the console's settings at 0xA8 can stop it starting. |
-| `XboxFile@ Xbox360::open(const string &in path, bool write = false)` | A file on a drive that is mounted, as "hdd:\Folder\File", to read; or to write, made if it isn't there. Null if it can't be. |
+| `File@ Xbox360::open(const string &in path, bool write = false)` | A file on a drive that is mounted, as "hdd:\Folder\File", to read; or to write, made if it isn't there. Null if it can't be. |
 | `array<string>@ Xbox360::folders(const string &in path)` | The folders in one. |
 | `array<string>@ Xbox360::files(const string &in path)` | The files in one. |
 | `bool Xbox360::remove(const string &in path)` | Deletes a file. |
@@ -1858,6 +1890,16 @@ What only the original Xbox has. Elsewhere `available` is false, readings are -1
 | `bool Xbox360::exists(const string &in path)` | Whether a file or folder is there. |
 | `bool Xbox360::isFolder(const string &in path)` | Whether it is a folder. |
 | `uint64 Xbox360::fileSize(const string &in path)` | How many bytes a file has. |
+| `uint Xbox360::attributes(const string &in path)` | A file's or folder's attributes, added together: 1 read-only, 2 hidden, 4 system, 16 a folder, 32 archive. 0 if it isn't there. |
+| `bool Xbox360::setAttributes(const string &in path, uint attributes)` | Sets them: read-only, hidden, system, archive. |
+| `array<int>@ Xbox360::fileTime(const string &in path, uint which = 1)` | When a file or folder was made (0), last written (1) or last read (2), in universal time: year, month, day, hour, minute, second, and the day of the week, 0 Sunday. Empty if it isn't there or the drive doesn't keep that time. |
+| `bool Xbox360::setFileTime(const string &in path, uint which, int year, int month, int day, int hour, int minute, int second)` | Sets one of them, in universal time: 0 made, 1 written, 2 read. |
+| `uint Xbox360::peek(uint address, uint bytes = 4)` | Reads the title's memory as the 360 maps it for a title. An address that isn't mapped gives 0, rather than stopping the console: see readable. |
+| `bool Xbox360::poke(uint address, uint value, uint bytes = 4)` | Writes memory. False, and nothing written, if the address isn't mapped to be written. |
+| `string Xbox360::peekBytes(uint address, uint count)` | Many bytes of memory. Up to 16 MB, and only as far as it is mapped. |
+| `bool Xbox360::readable(uint address, uint bytes = 1)` | Whether all those bytes are mapped, so that they can be read. |
+| `bool Xbox360::writable(uint address, uint bytes = 1)` | Whether all those bytes are mapped to be written. It says nothing of what writing them would do. |
+| `uint Xbox360::physicalOf(uint address)` | The physical address that an address is mapped to: 0 if it isn't mapped. Physical memory can't be mapped on the 360: the hypervisor keeps it. |
 
 ## Pointer
 

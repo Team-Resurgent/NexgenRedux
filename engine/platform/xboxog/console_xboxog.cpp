@@ -575,6 +575,56 @@ namespace nx
         return true;
     }
 
+    bool consoleAttributes(const char* path, u32& attributes, u64 (&times)[3])
+    {
+        char here[280];
+        WIN32_FILE_ATTRIBUTE_DATA data;
+        if (!local(path, here) || !GetFileAttributesExA(here, GetFileExInfoStandard, &data))
+        {
+            return false;
+        }
+        attributes = data.dwFileAttributes;
+        const FILETIME* const each[3] = { &data.ftCreationTime, &data.ftLastWriteTime, &data.ftLastAccessTime };
+        for (int i = 0; i < 3; i++)
+        {
+            times[i] = static_cast<u64>(each[i]->dwHighDateTime) << 32 | each[i]->dwLowDateTime;
+        }
+        return true;
+    }
+
+    bool consoleSetAttributes(const char* path, u32 attributes)
+    {
+        char here[280];
+        return local(path, here) && SetFileAttributesA(here, attributes) != FALSE;
+    }
+
+    bool consoleSetTimes(const char* path, const u64 (&times)[3])
+    {
+        char here[280];
+        if (!local(path, here))
+        {
+            return false;
+        }
+        // A folder opens only with backup semantics.
+        const HANDLE file = CreateFileA(here, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                        FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            return false;
+        }
+        FILETIME each[3];
+        for (int i = 0; i < 3; i++)
+        {
+            each[i].dwLowDateTime = static_cast<DWORD>(times[i]);
+            each[i].dwHighDateTime = static_cast<DWORD>(times[i] >> 32);
+        }
+        const BOOL done = SetFileTime(file, times[0] ? &each[0] : nullptr, times[2] ? &each[2] : nullptr, times[1] ? &each[1] : nullptr);
+        CloseHandle(file);
+        return done != FALSE;
+    }
+
+    bool consoleFlush(void* file) { return FlushFileBuffers(file) != FALSE; }
+
     // --- Drives ---
 
     bool consoleMount(char letter, const char* where)
@@ -829,6 +879,73 @@ namespace nx
         if (bytes == 1) *at = static_cast<u8>(value);
         else if (bytes == 2) *reinterpret_cast<volatile u16*>(at) = static_cast<u16>(value);
         else *reinterpret_cast<volatile u32*>(at) = value;
+    }
+
+    // Page by page, as the kernel has them mapped. Its own large pages (memory at 0x80000000, the chips above
+    // 0xFD000000, the flash) are answered as the small ones are.
+    bool consoleReadable(u32 address, u32 bytes)
+    {
+        if (bytes == 0 || address + (bytes - 1) < address)
+        {
+            return false;
+        }
+        const u32 last = (address + bytes - 1) & ~0xFFFu;
+        for (u32 page = address & ~0xFFFu;; page += 0x1000)
+        {
+            if (!MmIsAddressValid(reinterpret_cast<void*>(static_cast<uintptr_t>(page))))
+            {
+                return false;
+            }
+            if (page == last)
+            {
+                return true;
+            }
+        }
+    }
+
+    bool consoleWritable(u32 address, u32 bytes)
+    {
+        if (!consoleReadable(address, bytes))
+        {
+            return false;
+        }
+        const u32 last = (address + bytes - 1) & ~0xFFFu;
+        for (u32 page = address & ~0xFFFu;; page += 0x1000)
+        {
+            const ULONG protect = MmQueryAddressProtect(reinterpret_cast<void*>(static_cast<uintptr_t>(page))) & 0xFF;
+            if (!(protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+            {
+                return false;
+            }
+            if (page == last)
+            {
+                return true;
+            }
+        }
+    }
+
+    u32 consoleMapPhysical(u32 physical, u32 bytes)
+    {
+        if (bytes == 0 || physical + (bytes - 1) < physical)
+        {
+            return 0;
+        }
+        void* at = MmMapIoSpace(physical, bytes, PAGE_READWRITE | PAGE_NOCACHE);
+        return static_cast<u32>(reinterpret_cast<uintptr_t>(at));
+    }
+
+    void consoleUnmapPhysical(u32 address, u32 bytes)
+    {
+        if (address != 0 && bytes != 0)
+        {
+            MmUnmapIoSpace(reinterpret_cast<void*>(static_cast<uintptr_t>(address)), bytes);
+        }
+    }
+
+    u32 consolePhysicalOf(u32 address)
+    {
+        void* at = reinterpret_cast<void*>(static_cast<uintptr_t>(address));
+        return MmIsAddressValid(at) ? static_cast<u32>(MmGetPhysicalAddress(at)) : 0;
     }
 
     bool consolePortSteps(const u32* steps, u32 count, std::vector<u32>& read, const u16* words, u32 wordCount)

@@ -2029,14 +2029,21 @@ Only machines on the same network are answered. FTP hides nothing from them, so 
 Any drive's files, by the system's own handles:
 
 ```cpp
-XboxFile@ f = Xbox::open("E:\\UDATA\\notes.txt", true);   // to write: made if it isn't there
+Xbox::File@ f = Xbox::open("E:\\UDATA\\notes.txt", true);   // to write: made if it isn't there
 f.seek(f.size);
 f.write("another line\n");
 f.close();
 string all = Xbox::open("E:\\UDATA\\notes.txt").read(65536);
 Xbox::makeFolder("E:\\Backups");  Xbox::rename(from, to);  Xbox::remove(path);  Xbox::removeFolder(path);
 bool there = Xbox::exists(path);  uint64 bytes = Xbox::fileSize(path);
+f.flush();                                           // what was written goes to the disk now: before a save is "done"
+array<int>@ when = Xbox::fileTime(path);             // last written, universal time; 0 made, 2 last read
+Xbox::setFileTime(path, 1, 2026, 12, 2, 21, 0, 0);
+uint attributes = Xbox::attributes(path);            // 1 read-only, 2 hidden, 4 system, 16 a folder, 32 archive
+Xbox::setAttributes(path, attributes | 1);
 ```
+
+FATX keeps times from 2000 on, to two seconds; an earlier one isn't set.
 
 More drives: `Xbox::mount("H", "\\Device\\Harddisk0\\Partition8")` gives a partition, or a second disk, a letter, and it is
 then a drive like any other; `unmount` takes it away. Memory units are mounted by the system: `Xbox::memoryUnits` has a bit for
@@ -2046,18 +2053,18 @@ lets it go before it is taken out.
 A whole disk as sectors, through the system's disk driver, and what is on it, in script: `#include "engine:disk.as"`.
 
 ```cpp
-XboxDisk@ disk = Xbox::disk(0);                     // sectors of the size the disk says: 512 for a hard disk
+Xbox::Disk@ disk = Xbox::disk(0);                     // sectors of the size the disk says: 512 for a hard disk
 string first = disk.read(0);
 array<XboxPartition@>@ parts = xboxPartitions(disk);   // as the system has them
 FatxInfo@ fatx = fatxInfo(disk, parts[0]);          // null if it isn't FATX
-string model = Xbox::text(XboxDiskModel);           // and XboxDiskSerial, as the system read them
+string model = Xbox::text(Xbox::Text::DiskModel);   // and DiskSerial, as the system read them
 ```
 
 On the console's own disk, `xboxPartitions` asks the system where each partition is (`Xbox::partition`), as its firmware
 set them up: some firmware keeps a table at the start of the disk, and some, as Cerbios does, decides by its own settings,
 leaving none there. `xboxPartitionsOnDisk` reads only what the disk says: its table, or the usual seven.
 
-`XboxDisk(bytes, sectorSize)` is a picture of a disk in memory, on any machine: what the library reads on the console it reads
+`Xbox::Disk(bytes, sectorSize)` is a picture of a disk in memory, on any machine: what the library reads on the console it reads
 there too, for tools and for tests. `engine:ata.as` asks a drive itself, by its registers over the ports: `ataIdentify()` its
 model, size and whether it is locked, `ataHealth()` and `ataTemperature()` its SMART, `ataStandby()` and `ataPowerMode()`.
 
@@ -2067,10 +2074,16 @@ Ports and memory, as the console maps them:
 uint id = Xbox::portIn(0xEE);                       // ports of 1, 2 or 4 bytes; portOut to write
 uint word = Xbox::peek(0xFF000000);                 // memory: the flash from 0xFF000000; poke to write
 string flash = Xbox::peekBytes(0xFF000000, 1048576);
+if (Xbox::readable(address, 4)) ...                 // and writable: whether it is mapped, to read or to write
+uint at = Xbox::mapPhysical(0xFED00000, 4096);       // physical memory or a chip's registers, uncached, for peek and poke
+Xbox::unmapPhysical(at, 4096);
+uint physical = Xbox::physicalOf(at);
 ```
 
-None of these check anything: they do what they are asked, on drive C, the disk's first sectors, the flash, the settings
-and the SMBus alike. What could stop a console starting is the game's or tool's to ask about first, in its own words.
+An address that isn't mapped would stop the console, so `peek` gives 0 for it, `poke` writes nothing and says false, and
+`peekBytes` stops where the mapping does. That is all they check: they do what they are asked, on drive C, the disk's first
+sectors, the flash, the settings and the SMBus alike. What could stop a console starting is the game's or tool's to ask about
+first, in its own words.
 
 ### The original Xbox's settings, and what it is
 
@@ -2115,18 +2128,26 @@ console.
 ### The Xbox 360
 
 `Xbox360` has the 360's own: its temperatures, tray and ring of light, as before, and now its drives, players, pads and
-the system's boxes. Drives are mounted by name, and then their files are those of `XboxFile`, as on the original:
+the system's boxes. Drives are mounted by name, and then their files are as on the original, in `Xbox360::File`, with the
+same flushing, times and attributes:
 
 ```cpp
 Xbox360::mount("hdd", "\\Device\\Harddisk0\\Partition1");     // "usb0" for "\\Device\\Mass0"
 uint free = Xbox360::driveFree("hdd");
 array<string>@ folders = Xbox360::folders("hdd:\\");
-XboxFile@ f = Xbox360::open("hdd:\\Notes\\a.txt", true);
+Xbox360::File@ f = Xbox360::open("hdd:\\Notes\\a.txt", true);
 if (Xbox360::guideOpen) pause();                    // the system's guide is over the game
 if (Xbox360::playerMusic) music.volume = 0;         // the player's own music, from the guide
 string name = Xbox360::playerName(1);               // and signedIn, playerId, playerPicture: players 0 to 3
 int kind = Xbox360::padKind(0);                     // 1 a controller, 2 a wheel, 6 a guitar, 8 drums
 ```
+
+Its memory is looked at as the original's is, with `Xbox360::peek`, `poke`, `peekBytes`, `readable`, `writable` and
+`physicalOf`, in what the 360 maps for a title. Physical memory can't be mapped there: the hypervisor keeps it.
+
+What only one console has is in its own namespace, types too (`Xbox::Disk`, `Xbox::PortStep`, `Xbox::Text`); what both have
+is in each (`Xbox::File` and `Xbox360::File`, `Xbox::Tray` and `Xbox360::Tray`). Values are written with their type, as
+`Xbox::Text::Kernel` or `Xbox360::Tray::Open`.
 
 The system's own boxes go on while the game does: one is started, and then `asked` says when it is done.
 

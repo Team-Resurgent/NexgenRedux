@@ -226,7 +226,7 @@ NX_TEST(scriptsReadXboxDisks)
             void onEnter()
             {
                 // A picture of a disk, its own table written, read back, and its copy in the last sector.
-                XboxDisk image(diskZeros(64 * 512));
+                Xbox::Disk image(diskZeros(64 * 512));
                 check(image.isImage && image.sectors == 64 && image.sectorSize == 512 && image.read(63).length() == 512 && image.read(64) == "" && image.read(60, 8) == "");
                 array<XboxPartition@> mine = { XboxPartition("XBOX DATA E", 1, 4, 20), XboxPartition("DRIVE F", 6, 30, 30) };
                 check(xboxPartitions(image).length() == 0);   // too small to be one, without a table
@@ -251,7 +251,7 @@ NX_TEST(scriptsReadXboxDisks)
                 check(fatxPutRightClusters(image, back[1], 65536) && fatxInfo(image, back[1]).sectorsPerCluster == 128 && !fatxPutRightClusters(image, back[1], 65536));
                 check(fatxInfo(image, back[0]) is null && image.image.length() == 64 * 512);
                 // A disc's sectors of 2 KB: read and written whole, but no Xbox partitions on it.
-                XboxDisk disc(diskZeros(8 * 2048), 2048);
+                Xbox::Disk disc(diskZeros(8 * 2048), 2048);
                 check(disc.sectorSize == 2048 && disc.sectors == 8 && disc.read(7).length() == 2048 && !disc.write(0, diskZeros(512)) && disc.write(1, diskZeros(4096)));
                 check(xboxPartitions(disc).length() == 0 && !writeXboxPartitions(disc, mine));
                 // Not an Xbox: nothing to open, no disk, and the drive commands answer nothing.

@@ -246,7 +246,7 @@ if(XBOXOG)
 elseif(XBOX360)
   set(_console platform/console_none.cpp platform/xbox360/console_xbox360.cpp)
 else()
-  set(_console platform/console_none.cpp platform/console_none_files.cpp)
+  set(_console platform/console_none.cpp platform/console_none_files.cpp platform/console_none_memory.cpp)
 endif()
 # What each kind of machine can do that others can't: its own here, and stand-ins for the rest.
 set(_machines)

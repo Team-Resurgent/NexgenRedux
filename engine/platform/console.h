@@ -57,6 +57,14 @@ namespace nx
     bool consoleMakeFolder(const char* path);
     bool consoleRename(const char* from, const char* to);
     bool consoleInfo(const char* path, u64& size, bool& folder);
+    // Its attributes (1 read-only, 2 hidden, 4 system, 16 a folder, 32 archive) and its times, in 100-nanosecond
+    // steps since 1601, universal time: made, written, read.
+    bool consoleAttributes(const char* path, u32& attributes, u64 (&times)[3]);
+    bool consoleSetAttributes(const char* path, u32 attributes);
+    // Each time that isn't 0; the others are kept.
+    bool consoleSetTimes(const char* path, const u64 (&times)[3]);
+    // What has been written to it goes to the disk now, not when the system gets to it.
+    bool consoleFlush(void* file);
 
     // --- Drives: a letter for a device, as "\Device\Harddisk0\Partition8" ---
 
@@ -131,6 +139,15 @@ namespace nx
     void consoleOut(u32 port, u32 value, u32 bytes);
     u32 consolePeek(u32 address, u32 bytes);
     void consolePoke(u32 address, u32 value, u32 bytes);
+    // Whether every byte from the address is mapped, and may be written: so that a wrong address can be refused
+    // rather than stop the console. They say nothing of what is there.
+    bool consoleReadable(u32 address, u32 bytes);
+    bool consoleWritable(u32 address, u32 bytes);
+    // Maps bytes of physical memory, or a chip's, uncached, to an address peek and poke can use; 0 if it can't.
+    u32 consoleMapPhysical(u32 physical, u32 bytes);
+    void consoleUnmapPhysical(u32 address, u32 bytes);
+    // The physical address an address is mapped to; 0 if it isn't.
+    u32 consolePhysicalOf(u32 address);
     // Steps over ports run as one, with the disk's interrupt held off, so that the system's own driver doesn't
     // come between them: four numbers each, as PortStep says. What is read goes in order into `read`; what a block
     // writes comes from `words`. False if a wait ran out of time; the steps after it run all the same.

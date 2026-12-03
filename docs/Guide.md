@@ -16,6 +16,9 @@ Make a new one called `hello` with two files.
 }
 ```
 
+`"needs": "rays"` says what a screen is made to show off that some machines lack; `Screens::needs(i)` gives it, so a menu
+can say so where it is missing (the showcase's does, with `Space::canTrace`). The screen still opens, drawn the way it can be.
+
 `main.as` is the screen:
 
 ```cpp
@@ -1489,7 +1492,8 @@ Microphone::stop();
 ```
 
 It hears 48,000 samples a second on a computer and 16,000 on the original Xbox, one channel, and keeps its last ten
-seconds for `heard()` to take. On macOS the player is asked first.
+seconds for `heard()` to take. On macOS the player is asked first. On a phone too: the first `listen()` asks them, and
+is false until they say yes, so a game tries again now and then, as the showcase does each second.
 
 On Windows, Linux and macOS, `Audio::devices()` and `Microphone::devices()` name what there is to play on and listen to,
 and `Audio::device = name` and `Microphone::device = name` choose one, empty for the system's own. The engine doesn't

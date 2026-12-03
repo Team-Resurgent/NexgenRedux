@@ -274,6 +274,9 @@ namespace nx
         // Which way round a phone or tablet is held for the game: 0 either, as the player lets it turn; 1 on its side
         // (landscape); 2 upright (portrait); each either way up. False where the screen doesn't turn.
         virtual bool setOrientation(int) { return false; }
+        // Whether the microphone may be listened to. Where the player must say so first (Android), it asks them, once,
+        // and is false until they have.
+        virtual bool mayListen() { return true; }
         // Words said aloud by the system's own voice, over any said before; and stopped.
         virtual bool say(const char*) { return false; }
         virtual void stopSaying() {}

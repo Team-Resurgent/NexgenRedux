@@ -366,6 +366,42 @@ namespace nx
                 env->DeleteLocalRef(vibratorClass);
             }
 
+            bool mayListen() override
+            {
+                JNIEnv* env = nullptr;
+                if (g_app->activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK || env == nullptr)
+                {
+                    return false;
+                }
+                jobject activity = g_app->activity->clazz;
+                jclass activityClass = env->GetObjectClass(activity);
+                jstring name = env->NewStringUTF("android.permission.RECORD_AUDIO");
+                jmethodID check = env->GetMethodID(activityClass, "checkSelfPermission", "(Ljava/lang/String;)I");
+                const bool allowed = check && env->CallIntMethod(activity, check, name) == 0;   // PERMISSION_GRANTED
+                if (!allowed && !m_askedToListen)
+                {
+                    // The system's own question; its answer is seen the next time this is asked.
+                    m_askedToListen = true;
+                    jclass stringClass = env->FindClass("java/lang/String");
+                    jobjectArray names = env->NewObjectArray(1, stringClass, name);
+                    jmethodID ask = env->GetMethodID(activityClass, "requestPermissions", "([Ljava/lang/String;I)V");
+                    if (ask)
+                    {
+                        env->CallVoidMethod(activity, ask, names, 1);
+                    }
+                    env->DeleteLocalRef(names);
+                    env->DeleteLocalRef(stringClass);
+                }
+                env->DeleteLocalRef(name);
+                env->DeleteLocalRef(activityClass);
+                if (env->ExceptionCheck())
+                {
+                    env->ExceptionClear();
+                    return false;
+                }
+                return allowed;
+            }
+
             bool setOrientation(int way) override
             {
                 // Android's own: full user (13), sensor landscape (6), sensor portrait (7).
@@ -667,6 +703,7 @@ namespace nx
             bool m_paused = false;
             jobject m_phoneVibrator = nullptr;   // a global reference, kept
             bool m_phoneBuzzing = false;
+            bool m_askedToListen = false;   // the player, for the microphone: once a run
             SleepHandler m_sleep = nullptr;
             void* m_sleepUser = nullptr;
         };

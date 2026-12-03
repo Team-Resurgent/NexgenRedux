@@ -19,6 +19,7 @@ namespace nx
         char title[64] = {};
         char description[160] = {};
         char category[32] = {};
+        char needs[32] = {};   // what it is made to show off, which some machines lack: "rays"
         const char* demo = "";  // what to press when it is shown off by itself, kept apart: a puzzle's way through can be long
         float seconds = 0;    // and for how long, if it needs more than the others
         int order = 0;

@@ -526,7 +526,7 @@ Sound written as it plays, by a synthesiser, a tracker or an emulator: write() a
 | `void clear()` | Leaves out what has been written and not yet heard. |
 | `Voice play(float volume = 1, float pan = 0)` | Starts it; the same voice if it is playing already. |
 | `Voice get_voice() const property` | What is playing it, to change its volume, pan or pitch. |
-| `bool Microphone::listen()` | Listens from now: the system's own microphone on Windows, Linux and macOS, the Communicator headset on the original Xbox. False where there is none; on macOS the player is asked first. |
+| `bool Microphone::listen()` | Listens from now: the system's own microphone on Windows, Linux and macOS, the Communicator headset on the original Xbox. False where there is none; on macOS the player is asked first, and on Android too, false until they say yes: try again later. |
 | `void Microphone::stop()` | Stops listening. |
 | `bool Microphone::get_listening() property` | Whether it is. |
 | `float Microphone::get_level() property` | How loud what it hears is now, 0 to 1, falling away gently: to show someone talking, or for a game played by shouting. |
@@ -2342,6 +2342,7 @@ Moving between screens. Changes happen after the current update.
 | `string Screens::title(uint index)` | From its screen.json. |
 | `string Screens::description(uint index)` | From its screen.json. |
 | `string Screens::category(uint index)` | From its screen.json. |
+| `string Screens::needs(uint index)` | From its screen.json: what it is made to show off, which some machines lack, such as "rays". Empty if nothing. |
 | `void Screens::post(const string &in name, const string &in value = "")` | An event of the script's own, for the screen on top's onEvent() before its next update. Up to 256 wait. |
 
 ## App

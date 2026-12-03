@@ -747,7 +747,7 @@ namespace nx
         void micSetDevice(const std::string& name) { chooseDevice(true, name); }
 
         // The microphone.
-        bool micListen() { return services().audio->listen(true); }
+        bool micListen() { return services().platform->mayListen() && services().audio->listen(true); }
         void micStop() { services().audio->listen(false); }
         bool micListening() { return services().audio->listening(); }
         float micLevel() { return services().audio->hearingLevel(); }
@@ -1411,6 +1411,7 @@ namespace nx
         std::string screensTitle(u32 i) { const ScreenInfo* s = screen(i); return s ? s->title : ""; }
         std::string screensDescription(u32 i) { const ScreenInfo* s = screen(i); return s ? s->description : ""; }
         std::string screensCategory(u32 i) { const ScreenInfo* s = screen(i); return s ? s->category : ""; }
+        std::string screensNeeds(u32 i) { const ScreenInfo* s = screen(i); return s ? s->needs : ""; }
 
         // --- App and maths ---
 
@@ -2099,7 +2100,7 @@ namespace nx
             b.method("Voice get_voice() const property", NX_OBJ_LAST(streamVoice), "What is playing it, to change its volume, pan or pitch.");
 
             b.names("Microphone");
-            b.function("bool listen()", NX_FN(micListen), "Listens from now: the system's own microphone on Windows, Linux and macOS, the Communicator headset on the original Xbox. False where there is none; on macOS the player is asked first.");
+            b.function("bool listen()", NX_FN(micListen), "Listens from now: the system's own microphone on Windows, Linux and macOS, the Communicator headset on the original Xbox. False where there is none; on macOS the player is asked first, and on Android too, false until they say yes: try again later.");
             b.function("void stop()", NX_FN(micStop), "Stops listening.");
             b.function("bool get_listening() property", NX_FN(micListening), "Whether it is.");
             b.function("float get_level() property", NX_FN(micLevel), "How loud what it hears is now, 0 to 1, falling away gently: to show someone talking, or for a game played by shouting.");
@@ -2217,6 +2218,7 @@ namespace nx
             b.function("string title(uint index)", NX_FN(screensTitle), "From its screen.json.");
             b.function("string description(uint index)", NX_FN(screensDescription), "From its screen.json.");
             b.function("string category(uint index)", NX_FN(screensCategory), "From its screen.json.");
+            b.function("string needs(uint index)", NX_FN(screensNeeds), "From its screen.json: what it is made to show off, which some machines lack, such as \"rays\". Empty if nothing.");
             b.function("void post(const string &in name, const string &in value = \"\")", NX_FN(screensPost), "An event of the script's own, for the screen on top's onEvent() before its next update. Up to 256 wait.");
             b.names("");
         }

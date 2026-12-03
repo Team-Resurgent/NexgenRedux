@@ -146,6 +146,7 @@ namespace nx
         snprintf(info.id, sizeof(info.id), "%s", folderName);
         jsonString(text, "description", info.description, sizeof(info.description));
         jsonString(text, "category", info.category, sizeof(info.category));
+        jsonString(text, "needs", info.needs, sizeof(info.needs));
         char demo[kMostDemo];
         if (jsonString(text, "demo", demo, sizeof(demo)) && demo[0])
         {

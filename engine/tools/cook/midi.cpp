@@ -792,7 +792,7 @@ int musicImport(int argc, char** argv)
     }
     if (from.empty() || (to.empty() && !info))
     {
-        return wrongArgs("say the MIDI file, and the MOD to write");
+        return wrongArgs("say the MIDI file, and the XM to write");
     }
     Bytes file;
     {

@@ -464,7 +464,7 @@ public partial class MidiImportWindow : Window
     {
         if (Chosen() is not { } chosen) return;
         int asked = ++_asked;
-        string mod = Temp(".mod");
+        string mod = Temp(".xm");
         if (fromStart) Status.Text = "Making it…";
         (int code, _, string error) = await FontTool.Run(["music", "import", _midi, mod, .. chosen]);
         if (asked != _asked) return;   // a later change is being made

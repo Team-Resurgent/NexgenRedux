@@ -767,7 +767,7 @@ int musicImportSid(int argc, char** argv)
         else if (to.empty()) to = a;
         else return wrong("\"" + a + "\" is one too many");
     }
-    if (from.empty() || (to.empty() && !info)) return wrong("say the SID tune, and the MOD to make");
+    if (from.empty() || (to.empty() && !info)) return wrong("say the SID tune, and the XM to make");
     Bytes file;
     if (!readFile(from, file))
     {

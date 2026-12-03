@@ -4,7 +4,7 @@ using Avalonia.Controls;
 
 namespace NexgenCook;
 
-// A SID file's tunes, one to be made into a MOD: each heard first, as cook music import would make it. What is chosen
+// A SID file's tunes, one to be made into an XM: each heard first, as cook music import would make it. What is chosen
 // becomes its --tune and --seconds.
 public partial class SidImportWindow : Window
 {
@@ -21,7 +21,7 @@ public partial class SidImportWindow : Window
     {
         InitializeComponent();
         _sid = sid;
-        Heading.Text = "SID into a MOD: " + Path.GetFileName(sid);
+        Heading.Text = "SID into an XM: " + Path.GetFileName(sid);
         Cancel.Click += (_, _) => { Stop(); Close(); };
         HearIt.Click += async (_, _) => await Hear();
         StopIt.Click += (_, _) => { Stop(); Status.Text = ""; };
@@ -131,7 +131,7 @@ public partial class SidImportWindow : Window
     {
         if (Chosen() is not { } chosen) return;
         int asked = ++_asked;
-        string mod = _temp.Next(".mod");
+        string mod = _temp.Next(".xm");
         Status.Text = "Making it…";
         (int code, string output, string error) = await FontTool.Run(["music", "import", _sid, mod, .. chosen]);
         if (asked != _asked) return;   // another was asked for since

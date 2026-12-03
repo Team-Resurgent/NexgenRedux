@@ -59,7 +59,7 @@
           <StackPanel Spacing="4" Margin="0,0,12,0">
             <TextBlock Text="Can it be read?" FontSize="16" FontWeight="SemiBold" />
             <TextBlock Classes="label" TextWrapping="Wrap" FontSize="12"
-                       Text="Contrast, as WCAG 2 measures it, with the sight chosen: text needs 4.5 to 1, titles and what isn't text 3 to 1. From the colours by name: a style's own colours aren't checked." />
+                       Text="Contrast, as WCAG 2 measures it, with the sight chosen: text needs 4.5 to 1, titles and what isn't text 3 to 1. As the styles draw them, the file's over the engine's own; Fix changes a colour by name until it passes." />
             <StackPanel x:Name="ContrastRows" Spacing="2" Margin="0,6,0,10" />
             <TextBlock Text="Told apart?" FontSize="16" FontWeight="SemiBold" />
             <TextBlock Classes="label" TextWrapping="Wrap" FontSize="12"

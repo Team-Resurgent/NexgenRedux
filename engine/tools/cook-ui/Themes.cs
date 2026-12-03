@@ -193,6 +193,164 @@ public sealed class ThemeFile
     }
 }
 
+// A theme's styles as the engine puts them together (engine/ui/theme.cpp): its own, then the file's over them, a style
+// named again changing the one before, "base" copying another first, and a state's look over the normal one. Kept as
+// written ("$accent", "#ffffff"), so a colour changed in the editor is seen in every style that names it.
+public sealed class ThemeStyles
+{
+    // The engine's own styles, as engine/ui/theme.cpp has them: only what is drawn in colour, and how thick a line is.
+    private const string Own = """
+    {
+      "plain": { "text": "$text" },
+      "title": { "base": "plain", "text": "$strong" },
+      "heading": { "base": "plain", "text": "$strong" },
+      "small": { "base": "plain", "text": "$dim" },
+      "warning": { "base": "plain", "text": "$warning" },
+      "panel": { "base": "plain", "back": "$panel" },
+      "control": {
+        "base": "plain", "back": "$control", "line": "$accent", "track": "$track",
+        "hovered": { "back": "$raised" },
+        "focused": { "back": "$raised", "lineWidth": 3, "text": "$strong" },
+        "disabled": { "text": "#8f9db870", "back": "#27304a70" }
+      },
+      "button": { "base": "control", "focused": { "back": "$accent", "text": "$onAccent", "lineWidth": 0 } },
+      "quiet": { "base": "control", "back": "#00000000", "track": "$track" },
+      "toggle": { "base": "control" },
+      "slider": { "base": "control" },
+      "progress": { "base": "plain", "line": "$accent", "track": "$track" },
+      "choice": { "base": "control" },
+      "field": { "base": "control" },
+      "tab": { "base": "quiet", "text": "$dim", "checked": { "back": "$control", "text": "$strong" }, "focused": { "lineWidth": 3, "back": "$raised" } },
+      "row": { "base": "control", "back": "#ffffff0c", "focused": { "back": "$raised", "lineWidth": 3 } },
+      "line": { "base": "plain", "line": "#ffffff24" },
+      "bar": { "base": "plain", "line": "#ffffff50", "track": "#ffffff10" },
+      "dialog": { "base": "panel" },
+      "shade": { "base": "plain", "back": "$shade" },
+      "menu": { "base": "panel" },
+      "keyboard": { "base": "panel" },
+      "key": { "base": "button" },
+      "toast": { "base": "panel" }
+    }
+    """;
+
+    public static readonly string[] States = ["normal", "hovered", "checked", "focused", "pressed", "disabled"];
+    private static readonly string[] Parts = ["back", "text", "line", "track", "lineWidth"];
+
+    // Each style's looks, a state each: the parts it gives, as written.
+    private readonly Dictionary<string, Dictionary<string, string>[]> _styles = new(StringComparer.Ordinal);
+    private string _first = "";
+
+    public static ThemeStyles Read(string? text)
+    {
+        ThemeStyles styles = new();
+        JsonDocumentOptions options = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
+        using (JsonDocument own = JsonDocument.Parse(Own, options))
+        {
+            styles.Add(own.RootElement);
+        }
+        if (text is not null)
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(text, options);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("styles", out JsonElement s) && s.ValueKind == JsonValueKind.Object)
+                {
+                    styles.Add(s);
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        return styles;
+    }
+
+    private void Add(JsonElement all)
+    {
+        foreach (JsonProperty style in all.EnumerateObject())
+        {
+            if (style.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+            if (!_styles.TryGetValue(style.Name, out Dictionary<string, string>[]? looks))
+            {
+                // Anything starts as the first, plain one.
+                looks = _first.Length > 0 ? Copy(_styles[_first]) : New();
+                _first = _first.Length > 0 ? _first : style.Name;
+            }
+            if (style.Value.TryGetProperty("base", out JsonElement b) && b.ValueKind == JsonValueKind.String && _styles.TryGetValue(b.GetString()!, out Dictionary<string, string>[]? other))
+            {
+                looks = Copy(other);
+            }
+            foreach (JsonProperty p in style.Value.EnumerateObject())
+            {
+                int state = Array.IndexOf(States, p.Name);
+                if (state > 0 && p.Value.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (JsonProperty q in p.Value.EnumerateObject())
+                    {
+                        Put(looks[state], q);
+                    }
+                }
+                else
+                {
+                    Put(looks[0], p);
+                }
+            }
+            _styles[style.Name] = looks;
+        }
+    }
+
+    private static void Put(Dictionary<string, string> look, JsonProperty p)
+    {
+        if (Array.IndexOf(Parts, p.Name) < 0)
+        {
+            return;
+        }
+        look[p.Name] = p.Value.ValueKind switch
+        {
+            JsonValueKind.String => p.Value.GetString()!,
+            JsonValueKind.Number => p.Value.GetDouble().ToString(CultureInfo.InvariantCulture),
+            // [r, g, b, a], 0 to 1.
+            JsonValueKind.Array => "#" + string.Concat(p.Value.EnumerateArray().Select(v => ((int)Math.Round(Math.Clamp(v.GetDouble(), 0, 1) * 255)).ToString("x2"))) + (p.Value.GetArrayLength() == 3 ? "ff" : ""),
+            _ => "",
+        };
+    }
+
+    private static Dictionary<string, string>[] New() => States.Select(_ => new Dictionary<string, string>(StringComparer.Ordinal)).ToArray();
+    private static Dictionary<string, string>[] Copy(Dictionary<string, string>[] from) => from.Select(d => new Dictionary<string, string>(d, StringComparer.Ordinal)).ToArray();
+
+    // A part of a style as written, in the states given (each over the ones before, as the engine stacks them).
+    public string? Raw(string style, string part, params string[] states)
+    {
+        if (!_styles.TryGetValue(style, out Dictionary<string, string>[]? looks))
+        {
+            looks = _styles.TryGetValue("plain", out Dictionary<string, string>[]? plain) ? plain : New();
+        }
+        string? found = looks[0].GetValueOrDefault(part);
+        for (int i = 1; i < States.Length; i++)
+        {
+            if (Array.IndexOf(states, States[i]) >= 0 && looks[i].TryGetValue(part, out string? v))
+            {
+                found = v;
+            }
+        }
+        return found;
+    }
+
+    // The colour a part is drawn in, by the theme's colours now; clear when the style has none.
+    public Color Color(ThemeFile theme, string style, string part, params string[] states) => Resolve(theme, Raw(style, part, states));
+
+    public static Color Resolve(ThemeFile theme, string? raw) =>
+        raw is null || raw.Length == 0 ? Avalonia.Media.Colors.Transparent :
+        raw[0] == '$' ? theme.Get(raw[1..]) :
+        ThemeFile.TryParse(raw, out Color c) ? c : Avalonia.Media.Colors.Transparent;
+
+    public double Number(string style, string part, params string[] states) =>
+        double.TryParse(Raw(style, part, states), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : 0;
+}
+
 // How colours are seen by eyes that see them differently, and how far apart two are, for the checks.
 public static class Sight
 {

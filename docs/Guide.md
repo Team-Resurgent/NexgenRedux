@@ -1154,8 +1154,10 @@ A style has `back`, `text`, `line`, `track`, `lineWidth`, `radius`, `scale` and 
 Nexgen Cook's "Theme…" changes a theme's colours while a page drawn in them is seen, and checks them: whether text can be
 read on what it is drawn on (contrast as WCAG 2 measures it), and whether what is chosen still stands out from what isn't,
 and from a warning, for eyes that see colour differently: without red, green or blue cones or with weak ones, without colour
-at all, blurred or cloudy. The page is shown as each sees it. It writes only the colours into the file, so its comments and
-styles stay. `nexgen-cook --theme shared/theme.json` opens it at once.
+at all, blurred or cloudy. The page is shown as each sees it, drawn by the theme's styles over the engine's own, so a colour a
+style writes out (`"focused": { "text": "#ffffff" }`) is checked as well as those by name. A check a colour by name fails has a
+Fix button: that colour lighter or darker, its hue kept, by the least that passes. It writes only the colours into the file, so
+its comments and styles stay. `nexgen-cook --theme shared/theme.json` opens it at once.
 
 ## Shaders, bloom and grading
 

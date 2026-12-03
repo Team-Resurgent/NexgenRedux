@@ -10,6 +10,7 @@ every media file, as Android lists no folders among a package's assets. It is si
 """
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,7 +35,8 @@ def sdk_root():
 
 
 def newest(pattern):
-    found = sorted(glob.glob(pattern), key=lambda p: [int(x) if x.isdigit() else x for x in os.path.basename(p).replace("-", ".").split(".")])
+    # By the numbers in the name alone: a runner has names such as android-36-ext19 and 36.0.0-rc1 among them.
+    found = sorted(glob.glob(pattern), key=lambda p: [int(x) for x in re.findall(r"\d+", os.path.basename(p))])
     if not found:
         sys.exit("make_apk: nothing at " + pattern)
     return found[-1]

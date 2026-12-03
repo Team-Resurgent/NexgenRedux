@@ -409,7 +409,7 @@ jobs:
 
   release:
     name: Release
-    needs: [ desktop, cook, variants, xboxog, uwp, android, vscode ]
+    needs: [ desktop, cook, variants, xboxog, uwp, android, web, vscode ]
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
@@ -442,6 +442,7 @@ jobs:
         | `uwp-x64` | Xbox One, Xbox Series or Windows, in Developer Mode: install the `.cer` and then the package, or upload the package in the Xbox Device Portal |
         | `xbox-og` | Copy the folder to the console, or run the `.iso` in xemu or from an ODE |
         | `android-arm64` | An arm64 phone or tablet with Vulkan 1.1 (Android 10 or later): allow installing unknown apps and open the `.apk`, or `adb install Nexgen-android-arm64.apk` |
+        | `web` | A browser with WebGL 2: serve the folder from a web server (`python3 -m http.server` in it will do) and open `nexgen.html`. A browser won't run it from the file itself |
         | `vscode` | Debugs scripts in VS Code: `code --install-extension Nexgen-vscode.vsix`, then Run > Add Configuration > Nexgen Redux |
         | `cook-*` | The cook tool by itself, for x64 and arm64: `cook` is the command, `nexgen-cook` the window. On macOS, right-click the app and choose Open the first time |
 

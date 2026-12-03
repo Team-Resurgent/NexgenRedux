@@ -149,6 +149,7 @@ The [latest release](https://github.com/Team-Resurgent/NexgenRedux/releases/late
 | `Nexgen-uwp-x64` | Xbox One, Xbox Series or Windows, in Developer Mode: install the `.cer` and then the package, or upload the package in the Xbox Device Portal |
 | `Nexgen-xbox-og` | Copy the folder to the console, or run the `.iso` in xemu or from an ODE |
 | `Nexgen-android-arm64.apk` | An arm64 phone or tablet with Vulkan 1.1 or later: allow installing unknown apps and open it, or `adb install` it |
+| `Nexgen-web` | A browser with WebGL 2: serve the folder from a web server (`python3 -m http.server` in it will do) and open `nexgen.html`; a browser won't run it from the file itself |
 | `Nexgen-vscode.vsix` | Debugs scripts in VS Code: `code --install-extension Nexgen-vscode.vsix` |
 
 To change a demo, edit its `main.as` in `media/showcase` (inside the app on macOS, under `Contents/Resources`). Started with

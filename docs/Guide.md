@@ -2219,8 +2219,9 @@ if (Xbox360::startVoice())                          // chat voice through headse
 ```
 
 An XMV or WMV film is opened as any other, with `Assets::video`, and its own player draws each frame into the picture;
-its sound goes out by itself. Avatars, chat voice and those films are written to the SDK and its samples but haven't been
-seen working on a console: in Xenia, avatars and voice are left out, and a film stops after its first frames.
+its sound goes out by itself. Films play on a 360 development kit, 1280 by 720 at 24 a second, as does the system's
+keyboard; in Xenia a film stops after its first frames. Avatars, gamer pictures and chat voice need a player signed in
+(and a headset), and haven't been seen on a console yet: Xenia leaves them out.
 
 `Xbox360::smc(request)` sends sixteen bytes to the system controller and gives back its sixteen, checking nothing. The
 network is the same as everywhere else's on the 360 too. The **Xbox 360** showcase reads all of this, and shows the keyboard

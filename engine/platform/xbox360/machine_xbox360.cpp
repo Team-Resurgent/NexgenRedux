@@ -104,9 +104,9 @@ namespace nx::xbox360
         }
         u8 answer[16];
         smc(0x07, 0, 0, answer);
-        // Eight bits of degrees and eight of their fraction, for each.
+        // Two bytes for each, as a console sends them: the fraction of a degree, then the degrees.
         const u32 at = 1 + which * 2;
-        const int degrees = answer[at] + (answer[at + 1] >= 128 ? 1 : 0);
+        const int degrees = answer[at + 1] + (answer[at] >= 128 ? 1 : 0);
         return degrees > 0 ? degrees : -1;
     }
 
@@ -114,12 +114,13 @@ namespace nx::xbox360
     {
         u8 answer[16];
         smc(0x0A, 0, 0, answer);
+        // 0x60 and the state: open, not known, closed, opening, closing.
         switch (answer[1])
         {
         case 0x60: return Tray::Open;
-        case 0x61: return Tray::Closed;
-        case 0x62:
-        case 0x63: return Tray::Moving;
+        case 0x62: return Tray::Closed;
+        case 0x63:
+        case 0x64: return Tray::Moving;
         default: return Tray::Unknown;
         }
     }

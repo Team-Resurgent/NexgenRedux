@@ -401,8 +401,8 @@ Actions are `up`, `down`, `left`, `right`, `accept`, `cancel`, `fire`, `alternat
 | `void Input::set_touchPadSize(float) property` | The player's choice: how big the pad is, 0.75 to 1.5 of how it starts. Kept with the settings. |
 | `float Input::get_touchPadOpacity() property` | The player's choice: how much of the pad shows, 0.2 to 1. Kept with the settings. |
 | `void Input::set_touchPadOpacity(float) property` | The player's choice: how much of the pad shows, 0.2 to 1. Kept with the settings. |
-| `bool Input::get_touchClicks() property` | The player's choice: whether a touch device clicks under the thumb as the pad's controls are pressed, or something on the screen is tapped, where the system's touch feedback is on. Kept with the settings. |
-| `void Input::set_touchClicks(bool) property` | The player's choice: whether a touch device clicks under the thumb as the pad's controls are pressed, or something on the screen is tapped, where the system's touch feedback is on. Kept with the settings. |
+| `bool Input::get_touchClicks() property` | The player's choice: whether a touch device clicks under the thumb as the pad's controls are pressed, or something on the screen is tapped. Kept with the settings. |
+| `void Input::set_touchClicks(bool) property` | The player's choice: whether a touch device clicks under the thumb as the pad's controls are pressed, or something on the screen is tapped. Kept with the settings. |
 | `bool Input::get_touchMenuShown() property` | Whether the menu button is drawn now, in the top right corner. |
 | `bool Input::get_hasMouse() property` | Whether a mouse has moved, or the stick moves a pointer. |
 | `void Input::rumble(float strength, float seconds = 0.2f, int pad = -1)` | Shakes a gamepad: strength 0 to 1, for so long. Pad -1 is every pad. Another rumble for the same pad replaces this one; the engine's menu, and leaving the screen, stop it. |

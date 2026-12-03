@@ -1901,8 +1901,7 @@ menu, so every screen can be left by touch; `Input::touchMenuButton = false` tak
 
 How the pad looks is the player's, kept with the other settings: `Input::touchPadSize` (0.75 to 1.5 of how it starts) and
 `Input::touchPadOpacity` (0.2 to 1, how much of it shows), and `Input::touchClicks`, a click felt under the thumb as one
-of its controls is pressed, a thing on the page is chosen by a tap, or the engine's menu is, where the phone's own touch
-feedback is on. The **Settings** showcase has them, on a touch device.
+of its controls is pressed, a thing on the page is chosen by a tap, or the engine's menu is. The **Settings** showcase has them, on a touch device.
 
 ```cpp
 Input::touchPadStart = TouchPadFull;    // every screen from now on, once for the whole game

@@ -298,8 +298,7 @@ namespace nx
         virtual void showKeyboard(bool) {}
         // How much of the window, in pixels from its bottom, that keyboard covers now: 0 where it covers none.
         virtual float keyboardCover() { return 0; }
-        // A short click felt under the thumb, as a control on the screen is pressed, where the system has one and its
-        // touch feedback is on.
+        // A short click felt under the thumb, as a control on the screen is pressed, where there is a motor for it.
         virtual void click() {}
         // Called when the system is about to put the app to sleep (true), and when it has woken it (false), from inside
         // pumpEvents: the app is frozen as soon as it returns, so what must be kept is written then. Where the system

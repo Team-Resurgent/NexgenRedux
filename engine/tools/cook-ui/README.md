@@ -74,7 +74,7 @@ each part a little. It plays as it changes. "Copy as script" gives `Sfx::sound("
 (`media/engine`), a `game.json` naming the game, and the game's screens and a `shared` folder for what they share. Given an
 engine download, it copies its program too, and the game runs at once.
 
-"Theme…" opens the Theme window, for a game's colours as its theme.json names them (accent, strong, text, dim, panel, control,
+"Theme…" opens the Theme window, for a game's colours as its theme.json names them (accent, onAccent, strong, text, dim, panel, control,
 raised, track, shade, warning): each with a swatch to choose it from and its value, and those the file doesn't name shown as the
 engine's own. Beside them a page drawn in them, as the engine's own styles draw one, and the checks: the contrast of text on
 what it is drawn on, as WCAG 2 measures it (4.5 to 1 for text, 3 for titles and what isn't text), and, for each kind of colour

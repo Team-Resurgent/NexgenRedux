@@ -1142,6 +1142,11 @@ A theme changes colours, or whole styles in each of their states:
 }
 ```
 
+The colours a theme may name are `accent` (what is chosen), `onAccent` (text on it), `strong` (titles, and text on what is
+focused), `text`, `dim`, `panel`, `control`, `raised` (a control focused, or under the pointer), `track` (what a slider has yet
+to fill), `shade` (over the game behind a dialog) and `warning`. The engine's own pass WCAG's contrast for text, 4.5 to 1,
+and stay apart for each kind of colour blindness: a bright accent with dark text on it, and a light warning.
+
 A style has `back`, `text`, `line`, `track`, `lineWidth`, `radius`, `scale` and `shadow`, all of which move smoothly between
 `hovered`, `checked`, `focused`, `pressed` and `disabled`; and `font`, `size`, `image` and `slice`, `padding`, `gap`, `minWidth`,
 `minHeight`, `align` and `seconds`.

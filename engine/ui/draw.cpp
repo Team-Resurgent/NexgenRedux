@@ -151,7 +151,7 @@ namespace nx
         if (text.empty() && !w.hint.empty())
         {
             const char* hint = w.hint[0] == '@' ? word(w.hint.c_str() + 1) : w.hint.c_str();
-            drawText(c, w, hint, x + left, y, inner, w.h, faded(w.look.text, 0.45f), Align::Left);
+            drawText(c, w, hint, x + left, y, inner, w.h, faded(w.look.text, 0.6f), Align::Left);
         }
         drawText(c, w, text.c_str(), x + left - w.textShift, y, inner, w.h, w.look.text, Align::Left);
         if (editing && fmodf(m_time, 1.0f) < 0.55f)

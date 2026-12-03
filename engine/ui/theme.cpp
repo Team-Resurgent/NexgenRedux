@@ -15,8 +15,8 @@ namespace nx
         const char kOwn[] = R"({
   "font": "engine:freesans.sfn",
   "colors": {
-    "accent": "#4590f5", "strong": "#ffffff", "text": "#e4eaf6", "dim": "#8f9db8",
-    "panel": "#1a2032", "control": "#27304a", "raised": "#33405f", "track": "#39445f", "shade": "#000000b0", "warning": "#f0605a"
+    "accent": "#5296ff", "onAccent": "#0b1424", "strong": "#ffffff", "text": "#e4eaf6", "dim": "#8f9db8",
+    "panel": "#1a2032", "control": "#27304a", "raised": "#33405f", "track": "#39445f", "shade": "#000000b0", "warning": "#ffaa9a"
   },
   "styles": {
     "plain": { "text": "$text", "size": 24 },
@@ -32,7 +32,7 @@ namespace nx
       "pressed": { "scale": 0.97 },
       "disabled": { "text": "#8f9db870", "back": "#27304a70" }
     },
-    "button": { "base": "control", "align": "center", "focused": { "back": "$accent", "lineWidth": 0, "scale": 1.03, "shadow": 0.35 } },
+    "button": { "base": "control", "align": "center", "focused": { "back": "$accent", "text": "$onAccent", "lineWidth": 0, "scale": 1.03, "shadow": 0.35 } },
     "quiet": { "base": "control", "back": "#00000000", "align": "center", "track": "$track" },
     "toggle": { "base": "control" },
     "slider": { "base": "control", "minWidth": 260 },

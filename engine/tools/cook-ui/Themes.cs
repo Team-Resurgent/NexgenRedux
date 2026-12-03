@@ -13,7 +13,8 @@ public sealed class ThemeFile
     // The engine's own (engine/ui/theme.cpp), which a theme changes: what each is for, and what it is until changed.
     public static readonly (string Name, string For, string Own)[] Names =
     [
-        ("accent", "What is chosen: a focused button, a slider's fill, the line round a focused control", "#4590f5"),
+        ("accent", "What is chosen: a focused button, a slider's fill, the line round a focused control", "#5296ff"),
+        ("onAccent", "Text on what is chosen: a focused button's, a key's", "#0b1424"),
         ("strong", "Titles, headings, and text on what is chosen", "#ffffff"),
         ("text", "Text", "#e4eaf6"),
         ("dim", "Small text, and tabs not chosen", "#8f9db8"),
@@ -22,7 +23,7 @@ public sealed class ThemeFile
         ("raised", "Behind a control the pointer is over, or that is focused", "#33405f"),
         ("track", "What a slider or a bar has yet to fill", "#39445f"),
         ("shade", "Over the game behind a dialog", "#000000b0"),
-        ("warning", "Text that warns", "#f0605a"),
+        ("warning", "Text that warns", "#ffaa9a"),
     ];
 
     public string Text { get; private set; } = "{\n}\n";

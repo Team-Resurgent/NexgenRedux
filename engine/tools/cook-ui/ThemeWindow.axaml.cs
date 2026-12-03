@@ -15,7 +15,7 @@ public partial class ThemeWindow : Window
     private ThemeFile _theme = new();
     private Sight.Kind _sight = Sight.Kinds[0];
     private bool _changed;
-    private readonly Dictionary<string, (Border Swatch, TextBox Hex, TextBlock Note)> _rows = new();
+    private readonly Dictionary<string, (Border Swatch, TextBox Hex, TextBlock Note, Border Row)> _rows = new();
 
     // What must be read on what (with what it is drawn over), and how much contrast it needs.
     private static readonly (string What, string Front, string Back, double Need)[] Reading =
@@ -25,8 +25,9 @@ public partial class ThemeWindow : Window
         ("Small text", "dim", "panel", 4.5),
         ("Warnings", "warning", "panel", 4.5),
         ("Text on a control", "text", "control", 4.5),
+        ("A hint in an empty field", "hint", "control", 4.5),
         ("Text on a focused control", "strong", "raised", 4.5),
-        ("Text on a chosen button", "strong", "accent", 4.5),
+        ("Text on a chosen button", "onAccent", "accent", 4.5),
         ("Line round a focused control", "accent", "control", 3),
         ("A slider's fill on its track", "accent", "track", 3),
     ];
@@ -60,6 +61,21 @@ public partial class ThemeWindow : Window
         SaveButton.Click += async (_, _) => await Save(false);
         SaveAsButton.Click += async (_, _) => await Save(true);
         MakeSwatches();
+        Scroller.SizeChanged += (_, _) => Place();
+        Scroller.AddHandler(PointerWheelChangedEvent, (_, e) =>
+        {
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
+            {
+                _zoom = Math.Clamp((_zoom > 0 ? _zoom : _fitted) * Math.Pow(1.15, e.Delta.Y), 0.2, 4);
+                Place();
+                e.Handled = true;
+            }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Scroller.DoubleTapped += (_, _) =>
+        {
+            _zoom = 0;
+            Place();
+        };
         Use(new ThemeFile(), "The engine's own colours: open a theme to change it");
     }
 
@@ -128,6 +144,7 @@ public partial class ThemeWindow : Window
         {
             ShowSwatch(name);
         }
+        ShowPicker();
         ShowFile();
         Refresh();
         Say(said, false);
@@ -147,22 +164,14 @@ public partial class ThemeWindow : Window
 
     // --- The colours: a swatch to choose from, its value, and what it is for ---
 
+    private string _chosen = "accent";
+    private bool _showing;   // the picker being set, not changed
+
     private void MakeSwatches()
     {
         foreach ((string name, string usedFor, _) in ThemeFile.Names)
         {
-            Border swatch = new() { Width = 40, Height = 30, CornerRadius = new CornerRadius(6), BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 255, 255, 255)), BorderThickness = new Thickness(1) };
-            ColorView view = new() { IsAlphaEnabled = true, IsAlphaVisible = true, Width = 320 };
-            Button pick = new() { Content = swatch, Padding = new Thickness(0), Background = Brushes.Transparent, Flyout = new Flyout { Content = view, Placement = PlacementMode.RightEdgeAlignedTop } };
-            ToolTip.SetTip(pick, "Choose it from a wheel, a square or sliders");
-            pick.Click += (_, _) => view.Color = _theme.Get(name);
-            view.ColorChanged += (_, e) =>
-            {
-                if (e.NewColor != _theme.Get(name))
-                {
-                    Change(name, e.NewColor);
-                }
-            };
+            Border swatch = new() { Width = 40, Height = 30, CornerRadius = new CornerRadius(6), BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 255, 255, 255)), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
             TextBox hex = new() { Width = 100, VerticalAlignment = VerticalAlignment.Center, FontFamily = new FontFamily("Consolas,Menlo,monospace") };
             ToolTip.SetTip(hex, "#rrggbb, or #rrggbbaa to see through it");
             hex.LostFocus += (_, _) => TakeHex(name, hex);
@@ -173,20 +182,48 @@ public partial class ThemeWindow : Window
                     TakeHex(name, hex);
                 }
             };
+            hex.GotFocus += (_, _) => Choose(name);
             TextBlock note = new() { Classes = { "label" }, FontSize = 11, TextWrapping = TextWrapping.Wrap };
             StackPanel words = new() { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
             words.Children.Add(new TextBlock { Text = name, FontWeight = FontWeight.SemiBold });
             words.Children.Add(note);
-            ToolTip.SetTip(words, usedFor);
-            Grid row = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10, Margin = new Thickness(0, 0, 0, 4) };
-            row.Children.Add(pick);
+            Grid grid = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10 };
+            grid.Children.Add(swatch);
             Grid.SetColumn(words, 1);
-            row.Children.Add(words);
+            grid.Children.Add(words);
             Grid.SetColumn(hex, 2);
-            row.Children.Add(hex);
+            grid.Children.Add(hex);
+            Border row = new() { Child = grid, Padding = new Thickness(6, 5), CornerRadius = new CornerRadius(8), Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand) };
+            ToolTip.SetTip(row, usedFor + ": choose it to change it below");
+            row.PointerPressed += (_, _) => Choose(name);
             Swatches.Children.Add(row);
-            _rows[name] = (swatch, hex, note);
+            _rows[name] = (swatch, hex, note, row);
         }
+        Picker.ColorChanged += (_, e) =>
+        {
+            if (!_showing && e.NewColor != _theme.Get(_chosen))
+            {
+                Change(_chosen, e.NewColor);
+            }
+        };
+        Choose(_chosen);
+    }
+
+    private void Choose(string name)
+    {
+        _chosen = name;
+        foreach ((string n, var r) in _rows)
+        {
+            r.Row.Background = n == name ? new SolidColorBrush(Color.FromRgb(0x24, 0x30, 0x4a)) : Brushes.Transparent;
+        }
+        ShowPicker();
+    }
+
+    private void ShowPicker()
+    {
+        _showing = true;
+        Picker.Color = _theme.Get(_chosen);
+        _showing = false;
     }
 
     private void TakeHex(string name, TextBox box)
@@ -210,6 +247,10 @@ public partial class ThemeWindow : Window
         _theme.Set(name, c);
         _changed = true;
         ShowSwatch(name);
+        if (name == _chosen && Picker.Color != c)
+        {
+            ShowPicker();
+        }
         ShowFile();
         Refresh();
         Say($"{name} is {ThemeFile.Hex(c)}", false);
@@ -217,7 +258,7 @@ public partial class ThemeWindow : Window
 
     private void ShowSwatch(string name)
     {
-        (Border swatch, TextBox hex, TextBlock note) = _rows[name];
+        (Border swatch, TextBox hex, TextBlock note, _) = _rows[name];
         Color c = _theme.Get(name);
         swatch.Background = new SolidColorBrush(c);
         hex.Text = ThemeFile.Hex(c);
@@ -240,7 +281,18 @@ public partial class ThemeWindow : Window
     // As a theme writes them, its alpha last: Avalonia's own Color.Parse puts it first.
     private static Color Rgba(string hex) => ThemeFile.TryParse(hex, out Color c) ? c : Colors.Magenta;
 
-    private Color Seen(string name) => Sight.See(_sight, _theme.Get(name));
+    // By name; "hint" is an empty field's, the text faded to 60% as the engine draws it.
+    private Color Named(string name)
+    {
+        if (name != "hint")
+        {
+            return _theme.Get(name);
+        }
+        Color t = _theme.Get("text");
+        return Color.FromArgb((byte)Math.Round(t.A * 0.6), t.R, t.G, t.B);
+    }
+
+    private Color Seen(string name) => Sight.See(_sight, Named(name));
     private Color Seen(Color c) => Sight.See(_sight, c);
     private IBrush Brush(string name) => new SolidColorBrush(Seen(name));
     private IBrush Brush(Color c) => new SolidColorBrush(Seen(c));
@@ -338,6 +390,13 @@ public partial class ThemeWindow : Window
         page.Children.Add(two);
         page.Children.Add(Control(Choice("Normal", false), "control"));
         page.Children.Add(Control(new TextBlock { Text = "Player one|", FontSize = 24 * k, Foreground = Brush("strong") }, "raised", "accent", 3));
+        // An empty field shows its hint, faded; a secret one dots.
+        Grid fields = new() { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 12 * k };
+        fields.Children.Add(Control(new TextBlock { Text = "Your name", FontSize = 24 * k, Foreground = Brush("hint") }, "control"));
+        Border secret = Control(new TextBlock { Text = "••••••", FontSize = 24 * k, Foreground = Brush("text") }, "control");
+        Grid.SetColumn(secret, 1);
+        fields.Children.Add(secret);
+        page.Children.Add(fields);
 
         // Rows of a list ("row"), one focused, with the scroll bar ("bar") beside them.
         Grid list = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 5 * k };
@@ -357,7 +416,7 @@ public partial class ThemeWindow : Window
 
         // Buttons: the focused one in the accent, a little larger; one the pointer is over; one plain; one disabled.
         StackPanel buttons = new() { Orientation = Orientation.Horizontal, Spacing = 12 * k, Margin = new Thickness(0, 6 * k, 0, 0) };
-        buttons.Children.Add(Control(Label("Play", "strong"), "accent", scale: 1.03, width: 160 * k));
+        buttons.Children.Add(Control(Label("Play", "onAccent"), "accent", scale: 1.03, width: 160 * k));
         buttons.Children.Add(Control(Label("Options"), "raised", width: 160 * k));
         buttons.Children.Add(Control(Label("Quit"), "control", width: 160 * k));
         buttons.Children.Add(Box(new TextBlock { Text = "Online", FontSize = 24 * k, HorizontalAlignment = HorizontalAlignment.Center, Foreground = Brush(Rgba("#8f9db870")) }, Brush(Rgba("#27304a70")), width: 160 * k));
@@ -370,7 +429,7 @@ public partial class ThemeWindow : Window
         dialog.Children.Add(Words("Quit the game?", "strong", 30));
         dialog.Children.Add(Words("What isn't saved will be lost.", "text", 24));
         StackPanel answers = new() { Orientation = Orientation.Horizontal, Spacing = 12 * k, HorizontalAlignment = HorizontalAlignment.Right };
-        answers.Children.Add(Control(Label("Quit", "strong"), "accent", scale: 1.03, width: 130 * k));
+        answers.Children.Add(Control(Label("Quit", "onAccent"), "accent", scale: 1.03, width: 130 * k));
         answers.Children.Add(Control(Label("Stay"), "control", width: 130 * k));
         dialog.Children.Add(answers);
         front.Children.Add(Box(dialog, Brush("panel"), radius: 18, padding: new Thickness(32 * k), minHeight: 0));
@@ -389,7 +448,7 @@ public partial class ThemeWindow : Window
             foreach (char key in line)
             {
                 bool focused = key == 'E';
-                row.Children.Add(Box(Label(key.ToString(), focused ? "strong" : "text", 26), Brush(focused ? "accent" : "control"), scale: focused ? 1.03 : 1, width: 48 * k, padding: new Thickness(4 * k, 8 * k), minHeight: 48));
+                row.Children.Add(Box(Label(key.ToString(), focused ? "onAccent" : "text", 26), Brush(focused ? "accent" : "control"), scale: focused ? 1.03 : 1, width: 48 * k, padding: new Thickness(4 * k, 8 * k), minHeight: 48));
             }
             keys.Children.Add(row);
         }
@@ -398,12 +457,68 @@ public partial class ThemeWindow : Window
         toast.HorizontalAlignment = HorizontalAlignment.Center;
         front.Children.Add(toast);
 
-        Grid both = new() { ColumnDefinitions = new ColumnDefinitions("760,*"), ColumnSpacing = 0 };
-        both.Children.Add(new Border { Background = Brush("panel"), CornerRadius = new CornerRadius(18 * k), Padding = new Thickness(24 * k * 1.4), Child = page, Margin = new Thickness(0, 0, 24, 0) });
-        Border shaded = new() { Background = Brush("shade"), CornerRadius = new CornerRadius(18 * k), Padding = new Thickness(24), Child = front };
-        Grid.SetColumn(shaded, 1);
-        both.Children.Add(shaded);
-        Page.Child = both;
+        _pagePart = new Border { Background = Brush("panel"), CornerRadius = new CornerRadius(18 * k), Padding = new Thickness(24 * k * 1.4), Child = page, Width = 760 };
+        _frontPart = new Border { Background = Brush("shade"), CornerRadius = new CornerRadius(18 * k), Padding = new Thickness(24), Child = front, Width = 420 };
+        Place();
+    }
+
+    private Border? _pagePart, _frontPart;
+    private double _zoom;   // 0: fitted
+
+    // The page and what is in front of it side by side, or one over the other, whichever fits the room larger.
+    private void Place()
+    {
+        if (_pagePart is null || _frontPart is null)
+        {
+            return;
+        }
+        Size room = new(Math.Max(100, Scroller.Bounds.Width - 40), Math.Max(100, Scroller.Bounds.Height - 40));
+        double best = 0;
+        bool stacked = false;
+        foreach (bool s in new[] { false, true })
+        {
+            Size size = Arranged(s);
+            double fit = Math.Min(room.Width / size.Width, room.Height / size.Height);
+            if (fit > best)
+            {
+                best = fit;
+                stacked = s;
+            }
+        }
+        StackPanel parts = new() { Orientation = stacked ? Orientation.Vertical : Orientation.Horizontal, Spacing = 24 };
+        Detach();
+        parts.Children.Add(_pagePart);
+        parts.Children.Add(_frontPart);
+        Page.Child = parts;
+        double z = _zoom > 0 ? _zoom : best;
+        Zoomer.LayoutTransform = new ScaleTransform(z, z);
+        _fitted = best;
+    }
+
+    private double _fitted = 1;
+
+    private Size Arranged(bool stacked)
+    {
+        Detach();
+        StackPanel parts = new() { Orientation = stacked ? Orientation.Vertical : Orientation.Horizontal, Spacing = 24 };
+        parts.Children.Add(_pagePart!);
+        parts.Children.Add(_frontPart!);
+        parts.Measure(Size.Infinity);
+        Size size = parts.DesiredSize;
+        parts.Children.Clear();
+        return size;
+    }
+
+    private void Detach()
+    {
+        foreach (Control c in new Control[] { _pagePart!, _frontPart! })
+        {
+            if (c.Parent is Panel p)
+            {
+                p.Children.Remove(c);
+            }
+        }
+        Page.Child = null;
     }
 
     // Each colour as it is drawn: a page over the game (taken as dark), a control over its page.
@@ -411,7 +526,7 @@ public partial class ThemeWindow : Window
     {
         Color behind = Color.FromRgb(13, 18, 32);
         Color panel = Sight.Over(Sight.See(sight, _theme.Get("panel")), behind);
-        Color c = Sight.See(sight, _theme.Get(name));
+        Color c = Sight.See(sight, Named(name));
         return name == "panel" ? panel : Sight.Over(c, panel);
     }
 
@@ -421,7 +536,7 @@ public partial class ThemeWindow : Window
         foreach ((string what, string front, string back, double need) in Reading)
         {
             Color b = Drawn(back, _sight);
-            double ratio = Sight.Contrast(Sight.Over(Sight.See(_sight, _theme.Get(front)), b), b);
+            double ratio = Sight.Contrast(Sight.Over(Sight.See(_sight, Named(front)), b), b);
             ContrastRows.Children.Add(CheckRow(what, $"{ratio:0.0} : 1", ratio >= need, ratio >= need ? $"Needs {need:0.#}" : $"Needs {need:0.#}: {front} on {back}"));
         }
     }
@@ -444,8 +559,8 @@ public partial class ThemeWindow : Window
             foreach ((string what, string front, string back, double need) in Reading)
             {
                 Color under = Drawn(back, kind);
-                double ratio = Sight.Contrast(Sight.Over(Sight.See(kind, _theme.Get(front)), under), under);
-                if (ratio < need && Sight.Contrast(Sight.Over(_theme.Get(front), Drawn(back, Sight.Kinds[0])), Drawn(back, Sight.Kinds[0])) >= need)
+                double ratio = Sight.Contrast(Sight.Over(Sight.See(kind, Named(front)), under), under);
+                if (ratio < need && Sight.Contrast(Sight.Over(Named(front), Drawn(back, Sight.Kinds[0])), Drawn(back, Sight.Kinds[0])) >= need)
                 {
                     wrong.Add($"{what}: {ratio:0.0} : 1");
                 }

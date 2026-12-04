@@ -229,3 +229,6 @@ The engine includes unmodified copies of [AngelScript](https://www.angelcode.com
 [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [glslang](https://github.com/KhronosGroup/glslang), [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross),
 [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers), [volk](https://github.com/zeux/volk), and [libogg](https://github.com/xiph/ogg), [libvorbis](https://github.com/xiph/vorbis) and [Brotli](https://github.com/google/brotli)'s decoder for the cook tool, under their own licences in
 `engine/third_party`, a submodule of its own ([NexgenRedux-ThirdParty](https://github.com/Team-Resurgent/NexgenRedux-ThirdParty)).
+
+The Face screen's head is Female_Adult_07 from Microsoft's [Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox)
+avatar library (MIT License, Copyright (c) 2020 Microsoft), with its ARKit face shapes by Fang Ma and Matias Volonte.

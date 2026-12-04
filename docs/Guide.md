@@ -729,8 +729,9 @@ head.unmorph("jawOpen");                       // back to the animations; unmorp
 Only the vertices a shape moves are kept, whether the file has every vertex or only those (sparse). It works on every
 GPU, the original Xbox too, as bending does: on the CPU, for each model near enough to see. Shapes named as capture
 apps name them (ARKit's 52) drive any face the same way. The **Morphs** screen mixes a blob's shapes by hand and plays
-its own animation of weights; the **Face** screen has a head of 41 such shapes that blinks, glances, follows the
-pointer, plays expressions from its file, wears a mood you mix and talks with what the microphone hears.
+its own animation of weights; the **Face** screen has a head with all 52, Female_Adult_07 of Microsoft's
+[Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) people (MIT), who blinks, glances, follows the pointer,
+plays expressions from her file, wears a mood you mix and talks with what the microphone hears.
 
 ### Tessellation
 

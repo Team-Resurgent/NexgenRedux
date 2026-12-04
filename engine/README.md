@@ -80,6 +80,13 @@ On Windows, with ffmpeg. The app hands over each frame and its sound, so none is
 python tools/record/record.py build/windows/showcase/Release/nexgen.exe demos.mp4 8
 ```
 
+A game whose home screen is the game itself, with no tiles for the demos to go round, is recorded as it plays with `--play`:
+from its home screen for so many seconds, or until it stops itself. Anything after `--` goes to the game (`System::arguments`).
+
+```powershell
+python tools/record/record.py <game>/nexgen.exe flight.mp4 40 --play -- flythrough
+```
+
 ## Cook
 
 `cook --platform xboxog|desktop <media folder> <new folder>` makes a copy of a media folder in which images are BC1 or BC3

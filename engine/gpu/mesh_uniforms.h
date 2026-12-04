@@ -167,7 +167,7 @@ namespace nx::gpu
         u.material[0] = d.metal;
         u.material[1] = d.rough;
         u.material[2] = d.normalStrength;
-        u.material[3] = d.physical ? 1.0f : 0.0f;
+        u.material[3] = d.physical ? (d.skin ? 2.0f : 1.0f) : 0.0f;
         put(u.emissive, d.emissive, d.occlusionStrength);
         u.maps[0] = d.normalMap ? 1.0f : 0.0f;
         u.maps[1] = d.materialMap ? 1.0f : 0.0f;

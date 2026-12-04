@@ -281,6 +281,7 @@ namespace nx::gpu
         // shaders; elsewhere as glow and shine say. Maps as glTF's: its normals, metal in blue and roughness in
         // green, light of its own, and how much light reaches it in red; none for those it hasn't.
         bool physical = false;
+        bool skin = false;       // lit as skin is, light coming out round its edges: a material named "skin..."
         float metal = 0, rough = 1;
         float normalStrength = 1, occlusionStrength = 1;
         Color emissive = { 0, 0, 0, 0 };

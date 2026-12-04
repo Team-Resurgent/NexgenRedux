@@ -904,12 +904,12 @@ def head():
         shapes['eyeLookIn_' + tag] = head_shape(balls=look(-side * 26, 0))
         shapes['eyeLookOut_' + tag] = head_shape(balls=look(side * 26, 0))
 
-    material = lambda rough: {'pbrMetallicRoughness': {'baseColorFactor': [1, 1, 1, 1], 'metallicFactor': 0, 'roughnessFactor': rough}}
+    material = lambda rough, name='': dict({'pbrMetallicRoughness': {'baseColorFactor': [1, 1, 1, 1], 'metallicFactor': 0, 'roughnessFactor': rough}}, **({'name': name} if name else {}))
     face_n = smooth(rest_face.tolist(), face_tris, True)
-    prims = [(rest_face.tolist(), face_n, [list(c) + [1] for c in face_colours], face_tris, material(0.55)),
+    prims = [(rest_face.tolist(), face_n, [list(c) + [1] for c in face_colours], face_tris, material(0.5, 'skin')),
              (rest_balls.tolist(), smooth(rest_balls.tolist(), ball_tris, True), [c + [1] for c in ball_colours], ball_tris, material(0.08)),
              (hair_p.tolist(), smooth(hair_p.tolist(), hair_tris, True), [c + [1] for c in hair_colours], hair_tris, material(0.8)),
-             (neck_p, neck_n, [list(skin) + [1]] * len(neck_p), neck_t, material(0.55))]
+             (neck_p, neck_n, [list(skin) + [1]] * len(neck_p), neck_t, material(0.5, 'skin neck'))]
     E = lambda **kw: {k.replace('__', '_'): v for k, v in kw.items()}
     smile = {'mouthSmile_L': 0.9, 'mouthSmile_R': 0.9, 'cheekSquint_L': 0.5, 'cheekSquint_R': 0.5, 'eyeSquint_L': 0.3, 'eyeSquint_R': 0.3}
     surprise = {'jawOpen': 0.55, 'browInnerUp': 1, 'browOuterUp_L': 1, 'browOuterUp_R': 1, 'eyeWide_L': 1, 'eyeWide_R': 1, 'mouthFunnel': 0.3}

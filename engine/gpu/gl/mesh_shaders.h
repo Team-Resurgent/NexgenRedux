@@ -464,7 +464,14 @@ vec3 litBy(vec3 albedo, vec3 f0, float metal, float a2, float k, vec3 normal, ve
     float seen = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
     vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
     vec3 specular = fresnel * (spread * seen / max(4.0 * nv * nl, 0.0001));
-    return ((1.0 - fresnel) * (1.0 - metal) * albedo + specular * kPi) * light * nl;
+    // Skin: light goes in and comes out further round, red furthest, so its edge between lit and not is soft and warm.
+    vec3 diffuse = vec3(nl);
+    if (material.w > 1.5)
+    {
+        vec3 wrap = vec3(0.5, 0.22, 0.12);
+        diffuse = clamp((dot(normal, way) + wrap) / (1.0 + wrap), 0.0, 1.0) / (1.0 + wrap * 0.5);
+    }
+    return ((1.0 - fresnel) * (1.0 - metal) * albedo * diffuse + specular * kPi * nl) * light;
 }
 
 // How much of the sky a surface shows, all ways at once: Karis's fit.

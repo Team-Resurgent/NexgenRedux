@@ -16,6 +16,7 @@ namespace nx
         int texture;        // in the model, or -1
         bool twoSided;
         bool indoors;       // of a material whose name begins so: the sun doesn't reach it
+        bool skin;          // of a material whose name begins so: lit as skin
         bool see;           // through: drawn after everything solid
         float glow;
         // As glTF's metal and roughness: lit physically where the GPU can. Maps in the model, or -1.

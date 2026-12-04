@@ -295,6 +295,7 @@ namespace nx
 #endif
                 part.twoSided = m->double_sided;
                 part.indoors = m->name && strncmp(m->name, "indoors", 7) == 0;
+                part.skin = m->name && strncmp(m->name, "skin", 4) == 0;
                 part.see = m->alpha_mode == cgltf_alpha_mode_blend;
                 part.glow = m->emissive_factor[0] + m->emissive_factor[1] + m->emissive_factor[2] > 0.1f ? 1.0f : 0.0f;
             }

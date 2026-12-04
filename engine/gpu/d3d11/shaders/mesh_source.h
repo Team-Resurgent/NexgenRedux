@@ -496,7 +496,14 @@ float3 litBy(float3 albedo, float3 f0, float metal, float a2, float k, float3 no
     float seen = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
     float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
     float3 specular = fresnel * (spread * seen / max(4.0 * nv * nl, 0.0001));
-    return ((1.0 - fresnel) * (1.0 - metal) * albedo + specular * kPi) * light * nl;
+    // Skin: light goes in and comes out further round, red furthest, so its edge between lit and not is soft and warm.
+    float3 diffuse = float3(nl, nl, nl);
+    if (material.w > 1.5)
+    {
+        float3 wrap = float3(0.5, 0.22, 0.12);
+        diffuse = saturate((dot(normal, way) + wrap) / (1.0 + wrap)) / (1.0 + wrap * 0.5);
+    }
+    return ((1.0 - fresnel) * (1.0 - metal) * albedo * diffuse + specular * kPi * nl) * light;
 }
 
 // How much of the sky a surface shows, all ways at once: Karis's fit.
@@ -627,7 +634,8 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
         mirrored = lerp(rayColor(place + normal * 0.03, reflect(-toEye, normal), rough), mirrored, smoothstep(0.25, 0.7, rough));
     }
 #endif
-    color += (albedo * (1.0 - metal) * around + mirrored * shown(f0, rough, nv)) * occluded;
+)"
+        R"(    color += (albedo * (1.0 - metal) * around + mirrored * shown(f0, rough, nv)) * occluded;
     float3 own = emissive.rgb;
     if (maps.z > 0.5)
     {
@@ -643,8 +651,7 @@ float4 finish(MeshOut input, float4 base, float glow)
 #endif
     float3 color = base.rgb;
     if (surface.z > 0.5 && material.w > 0.5)
-)"
-        R"(    {
+    {
         color = physical(base.rgb, normalize(input.normal), input.place, input.uv);
     }
     else if (surface.z > 0.5)

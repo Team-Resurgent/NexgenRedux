@@ -611,6 +611,10 @@ metal and roughness, of light of its own, and of how much light reaches it. A po
 (`Space::skyPicture`) or its colours, blurred the rougher it is; a plastic shows a little of it at a slant. The sun and the
 lights near it make highlights that spread as it roughens. Shapes and meshes of your own are lit as `shine` and `glowing` say.
 
+A material whose name begins with `skin` is lit as skin: light goes in and comes out further round, red furthest, so
+the edge between lit and dark is soft and warm rather than a plastic's sharp line. Its highlight is as any other's.
+The **Face** screen's head is so lit.
+
 It is on Windows, Linux, macOS and the Xbox 360. The original Xbox has no shaders for it, nor room for the maps: its models
 are lit as before, and a part with light of its own glows. The **Materials** showcase has plastics and metals from polished
 to rough, and each of the maps.

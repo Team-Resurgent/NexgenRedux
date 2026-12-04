@@ -222,7 +222,7 @@ namespace nx
         return { x * m_scale + m_offsetX, y * m_scale + m_offsetY };
     }
 
-    bool Canvas::effect(const Asset& effect, const float (&values)[16], float time)
+    bool Canvas::effect(const Asset& effect, const float (&values)[gpu::kEffectValues], float time)
     {
         if (m_inTarget)
         {

@@ -1719,6 +1719,121 @@ NX_TEST(regionsComeAndGo)
     NX_EXPECT(memStats(MemTag::Scene).bytes < settled + 64 * 1024);
 }
 
+namespace
+{
+    // A slope that rises to the east, blue to the west of 0 and red to the east.
+    struct Slope
+    {
+        u32 asked = 0, regions = 0;
+        bool gone = false;
+    };
+
+    bool slopeFill(void* user, float x, float z, float spacing, u32 across, float* heights, gpu::Color* colors, bool& colored)
+    {
+        Slope& s = *static_cast<Slope*>(user);
+        s.asked++;
+        s.regions += across > 1;
+        for (u32 j = 0; j < across; j++)
+        {
+            for (u32 i = 0; i < across; i++)
+            {
+                const float px = x + static_cast<float>(i) * spacing, pz = z + static_cast<float>(j) * spacing;
+                heights[j * across + i] = px * 0.1f + pz * 0.05f;
+                colors[j * across + i] = px < 0 ? gpu::Color{ 0, 0, 1, 1 } : gpu::Color{ 1, 0, 0, 1 };
+            }
+        }
+        colored = true;
+        return true;
+    }
+
+    void slopeGone(void* user) { static_cast<Slope*>(user)->gone = true; }
+}
+
+NX_TEST(landComesFromItsSource)
+{
+    Slope slope;
+    {
+        Place p;
+        NX_EXPECT(p.space.makeSourcedLand(slopeFill, &slope, slopeGone, 2, 2));
+        p.space.setCamera({ 0, 10, 0 }, { 0, 0, -10 }, 60);
+        p.step();
+        NX_EXPECT(p.space.regions() >= 4 && slope.regions == p.space.regions());
+        // Between corners as well as on them, and where regions meet.
+        for (float x : { -63.0f, -0.5f, 0.0f, 13.3f, 63.9f, 64.0f })
+        {
+            NX_EXPECT(fabsf(p.space.heightAt(x, 7) - (x * 0.1f + 7 * 0.05f)) < 0.01f);
+        }
+        NX_EXPECT(p.space.groundColor(-10, 5).b > 0.9f && p.space.groundColor(10, 5).r > 0.9f);
+        // Levelled over it, as any land.
+        p.space.flatten(20, 20, 6, 30);
+        NX_EXPECT(fabsf(p.space.heightAt(20, 20) - 30) < 0.01f);
+        // Far from every region: asked for that place alone.
+        const u32 before = slope.asked;
+        NX_EXPECT(fabsf(p.space.heightAt(5000, 0) - 500) < 0.5f && slope.asked > before);
+        NX_EXPECT(!slope.gone);
+        // Other land in its place lets go of it.
+        NX_EXPECT(p.space.makeEndlessLand(3, 2, 20, 0.5f, 2));
+        NX_EXPECT(slope.gone);
+        slope.gone = false;
+        NX_EXPECT(p.space.makeSourcedLand(slopeFill, &slope, slopeGone, 2, 2));
+    }
+    // And so does the space, when it goes.
+    NX_EXPECT(slope.gone);
+}
+
+NX_TEST(scriptsFillTheirOwnLand)
+{
+    Rig r;
+    NX_EXPECT(r.ok);
+    r.platform.extraPath = "showcase/shapes/main.as";
+    r.platform.extraText = R"(
+        class A : Screen
+        {
+            uint filled = 0;
+            void fill(float x, float z, float spacing, uint across, array<float>@ heights, array<Color>@ colors)
+            {
+                filled++;
+                colors.resize(heights.length());
+                for (uint j = 0; j < across; j++)
+                {
+                    for (uint i = 0; i < across; i++)
+                    {
+                        float px = x + i * spacing, pz = z + j * spacing;
+                        heights[j * across + i] = px * 0.1f + pz * 0.05f;
+                        colors[j * across + i] = px < 0 ? Blue : Red;
+                    }
+                }
+            }
+            void onEnter()
+            {
+                Space::endlessLand(LandRegion(this.fill), 2, 2);
+                Space::camera(Vec3(0, 10, 0), Vec3(0, 0, -10));
+            }
+            void update(float dt)
+            {
+                if (filled > 0 && abs(Space::height(13.5f, 7) - (1.35f + 0.35f)) < 0.01f && abs(Space::height(-40, 0) + 4) < 0.01f)
+                    Save::set("done", "y");
+            }
+            void draw(Canvas@ c)
+            {
+                c.design(1280, 720);
+                Space::draw(c);
+            }
+        }
+    )";
+    NX_EXPECT(r.screens.init(r.services, "showcase", "main"));
+    r.step(2);
+    r.screens.push("shapes");
+    for (int i = 0; i < 30 && strcmp(r.save.get("done", ""), "y") != 0; i++)
+    {
+        r.step();
+    }
+    NX_EXPECT(!r.screens.failed() && strcmp(r.save.get("done", ""), "y") == 0);
+    NX_EXPECT(r.device->stats().rejected == 0);
+    r.screens.home();
+    r.step(3);
+}
+
 NX_TEST(thingsComeFromFiles)
 {
     Place p;
@@ -1994,4 +2109,51 @@ NX_TEST(soundsComeFromPlaces)
     loudness();
     NX_EXPECT(!p.rig.audio.playing(voice));
     p.rig.assets.release(asset);
+}
+
+// Copies are sorted into cells of the ground: every copy in exactly one, each cell's ball holding its copies' balls,
+// and still so after one is moved far away.
+NX_TEST(copiesAreSortedIntoCells)
+{
+    Copies c;
+    u32 seed = 3;
+    const auto next = [&] { seed = seed * 1664525 + 1013904223; return static_cast<float>(seed >> 8) / 16777216.0f; };
+    for (u32 i = 0; i < 5000; i++)
+    {
+        gpu::MeshCopy one;
+        one.world = compose({ next() * 400 - 200, next() * 4, next() * 400 - 200 }, Quat::axisAngle({ 0, 1, 0 }, next() * 6.28f), { 1 + next(), 1 + next(), 1 + next() });
+        NX_EXPECT(c.each.push(one));
+    }
+    c.sort({ 0, 1, 0 }, 1.5f);
+    NX_EXPECT(c.sorted);
+    NX_EXPECT(c.cells.count() > 1);
+    const auto holds = [&](u32 index)
+    {
+        const Copies::Ball& cell = c.cells[c.cellOf[index]].ball;
+        const Copies::Ball& one = c.balls[index];
+        const Vec3 d = one.middle - cell.middle;
+        return sqrtf(d.dot(d)) + one.radius <= cell.radius * 1.0001f + 1e-4f;
+    };
+    u32 counted = 0;
+    for (const Copies::Cell& cell : c.cells)
+    {
+        for (u32 k = cell.first; k < cell.first + cell.count; k++)
+        {
+            NX_EXPECT(c.cellOf[c.order[k]] == static_cast<u32>(&cell - c.cells.begin()));
+        }
+        counted += cell.count;
+    }
+    NX_EXPECT(counted == 5000);
+    bool all = true;
+    for (u32 i = 0; i < 5000; i++)
+    {
+        all = all && holds(i);
+    }
+    NX_EXPECT(all);
+    c.each[17].world = compose({ 900, 0, -900 }, Quat(), { 3, 3, 3 });
+    c.moved(17);
+    NX_EXPECT(c.sorted);
+    NX_EXPECT(holds(17));
+    c.changed();
+    NX_EXPECT(!c.sorted);
 }

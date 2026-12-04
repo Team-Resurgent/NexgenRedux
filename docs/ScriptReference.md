@@ -82,7 +82,10 @@ A shader of your own: over the whole picture, on a thing in space, or on what th
 | `bool get_failed() const property` | Whether it could not be loaded, or has a mistake in it, which is in the log. |
 | `bool get_ready() const property` | Whether it has arrived. |
 | `bool get_works() const property` | Whether this GPU can do it. The original Xbox can't. |
-| `void set(uint index, float value)` | Changes one of its sixteen values: 0 to 3 are values[0].x to values[0].w, and so on. |
+| `void set(uint index, float value)` | Changes one of its 32 values: 0 to 3 are values[0].x to values[0].w, and so on to values[7].w. |
+| `void set(uint index, const Vec3 &in value)` | Three of them from index: from a multiple of 4, a float4's xyz. |
+| `void set(uint index, const Color &in value)` | Four of them from index: r, g, b and a. |
+| `void set(uint index, const Quat &in turn)` | A turn, as three float4s from index (a multiple of 4): the xyz of each is where it takes x, y and z. A camera's orientation turns a ray as d.x * values[n].xyz + d.y * values[n + 1].xyz + d.z * values[n + 2].xyz. |
 | `void texture(uint which, Texture@+ picture)` | One of two pictures more for it to read, 1 or 2, as extra1(uv) and extra2(uv) do, repeated: a noise, a palette, a map of flow, a picture drawn into. null for none, which reads white. |
 
 ## Mesh
@@ -1232,6 +1235,12 @@ What a shape does to those before it.
 | `JoinCut` | Is cut out of them. |
 | `JoinKeep` | Keeps only what is in both. |
 
+## LandRegion
+
+`void LandRegion(float x, float z, float spacing, uint across, array<float>@ heights, array<Color>@ colors)`
+
+Fills a region of land the game works out itself: `across` by `across` corners from `x`, `z`, `spacing` metres apart, row by row, into `heights`; and into `colors` too, to colour them itself.
+
 ## Space
 
 The scene in three dimensions: x right, y up, z towards you, in metres. Entities are spawned into it, and it is stepped with the rest of the scene.
@@ -1260,6 +1269,8 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::set_showNavigation(bool) property` | Draws the squares that navigate found can be walked on, in green. |
 | `float Space::get_doppler() property` | How much sounds in space rise as they come closer and fall as they go, as a car or a siren passing does: 0, none, to begin with; 1 as they would. |
 | `void Space::set_doppler(float) property` | How much sounds in space rise as they come closer and fall as they go: 1 as they would, more to make it plain. |
+| `bool Space::get_copyDetail() property` | Whether each copy has a level of detail of its own, by how big it looks, and is left out when too small to see, as an entity of its own is. Off at first: every copy at its entity's level, and all drawn. |
+| `void Space::set_copyDetail(bool) property` | Turns it on or off, at any time. |
 | `bool Space::get_copiesAtOnce() property` | Whether an entity's copies are drawn all at once here, as on Windows, Linux and macOS, or one after another, as on the Xboxes: the same either way, only slower. |
 | `bool Space::get_depthEffects() property` | Whether this GPU can do occlusion, reflections, focus and autoExposure, and depthAt in picture effects: everywhere but the original Xbox. |
 | `void Space::fog(const Color &in color, float start, float end)` | Hides what is far away. |
@@ -1322,9 +1333,10 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::waterWaves(float height = 0.18f, float length = 9, float speed = 1, float choppy = 0.2f)` | How high the waves are, how long from one to the next, how fast as waves that long go, and how sharp their crests: 0 round, 1 pointed. |
 | `void Space::waterColors(const Color &in shallow, const Color &in deep)` | Its colour where it is shallow and where it is deep; alpha is how much it hides. |
 | `void Space::waterFoam(float shore = 1, float crests = 0)` | How much foam where it meets the land, and on the tops of waves. |
-| `void Space::land(uint seed, uint squares, float spacing, float height, float roughness = 0.5, bool island = false)` | Makes hills: so many squares each way (rounded up to a multiple of 64, up to 256), metres to a square, and about how high. An island goes down all round, to below 0. |
+| `void Space::land(uint seed, uint squares, float spacing, float height, float roughness = 0.5, bool island = false)` | Makes hills: so many squares each way (a multiple of 64, up to 256), metres to a square, and about how high. An island goes down all round, to below 0. |
 | `void Space::landFrom(const Pixels@+ heights, float spacing = 1, float height = 20)` | Makes land as a picture says: the brighter, the higher, from 0 to so many metres. A pixel to each square, up to 256 each way, its middle at 0, 0. Raise, flatten and paint it as any land. |
 | `void Space::endlessLand(uint seed, float spacing, float height, float roughness = 0.5, uint reach = 5)` | The same without end: regions of 32 squares are made in the background as the camera comes near, up to so many away, and go when it leaves. |
+| `void Space::endlessLand(LandRegion@ fill, float spacing, uint reach = 5)` | Land without end whose heights the game works out itself, as a planet's: regions of 32 squares come and go as with the other, and each is filled by calling `fill` once. It is given where its first corner is, the metres between corners, and how many corners a side; `heights` has that many squared, row by row, to fill. To colour the land itself, as by biome, fill `colors` the same, or leave it empty for the land's own colours by height. Levelling, sculpting and painting go over it as on any land. |
 | `bool Space::nextRegion(int &out x, int &out z, bool &out arrived)` | A region that has come or gone, or false when there is no more to tell. Ask each update, to put things in those that arrive; make them streamed and they go by themselves. |
 | `float Space::get_regionSize() property` | Metres along a side. Region x, z begins at that many times x and z. |
 | `uint Space::get_regions() property` | How many there are now. |

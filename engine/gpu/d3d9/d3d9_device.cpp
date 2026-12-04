@@ -411,8 +411,8 @@ namespace nx::gpu
                 shading = shading && shading->kind == EffectKind::Drawing && shading->pixel ? shading : nullptr;
                 if (shading)
                 {
-                    static const float kNone[16] = {};
-                    float values[16];
+                    static const float kNone[kEffectValues] = {};
+                    float values[kEffectValues];
                     memcpy(values, draw.values ? draw.values : kNone, sizeof(values));
                     setEffectValues(values, draw.time, {}, false);
                     bindExtras(*shading);
@@ -632,8 +632,8 @@ namespace nx::gpu
                 effect = effect && effect->kind == EffectKind::Surface ? effect : nullptr;
                 if (effect)
                 {
-                    static const float none[16] = {};
-                    setEffectValues(draw.values ? reinterpret_cast<const float(&)[16]>(*draw.values) : none, m_view.time, {}, true);
+                    static const float none[kEffectValues] = {};
+                    setEffectValues(draw.values ? reinterpret_cast<const float(&)[kEffectValues]>(*draw.values) : none, m_view.time, {}, true);
                     bindExtras(*effect);
                     m_device->SetVertexShader(effect->vertex);
                     m_device->SetPixelShader(effect->pixel);
@@ -959,7 +959,7 @@ namespace nx::gpu
                 }
             }
 
-            bool applyEffect(Effect handle, const float (&values)[16], float time, const Scissor& area) override
+            bool applyEffect(Effect handle, const float (&values)[kEffectValues], float time, const Scissor& area) override
             {
                 const EffectSlot* e = m_effects.get(handle);
                 if (!readable() || e == nullptr || e->kind != EffectKind::Picture || !makePost())
@@ -1041,7 +1041,7 @@ namespace nx::gpu
                 const D3DVIEWPORT9 view = area.enabled ? D3DVIEWPORT9{ static_cast<DWORD>(area.x), static_cast<DWORD>(area.y), static_cast<DWORD>(area.width), static_cast<DWORD>(area.height), 0, 1 }
                                                        : D3DVIEWPORT9{ 0, 0, kWidth, kHeight, 0, 1 };
                 // Over the view, from the copy of it, how far away each pixel is, and perhaps a picture more.
-                const auto run = [&](IDirect3DPixelShader9* shader, const float (&values)[16], IDirect3DTexture9* extra, bool copy)
+                const auto run = [&](IDirect3DPixelShader9* shader, const float (&values)[kEffectValues], IDirect3DTexture9* extra, bool copy)
                 {
                     if (copy)
                     {
@@ -1062,7 +1062,7 @@ namespace nx::gpu
                 if (look.occlusion > 0 && spaceShader(0) && spaceShader(1))
                 {
                     // Into the screen, kept, and then the screen as it was times that.
-                    const float values[16] = { look.occlusion, look.occlusionRadius };
+                    const float values[kEffectValues] = { look.occlusion, look.occlusionRadius };
                     copyScreen();
                     run(m_spacePs[0], values, nullptr, false);
                     m_device->Resolve(D3DRESOLVE_RENDERTARGET0, nullptr, m_work, nullptr, 0, 0, nullptr, 1.0f, 0, nullptr);
@@ -1070,12 +1070,12 @@ namespace nx::gpu
                 }
                 if (look.reflections > 0 && spaceShader(2))
                 {
-                    const float values[16] = { look.reflections };
+                    const float values[kEffectValues] = { look.reflections };
                     run(m_spacePs[2], values, nullptr, true);
                 }
                 if (look.focus > 0 && look.focusBlur > 0 && spaceShader(3))
                 {
-                    const float values[16] = { look.focus, look.focusDepth, look.focusFalloff, look.focusBlur * scale, look.bokeh };
+                    const float values[kEffectValues] = { look.focus, look.focusDepth, look.focusFalloff, look.focusBlur * scale, look.bokeh };
                     run(m_spacePs[3], values, nullptr, true);
                 }
                 if (look.exposure > 0 && spaceShader(4) && spaceShader(5))
@@ -1091,7 +1091,7 @@ namespace nx::gpu
                     postState({});
                     const D3DVIEWPORT9 small = { 0, 0, kBloomWidth, kBloomHeight, 0, 1 };
                     m_device->SetViewport(&small);
-                    const float measure[16] = { m_metered ? look.exposureAdapt : 1.0f };
+                    const float measure[kEffectValues] = { m_metered ? look.exposureAdapt : 1.0f };
                     setEffectValues(measure, 0, area, false);
                     m_device->SetTexture(0, m_screenCopy);
                     setSampler(0, D3DTEXF_LINEAR, D3DTADDRESS_CLAMP, false);
@@ -1109,7 +1109,7 @@ namespace nx::gpu
                     release(depth);
                     endPost();
                     m_metered = true;
-                    const float values[16] = { 0, look.exposure, look.exposureRange > 1 ? look.exposureRange : 1 };
+                    const float values[kEffectValues] = { 0, look.exposure, look.exposureRange > 1 ? look.exposureRange : 1 };
                     run(m_spacePs[5], values, m_meter[m_meterAt], false);
                 }
                 else
@@ -1525,34 +1525,36 @@ namespace nx::gpu
             }
 
             // values[0] to [3], the area of the picture it covers, and its size and the time.
-            void setEffectValues(const float (&values)[16], float time, const Scissor& area, bool vertex)
+            void setEffectValues(const float (&values)[kEffectValues], float time, const Scissor& area, bool vertex)
             {
-                float u[36] = {};
+                // values, area, info, then scene, up and sun: as in EffectUniforms.
+                constexpr u32 V = kEffectValues;
+                float u[V + 20] = {};
                 // How a view in space is seen: see EffectUniforms.
-                memcpy(u + 24, m_scene, sizeof(m_scene));
+                memcpy(u + V + 8, m_scene, sizeof(m_scene));
                 if (!m_viewDrawn)
                 {
-                    u[24] = 0;
-                    u[31] = 1e6f;
+                    u[V + 8] = 0;
+                    u[V + 15] = 1e6f;
                 }
                 memcpy(u, values, sizeof(values));
-                u[18] = u[19] = 1;
-                u[20] = static_cast<float>(kWidth);
-                u[21] = static_cast<float>(kHeight);
-                u[22] = time;
+                u[V + 2] = u[V + 3] = 1;
+                u[V + 4] = static_cast<float>(kWidth);
+                u[V + 5] = static_cast<float>(kHeight);
+                u[V + 6] = time;
                 if (area.enabled)
                 {
-                    u[16] = static_cast<float>(area.x) / kWidth;
-                    u[17] = static_cast<float>(area.y) / kHeight;
-                    u[18] = static_cast<float>(area.width) / kWidth;
-                    u[19] = static_cast<float>(area.height) / kHeight;
-                    u[20] = static_cast<float>(area.width);
-                    u[21] = static_cast<float>(area.height);
+                    u[V + 0] = static_cast<float>(area.x) / kWidth;
+                    u[V + 1] = static_cast<float>(area.y) / kHeight;
+                    u[V + 2] = static_cast<float>(area.width) / kWidth;
+                    u[V + 3] = static_cast<float>(area.height) / kHeight;
+                    u[V + 4] = static_cast<float>(area.width);
+                    u[V + 5] = static_cast<float>(area.height);
                 }
-                m_device->SetPixelShaderConstantF(80, u, 9);
+                m_device->SetPixelShaderConstantF(80, u, (V + 20) / 4);
                 if (vertex)
                 {
-                    m_device->SetVertexShaderConstantF(80, u, 9);
+                    m_device->SetVertexShaderConstantF(80, u, (V + 20) / 4);
                 }
             }
 

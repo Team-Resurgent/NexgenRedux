@@ -1389,7 +1389,7 @@ namespace nx::gpu
                 m_effects.remove(handle);
             }
 
-            bool applyEffect(Effect handle, const float (&values)[16], float time, const Scissor& area) override
+            bool applyEffect(Effect handle, const float (&values)[kEffectValues], float time, const Scissor& area) override
             {
                 const EffectSlot* slot = m_effects.get(handle);
                 if (!readable() || slot == nullptr || slot->kind != EffectKind::Picture || !copyTargets())
@@ -1448,7 +1448,7 @@ namespace nx::gpu
                 // Brought back for the screen, within the area: what is outside it was copied in, and is as it was.
                 m_out = m_hdrWas;
                 m_outDirty = true;
-                const float values[16] = { hdr.exposure > 0 ? hdr.exposure : 1 };
+                const float values[kEffectValues] = { hdr.exposure > 0 ? hdr.exposure : 1 };
                 setValues(values, 0, all);
                 pass(shaders12::tonemapPs, sizeof(shaders12::tonemapPs), m_hdr, screenOut(), all, false, area);
             }
@@ -1472,7 +1472,7 @@ namespace nx::gpu
                     return false;
                 }
                 copyScreen();
-                const float values[16] = { strength, static_cast<float>(t->info.width) };
+                const float values[kEffectValues] = { strength, static_cast<float>(t->info.width) };
                 setValues(values, 0, {});
                 bind(1, *t);
                 pass(shaders12::gradePs, sizeof(shaders12::gradePs), m_copy, screenOut(), {}, false, area);
@@ -1492,7 +1492,7 @@ namespace nx::gpu
                 const Scissor all;
                 const auto step = [&](float what, u32 width, u32 height)
                 {
-                    float values[16] = { what, 0, 1, 0, 1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height) };
+                    float values[kEffectValues] = { what, 0, 1, 0, 1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height) };
                     setValues(values, 0, all);
                 };
                 for (u32 i = 0; i < levels; i++)
@@ -1520,7 +1520,7 @@ namespace nx::gpu
                     return false;
                 }
                 const float scale = static_cast<float>(m_height) / 720.0f;
-                const auto run = [&](const void* shader, size_t size, const float (&values)[16], Target* extra)
+                const auto run = [&](const void* shader, size_t size, const float (&values)[kEffectValues], Target* extra)
                 {
                     copyScreen();
                     setValues(values, 0, area);
@@ -1530,7 +1530,7 @@ namespace nx::gpu
                 };
                 if (look.occlusion > 0)
                 {
-                    const float values[16] = { look.occlusion, look.occlusionRadius };
+                    const float values[kEffectValues] = { look.occlusion, look.occlusionRadius };
                     copyScreen();
                     setValues(values, 0, area);
                     seeDepth(nullptr);
@@ -1540,12 +1540,12 @@ namespace nx::gpu
                 }
                 if (look.reflections > 0)
                 {
-                    const float values[16] = { look.reflections };
+                    const float values[kEffectValues] = { look.reflections };
                     run(shaders12::reflectPs, sizeof(shaders12::reflectPs), values, nullptr);
                 }
                 if (look.focus > 0 && look.focusBlur > 0)
                 {
-                    const float values[16] = { look.focus, look.focusDepth, look.focusFalloff, look.focusBlur * scale, look.bokeh };
+                    const float values[kEffectValues] = { look.focus, look.focusDepth, look.focusFalloff, look.focusBlur * scale, look.bokeh };
                     run(shaders12::focusPs, sizeof(shaders12::focusPs), values, nullptr);
                 }
                 if (look.exposure > 0)
@@ -1556,7 +1556,7 @@ namespace nx::gpu
                     setValues(measure, 0, area);
                     pass(shaders12::meterPs, sizeof(shaders12::meterPs), m_copy, outOf(m_meter), {}, false, {}, Blend::Alpha);
                     m_metered = true;
-                    const float values[16] = { 0, look.exposure, look.exposureRange > 1 ? look.exposureRange : 1 };
+                    const float values[kEffectValues] = { 0, look.exposure, look.exposureRange > 1 ? look.exposureRange : 1 };
                     run(shaders12::exposePs, sizeof(shaders12::exposePs), values, &m_meter);
                 }
                 else
@@ -3584,7 +3584,7 @@ namespace nx::gpu
                 const Scissor all;
                 const auto step = [&](float what, u32 width, u32 height, float amount)
                 {
-                    float values[16] = { what, threshold, amount, 0, spread / static_cast<float>(width), spread / static_cast<float>(height) };
+                    float values[kEffectValues] = { what, threshold, amount, 0, spread / static_cast<float>(width), spread / static_cast<float>(height) };
                     setValues(values, 0, all);
                 };
                 for (u32 i = 0; i < kBlurs; i++)

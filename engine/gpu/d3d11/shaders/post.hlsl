@@ -2,7 +2,7 @@
 
 cbuffer EffectValues : register(b3)
 {
-    float4 values[4];            // what to do, threshold, strength; the size of a step
+    float4 values[8];            // what to do, threshold, strength; the size of a step
     float4 effectArea;
     float4 effectInfo;
     float4 effectScene;

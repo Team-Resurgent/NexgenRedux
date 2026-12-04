@@ -1258,7 +1258,7 @@ void main()
                 }
             }
 
-            bool applyEffect(Effect handle, const float (&values)[16], float time, const Scissor& area) override
+            bool applyEffect(Effect handle, const float (&values)[kEffectValues], float time, const Scissor& area) override
             {
                 const EffectSlot* slot = m_effects.get(handle);
                 if (!readable() || slot == nullptr || slot->kind != EffectKind::Picture || !copyTargets())
@@ -1285,7 +1285,7 @@ void main()
                 const Scissor all;
                 const auto step = [&](float what, u32 width, u32 height)
                 {
-                    float values[16] = { what, 0, 1, 0, 1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height) };
+                    float values[kEffectValues] = { what, 0, 1, 0, 1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height) };
                     setValues(values, 0, all);
                 };
                 for (u32 i = 0; i < levels; i++)
@@ -1312,7 +1312,7 @@ void main()
                     return false;
                 }
                 const float scale = static_cast<float>(m_height) / 720.0f;
-                const auto run = [&](u32 which, const float (&values)[16], GLuint extra)
+                const auto run = [&](u32 which, const float (&values)[kEffectValues], GLuint extra)
                 {
                     copyPicture();
                     setValues(values, 0, area);
@@ -1321,7 +1321,7 @@ void main()
                 };
                 if (look.occlusion > 0)
                 {
-                    const float values[16] = { look.occlusion, look.occlusionRadius };
+                    const float values[kEffectValues] = { look.occlusion, look.occlusionRadius };
                     copyPicture();
                     setValues(values, 0, area);
                     seeDepth(0);
@@ -1330,12 +1330,12 @@ void main()
                 }
                 if (look.reflections > 0)
                 {
-                    const float values[16] = { look.reflections };
+                    const float values[kEffectValues] = { look.reflections };
                     run(2, values, 0);
                 }
                 if (look.focus > 0 && look.focusBlur > 0)
                 {
-                    const float values[16] = { look.focus, look.focusDepth, look.focusFalloff, look.focusBlur * scale, look.bokeh };
+                    const float values[kEffectValues] = { look.focus, look.focusDepth, look.focusFalloff, look.focusBlur * scale, look.bokeh };
                     run(3, values, 0);
                 }
                 if (look.exposure > 0)
@@ -1346,7 +1346,7 @@ void main()
                     setValues(measure, 0, area);
                     pass(m_spacePrograms[4], m_copy, m_meter.target, {}, 1, 1, false, {}, true);
                     m_metered = true;
-                    const float values[16] = { 0, look.exposure, look.exposureRange > 1 ? look.exposureRange : 1 };
+                    const float values[kEffectValues] = { 0, look.exposure, look.exposureRange > 1 ? look.exposureRange : 1 };
                     run(5, values, m_meter.texture);
                 }
                 else
@@ -1492,7 +1492,7 @@ void main()
                 {
                     const auto step = [&](float what, u32 width, u32 height, float strength)
                     {
-                        float values[16] = { what, hdr.threshold, strength, 0, hdr.spread / static_cast<float>(width), hdr.spread / static_cast<float>(height) };
+                        float values[kEffectValues] = { what, hdr.threshold, strength, 0, hdr.spread / static_cast<float>(width), hdr.spread / static_cast<float>(height) };
                         setValues(values, 0, all);
                     };
                     for (u32 i = 0; i < kBlurs; i++)
@@ -1509,7 +1509,7 @@ void main()
                     pass(m_blurProgram, m_blurs[0].texture, m_hdrTarget, all, m_width, m_height, true, area);
                 }
                 m_target = m_hdrWas;
-                const float values[16] = { hdr.exposure > 0 ? hdr.exposure : 1 };
+                const float values[kEffectValues] = { hdr.exposure > 0 ? hdr.exposure : 1 };
                 setValues(values, 0, all);
                 pass(m_tonemapProgram, m_hdrColor, m_target, all, m_width, m_height, false, area);
             }
@@ -1773,7 +1773,7 @@ void main()
                 const Scissor all;
                 const auto step = [&](float what, u32 width, u32 height, float strength)
                 {
-                    float values[16] = { what, bloom.threshold, strength, 0, bloom.spread / static_cast<float>(width), bloom.spread / static_cast<float>(height) };
+                    float values[kEffectValues] = { what, bloom.threshold, strength, 0, bloom.spread / static_cast<float>(width), bloom.spread / static_cast<float>(height) };
                     setValues(values, 0, all);
                 };
                 for (u32 i = 0; i < kBlurs; i++)
@@ -1811,7 +1811,7 @@ void main()
                     }
                 }
                 copyPicture();
-                const float values[16] = { strength, static_cast<float>(t->info.width) };
+                const float values[kEffectValues] = { strength, static_cast<float>(t->info.width) };
                 setValues(values, 0, {});
                 gl.ActiveTexture(GL_TEXTURE2);
                 gl.BindTexture(GL_TEXTURE_3D, t->texture);

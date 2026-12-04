@@ -1121,7 +1121,7 @@ namespace nx::gpu
                 }
             }
 
-            bool applyEffect(Effect handle, const float (&values)[16], float time, const Scissor& area) override
+            bool applyEffect(Effect handle, const float (&values)[kEffectValues], float time, const Scissor& area) override
             {
                 const EffectSlot* slot = m_effects.get(handle);
                 if (!readable() || slot == nullptr || slot->kind != EffectKind::Picture || !copyTargets())
@@ -1192,7 +1192,7 @@ namespace nx::gpu
                 {
                     const auto step = [&](float what, u32 width, u32 height, float strength)
                     {
-                        float values[16] = { what, hdr.threshold, strength, 0, hdr.spread / static_cast<float>(width), hdr.spread / static_cast<float>(height) };
+                        float values[kEffectValues] = { what, hdr.threshold, strength, 0, hdr.spread / static_cast<float>(width), hdr.spread / static_cast<float>(height) };
                         setValues(values, 0, all);
                     };
                     for (u32 i = 0; i < kBlurs; i++)
@@ -1210,7 +1210,7 @@ namespace nx::gpu
                 }
                 // Brought back for the screen, within the area: what is outside it was copied in, and is as it was.
                 m_colorView = m_hdrWas;
-                const float values[16] = { hdr.exposure > 0 ? hdr.exposure : 1 };
+                const float values[kEffectValues] = { hdr.exposure > 0 ? hdr.exposure : 1 };
                 setValues(values, 0, all);
                 pass(m_tonemapPs, m_hdr.view, m_colorView, all, m_width, m_height, false, area);
                 m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
@@ -1418,7 +1418,7 @@ namespace nx::gpu
                 const Scissor all;
                 const auto step = [&](float what, u32 width, u32 height, float strength)
                 {
-                    float values[16] = { what, bloom.threshold, strength, 0, bloom.spread / static_cast<float>(width), bloom.spread / static_cast<float>(height) };
+                    float values[kEffectValues] = { what, bloom.threshold, strength, 0, bloom.spread / static_cast<float>(width), bloom.spread / static_cast<float>(height) };
                     setValues(values, 0, all);
                 };
                 for (u32 i = 0; i < kBlurs; i++)
@@ -1445,7 +1445,7 @@ namespace nx::gpu
                     return false;
                 }
                 m_context->CopyResource(m_copy, m_color);
-                const float values[16] = { strength, static_cast<float>(t->info.width) };
+                const float values[kEffectValues] = { strength, static_cast<float>(t->info.width) };
                 setValues(values, 0, {});
                 m_context->PSSetShaderResources(1, 1, &t->view);
                 pass(m_gradePs, m_copyView, m_colorView, {}, m_width, m_height, false, area);
@@ -1467,7 +1467,7 @@ namespace nx::gpu
                 const Scissor all;
                 const auto step = [&](float what, u32 width, u32 height)
                 {
-                    float values[16] = { what, 0, 1, 0, 1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height) };
+                    float values[kEffectValues] = { what, 0, 1, 0, 1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height) };
                     setValues(values, 0, all);
                 };
                 for (u32 i = 0; i < levels; i++)
@@ -1495,7 +1495,7 @@ namespace nx::gpu
                     return false;
                 }
                 const float scale = static_cast<float>(m_height) / 720.0f;
-                const auto run = [&](ID3D11PixelShader* shader, const float (&values)[16], ID3D11ShaderResourceView* extra)
+                const auto run = [&](ID3D11PixelShader* shader, const float (&values)[kEffectValues], ID3D11ShaderResourceView* extra)
                 {
                     m_context->CopyResource(m_copy, m_color);
                     setValues(values, 0, area);
@@ -1505,7 +1505,7 @@ namespace nx::gpu
                 };
                 if (look.occlusion > 0)
                 {
-                    const float values[16] = { look.occlusion, look.occlusionRadius };
+                    const float values[kEffectValues] = { look.occlusion, look.occlusionRadius };
                     m_context->CopyResource(m_copy, m_color);
                     setValues(values, 0, area);
                     seeDepth(nullptr);
@@ -1515,12 +1515,12 @@ namespace nx::gpu
                 }
                 if (look.reflections > 0)
                 {
-                    const float values[16] = { look.reflections };
+                    const float values[kEffectValues] = { look.reflections };
                     run(m_reflectPs, values, nullptr);
                 }
                 if (look.focus > 0 && look.focusBlur > 0)
                 {
-                    const float values[16] = { look.focus, look.focusDepth, look.focusFalloff, look.focusBlur * scale, look.bokeh };
+                    const float values[kEffectValues] = { look.focus, look.focusDepth, look.focusFalloff, look.focusBlur * scale, look.bokeh };
                     run(m_focusPs, values, nullptr);
                 }
                 if (look.exposure > 0)
@@ -1531,7 +1531,7 @@ namespace nx::gpu
                     setValues(measure, 0, area);
                     pass(m_meterPs, m_copyView, m_meter.target, {}, 1, 1, false, {}, m_meshBlend[1]);
                     m_metered = true;
-                    const float values[16] = { 0, look.exposure, look.exposureRange > 1 ? look.exposureRange : 1 };
+                    const float values[kEffectValues] = { 0, look.exposure, look.exposureRange > 1 ? look.exposureRange : 1 };
                     run(m_exposePs, values, m_meter.view);
                 }
                 else

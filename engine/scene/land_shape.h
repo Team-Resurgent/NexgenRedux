@@ -32,9 +32,11 @@ namespace nx
         // Its colour there, by height and steepness.
         gpu::Color color(float heightThere, const Vec3& normal, float x, float z) const;
 
+        // A height, flattened where the land was levelled.
+        float levelled(float level, int x, int z) const;
+
     private:
         // How high the picture says a corner is, 0 to 1: between its pixels, its edge on beyond it.
         float pictureHeight(int x, int z) const;
-        float levelled(float level, int x, int z) const;
     };
 }

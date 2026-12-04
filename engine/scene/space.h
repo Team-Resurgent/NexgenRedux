@@ -96,7 +96,7 @@ namespace nx
         Asset* asset;
         Assets* owner;
         int refs;
-        float values[16];
+        float values[gpu::kEffectValues];
 
         void addRef() { refs++; }
         void release()
@@ -142,7 +142,7 @@ namespace nx
         }
         void set(u32 index, float value)
         {
-            if (index < 16)
+            if (index < gpu::kEffectValues)
             {
                 values[index] = value;
             }
@@ -177,11 +177,43 @@ namespace nx
     {
         static constexpr u32 kMost = 65536;
         GrowArray<gpu::MeshCopy, MemTag::General> each;   // its world from the entity's, and its tint
-        GrowArray<gpu::MeshCopy, MemTag::Frame> seen;     // those in view now, in the world
+        GrowArray<gpu::MeshCopy, MemTag::Frame> seen[3];  // those in view now, in the world, at each level of detail
+        u32 seenStamp = 0;    // the drawing they were sorted for
         Vec3 middle;          // a ball round all of them, from the entity
         float radius = 0;
         float madeFor = -1;   // the radius of one, as it was when the ball was made
         bool stale = true;
+
+        // Sorted into cells of the ground, so that a cell out of view is passed over whole: each copy's ball, which
+        // cell it is in, and the copies of each cell together. Made again when copies come or go, or the look does.
+        struct Ball
+        {
+            Vec3 middle;
+            float radius;
+        };
+        struct Cell
+        {
+            Ball ball;
+            u32 first, count;
+        };
+        GrowArray<Ball, MemTag::General> balls;
+        GrowArray<u32, MemTag::General> cellOf;
+        GrowArray<u32, MemTag::General> order;
+        GrowArray<Cell, MemTag::General> cells;
+        Vec3 lookMiddle;        // of one copy's look, when they were made
+        float lookRadius = -1;
+        bool sorted = false;
+
+        // Copies came or went.
+        void changed()
+        {
+            stale = true;
+            sorted = false;
+        }
+        // One moved, turned or was resized: its ball, its cell's and the one round all of them grow to hold it.
+        void moved(u32 index);
+        // Sorts them into cells, for a look this big.
+        void sort(const Vec3& look, float lookRadius);
     };
 
     struct Appearance
@@ -478,6 +510,10 @@ namespace nx
         // Further than this, things that ask for it are drawn as a picture of themselves; 0: never.
         void setImpostors(float distance) { m_impostorFar = distance > 0 ? distance : 0; }
         float impostors() const { return m_impostorFar; }
+        // Whether each copy has a level of detail of its own, and is left out when too small to see, as an entity is.
+        // Off: every copy at its entity's level, and all of them drawn.
+        void setCopyDetail(bool on) { m_copyDetail = on; }
+        bool copyDetail() const { return m_copyDetail; }
         void setImpostor(u32 id, bool on);
         void setSprite(u32 id, Asset* sheet, u32 angles, u32 frames);
         void setSpriteFrame(u32 id, u32 frame);
@@ -538,6 +574,12 @@ namespace nx
         // The same without end: regions of 32 squares are made as the camera comes near, and go as it
         // leaves. Reach is how many regions away.
         bool makeEndlessLand(u32 seed, float spacing, float height, float roughness, u32 reach);
+        // Land without end that a game works out itself, as a planet's: for each region, the source is given the place
+        // of its first corner, the metres between corners and how many corners a side, and fills their heights, row
+        // by row; and their colours too, setting colored, or the land's own colours by height are used. letGo is
+        // called once it is no longer needed. It is asked on this thread, a region at a time.
+        using LandSource = bool (*)(void* user, float x, float z, float spacing, u32 across, float* heights, gpu::Color* colors, bool& colored);
+        bool makeSourcedLand(LandSource source, void* user, void (*letGo)(void*), float spacing, u32 reach);
         // What has come or gone since it was last asked. False when there is no more.
         bool nextRegion(int& x, int& z, bool& arrived);
         float regionSize() const { return static_cast<float>(kChunk) * m_shape.spacing; }
@@ -573,6 +615,8 @@ namespace nx
         bool hasLand() const { return m_landOn; }
         // Of the land or the ground; far below if there is neither.
         float heightAt(float x, float z) const;
+        // The land's colour there, as it is drawn: by height, from its source, or painted.
+        gpu::Color groundColor(float x, float z) const;
         Vec3 normalAt(float x, float z) const;
         float landSize() const { return static_cast<float>(m_shape.squares) * m_shape.spacing; }
 
@@ -726,6 +770,7 @@ namespace nx
             gpu::Mesh mesh;
             float low, high;
             bool changed;
+            gpu::Color* colors;    // as heights, where the land's source gave its own; else null
         };
 
 
@@ -844,9 +889,16 @@ namespace nx
         void boundsOf(const Appearance& a, const Mat4& world, Vec3& middle, float& radius) const;
         void oneBounds(const Appearance& a, const Mat4& world, Vec3& middle, float& radius) const;
         // A draw of it: once, or at each of its copies in view.
-        void drawEach(const Appearance& a, const gpu::MeshDraw& draw, bool shadow);
+        void drawEach(const Appearance& a, const gpu::MeshDraw& draw, bool shadow, const ModelPart* part, u32 detail);
         Frustum m_seeing = {};
         bool m_seeingSet = false;
+        float m_seeingTall = 1;
+        u32 m_drawStamp = 0;
+        // While shadows are drawn: what they fall round, and how far; copies beyond it are left out.
+        Vec3 m_shadowFocus;
+        float m_shadowReach = 0;
+        // How big on the picture (radius over half its height) something must be for each finer level of detail.
+        static constexpr float kDetailEnough[2] = { 0.16f, 0.05f };
         void drawBlobs(const gpu::View& view, const Frustum& frustum);
         void emitParticles(float dt);
         void moveParticles(float dt) { m_particles.move(m_world, m_gravity, dt); }
@@ -861,7 +913,8 @@ namespace nx
 
         // land.cpp
         void buildChunk(Chunk& chunk);
-        float generate(int x, int z) const { return m_shape.generate(x, z) + sculpted(x, z); }
+        float generate(int x, int z) const;
+        void letGoOfSource();
         float corner(int x, int z) const;
         bool addChunk(int x, int z);
         void fillChunk(Chunk& chunk);
@@ -918,7 +971,6 @@ namespace nx
         void traceVoxels();
         u32 touchVoxels(const Rigid& a, Contact (&contacts)[4]) const;
         float rayVoxels(const Vec3& from, const Vec3& way, int (&cell)[3], Vec3& normal) const { return m_voxels.ray(from, way, cell, normal); }
-        gpu::Color groundColor(float x, float z) const;
         const Impostor* impostorOf(Asset* model);
         void pruneImpostors();
         bool card(const Appearance& a, const Mat4& world, const gpu::View& view);
@@ -1076,6 +1128,7 @@ namespace nx
         GrowArray<Impostor> m_impostorList;
         u32 m_impostorTick = 0;   // drawCards so far
         float m_impostorFar = 0;
+        bool m_copyDetail = false;
         GrowArray<CardBatch> m_batches;
         GrowArray<Card> m_cards;
         u32 m_cardsDrawn = 0;
@@ -1123,6 +1176,9 @@ namespace nx
         float m_exposureSpeed = 2;
         u32 m_reach = 0, m_regionsWaiting = 0;
         LandShape m_shape;
+        LandSource m_source = nullptr;
+        void* m_sourceUser = nullptr;
+        void (*m_sourceLetGo)(void*) = nullptr;
         GrowArray<Chunk> m_chunks;
         u16 m_table[32 * 32] = {};   // of regions, by the last bits of where they are; 0 is none
         LandEdits m_landEdits;

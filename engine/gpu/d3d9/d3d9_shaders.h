@@ -508,12 +508,12 @@ float4 gradePs(float2 at : TEXCOORD0) : COLOR0
 
     // The words of an effect (see gpu/effect_source.h), here.
     inline const char kEffectWords[] = R"(
-float4 values[4] : register(c80);
-float4 effectArea : register(c84);
-float4 effectInfo : register(c85);
-float4 effectScene : register(c86);
-float4 effectUp : register(c87);
-float4 effectSun : register(c88);
+float4 values[8] : register(c80);
+float4 effectArea : register(c88);
+float4 effectInfo : register(c89);
+float4 effectScene : register(c90);
+float4 effectUp : register(c91);
+float4 effectSun : register(c92);
 #define size effectInfo.xy
 #define time effectInfo.z
 #define sunPlace effectSun.xy

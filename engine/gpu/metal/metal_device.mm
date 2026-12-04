@@ -758,7 +758,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 }
             }
 
-            bool applyEffect(Effect handle, const float (&values)[16], float time, const Scissor& area) override
+            bool applyEffect(Effect handle, const float (&values)[kEffectValues], float time, const Scissor& area) override
             {
                 const EffectSlot* slot = m_effects.get(handle);
                 if (!readable() || slot == nullptr || slot->kind != EffectKind::Picture)
@@ -849,7 +849,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         return false;
                     }
                     copyPicture();
-                    const float values[16] = { strength, static_cast<float>(t->info.width) };
+                    const float values[kEffectValues] = { strength, static_cast<float>(t->info.width) };
                     Images images = imagesOf(m_copy);
                     images.set(6, t->texture, sampler(Filter::Linear, Wrap::Clamp, 0, false));
                     pass(m_passes[static_cast<u32>(Pass::Grade)], images, setValues(values, 0, {}), nullptr, {}, kReplace, area);
@@ -874,7 +874,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     }
                     const float scale = static_cast<float>(m_height) / 720.0f;
                     const auto shadersOf = [&](Pass which) -> const Shaders& { return m_passes[static_cast<u32>(which)]; };
-                    const auto run = [&](Pass which, const float (&values)[16], const Work* extra)
+                    const auto run = [&](Pass which, const float (&values)[kEffectValues], const Work* extra)
                     {
                         copyPicture();
                         const u32 at = setValues(values, 0, area);
@@ -883,7 +883,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     };
                     if (look.occlusion > 0)
                     {
-                        const float values[16] = { look.occlusion, look.occlusionRadius };
+                        const float values[kEffectValues] = { look.occlusion, look.occlusionRadius };
                         copyPicture();
                         const u32 at = setValues(values, 0, area);
                         seeDepth();
@@ -892,12 +892,12 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     }
                     if (look.reflections > 0)
                     {
-                        const float values[16] = { look.reflections };
+                        const float values[kEffectValues] = { look.reflections };
                         run(Pass::Reflect, values, nullptr);
                     }
                     if (look.focus > 0 && look.focusBlur > 0)
                     {
-                        const float values[16] = { look.focus, look.focusDepth, look.focusFalloff, look.focusBlur * scale, look.bokeh };
+                        const float values[kEffectValues] = { look.focus, look.focusDepth, look.focusFalloff, look.focusBlur * scale, look.bokeh };
                         run(Pass::Focus, values, nullptr);
                     }
                     if (look.exposure > 0)
@@ -906,7 +906,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         copyPicture();
                         pass(shadersOf(Pass::Meter), spaceImages(nullptr), setValues(measure, 0, area), &m_meter, {}, kMix);
                         m_metered = true;
-                        const float values[16] = { 0, look.exposure, look.exposureRange > 1 ? look.exposureRange : 1 };
+                        const float values[kEffectValues] = { 0, look.exposure, look.exposureRange > 1 ? look.exposureRange : 1 };
                         run(Pass::Expose, values, &m_meter);
                     }
                     else
@@ -954,7 +954,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     {
                         spill(m_hdr, &m_hdr, hdr.threshold, hdr.spread, hdr.bloom, area);
                     }
-                    const float values[16] = { hdr.exposure > 0 ? hdr.exposure : 1 };
+                    const float values[kEffectValues] = { hdr.exposure > 0 ? hdr.exposure : 1 };
                     pass(m_passes[static_cast<u32>(Pass::Tonemap)], imagesOf(m_hdr), setValues(values, 0, {}), nullptr, {}, kReplace, area);
                 }
             }
@@ -2952,7 +2952,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 const Scissor all;
                 const auto step = [&](float what, u32 width, u32 height, float amount)
                 {
-                    const float values[16] = { what, threshold, amount, 0, spread / static_cast<float>(width), spread / static_cast<float>(height) };
+                    const float values[kEffectValues] = { what, threshold, amount, 0, spread / static_cast<float>(width), spread / static_cast<float>(height) };
                     return setValues(values, 0, all);
                 };
                 const Shaders& blurs = m_passes[static_cast<u32>(Pass::Blur)];

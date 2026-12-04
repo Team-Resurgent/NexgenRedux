@@ -654,6 +654,11 @@ picture, its effect, its shadow. Those out of view are left out. They are far ch
 entity's copies are drawn all at once (`Space::copiesAtOnce`); on the Xboxes one after another. They don't collide: give a
 few entities of their own colliders where things must stop. The **Copies** showcase is a wood of them.
 
+They are kept in cells of the ground, so a cell out of view is passed over whole, and shadows leave out those beyond where
+they fall: on a desktop GPU 100,000 trees draw in about 7 ms a frame, 200,000 in about 20. Up to 65,536 to an entity; a forest is a few
+entities. `Space::copyDetail = true` gives each copy a level of detail of its own, as an entity of its own has, and leaves
+out those too small to see; off at first, so every copy is drawn as its entity is.
+
 ### Mixing animations
 
 `animate` plays one animation at a time. A model can do more:
@@ -793,6 +798,22 @@ while (Space::nextRegion(x, z, arrived))
     if (arrived)
         Space::load("asset:region_" + x + "_" + z + ".json", Vec3(), true);   // true: streamed
 ```
+
+The land itself may be the game's own: give `endlessLand` a function that fills a region from a height it works out, a
+planet's or any other, and it is called once for each region as it comes, on the main thread:
+
+```cpp
+void fill(float x, float z, float spacing, uint across, array<float>@ heights, array<Color>@ colors)
+{
+    for (uint j = 0; j < across; j++)
+        for (uint i = 0; i < across; i++)
+            heights[j * across + i] = height(x + i * spacing, z + j * spacing);
+    // colors: leave it empty to be coloured by height, or give one for each corner
+}
+Space::endlessLand(fill, 2);       // corners 2 metres apart, regions within 5 of the camera
+```
+
+`heightAt`, `groundColor`, flats and hand edits work on it as on the other.
 
 A region may come from a file, or be made up from its numbers so that it is the same each time. A file lists entities:
 
@@ -1245,7 +1266,7 @@ gives false and things are drawn as they are.
 |---|---|
 | `picture(uv)` | The picture so far, anywhere; `uv` is 0 to 1 from the top left |
 | `size`, `time` | Of the picture in pixels, and seconds |
-| `values[0]` to `values[3]` | Sixteen numbers, set with `Effect::set` |
+| `values[0]` to `values[7]` | 32 numbers, set with `Effect::set`: one at a time, or a `Vec3`, a `Color` or a `Quat` from one on |
 | `extra1(uv)`, `extra2(uv)` | Its two pictures more, from `Effect::texture`, repeated; white if not given |
 | `depthAt(uv)` | After `Space::draw`, how far away what is there is, in metres; `farthest` for the sky |
 | `sunPlace`, `sunInFront` | Where the sun is, 0 to 1 across the view, and 1 if it is ahead of the camera |
@@ -1253,6 +1274,42 @@ gives false and things are drawn as they are.
 
 The last three rows are on GPUs where `Space::depthEffects`: Windows, Linux, macOS, the Xbox One and the Xbox 360. They are enough for god rays,
 fog by distance, outlines where things meet and the like: `shared:effect/rays.fx` is god rays, written that way.
+
+`set(n, turn)` with a `Quat` fills three rows from `n` (a multiple of 4) with where it takes x, y and z, so a shader can turn a ray
+as the camera is turned: a sky, a planet, clouds drawn by marching rays.
+
+```cpp
+sky.set(0, lookRotation(target - eye));   // values[0] to values[2], as the camera is turned
+sky.set(12, sunWay);               // values[3].xyz
+sky.set(16, steps);                // values[4].x: how fine, from the game's own settings
+```
+
+```hlsl
+float3 ray = way.x * values[0].xyz + way.y * values[1].xyz + way.z * values[2].xyz;
+```
+
+### Drawn at less than full size
+
+An effect that makes its whole picture itself, as a sky or a planet marched through ray by ray, can be drawn into a smaller
+picture and then stretched over the screen: a quarter as many pixels at half the size each way. Inside a picture, `size` and `place`
+are its own, so the effect needs no change:
+
+```cpp
+void draw(Canvas@ c)
+{
+    uint w = uint(c.width * scale), h = uint(c.height * scale);   // scale from the game's settings: 1 is full size
+    if (small is null || uint(small.width) != w || uint(small.height) != h)
+        @small = Assets::picture(w, h);                          // made again whenever the setting changes
+    c.beginPicture(small);
+    c.useEffect(sky);
+    c.rect(0, 0, w, h, White);
+    c.useEffect(null);
+    c.endPicture();
+    c.image(small, 0, 0, c.width, c.height);
+}
+```
+
+Nothing is made smaller unless the game asks: it keeps the player's choice in its own settings and can change it while it runs.
 
 It is written as HLSL is, and every number with a point in it. `float2` to `float4`, `lerp`, `frac`, `saturate` and `fmod` have their
 OpenGL names put in for you; keep to what both have. Don't name anything `out`, `in`, `sample`, `texture`, `step`, `distance`, `effectExtra1`, `effectExtra2` or any

@@ -85,8 +85,11 @@ namespace nx
     gpu::Color Space::groundColor(float x, float z) const
     {
         const Vec3 n = normalAt(x, z);
-        gpu::Color c = landColor(heightAt(x, z), n, x, z);
         const int ix = static_cast<int>(floorf(x / m_shape.spacing + 0.5f)), iz = static_cast<int>(floorf(z / m_shape.spacing + 0.5f));
+        // The nearest corner's own colour, where the land's source gave one.
+        const Chunk* there = chunkAt(ix >> 5, iz >> 5);
+        gpu::Color c = there && there->colors ? there->colors[static_cast<u32>(iz - there->z * 32 + 1) * kRow + static_cast<u32>(ix - there->x * 32 + 1)]
+                                              : landColor(heightAt(x, z), n, x, z);
         if (const u8* paint = painted(ix, iz))
         {
             const float t = static_cast<float>(paint[3]) / 255;

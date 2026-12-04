@@ -80,7 +80,7 @@ namespace nx::gpu
         return inFrame && !intoPicture && !smoothing && !shadowing;
     }
 
-    // An effect's block (see EffectUniforms): its sixteen values (none: all 0), the time, the part of a target so big that
+    // An effect's block (see EffectUniforms): its kEffectValues values (none: all 0), the time, the part of a target so big that
     // it covers (not enabled: all of it), and what it is told of the last view drawn on it (scene, from fillScene). With no
     // view drawn, it sees no depth, and everything is as far as can be.
     inline void fillEffect(shaders::EffectUniforms& u, const float* values, float time, const Scissor& area, u32 width, u32 height,

@@ -1063,7 +1063,7 @@ namespace nx::gpu
 
             void destroyEffect(Effect effect) override { m_effects.remove(effect); }
 
-            bool applyEffect(Effect effect, const float (&values)[16], float time, const Scissor& area) override
+            bool applyEffect(Effect effect, const float (&values)[kEffectValues], float time, const Scissor& area) override
             {
                 const EffectSlot* e = m_effects.get(effect);
                 if (!readable() || e == nullptr || !makeCopy())
@@ -2090,7 +2090,7 @@ namespace nx::gpu
             void drawStandIn(const MeshDraw& draw, const MeshSlot& m, u32 count, StandIn kind)
             {
                 makePatterns();
-                const float none[16] = {};
+                const float none[kEffectValues] = {};
                 const float* v = draw.values ? draw.values : none;
                 const float time = m_view.time;
                 m_device->SetPixelShader(0);

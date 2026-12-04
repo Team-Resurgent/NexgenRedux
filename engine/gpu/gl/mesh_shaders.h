@@ -735,7 +735,7 @@ layout(location = 0) out vec4 result;
 in vec2 at;
 layout(std140) uniform EffectValues
 {
-    vec4 values[4];
+    vec4 values[8];
     vec4 effectArea;
     vec4 effectInfo;
 };
@@ -768,7 +768,7 @@ layout(location = 0) out vec4 result;
 in vec2 at;
 layout(std140) uniform EffectValues
 {
-    vec4 values[4];
+    vec4 values[8];
     vec4 effectArea;
     vec4 effectInfo;
 };
@@ -915,7 +915,7 @@ layout(location = 0) out vec4 result;
 in vec2 at;
 layout(std140) uniform EffectValues
 {
-    vec4 values[4];
+    vec4 values[8];
     vec4 effectArea;
     vec4 effectInfo;
 };

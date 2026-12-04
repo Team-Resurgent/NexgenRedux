@@ -10,7 +10,7 @@
 // A picture effect has:
 //     float4 effect(float2 uv, float4 color)
 // and may use picture(uv), which is what was drawn there, size (in pixels), time (seconds) and values[0]
-// to values[3]. After Space::draw, where the GPU can, depthAt(uv) is how far away what is there is, in metres
+// to values[7]. After Space::draw, where the GPU can, depthAt(uv) is how far away what is there is, in metres
 // (farthest for the sky), sunPlace where the sun is (0 to 1 across), sunInFront 1 if it is ahead, and upward which
 // way is up as the camera sees it: enough for god rays, fog by distance and the like. Elsewhere depthAt is farthest.
 //
@@ -31,7 +31,7 @@ namespace nx::gpu::shaders
 {
     struct EffectUniforms
     {
-        float values[16];
+        float values[kEffectValues];
         float area[4];   // of the picture: from and size, 0 to 1
         float info[4];   // size, time
         // Of the last view in space drawn on it: the projection's scales across and up, and what turns depth into
@@ -66,7 +66,7 @@ vec4 extra1(vec2 uv) { return texture(effectExtra1, uv); }
 vec4 extra2(vec2 uv) { return texture(effectExtra2, uv); }
 layout(std140) uniform EffectValues
 {
-    vec4 values[4];
+    vec4 values[8];
     vec4 effectArea;
     vec4 effectInfo;
     vec4 effectScene;
@@ -89,7 +89,7 @@ float4 extra1(float2 uv) { return effectExtra1.SampleLevel(effectRepeat, uv, 0);
 float4 extra2(float2 uv) { return effectExtra2.SampleLevel(effectRepeat, uv, 0); }
 cbuffer EffectValues : register(b3)
 {
-    float4 values[4];
+    float4 values[8];
     float4 effectArea;
     float4 effectInfo;
     float4 effectScene;

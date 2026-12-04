@@ -8,6 +8,9 @@
 // everything it needs, so nothing can leak from one draw to the next.
 namespace nx::gpu
 {
+    // How many values an effect is given: values[0] to values[7] in its shader.
+    inline constexpr u32 kEffectValues = 32;
+
     struct Color
     {
         float r = 0, g = 0, b = 0, a = 1;
@@ -115,7 +118,7 @@ namespace nx::gpu
         bool clearStencil = false;  // the stencil of what is drawn into to 0 first, all of it
         // A drawing effect's shade() instead of the plain image times colour; none, or one this GPU hasn't, as it is.
         Effect effect;
-        const float* values = nullptr;   // its sixteen
+        const float* values = nullptr;   // its kEffectValues
         float time = 0;
     };
 
@@ -273,7 +276,7 @@ namespace nx::gpu
         u8 lights[kMeshLights] = {};
         u8 lightCount = 0;
         Effect effect;             // how it is coloured, and moved; none: as it is
-        const float* values = nullptr;  // sixteen, for the effect
+        const float* values = nullptr;  // kEffectValues of them, for the effect
         // Lit physically, as glTF's metal and roughness have it, the sky shown in what shines, where the GPU has
         // shaders; elsewhere as glow and shine say. Maps as glTF's: its normals, metal in blue and roughness in
         // green, light of its own, and how much light reaches it in red; none for those it hasn't.
@@ -498,7 +501,7 @@ namespace nx::gpu
         // flow. None reads white.
         virtual void setEffectTextures(Effect effect, Texture first, Texture second) { (void)effect; (void)first; (void)second; }
         // Puts all that has been drawn so far through one. The area is none for all of it.
-        virtual bool applyEffect(Effect effect, const float (&values)[16], float time, const Scissor& area)
+        virtual bool applyEffect(Effect effect, const float (&values)[kEffectValues], float time, const Scissor& area)
         {
             (void)effect;
             (void)values;

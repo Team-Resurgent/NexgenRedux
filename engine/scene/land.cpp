@@ -25,6 +25,7 @@ namespace nx
         {
             removeChunk(m_chunks.count() - 1);
         }
+        letGoOfSource();
         m_shape.start(seed, spacing, height, roughness);
         clearEdits();
         m_regionEvents.clear();
@@ -111,6 +112,55 @@ namespace nx
         return true;
     }
 
+    bool Space::makeSourcedLand(LandSource source, void* user, void (*letGo)(void*), float spacing, u32 reach)
+    {
+        if (m_solids == nullptr || source == nullptr || !(spacing > 0))
+        {
+            if (letGo)
+            {
+                letGo(user);
+            }
+            return false;
+        }
+        startLand(0, spacing, 0, 0);
+        m_source = source;
+        m_sourceUser = user;
+        m_sourceLetGo = letGo;
+        m_reach = reach < 1 ? 1 : reach > 12 ? 12 : reach;
+        return true;
+    }
+
+    void Space::letGoOfSource()
+    {
+        void (*letGo)(void*) = m_sourceLetGo;
+        void* user = m_sourceUser;
+        m_source = nullptr;
+        m_sourceUser = nullptr;
+        m_sourceLetGo = nullptr;
+        if (letGo)
+        {
+            letGo(user);
+        }
+    }
+
+    float Space::generate(int x, int z) const
+    {
+        if (m_source == nullptr)
+        {
+            return m_shape.generate(x, z) + sculpted(x, z);
+        }
+        // A corner outside every region, which is seldom asked: the source for it alone.
+        float h = 0;
+        gpu::Color unused;
+        bool colored = false;
+        const float spacing = m_shape.spacing;
+        if (!m_source(m_sourceUser, static_cast<float>(x) * spacing, static_cast<float>(z) * spacing, spacing, 1, &h, &unused, colored) || !(h == h))
+        {
+            h = 0;
+        }
+        return m_shape.levelled(h, x, z) + sculpted(x, z);
+    }
+
     const Space::Chunk* Space::chunkAt(int x, int z) const
     {
         const u32 slot = m_table[static_cast<u32>(z & 31) * 32 + static_cast<u32>(x & 31)];
@@ -131,6 +181,44 @@ namespace nx
         grassChanged(static_cast<float>(c.x) * regionSize(), static_cast<float>(c.z) * regionSize(), static_cast<float>(c.x + 1) * regionSize(), static_cast<float>(c.z + 1) * regionSize());
         c.low = 1e9f;
         c.high = -1e9f;
+        if (m_source)
+        {
+            // The whole region from the source at once, then levelled and sculpted as any land.
+            static gpu::Color colors[kRow * kRow];
+            bool colored = false;
+            const float spacing = m_shape.spacing;
+            const int firstX = c.x * 32 - 1, firstZ = c.z * 32 - 1;
+            if (!m_source(m_sourceUser, static_cast<float>(firstX) * spacing, static_cast<float>(firstZ) * spacing, spacing, kRow, c.heights, colors, colored))
+            {
+                memset(c.heights, 0, kRow * kRow * sizeof(float));
+                colored = false;
+            }
+            if (colored && c.colors == nullptr)
+            {
+                c.colors = static_cast<gpu::Color*>(memAlloc(kRow * kRow * sizeof(gpu::Color), MemTag::Scene));
+            }
+            if (c.colors && colored)
+            {
+                memcpy(c.colors, colors, sizeof(colors));
+            }
+            else if (c.colors)
+            {
+                memFree(c.colors);
+                c.colors = nullptr;
+            }
+            for (u32 z = 0; z < kRow; z++)
+            {
+                for (u32 x = 0; x < kRow; x++)
+                {
+                    float& h = c.heights[z * kRow + x];
+                    const int ix = firstX + static_cast<int>(x), iz = firstZ + static_cast<int>(z);
+                    h = m_shape.levelled(h == h ? h : 0, ix, iz) + sculpted(ix, iz);
+                    c.low = fminf(c.low, h);
+                    c.high = fmaxf(c.high, h);
+                }
+            }
+            return;
+        }
         for (u32 z = 0; z < kRow; z++)
         {
             for (u32 x = 0; x < kRow; x++)
@@ -173,6 +261,7 @@ namespace nx
             m_solids->device()->destroyMesh(c.mesh);
         }
         memFree(c.heights);
+        memFree(c.colors);
         m_chunks.swapRemove(index);
         if (index < m_chunks.count())
         {
@@ -397,7 +486,7 @@ namespace nx
                 const float* at = chunk.heights + (z + 1) * kRow + x + 1;
                 const Vec3 normal = Vec3((at[-1] - at[1]) / (2 * m_shape.spacing), 1, (at[-static_cast<int>(kRow)] - at[kRow]) / (2 * m_shape.spacing)).normalized();
                 const float px = static_cast<float>(chunk.x * 32 + static_cast<int>(x)) * m_shape.spacing, pz = static_cast<float>(chunk.z * 32 + static_cast<int>(z)) * m_shape.spacing;
-                gpu::Color color = landColor(*at, normal, px, pz);
+                gpu::Color color = chunk.colors ? chunk.colors[(z + 1) * kRow + x + 1] : landColor(*at, normal, px, pz);
                 if (const u8* paint = painted(chunk.x * 32 + static_cast<int>(x), chunk.z * 32 + static_cast<int>(z)))
                 {
                     color = mix(color, { static_cast<float>(paint[0]) / 255, static_cast<float>(paint[1]) / 255, static_cast<float>(paint[2]) / 255, 1 }, static_cast<float>(paint[3]) / 255);

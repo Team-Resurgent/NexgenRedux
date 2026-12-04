@@ -326,7 +326,7 @@ namespace nx
                 scriptError("no room for another copy: there are at most 65536");
                 return -1;
             }
-            c->stale = true;
+            c->changed();
             return static_cast<int>(c->each.count() - 1);
         }
         void entitySetCopy(u32 index, const Vec3& place, const Quat& turn, const Vec3& size, const Color& tint, EntityRef* e)
@@ -338,7 +338,7 @@ namespace nx
                 return;
             }
             a->copies->each[index] = copyOf(place, turn, size, tint);
-            a->copies->stale = true;
+            a->copies->moved(index);
         }
         void entityClearCopies(EntityRef* e)
         {
@@ -346,7 +346,7 @@ namespace nx
             if (a && a->copies)
             {
                 a->copies->each.clear();
-                a->copies->stale = true;
+                a->copies->changed();
             }
         }
         u32 entityCopyCount(const EntityRef* e)
@@ -377,6 +377,27 @@ namespace nx
         void setTwoSided(bool v, EntityRef* e) { if (Appearance* a = lookOf(e)) a->twoSided = v; }
         void setShadow(bool v, EntityRef* e) { if (Appearance* a = lookOf(e)) a->casts = v; }
         u32 getDetail(const EntityRef* e) { const Appearance* a = e->world ? e->world->space().getAppearance(e->id) : nullptr; return a ? a->detail : 0; }
+        void effectSetVec3(u32 index, const Vec3& v, EffectUse* effect)
+        {
+            effect->set(index, v.x);
+            effect->set(index + 1, v.y);
+            effect->set(index + 2, v.z);
+        }
+        void effectSetColor(u32 index, const Color& c, EffectUse* effect)
+        {
+            effect->set(index, c.r);
+            effect->set(index + 1, c.g);
+            effect->set(index + 2, c.b);
+            effect->set(index + 3, c.a);
+        }
+        // Where the turn takes x, y and z, one to a float4 from index on: a shader turns a way d by
+        // d.x * values[n].xyz + d.y * values[n + 1].xyz + d.z * values[n + 2].xyz.
+        void effectSetTurn(u32 index, const Quat& turn, EffectUse* effect)
+        {
+            effectSetVec3(index, turn.rotate({ 1, 0, 0 }), effect);
+            effectSetVec3(index + 4, turn.rotate({ 0, 1, 0 }), effect);
+            effectSetVec3(index + 8, turn.rotate({ 0, 0, 1 }), effect);
+        }
         void effectTexture(u32 which, const TextureRef* picture, EffectUse* effect)
         {
             if (which < 1 || which > 2)
@@ -719,6 +740,73 @@ namespace nx
                 scriptError("no room for the land");
             }
         }
+        // Land the script works out, a region at a time: its function fills two arrays kept for it.
+        struct ScriptLand
+        {
+            ScriptHost* host;
+            asIScriptFunction* fill;
+            CScriptArray* heights;
+            CScriptArray* colors;
+        };
+
+        bool scriptLandFill(void* user, float x, float z, float spacing, u32 across, float* heights, gpu::Color* colors, bool& colored)
+        {
+            ScriptLand& land = *static_cast<ScriptLand*>(user);
+            const u32 n = across * across;
+            land.heights->Resize(n);
+            for (u32 i = 0; i < n; i++)
+            {
+                *static_cast<float*>(land.heights->At(i)) = 0;
+            }
+            land.colors->Resize(0);
+            const ScriptHost::Argument arguments[] = { x, z, spacing, static_cast<int>(across), static_cast<void*>(land.heights), static_cast<void*>(land.colors) };
+            if (!land.host->callWith(land.fill, arguments, 6) || land.heights->GetSize() != n)
+            {
+                return false;
+            }
+            memcpy(heights, land.heights->At(0), n * sizeof(float));
+            colored = land.colors->GetSize() == n;
+            if (colored)
+            {
+                memcpy(colors, land.colors->At(0), n * sizeof(gpu::Color));
+            }
+            return true;
+        }
+
+        void scriptLandLetGo(void* user)
+        {
+            ScriptLand* land = static_cast<ScriptLand*>(user);
+            land->fill->Release();
+            land->heights->Release();
+            land->colors->Release();
+            destroy(land);
+        }
+
+        void spaceSourcedLand(asIScriptFunction* fill, float spacing, u32 reach)
+        {
+            if (fill == nullptr)
+            {
+                scriptError("land needs a function to fill its regions");
+                return;
+            }
+            asIScriptEngine* engine = asGetActiveContext()->GetEngine();
+            ScriptLand* land = create<ScriptLand>(MemTag::Script);
+            if (land == nullptr)
+            {
+                fill->Release();
+                scriptError("no room for the land");
+                return;
+            }
+            land->host = services().host;
+            land->fill = fill;
+            land->heights = CScriptArray::Create(engine->GetTypeInfoByDecl("array<float>"));
+            land->colors = CScriptArray::Create(engine->GetTypeInfoByDecl("array<Color>"));
+            if (!space().makeSourcedLand(scriptLandFill, land, scriptLandLetGo, spacing, reach))
+            {
+                scriptError("no room for the land");
+            }
+        }
+
         bool spaceNextRegion(int& x, int& z, bool& arrived) { return space().nextRegion(x, z, arrived); }
         float spaceRegionSize() { return space().regionSize(); }
         u32 spaceRegions() { return space().regions(); }
@@ -808,6 +896,8 @@ namespace nx
         }
         bool spaceSeesDepth() { return space().seesDepth(); }
         bool spaceCopiesAtOnce() { return space().copiesAtOnce(); }
+        bool spaceCopyDetail() { return space().copyDetail(); }
+        void spaceSetCopyDetail(bool on) { space().setCopyDetail(on); }
         float spaceDoppler() { return space().m_doppler; }
         bool spaceShowShapes() { return space().m_showShapes; }
         gpu::Color debugColor(const Color& c) { return gpu::Color(c.r, c.g, c.b, 1); }
@@ -1008,7 +1098,10 @@ namespace nx
         b.method("bool get_failed() const property", NX_METHOD(EffectUse, failed), "Whether it could not be loaded, or has a mistake in it, which is in the log.");
         b.method("bool get_ready() const property", NX_METHOD(EffectUse, ready), "Whether it has arrived.");
         b.method("bool get_works() const property", NX_METHOD(EffectUse, works), "Whether this GPU can do it. The original Xbox can't.");
-        b.method("void set(uint index, float value)", NX_METHOD(EffectUse, set), "Changes one of its sixteen values: 0 to 3 are values[0].x to values[0].w, and so on.");
+        b.method("void set(uint index, float value)", NX_METHOD(EffectUse, set), "Changes one of its 32 values: 0 to 3 are values[0].x to values[0].w, and so on to values[7].w.");
+        b.method("void set(uint index, const Vec3 &in value)", NX_OBJ_LAST(effectSetVec3), "Three of them from index: from a multiple of 4, a float4's xyz.");
+        b.method("void set(uint index, const Color &in value)", NX_OBJ_LAST(effectSetColor), "Four of them from index: r, g, b and a.");
+        b.method("void set(uint index, const Quat &in turn)", NX_OBJ_LAST(effectSetTurn), "A turn, as three float4s from index (a multiple of 4): the xyz of each is where it takes x, y and z. A camera's orientation turns a ray as d.x * values[n].xyz + d.y * values[n + 1].xyz + d.z * values[n + 2].xyz.");
         b.method("void texture(uint which, Texture@+ picture)", NX_OBJ_LAST(effectTexture), "One of two pictures more for it to read, 1 or 2, as extra1(uv) and extra2(uv) do, repeated: a noise, a palette, a map of flow, a picture drawn into. null for none, which reads white.");
 
         b.refType("Mesh", 0, "Triangles made by a script. Shared by every entity that shows it.");
@@ -1141,6 +1234,8 @@ namespace nx
         b.enumValue("JoinCut", static_cast<int>(gpu::FieldOperation::Cut), "Is cut out of them.");
         b.enumValue("JoinKeep", static_cast<int>(gpu::FieldOperation::Keep), "Keeps only what is in both.");
 
+        b.funcdef("void LandRegion(float x, float z, float spacing, uint across, array<float>@ heights, array<Color>@ colors)", "Fills a region of land the game works out itself: `across` by `across` corners from `x`, `z`, `spacing` metres apart, row by row, into `heights`; and into `colors` too, to colour them itself.");
+
         b.section("Space", "The scene in three dimensions: x right, y up, z towards you, in metres. Entities are spawned into it, and it is stepped with the rest of the scene.");
         b.names("Space");
         b.function("Entity@ spawn(const Vec3 &in place)", NX_FN(spaceSpawn), "A new, empty entity in space.");
@@ -1165,6 +1260,8 @@ namespace nx
         b.function("void set_showNavigation(bool) property", NX_FN(spaceSetShowNavigation), "Draws the squares that navigate found can be walked on, in green.");
         b.function("float get_doppler() property", NX_FN(spaceDoppler), "How much sounds in space rise as they come closer and fall as they go, as a car or a siren passing does: 0, none, to begin with; 1 as they would.");
         b.function("void set_doppler(float) property", NX_FN(spaceSetDoppler), "How much sounds in space rise as they come closer and fall as they go: 1 as they would, more to make it plain.");
+        b.function("bool get_copyDetail() property", NX_FN(spaceCopyDetail), "Whether each copy has a level of detail of its own, by how big it looks, and is left out when too small to see, as an entity of its own is. Off at first: every copy at its entity's level, and all drawn.");
+        b.function("void set_copyDetail(bool) property", NX_FN(spaceSetCopyDetail), "Turns it on or off, at any time.");
         b.function("bool get_copiesAtOnce() property", NX_FN(spaceCopiesAtOnce), "Whether an entity's copies are drawn all at once here, as on Windows, Linux and macOS, or one after another, as on the Xboxes: the same either way, only slower.");
         b.function("bool get_depthEffects() property", NX_FN(spaceSeesDepth), "Whether this GPU can do occlusion, reflections, focus and autoExposure, and depthAt in picture effects: everywhere but the original Xbox.");
         b.function("void fog(const Color &in color, float start, float end)", NX_FN(spaceFog), "Hides what is far away.");
@@ -1230,6 +1327,7 @@ namespace nx
         b.function("void land(uint seed, uint squares, float spacing, float height, float roughness = 0.5, bool island = false)", NX_FN(spaceLand), "Makes hills: so many squares each way (a multiple of 64, up to 256), metres to a square, and about how high. An island goes down all round, to below 0.");
         b.function("void landFrom(const Pixels@+ heights, float spacing = 1, float height = 20)", NX_FN(spaceLandFrom), "Makes land as a picture says: the brighter, the higher, from 0 to so many metres. A pixel to each square, up to 256 each way, its middle at 0, 0. Raise, flatten and paint it as any land.");
         b.function("void endlessLand(uint seed, float spacing, float height, float roughness = 0.5, uint reach = 5)", NX_FN(spaceEndless), "The same without end: regions of 32 squares are made in the background as the camera comes near, up to so many away, and go when it leaves.");
+        b.function("void endlessLand(LandRegion@ fill, float spacing, uint reach = 5)", NX_FN(spaceSourcedLand), "Land without end whose heights the game works out itself, as a planet's: regions of 32 squares come and go as with the other, and each is filled by calling `fill` once. It is given where its first corner is, the metres between corners, and how many corners a side; `heights` has that many squared, row by row, to fill. To colour the land itself, as by biome, fill `colors` the same, or leave it empty for the land's own colours by height. Levelling, sculpting and painting go over it as on any land.");
         b.function("bool nextRegion(int &out x, int &out z, bool &out arrived)", NX_FN(spaceNextRegion), "A region that has come or gone, or false when there is no more to tell. Ask each update, to put things in those that arrive; make them streamed and they go by themselves.");
         b.function("float get_regionSize() property", NX_FN(spaceRegionSize), "Metres along a side. Region x, z begins at that many times x and z.");
         b.function("uint get_regions() property", NX_FN(spaceRegions), "How many there are now.");

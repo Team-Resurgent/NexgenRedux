@@ -527,6 +527,7 @@ float4 effect(float2 uv, float4 color)
         {
             removeChunk(m_chunks.count() - 1);
         }
+        letGoOfSource();
         m_landOn = false;
         m_fields.clear(device);
     }
@@ -1503,7 +1504,122 @@ float4 effect(float2 uv, float4 color)
         radius = c->radius * enlarges(world);
     }
 
-    void Space::drawEach(const Appearance& a, const gpu::MeshDraw& draw, bool shadow)
+    namespace
+    {
+        Copies::Ball ballOf(const gpu::MeshCopy& one, const Vec3& look, float lookRadius)
+        {
+            return { one.world.transformPoint(look), lookRadius * enlarges(one.world) };
+        }
+
+        // The ball holds the other.
+        void hold(Copies::Ball& ball, const Copies::Ball& other)
+        {
+            const Vec3 d = other.middle - ball.middle;
+            const float reach = sqrtf(d.dot(d)) + other.radius;
+            if (reach > ball.radius)
+            {
+                ball.radius = reach;
+            }
+        }
+    }
+
+    void Copies::moved(u32 index)
+    {
+        if (!sorted || index >= balls.count())
+        {
+            changed();
+            return;
+        }
+        const Ball ball = ballOf(each[index], lookMiddle, lookRadius);
+        balls[index] = ball;
+        hold(cells[cellOf[index]].ball, ball);
+        if (!stale)
+        {
+            Ball all = { middle, radius };
+            hold(all, ball);
+            radius = all.radius;
+        }
+    }
+
+    void Copies::sort(const Vec3& look, float radiusOfLook)
+    {
+        lookMiddle = look;
+        lookRadius = radiusOfLook;
+        const u32 count = each.count();
+        balls.clear();
+        cellOf.clear();
+        order.clear();
+        cells.clear();
+        float lowX = 1e30f, lowZ = 1e30f, highX = -1e30f, highZ = -1e30f;
+        for (const gpu::MeshCopy& one : each)
+        {
+            const Ball ball = ballOf(one, look, radiusOfLook);
+            if (!balls.push(ball))
+            {
+                return;
+            }
+            lowX = fminf(lowX, ball.middle.x);
+            highX = fmaxf(highX, ball.middle.x);
+            lowZ = fminf(lowZ, ball.middle.z);
+            highZ = fmaxf(highZ, ball.middle.z);
+        }
+        // Up to 32 cells each way, about 64 copies to a cell where there are few.
+        const u32 across = count < 64 ? 1 : std::min(32u, static_cast<u32>(sqrtf(static_cast<float>(count) / 64.0f)) + 1);
+        const float wide = fmaxf(highX - lowX, 1e-3f) / static_cast<float>(across), deep = fmaxf(highZ - lowZ, 1e-3f) / static_cast<float>(across);
+        if (!cells.reserve(across * across) || !cellOf.reserve(count) || !order.reserve(count))
+        {
+            return;
+        }
+        cells.resize(across * across);
+        cellOf.resize(count);
+        order.resize(count);
+        for (Cell& cell : cells)
+        {
+            cell = { { {}, -1 }, 0, 0 };
+        }
+        for (u32 i = 0; i < count; i++)
+        {
+            const u32 x = std::min(across - 1, static_cast<u32>((balls[i].middle.x - lowX) / wide));
+            const u32 z = std::min(across - 1, static_cast<u32>((balls[i].middle.z - lowZ) / deep));
+            cellOf[i] = z * across + x;
+            cells[cellOf[i]].count++;
+        }
+        u32 first = 0;
+        for (Cell& cell : cells)
+        {
+            cell.first = first;
+            first += cell.count;
+            cell.count = 0;
+        }
+        for (u32 i = 0; i < count; i++)
+        {
+            Cell& cell = cells[cellOf[i]];
+            order[cell.first + cell.count++] = i;
+        }
+        // Each cell's ball: round the middle of its box, holding every copy's.
+        for (Cell& cell : cells)
+        {
+            if (cell.count == 0)
+            {
+                continue;
+            }
+            Vec3 low(1e30f, 1e30f, 1e30f), high(-1e30f, -1e30f, -1e30f);
+            for (u32 k = cell.first; k < cell.first + cell.count; k++)
+            {
+                const Vec3& m = balls[order[k]].middle;
+                low = Vec3(fminf(low.x, m.x), fminf(low.y, m.y), fminf(low.z, m.z));
+                high = Vec3(fmaxf(high.x, m.x), fmaxf(high.y, m.y), fmaxf(high.z, m.z));
+            }
+            cell.ball = { (low + high) * 0.5f, 0 };
+            for (u32 k = cell.first; k < cell.first + cell.count; k++)
+            {
+                hold(cell.ball, balls[order[k]]);
+            }
+        }
+        sorted = true;
+    }
+
+    void Space::drawEach(const Appearance& a, const gpu::MeshDraw& draw, bool shadow, const ModelPart* part, u32 detail)
     {
         gpu::Device& device = *m_solids->device();
         if (a.copies == nullptr || a.copies->each.count() == 0)
@@ -1511,26 +1627,119 @@ float4 effect(float2 uv, float4 color)
             device.drawMesh(draw);
             return;
         }
-        // Each copy where it is in the world; those out of view left out, but for shadows, which come from beyond.
+        // Each copy where it is in the world: those out of view left out, and for shadows, those beyond where they
+        // fall. With Space::copyDetail, each at its own level of detail, as an entity of its own would be, and left
+        // out when too small to see. Sorted once for all the parts of its model, a cell of them at a time.
         Copies& c = *a.copies;
-        Vec3 m;
-        float r;
-        oneBounds(a, Mat4(), m, r);
-        c.seen.clear();
-        for (const gpu::MeshCopy& one : c.each)
+        const bool levels = m_copyDetail && !shadow && (part || a.solid != Solid::None);
+        if (c.seenStamp != m_drawStamp)
         {
-            gpu::MeshCopy placed;
-            placed.world = draw.world * one.world;
-            placed.tint = one.tint;
-            if (!shadow && m_seeingSet && !m_seeing.sees(placed.world.transformPoint(m), r * enlarges(placed.world)))
+            c.seenStamp = m_drawStamp;
+            for (auto& level : c.seen)
+            {
+                level.clear();
+            }
+            Vec3 m;
+            float r;
+            oneBounds(a, Mat4(), m, r);
+            if (!c.sorted || c.lookRadius != r || !(c.lookMiddle == m))
+            {
+                c.sort(m, r);
+            }
+            const bool look = !shadow && m_seeingSet;
+            const bool near = shadow && m_shadowReach > 0;
+            const float grows = enlarges(draw.world);
+            // Whether a ball, in the world, is to be drawn, and at what level.
+            const auto wanted = [&](const Copies::Ball& local, u32& level)
+            {
+                const Vec3 middle = draw.world.transformPoint(local.middle);
+                const float radius = local.radius * grows;
+                if (near)
+                {
+                    const Vec3 d = middle - m_shadowFocus;
+                    const float within = m_shadowReach + radius;
+                    return d.dot(d) < within * within;
+                }
+                if (!look)
+                {
+                    return true;
+                }
+                if (!m_seeing.sees(middle, radius))
+                {
+                    return false;
+                }
+                if (!m_copyDetail)
+                {
+                    return true;
+                }
+                const Vec3 d = middle - m_from;
+                const float size = radius / (m_ortho > 0 ? m_seeingTall : fmaxf(sqrtf(d.dot(d)) - radius, 0.1f) * m_seeingTall);
+                if (size <= 0.004f)
+                {
+                    return false;   // too small to see, as an entity would be
+                }
+                if (levels)
+                {
+                    level = size > kDetailEnough[0] ? 0 : size > kDetailEnough[1] ? 1 : 2;
+                }
+                return true;
+            };
+            const auto take = [&](u32 index, u32 level)
+            {
+                gpu::MeshCopy placed;
+                placed.world = draw.world * c.each[index].world;
+                placed.tint = c.each[index].tint;
+                c.seen[level].push(placed);
+            };
+            if (c.sorted)
+            {
+                for (const Copies::Cell& cell : c.cells)
+                {
+                    u32 level = detail;
+                    if (cell.count == 0 || !wanted({ cell.ball.middle, cell.ball.radius }, level))
+                    {
+                        continue;
+                    }
+                    for (u32 k = cell.first; k < cell.first + cell.count; k++)
+                    {
+                        const u32 index = c.order[k];
+                        level = detail;
+                        if (wanted(c.balls[index], level))
+                        {
+                            take(index, level);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                for (u32 index = 0; index < c.each.count(); index++)
+                {
+                    u32 level = detail;
+                    if (wanted(ballOf(c.each[index], m, r), level))
+                    {
+                        take(index, level);
+                    }
+                }
+            }
+        }
+        for (u32 level = 0; level < 3; level++)
+        {
+            if (c.seen[level].count() == 0)
             {
                 continue;
             }
-            c.seen.push(placed);
-        }
-        if (c.seen.count())
-        {
-            device.drawCopies(draw, c.seen.begin(), c.seen.count());
+            gpu::MeshDraw d = draw;
+            if (part)
+            {
+                d.first = part->first[level];
+                d.count = part->count[level];
+            }
+            else if (a.solid != Solid::None && !a.custom)
+            {
+                d.mesh = m_solids->get(a.solid, level);
+            }
+            device.drawCopies(d, c.seen[level].begin(), c.seen[level].count());
         }
     }
 
@@ -1622,6 +1831,7 @@ float4 effect(float2 uv, float4 color)
     // Either what is solid, or what can be seen through.
     void Space::drawAppearance(const Appearance& a, u32 detail, const gpu::View& view, bool shadow, bool see)
     {
+        m_drawStamp++;   // its copies sorted again
         gpu::Device& device = *m_solids->device();
         const Mat4& world = m_spatials[m_world.m_entities[a.owner].parts3[0]].world;
         gpu::MeshDraw draw;
@@ -1721,7 +1931,7 @@ float4 effect(float2 uv, float4 color)
                 d.materialMap = map(part.materialMap);
                 d.emissiveMap = map(part.emissiveMap);
                 d.occlusionMap = map(part.occlusionMap);
-                drawEach(a, d, shadow);
+                drawEach(a, d, shadow, &part, detail);
             }
             return;
         }
@@ -1732,7 +1942,7 @@ float4 effect(float2 uv, float4 color)
         draw.mesh = a.custom ? a.custom->mesh : a.solid != Solid::None ? m_solids->get(a.solid, detail) : gpu::Mesh();
         if (draw.mesh)
         {
-            drawEach(a, draw, shadow);
+            drawEach(a, draw, shadow, nullptr, a.custom ? 0 : detail);
         }
     }
 
@@ -1954,8 +2164,9 @@ float4 effect(float2 uv, float4 color)
                 p[c] /= length;
             }
         }
-        m_seeing = frustum;   // for copies, each seen or not
+        m_seeing = frustum;   // for copies, each seen or not, and at what level
         m_seeingSet = true;
+        m_seeingTall = tall;
 
         // What can be seen, at what level of detail. Custom meshes go to the GPU here.
         m_stats.drawn = m_stats.hidden = 0;
@@ -1993,7 +2204,7 @@ float4 effect(float2 uv, float4 color)
             const float size = radius / (m_ortho > 0 ? tall : fmaxf(far - radius, 0.1f) * tall);  // of half the picture
             const bool seen = frustum.sees(middle, radius) && size > 0.004f;
             // With some give, so that it doesn't change its mind every frame.
-            static const float enough[2] = { 0.16f, 0.05f };
+            const float* enough = kDetailEnough;
             u32 detail = a.detail;
             while (detail > 0 && size > enough[detail - 1] * 1.15f)
             {
@@ -2069,7 +2280,10 @@ float4 effect(float2 uv, float4 color)
                     {
                         bend(a);
                     }
+                    m_shadowFocus = focus;
+                    m_shadowReach = reach * (dear ? 1.0f : 1.5f);
                     drawAppearance(a, dear ? 2 : a.detail, view, true, false);
+                    m_shadowReach = 0;
                 }
             }
             device.endShadows();
@@ -2324,7 +2538,7 @@ float4 effect(float2 uv, float4 color)
         }
         else if (antialias != Antialias::Off && m_solids->fxaa())
         {
-            const float values[16] = {};
+            const float values[gpu::kEffectValues] = {};
             device.applyEffect(m_solids->fxaa(), values, 0, view.area);
         }
     }

@@ -154,7 +154,7 @@ namespace nx
         gpu::Scissor toPixels(float x, float y, float w, float h) const;
 
         // All that has been drawn so far, through a shader. False where there are none.
-        bool effect(const Asset& effect, const float (&values)[16], float time);
+        bool effect(const Asset& effect, const float (&values)[gpu::kEffectValues], float time);
         // Light that spills from what is bright.
         bool bloom(float strength, float threshold, float spread);
         // All drawn so far, blurred about so many pixels across (at 720 high), within the clip if there is one.
@@ -174,7 +174,7 @@ namespace nx
             gpu::Filter filter = gpu::Filter::Linear;
             gpu::Scissor scissor;
             gpu::Effect effect;               // a drawing effect, or none
-            const float* values = nullptr;    // its sixteen, as they are when it draws
+            const float* values = nullptr;    // its kEffectValues, as they are when it draws
         };
 
         struct Point
@@ -217,7 +217,7 @@ namespace nx
         gpu::Texture m_texture;
         gpu::Blend m_batchBlend = gpu::Blend::Alpha;
         gpu::Effect m_batchEffect;
-        float m_batchValues[16] = {};
+        float m_batchValues[gpu::kEffectValues] = {};
         float m_time = 0;        // the effect's, for what is drawn next
         float m_batchTime = 0;   // the effect's, for what has been collected: its own, whatever comes after
         gpu::Filter m_batchFilter = gpu::Filter::Linear;

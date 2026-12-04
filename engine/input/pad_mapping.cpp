@@ -24,10 +24,24 @@ namespace nx
             "lefttrigger:a3,leftx:a0,lefty:a1,rightshoulder:b5,rightstick:b11,righttrigger:a4,rightx:a2,righty:a5,start:b9,x:b0,y:b3,platform:Windows",
         };
 
-        // Each on its own, never freed: a pad keeps a pointer to its mapping (findPadMapping), which adding more mustn't move.
+        // Each on its own: a pad keeps a pointer to its mapping (findPadMapping), which adding more mustn't move. Let go
+        // of when the program ends.
+        struct Kept
+        {
+            std::vector<PadMapping*> all;
+            ~Kept()
+            {
+                for (PadMapping* m : all)
+                {
+                    destroy(m);
+                }
+            }
+        };
+
         std::vector<PadMapping*>& mappings()
         {
-            static std::vector<PadMapping*> all;
+            static Kept held;
+            std::vector<PadMapping*>& all = held.all;
             static bool filled = false;
             if (!filled)
             {

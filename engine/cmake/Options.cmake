@@ -39,9 +39,12 @@ endfunction()
 # Makes an app package: its manifest, pictures and media, under the paths they will have in it.
 function(nx_uwp_package target)
   set(_files ${CMAKE_CURRENT_SOURCE_DIR}/platform/uwp/Package.appxmanifest)
-  foreach(_image Square44x44Logo Square150x150Logo Wide310x150Logo SplashScreen StoreLogo)
-    list(APPEND _files ${CMAKE_CURRENT_SOURCE_DIR}/platform/uwp/images/${_image}.scale-200.png)
-    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/platform/uwp/images/${_image}.scale-200.png PROPERTIES VS_DEPLOYMENT_CONTENT 1 VS_DEPLOYMENT_LOCATION images)
+  # Each picture at the scales there are of it; the taskbar's and the Start list's icon also at the exact sizes they are
+  # shown at, without the tile behind it (unplated), from the same frames as the desktop's nexgen.ico.
+  file(GLOB _images CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/platform/uwp/images/*.png)
+  foreach(_image IN LISTS _images)
+    list(APPEND _files ${_image})
+    set_source_files_properties(${_image} PROPERTIES VS_DEPLOYMENT_CONTENT 1 VS_DEPLOYMENT_LOCATION images)
   endforeach()
   file(GLOB_RECURSE _media CONFIGURE_DEPENDS RELATIVE ${NX_MEDIA} ${NX_MEDIA}/*)
   foreach(_file IN LISTS _media)

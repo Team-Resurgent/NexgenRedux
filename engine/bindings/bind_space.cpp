@@ -765,10 +765,11 @@ namespace nx
                 return false;
             }
             memcpy(heights, land.heights->At(0), n * sizeof(float));
+            // An array of objects holds each on its own, Colors too: one at a time.
             colored = land.colors->GetSize() == n;
-            if (colored)
+            for (u32 i = 0; colored && i < n; i++)
             {
-                memcpy(colors, land.colors->At(0), n * sizeof(gpu::Color));
+                colors[i] = *static_cast<const gpu::Color*>(land.colors->At(i));
             }
             return true;
         }

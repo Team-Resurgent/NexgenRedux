@@ -1830,6 +1830,11 @@ NX_TEST(scriptsFillTheirOwnLand)
     }
     NX_EXPECT(!r.screens.failed() && strcmp(r.save.get("done", ""), "y") == 0);
     NX_EXPECT(r.device->stats().rejected == 0);
+    // Coloured as the script said: Blue west of 0, Red east of it.
+    Space& space = r.services.world->space();
+    const gpu::Color west = space.groundColor(-40, 6), east = space.groundColor(20, 6);
+    const auto near = [](const gpu::Color& a, float r, float g, float b) { return fabsf(a.r - r) < 0.01f && fabsf(a.g - g) < 0.01f && fabsf(a.b - b) < 0.01f; };
+    NX_EXPECT(near(west, 0.27f, 0.55f, 0.96f) && near(east, 0.93f, 0.26f, 0.26f));   // Blue and Red
     r.screens.home();
     r.step(3);
 }

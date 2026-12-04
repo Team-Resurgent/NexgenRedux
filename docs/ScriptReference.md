@@ -1280,7 +1280,7 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `bool Space::get_copyDetail() property` | Whether each copy has a level of detail of its own, by how big it looks, and is left out when too small to see, as an entity of its own is. Off at first: every copy at its entity's level, and all drawn. |
 | `void Space::set_copyDetail(bool) property` | Turns it on or off, at any time. |
 | `bool Space::get_copiesAtOnce() property` | Whether an entity's copies are drawn all at once here, as on Windows, Linux and macOS, or one after another, as on the Xboxes: the same either way, only slower. |
-| `bool Space::get_tessellates() property` | Whether this GPU cuts triangles into more as it draws them, for Entity.tessellate: Direct3D 11 at feature level 11. |
+| `bool Space::get_tessellates() property` | Whether this GPU cuts triangles into more as it draws them, for Entity.tessellate: Direct3D 11 and 12, Vulkan where the GPU has tessellationShader, and OpenGL 4. |
 | `bool Space::get_depthEffects() property` | Whether this GPU can do occlusion, reflections, focus and autoExposure, and depthAt in picture effects: everywhere but the original Xbox. |
 | `void Space::fog(const Color &in color, float start, float end)` | Hides what is far away. |
 | `void Space::grass(Model@+ tuft, float perSquareMetre = 3, float distance = 30)` | Grows tufts of a model over the land near the camera, where it is green, flat enough and dry, coloured as the land is there; they bend in the wind. null for none. |

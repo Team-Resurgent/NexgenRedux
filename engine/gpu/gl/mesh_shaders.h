@@ -76,6 +76,108 @@ void main()
 }
 )";
 
+    // Tessellation, after kMeshVertex, where the GPU has it (OpenGL 4, Vulkan): each triangle cut into more, the nearer
+    // the more, rounded between its corners' directions and pushed out along them by a height map. As meshHs and meshDs
+    // in mesh.hlsl: change them together. Their version line is made 4.00 for OpenGL.
+    inline const char kMeshTessControl[] = R"(
+layout(vertices = 3) out;
+in vec4 vertexColor[];
+in vec3 vertexNormal[];
+in vec3 vertexPlace[];
+in vec2 vertexUv[];
+out vec4 tessColor[];
+out vec3 tessNormal[];
+out vec3 tessPlace[];
+out vec2 tessUv[];
+// How many pieces an edge is cut into: the most near, one far away, by its middle's distance from the eye.
+float tessFactor(vec3 a, vec3 b)
+{
+    float far = distance((a + b) * 0.5, eye.xyz);
+    float t = clamp((tessellation.z - far) / max(tessellation.z - tessellation.y, 0.001), 0.0, 1.0);
+    return clamp(tessellation.x * t, 1.0, 64.0);
+}
+void main()
+{
+    tessColor[gl_InvocationID] = vertexColor[gl_InvocationID];
+    tessNormal[gl_InvocationID] = vertexNormal[gl_InvocationID];
+    tessPlace[gl_InvocationID] = vertexPlace[gl_InvocationID];
+    tessUv[gl_InvocationID] = vertexUv[gl_InvocationID];
+    if (gl_InvocationID == 0)
+    {
+        gl_TessLevelOuter[0] = tessFactor(vertexPlace[1], vertexPlace[2]);
+        gl_TessLevelOuter[1] = tessFactor(vertexPlace[2], vertexPlace[0]);
+        gl_TessLevelOuter[2] = tessFactor(vertexPlace[0], vertexPlace[1]);
+        gl_TessLevelInner[0] = (gl_TessLevelOuter[0] + gl_TessLevelOuter[1] + gl_TessLevelOuter[2]) / 3.0;
+    }
+}
+)";
+
+    inline const char kMeshTessEvaluation[] = R"(
+layout(triangles, fractional_odd_spacing, ccw) in;   // cw for Vulkan, whose y is the other way up (vulkanShader)
+in vec4 tessColor[];
+in vec3 tessNormal[];
+in vec3 tessPlace[];
+in vec2 tessUv[];
+out vec4 vertexColor;
+out vec3 vertexNormal;
+out vec3 vertexPlace;
+out vec2 vertexUv;
+uniform sampler2D heightMap;
+// The map as finely as the triangles are cut: a smaller copy where its pixels are finer than they are.
+float heightLevel = 0.0;
+float heightAt(vec2 uv)
+{
+    return textureLod(heightMap, uv, heightLevel).r;
+}
+void main()
+{
+    vec3 b = gl_TessCoord;
+    vec3 place = tessPlace[0] * b.x + tessPlace[1] * b.y + tessPlace[2] * b.z;
+    vec3 normal = normalize(tessNormal[0] * b.x + tessNormal[1] * b.y + tessNormal[2] * b.z);
+    vec2 uv = tessUv[0] * b.x + tessUv[1] * b.y + tessUv[2] * b.z;
+    // Phong's: the place on each corner's flat, mixed as the place was, so the triangle bulges as its directions say.
+    if (tessMore.x > 0.0)
+    {
+        vec3 n0 = normalize(tessNormal[0]), n1 = normalize(tessNormal[1]), n2 = normalize(tessNormal[2]);
+        vec3 q0 = place - dot(place - tessPlace[0], n0) * n0;
+        vec3 q1 = place - dot(place - tessPlace[1], n1) * n1;
+        vec3 q2 = place - dot(place - tessPlace[2], n2) * n2;
+        place = mix(place, q0 * b.x + q1 * b.y + q2 * b.z, tessMore.x * 0.75);
+    }
+    if (tessMore.y > 0.5)
+    {
+        // Out along its direction by the map, and turned as the map slopes, from the way place changes with uv.
+        vec3 e1 = tessPlace[1] - tessPlace[0], e2 = tessPlace[2] - tessPlace[0];
+        vec2 t1 = tessUv[1] - tessUv[0], t2 = tessUv[2] - tessUv[0];
+        vec2 mapSize = vec2(textureSize(heightMap, 0));
+        float pieces = max(max(gl_TessLevelOuter[0], gl_TessLevelOuter[1]), max(gl_TessLevelOuter[2], 1.0));
+        float across = max(length(t1 * mapSize), length(t2 * mapSize)) / pieces;
+        heightLevel = max(0.0, log2(max(across, 1.0)) + 0.5);
+        float h = heightAt(uv);
+        place += normal * (h * tessellation.w);
+        float det = t1.x * t2.y - t2.x * t1.y;
+        if (abs(det) > 1e-12)
+        {
+            vec3 du = (e1 * t2.y - e2 * t1.y) / det;
+            vec3 dv = (e2 * t1.x - e1 * t2.x) / det;
+            vec2 step = exp2(heightLevel) / mapSize;
+            float hu = (heightAt(uv + vec2(step.x, 0.0)) - heightAt(uv - vec2(step.x, 0.0))) / (2.0 * step.x);
+            float hv = (heightAt(uv + vec2(0.0, step.y)) - heightAt(uv - vec2(0.0, step.y))) / (2.0 * step.y);
+            vec3 along = du + normal * (hu * tessellation.w);
+            vec3 up = dv + normal * (hv * tessellation.w);
+            vec3 n = cross(along, up);
+            normal = dot(n, normal) < 0.0 ? -normalize(n) : normalize(n);
+        }
+    }
+    gl_Position = viewProjection * vec4(place, 1.0);
+    gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;
+    vertexPlace = place;
+    vertexNormal = normal;
+    vertexColor = tessColor[0] * b.x + tessColor[1] * b.y + tessColor[2] * b.z;
+    vertexUv = uv;
+}
+)";
+
     // Before a vertex shader, for many copies at once: each one's world and tint, a step for each copy, read where
     // the shader reads the object's.
     inline const char kCopies[] = R"(

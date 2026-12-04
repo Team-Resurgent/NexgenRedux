@@ -750,7 +750,7 @@ street.tessellate(0);                              // back to as it was made
 
 The cut goes from `most` pieces an edge nearer than `near` metres down to none at `far`. The height map's red pushes
 outward only, so it never sinks below its shadow, which is cast as the model was made. Where there is no tessellation
-stage the model is drawn as it is, so the call is safe everywhere. It works on Direct3D 11 so far. The **Tessellation**
+stage the model is drawn as it is, so the call is safe everywhere. It works on Direct3D 11 and 12, Vulkan (where the GPU has `tessellationShader`) and OpenGL 4; not on WebGL. The **Tessellation**
 screen has a cobbled street and a ball with six sides; Alternate shows the lines and Left and Right change how finely
 it is cut.
 

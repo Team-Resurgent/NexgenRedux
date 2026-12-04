@@ -84,6 +84,10 @@ void main()
     // False, with why, if they can't be. SPIR-V 1.6 for Vulkan 1.3, or 1.3 for Vulkan 1.1 (old).
     bool compile(const char* vertexSource, const char* fragmentSource, std::vector<u32>& vertex, std::vector<u32>& fragment, char* error, size_t errorSize, bool old = false);
 
+    // The same with tessellation's control and evaluation stages between them: SPIR-V for each of the four, in that order
+    // (vertex, control, evaluation, fragment).
+    bool compileTessellated(const char* const sources[4], std::vector<u32> words[4], char* error, size_t errorSize, bool old = false);
+
     // Metal's buffers: the blocks at their bindings (0 to 3), what is pushed at 4, the rays' records at 5; vertices at
     // kMetalVertices, copies (one each) at kMetalCopies, particles' fresh at kMetalVertices too. Pictures are textures at
     // their bindings, each with a sampler numbered 4 less (Metal has 16 to a stage; space's pictures are 4 to 18), or

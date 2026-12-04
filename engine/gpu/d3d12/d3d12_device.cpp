@@ -49,6 +49,7 @@ namespace nx::gpu
 
         constexpr u32 kFrames = 2;
         constexpr u32 kSrvs = 10, kSamplers = 7, kCbs = 5;
+        constexpr u32 kHeights = kCbs + 2, kRays = kCbs + 3;   // root parameters after the tables of pictures and samplers
         constexpr u32 kNone = 0xFFFFFFFFu;
         constexpr size_t kUploadBytes = 32u * 1024 * 1024;   // a frame's constants, copies and new particles
         constexpr u32 kRingDescriptors = 200000;             // pictures bound in a frame, ten a draw
@@ -203,7 +204,9 @@ namespace nx::gpu
         {
             const void* vs;
             const void* ps;
-            u32 vsSize, psSize;
+            const void* hs;   // hull and domain, where it is cut into more as it is drawn; else none
+            const void* ds;
+            u32 vsSize, psSize, hsSize, dsSize;
             u8 layout, blend, depth, raster, topology, targets, samples, pad;
             DXGI_FORMAT formats[2];
             DXGI_FORMAT depthFormat;
@@ -1052,6 +1055,18 @@ namespace nx::gpu
                     }
                 }
                 m_topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+                // Cut into more as it is drawn: each triangle a patch of three, through the hull and domain.
+                const bool tessellated = draw.tessellate > 0 && !m_shadowing && !effect && !copies && !m_frames[m_frame].traced;
+                if (tessellated)
+                {
+                    m_state.vs = shaders12::meshTessVs;
+                    m_state.vsSize = sizeof(shaders12::meshTessVs);
+                    m_state.hs = shaders12::meshHs;
+                    m_state.hsSize = sizeof(shaders12::meshHs);
+                    m_state.ds = shaders12::meshDs;
+                    m_state.dsSize = sizeof(shaders12::meshDs);
+                    m_topology = D3D_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST;
+                }
                 D3D12_GPU_VIRTUAL_ADDRESS copiesAt = 0;
                 if (copies)
                 {
@@ -1079,7 +1094,27 @@ namespace nx::gpu
                 m_cmd->IASetVertexBuffers(0, copies ? 2 : 1, views);
                 D3D12_INDEX_BUFFER_VIEW indices = { m->indices->GetGPUVirtualAddress(), m->indexCount * static_cast<UINT>(sizeof(u16)), DXGI_FORMAT_R16_UINT };
                 m_cmd->IASetIndexBuffer(&indices);
+                if (tessellated)
+                {
+                    // Its height map, in a table of one only the domain shader sees.
+                    const TextureSlot* heights = draw.heightMap ? m_textures.get(draw.heightMap) : nullptr;
+                    heights = heights ? heights : m_textures.get(m_white);
+                    if (m_ringUsed + 1 > kRingDescriptors)
+                    {
+                        m_current.rejected++;
+                        return;
+                    }
+                    const u32 at = m_frame * kRingDescriptors + m_ringUsed++;
+                    m_device->CopyDescriptorsSimple(1, m_ring.cpu(at), m_srvHeap.cpu(heights->srv), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                    m_cmd->SetGraphicsRootDescriptorTable(kHeights, m_ring.gpu(at));
+                }
                 m_cmd->DrawIndexedInstanced(count, copies ? m_copyCount : 1, draw.first, 0, 0);
+                if (tessellated)
+                {
+                    m_state.hs = m_state.ds = nullptr;
+                    m_state.hsSize = m_state.dsSize = 0;
+                    m_topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+                }
                 m_current.draws++;
                 m_current.triangles += count / 3 * (copies ? m_copyCount : 1);
             }
@@ -1138,6 +1173,7 @@ namespace nx::gpu
             u32 shadowLayers() const override { return 3; }
             bool pointShadows() const override { return true; }
             bool rayTracing() const override { return m_rays; }
+            bool tessellates() const override { return true; }   // every feature level 11 GPU cuts triangles
 
             // The scene as rays see it this frame, as Vulkan's: each thing's triangles in a structure of their own (made
             // once, or again each frame for a mesh that moves), and this frame's of them all, where each is.
@@ -2007,7 +2043,7 @@ namespace nx::gpu
 
             bool createRoot()
             {
-                D3D12_ROOT_PARAMETER params[kCbs + 5] = {};
+                D3D12_ROOT_PARAMETER params[kCbs + 6] = {};
                 for (u32 i = 0; i < kCbs; i++)
                 {
                     params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
@@ -2022,20 +2058,34 @@ namespace nx::gpu
                 params[kCbs + 1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
                 params[kCbs + 1].DescriptorTable = { 1, &samplers };
                 params[kCbs + 1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+                // The height map a domain shader pushes triangles out by (t12), with a sampler that repeats (s7): only the
+                // domain shader sees them, so they overlap nothing the others bind.
+                const D3D12_DESCRIPTOR_RANGE heights = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 12, 0, 0 };
+                params[kHeights].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                params[kHeights].DescriptorTable = { 1, &heights };
+                params[kHeights].ShaderVisibility = D3D12_SHADER_VISIBILITY_DOMAIN;
+                D3D12_STATIC_SAMPLER_DESC heightSampler = {};
+                heightSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+                heightSampler.AddressU = heightSampler.AddressV = heightSampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+                heightSampler.MaxLOD = D3D12_FLOAT32_MAX;
+                heightSampler.ShaderRegister = 7;
+                heightSampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_DOMAIN;
                 // Rays': unread by the other shaders, and only there when rays are (they are bound only for rays' shaders).
                 for (u32 i = 0; i < 2; i++)
                 {
-                    params[kCbs + 2 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-                    params[kCbs + 2 + i].Descriptor.ShaderRegister = 10 + i;
-                    params[kCbs + 2 + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+                    params[kRays + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+                    params[kRays + i].Descriptor.ShaderRegister = 10 + i;
+                    params[kRays + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
                 }
                 const D3D12_DESCRIPTOR_RANGE buffers = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, kRayBuffers, 0, 1, 0 };
-                params[kCbs + 4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-                params[kCbs + 4].DescriptorTable = { 1, &buffers };
-                params[kCbs + 4].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+                params[kRays + 2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                params[kRays + 2].DescriptorTable = { 1, &buffers };
+                params[kRays + 2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
                 D3D12_ROOT_SIGNATURE_DESC desc = {};
-                desc.NumParameters = m_rays ? kCbs + 5 : kCbs + 2;
+                desc.NumParameters = m_rays ? kRays + 3 : kRays;
                 desc.pParameters = params;
+                desc.NumStaticSamplers = 1;
+                desc.pStaticSamplers = &heightSampler;
                 desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
                 ID3DBlob* blob = nullptr;
                 ID3DBlob* why = nullptr;
@@ -3021,6 +3071,8 @@ namespace nx::gpu
                 m_state.vsSize = static_cast<u32>(vsSize);
                 m_state.ps = ps;
                 m_state.psSize = static_cast<u32>(psSize);
+                m_state.hs = m_state.ds = nullptr;
+                m_state.hsSize = m_state.dsSize = 0;
             }
 
             void setTarget(Image* color, D3D12_CPU_DESCRIPTOR_HANDLE rtv, DXGI_FORMAT format, u32 samples, Image* depth, D3D12_CPU_DESCRIPTOR_HANDLE dsv)
@@ -3101,7 +3153,8 @@ namespace nx::gpu
                 m_state.formats[1] = m_out.formats[1];
                 m_state.depthFormat = m_out.ds ? m_out.depthFormat : DXGI_FORMAT_UNKNOWN;
                 m_state.samples = static_cast<u8>(m_out.samples);
-                m_state.topology = static_cast<u8>(m_topology == D3D_PRIMITIVE_TOPOLOGY_LINELIST ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE : m_topology == D3D_PRIMITIVE_TOPOLOGY_POINTLIST ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT : D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE);
+                m_state.topology = static_cast<u8>(m_topology == D3D_PRIMITIVE_TOPOLOGY_LINELIST ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE : m_topology == D3D_PRIMITIVE_TOPOLOGY_POINTLIST ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT :
+                                                   m_topology == D3D_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH : D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE);
                 ID3D12PipelineState* pipeline = pipelineFor(m_state);
                 if (pipeline == nullptr)
                 {
@@ -3166,9 +3219,9 @@ namespace nx::gpu
                 const Frame& f = m_frames[m_frame];
                 if (m_rayRootDirty && f.traced && (m_state.ps == shaders12::meshRaysPs || m_state.ps == shaders12::fieldRaysPs))
                 {
-                    m_cmd->SetGraphicsRootShaderResourceView(kCbs + 2, f.scene->GetGPUVirtualAddress());
-                    m_cmd->SetGraphicsRootShaderResourceView(kCbs + 3, f.records);
-                    m_cmd->SetGraphicsRootDescriptorTable(kCbs + 4, m_ring.gpu(f.buffers));
+                    m_cmd->SetGraphicsRootShaderResourceView(kRays, f.scene->GetGPUVirtualAddress());
+                    m_cmd->SetGraphicsRootShaderResourceView(kRays + 1, f.records);
+                    m_cmd->SetGraphicsRootDescriptorTable(kRays + 2, m_ring.gpu(f.buffers));
                     m_rayRootDirty = false;
                 }
                 return true;
@@ -3296,6 +3349,8 @@ namespace nx::gpu
                 d.pRootSignature = m_root;
                 d.VS = { s.vs, s.vsSize };
                 d.PS = { s.ps, s.ps ? s.psSize : 0 };
+                d.HS = { s.hs, s.hs ? s.hsSize : 0 };
+                d.DS = { s.ds, s.ds ? s.dsSize : 0 };
                 // Blending: Direct3D 11's for each Blend, or no colour at all (marking a mask).
                 for (u32 i = 0; i < 2; i++)
                 {

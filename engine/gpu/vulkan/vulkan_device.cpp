@@ -301,7 +301,15 @@ namespace nx::gpu
                     {
                         vkDestroyPipeline(m_device, p, nullptr);
                     }
+                    for (VkPipeline p : m_tessPipelines)
+                    {
+                        vkDestroyPipeline(m_device, p, nullptr);
+                    }
                     for (VkShaderModule m : m_spaceModules)
+                    {
+                        vkDestroyShaderModule(m_device, m, nullptr);
+                    }
+                    for (VkShaderModule m : m_tessModules)
                     {
                         vkDestroyShaderModule(m_device, m, nullptr);
                     }
@@ -1756,7 +1764,8 @@ namespace nx::gpu
                 const bool lines = draw.lines && !m_shadowing && m_lines;
                 const EffectSlot* effect = draw.effect && !m_shadowing && !m_copies ? m_effects.get(draw.effect) : nullptr;
                 effect = effect && effect->kind == EffectKind::Surface ? effect : nullptr;
-                VkPipeline chosen = effect ? surfacePipeline(*effect, draw.blend, lines) : space(program, m_shadowing ? Blend::None : draw.blend, lines, !m_shadowing && bright());
+                const bool tess = draw.tessellate > 0 && m_tess && !m_shadowing && !m_copies && !effect;
+                VkPipeline chosen = effect ? surfacePipeline(*effect, draw.blend, lines) : space(program, m_shadowing ? Blend::None : draw.blend, lines, !m_shadowing && bright(), tess);
                 if (chosen == VK_NULL_HANDLE)
                 {
                     m_current.rejected++;
@@ -1765,13 +1774,17 @@ namespace nx::gpu
                 resume();
                 enterSpace();
                 bindSpace(chosen);
+                if (tess)
+                {
+                    vkCmdSetPrimitiveTopology(m_commands, VK_PRIMITIVE_TOPOLOGY_PATCH_LIST);   // each triangle a patch of three
+                }
                 vkCmdSetCullMode(m_commands, !m_shadowing && draw.cull == Cull::Back && !draw.lines ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE);
                 vkCmdSetDepthWriteEnable(m_commands, m_shadowing || draw.depthWrite);
                 ObjectUniforms u;
                 fillObject(u, draw);
                 const u32 object = uniforms(&u, sizeof(u));
                 const Texture maps[4] = { draw.normalMap, draw.materialMap, draw.emissiveMap, draw.occlusionMap };
-                VkDescriptorSet set = spaceSet(*texture, draw.repeat, draw.physical ? maps : nullptr, draw.volume, effect);
+                VkDescriptorSet set = spaceSet(*texture, draw.repeat, draw.physical ? maps : nullptr, draw.volume, effect, tess ? (draw.heightMap ? draw.heightMap : m_white) : Texture{});
                 if (set == VK_NULL_HANDLE)
                 {
                     m_current.rejected++;
@@ -1843,6 +1856,7 @@ namespace nx::gpu
             u32 shadowLayers() const override { return 3; }
             bool pointShadows() const override { return true; }
             bool rayTracing() const override { return m_rays; }
+            bool tessellates() const override { return m_tess; }
 
             // The scene as rays see it this frame: each thing's triangles in a structure of their own (made once, or
             // again each frame for a mesh that moves), and this frame's of them all, where each is.
@@ -2256,6 +2270,7 @@ namespace nx::gpu
                 wanted.features.textureCompressionBC = features.features.textureCompressionBC;
                 wanted.features.fillModeNonSolid = features.features.fillModeNonSolid;   // meshes drawn as lines
                 wanted.features.depthClamp = features.features.depthClamp;               // shadows from what is behind the light
+                wanted.features.tessellationShader = features.features.tessellationShader;   // Entity.tessellate
                 // Rays: acceleration structures and ray queries, and buffers read by their address, where it has them all.
                 VkPhysicalDeviceVulkan12Features want12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
                 VkPhysicalDeviceAccelerationStructureFeaturesKHR wantStructures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
@@ -2301,6 +2316,7 @@ namespace nx::gpu
                 }
                 m_lines = features.features.fillModeNonSolid == VK_TRUE;
                 m_clamp = features.features.depthClamp == VK_TRUE;
+                m_tess = features.features.tessellationShader == VK_TRUE;
                 m_anisotropy = features.features.samplerAnisotropy == VK_TRUE;
                 const float priority = 1;
                 VkDeviceQueueCreateInfo queue = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
@@ -3601,7 +3617,7 @@ namespace nx::gpu
 
             // The set a draw in space reads: the blocks, its picture, the shadow map, a volume, its material's maps,
             // the sky's picture and an effect's own. White, or nothing, for those it hasn't.
-            VkDescriptorSet spaceSet(const TextureSlot& texture, bool repeat, const Texture* maps, Texture volume = {}, const EffectSlot* effect = nullptr)
+            VkDescriptorSet spaceSet(const TextureSlot& texture, bool repeat, const Texture* maps, Texture volume = {}, const EffectSlot* effect = nullptr, Texture heights = {})
             {
                 const TextureSlot* sky = m_skyPicture ? m_textures.get(m_skyPicture) : nullptr;
                 const VkSampler usual = sampler(Filter::Linear, repeat ? Wrap::Repeat : Wrap::Clamp, texture.anisotropy, texture.mips > 1);
@@ -3629,6 +3645,14 @@ namespace nx::gpu
                 if (effect)
                 {
                     extras(images, *effect);
+                }
+                // Tessellation's height map, where particles' places are in theirs.
+                if (const TextureSlot* h = heights ? m_textures.get(heights) : nullptr)
+                {
+                    if (!h->volume)
+                    {
+                        images[16] = { sampler(Filter::Linear, Wrap::Repeat, 0, h->mips > 1), h->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                    }
                 }
                 return setOf(images);
             }
@@ -3714,6 +3738,29 @@ namespace nx::gpu
                     m_spaceModules[p * 2] = module(v);
                     m_spaceModules[p * 2 + 1] = module(f);
                 }
+                // The mesh's, cut into more as it is drawn, where the GPU can: none is no fault.
+                if (m_tess)
+                {
+                    const char* vertex[2] = { kMeshCommon, kMeshVertex };
+                    const char* control[2] = { kMeshCommon, kMeshTessControl };
+                    const char* evaluation[2] = { kMeshCommon, kMeshTessEvaluation };
+                    const char* fragment[4] = { kMeshCommon, kShade, kMeshFinish, kMeshFragment };
+                    const std::string parts[4] = { vulkanShader(vertex, 2), vulkanShader(control, 2), vulkanShader(evaluation, 2), vulkanShader(fragment, 4, m_rays) };
+                    const char* stageSources[4] = { parts[0].c_str(), parts[1].c_str(), parts[2].c_str(), parts[3].c_str() };
+                    std::vector<u32> words[4];
+                    if (compileTessellated(stageSources, words, error, sizeof(error), m_old))
+                    {
+                        for (u32 k = 0; k < 4; k++)
+                        {
+                            m_tessModules[k] = module(words[k]);
+                        }
+                    }
+                    else
+                    {
+                        NX_WARN("vulkan: tessellation's shaders wouldn't compile, so it is off: %.1500s", error);
+                        m_tess = false;
+                    }
+                }
                 // One set for them all: the blocks, each at an offset given as it is bound; then the pictures.
                 VkDescriptorSetLayoutBinding bindings[kSpaceBindings + 2] = {};
                 for (u32 b = 0; b < kSpaceBindings + 2; b++)
@@ -3721,7 +3768,8 @@ namespace nx::gpu
                     bindings[b].binding = b;
                     bindings[b].descriptorType = b < kBlocks ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
                     bindings[b].descriptorCount = 1;
-                    bindings[b].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+                    bindings[b].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
+                                             (m_tess ? VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT : 0);
                 }
                 // Rays: the scene, and what each thing in it is, for space's fragment shaders.
                 bindings[kSpaceBindings].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
@@ -3817,18 +3865,20 @@ namespace nx::gpu
 
             // A pipeline in space: a program, how it blends, and whether as lines. Into the screen, or (shadows) only
             // the shadow map's depth.
-            VkPipeline space(Program program, Blend blend, bool lines, bool bright)
+            VkPipeline space(Program program, Blend blend, bool lines, bool bright, bool tess = false)
             {
                 const bool shadowing = program == Program::Shadow || program == Program::ShadowCopies;
                 const u32 sampleCount = shadowing ? 1 : m_samples;
-                const u32 key = (((static_cast<u32>(program) * static_cast<u32>(Blend::Count) + static_cast<u32>(blend)) * 2 + (lines ? 1 : 0)) * 2 + (bright ? 1 : 0)) * 8 + samplesKey(sampleCount);
+                tess = tess && program == Program::Mesh && m_tess;
+                const u32 key = (((static_cast<u32>(tess ? Program::Mesh : program) * static_cast<u32>(Blend::Count) + static_cast<u32>(blend)) * 2 + (lines ? 1 : 0)) * 2 + (bright ? 1 : 0)) * 8 + samplesKey(sampleCount);
                 if (key >= kSpacePipelines)
                 {
                     return VK_NULL_HANDLE;
                 }
-                if (m_spacePipelines[key])
+                VkPipeline* cached = tess ? &m_tessPipelines[key] : &m_spacePipelines[key];
+                if (*cached)
                 {
-                    return m_spacePipelines[key];
+                    return *cached;
                 }
                 const u32 p = static_cast<u32>(program);
                 const bool shadow = program == Program::Shadow || program == Program::ShadowCopies;
@@ -3841,6 +3891,18 @@ namespace nx::gpu
                 stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
                 stages[1].module = m_spaceModules[p * 2 + 1];
                 stages[1].pName = "main";
+                // Cut into more as it is drawn: its own vertex and fragment shaders, with control and evaluation between.
+                VkPipelineShaderStageCreateInfo tessStages[4] = {};
+                const VkShaderStageFlagBits tessKinds[4] = { VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, VK_SHADER_STAGE_FRAGMENT_BIT };
+                for (u32 k = 0; k < 4; k++)
+                {
+                    tessStages[k].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+                    tessStages[k].stage = tessKinds[k];
+                    tessStages[k].module = m_tessModules[k];
+                    tessStages[k].pName = "main";
+                }
+                VkPipelineTessellationStateCreateInfo patches = { VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO };
+                patches.patchControlPoints = 3;
                 const VkVertexInputBindingDescription vertexBindings[2] = { { 0, sizeof(MeshVertex), VK_VERTEX_INPUT_RATE_VERTEX }, { 1, sizeof(MeshCopy), VK_VERTEX_INPUT_RATE_INSTANCE } };
                 VkVertexInputAttributeDescription attributes[9] = {
                     { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0 },
@@ -3876,7 +3938,7 @@ namespace nx::gpu
                 input.vertexAttributeDescriptionCount = attributeCount;
                 input.pVertexAttributeDescriptions = attributes;
                 VkPipelineInputAssemblyStateCreateInfo assembly = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
-                assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+                assembly.topology = tess ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
                 VkPipelineViewportStateCreateInfo viewport = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
                 viewport.viewportCount = 1;
                 viewport.scissorCount = 1;
@@ -3917,8 +3979,9 @@ namespace nx::gpu
                 rendering.stencilAttachmentFormat = shadow ? VK_FORMAT_UNDEFINED : m_depthFormat;
                 VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
                 info.pNext = &rendering;
-                info.stageCount = 2;
-                info.pStages = stages;
+                info.stageCount = tess ? 4 : 2;
+                info.pStages = tess ? tessStages : stages;
+                info.pTessellationState = tess ? &patches : nullptr;
                 info.pVertexInputState = &input;
                 info.pInputAssemblyState = &assembly;
                 info.pViewportState = &viewport;
@@ -3929,12 +3992,12 @@ namespace nx::gpu
                 info.pDynamicState = &dynamics;
                 info.layout = m_spaceLayout;
                 forRenderPass(info);
-                if (vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &info, nullptr, &m_spacePipelines[key]) != VK_SUCCESS)
+                if (vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &info, nullptr, cached) != VK_SUCCESS)
                 {
                     NX_ERROR("vulkan: a pipeline in space wouldn't be made");
-                    m_spacePipelines[key] = VK_NULL_HANDLE;
+                    *cached = VK_NULL_HANDLE;
                 }
-                return m_spacePipelines[key];
+                return *cached;
             }
 
             // --- Rays ---
@@ -4927,6 +4990,8 @@ namespace nx::gpu
             VkDescriptorSetLayout m_spaceSetLayout = VK_NULL_HANDLE;
             VkPipelineLayout m_spaceLayout = VK_NULL_HANDLE;
             VkPipeline m_spacePipelines[kSpacePipelines] = {};
+            VkPipeline m_tessPipelines[kSpacePipelines] = {};   // the mesh's, cut into more as it is drawn (only Mesh's are made)
+            VkShaderModule m_tessModules[4] = {};               // vertex, control, evaluation, fragment
             VkImage m_shadowImage = VK_NULL_HANDLE;
             VkDeviceMemory m_shadowMemory = VK_NULL_HANDLE;
             VkImageView m_shadowView = VK_NULL_HANDLE;
@@ -4944,6 +5009,7 @@ namespace nx::gpu
             const MeshCopy* m_copies = nullptr;
             u32 m_copyCount = 0;
             bool m_lines = false, m_clamp = false;
+            bool m_tess = false;   // cuts triangles into more as it draws them (tessellationShader), with its shaders made
             Stats m_current, m_last;
             size_t m_bufferBytes = 0, m_textureBytes = 0;
 

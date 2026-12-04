@@ -43,7 +43,8 @@ namespace nx::gpu
             GL_TEXTURE_COMPARE_MODE = 0x884C, GL_TEXTURE_COMPARE_FUNC = 0x884D, GL_COMPARE_REF_TO_TEXTURE = 0x884E, GL_ELEMENT_ARRAY_BUFFER = 0x8893,
             GL_UNIFORM_BUFFER = 0x8A11, GL_DYNAMIC_DRAW = 0x88E8,
             GL_STENCIL_TEST = 0x0B90, GL_EQUAL = 0x0202, GL_NOTEQUAL = 0x0205, GL_KEEP = 0x1E00, GL_REPLACE = 0x1E01,
-            GL_BC1 = 0x83F0, GL_BC3 = 0x83F3  // EXT_texture_compression_s3tc, which every desktop driver has
+            GL_BC1 = 0x83F0, GL_BC3 = 0x83F3,  // EXT_texture_compression_s3tc, which every desktop driver has
+            GL_PATCHES = 0x000E, GL_PATCH_VERTICES = 0x8E72, GL_TESS_CONTROL_SHADER = 0x8E88, GL_TESS_EVALUATION_SHADER = 0x8E87   // OpenGL 4
         };
         enum : GLbitfield
         {
@@ -150,6 +151,7 @@ namespace nx::gpu
 #define NX_GL_DECLARE(result, name, arguments) result (*name) arguments = nullptr;
             NX_GL_FUNCTIONS(NX_GL_DECLARE)
 #undef NX_GL_DECLARE
+            void (*PatchParameteri)(GLenum, GLint) = nullptr;   // OpenGL 4's tessellation, where it is: none is no fault
 
             bool load(void* (*get)(const char*))
             {
@@ -163,6 +165,7 @@ namespace nx::gpu
                 }
                 NX_GL_FUNCTIONS(NX_GL_LOAD)
 #undef NX_GL_LOAD
+                PatchParameteri = reinterpret_cast<void (*)(GLenum, GLint)>(get("glPatchParameteri"));
 #ifdef __EMSCRIPTEN__
                 realShaderSource() = ShaderSource;
                 ShaderSource = esShaderSource;
@@ -359,6 +362,7 @@ void main()
                 {
                     gl.DeleteProgram(program);
                 }
+                gl.DeleteProgram(m_tessProgram);
                 gl.DeleteBuffers(4, m_blocks);
                 gl.DeleteFramebuffers(1, &m_shadowTarget);
                 gl.DeleteTextures(1, &m_shadowMap);
@@ -1051,7 +1055,24 @@ void main()
                     m_current.triangles += count / 3 * m_copyCount;
                     return;
                 }
-                gl.DrawElements(GL_TRIANGLES, static_cast<GLsizei>(count), GL_UNSIGNED_SHORT, reinterpret_cast<const void*>(static_cast<size_t>(draw.first) * sizeof(u16)));
+                if (draw.tessellate > 0 && m_tessProgram && !m_shadowing && !effect)
+                {
+                    // Cut into more as it is drawn: each triangle a patch of three, with its height map on unit 15.
+                    const TextureSlot* heights = draw.heightMap ? m_textures.get(draw.heightMap) : nullptr;
+                    heights = heights ? heights : m_textures.get(m_white);
+                    gl.ActiveTexture(GL_TEXTURE0 + 15);
+                    gl.BindTexture(GL_TEXTURE_2D, heights ? heights->texture : 0);
+                    gl.BindSampler(15, m_samplers[2]);
+                    gl.ActiveTexture(GL_TEXTURE0);
+                    gl.UseProgram(m_tessProgram);
+                    gl.PatchParameteri(GL_PATCH_VERTICES, 3);
+                    gl.DrawElements(GL_PATCHES, static_cast<GLsizei>(count), GL_UNSIGNED_SHORT, reinterpret_cast<const void*>(static_cast<size_t>(draw.first) * sizeof(u16)));
+                    gl.UseProgram(m_programs[kMesh]);
+                }
+                else
+                {
+                    gl.DrawElements(GL_TRIANGLES, static_cast<GLsizei>(count), GL_UNSIGNED_SHORT, reinterpret_cast<const void*>(static_cast<size_t>(draw.first) * sizeof(u16)));
+                }
                 if (draw.lines && !m_shadowing)
                 {
                     gl.PolygonMode(GL_FRONT_AND_BACK, GL_FILL);
@@ -1084,6 +1105,7 @@ void main()
             }
 
             bool copiesAtOnce() const override { return m_programs[kMeshCopies] != 0; }
+            bool tessellates() const override { return m_tessProgram != 0; }
             u32 lightsPerMesh() const override { return 8; }
 
             bool drawSky() override
@@ -2285,20 +2307,35 @@ void main()
                 m_current.draws++;
             }
 
-            GLuint link(const char* vertex, const char* shading, const char* fragment)
+            // A program of a vertex and a fragment shader, each after kMeshCommon; with tessellation's two stages between them
+            // when it is given them, all made GLSL 4.00.
+            GLuint link(const char* vertex, const char* shading, const char* fragment, const char* control = nullptr, const char* evaluation = nullptr)
             {
                 const GLuint program = gl.CreateProgram();
-                const char* vertexParts[2] = { shaders::kMeshCommon, vertex };
-                const char* fragmentParts[3] = { shaders::kMeshCommon, shading, fragment };
-                const GLuint parts[2] = { compile(GL_VERTEX_SHADER, vertexParts, 2), compile(GL_FRAGMENT_SHADER, fragmentParts, 3) };
-                for (const GLuint part : parts)
+                std::string common = shaders::kMeshCommon;
+                if (control)
                 {
-                    gl.AttachShader(program, part);
+                    common.replace(common.find("330"), 3, "400");
+                }
+                const char* vertexParts[2] = { common.c_str(), vertex };
+                const char* fragmentParts[3] = { common.c_str(), shading, fragment };
+                const char* controlParts[2] = { common.c_str(), control };
+                const char* evaluationParts[2] = { common.c_str(), evaluation };
+                GLuint parts[4] = { compile(GL_VERTEX_SHADER, vertexParts, 2), compile(GL_FRAGMENT_SHADER, fragmentParts, 3) };
+                const u32 partCount = control ? 4 : 2;
+                if (control)
+                {
+                    parts[2] = compile(GL_TESS_CONTROL_SHADER, controlParts, 2);
+                    parts[3] = compile(GL_TESS_EVALUATION_SHADER, evaluationParts, 2);
+                }
+                for (u32 k = 0; k < partCount; k++)
+                {
+                    gl.AttachShader(program, parts[k]);
                 }
                 gl.LinkProgram(program);
-                for (const GLuint part : parts)
+                for (u32 k = 0; k < partCount; k++)
                 {
-                    gl.DeleteShader(part);
+                    gl.DeleteShader(parts[k]);
                 }
                 GLint linked = 0;
                 gl.GetProgramiv(program, GL_LINK_STATUS, &linked);
@@ -2356,6 +2393,11 @@ void main()
                 {
                     gl.Uniform1i(volume, 2);
                 }
+                const GLint heights = gl.GetUniformLocation(program, "heightMap");
+                if (heights >= 0)
+                {
+                    gl.Uniform1i(heights, 15);   // tessellation's height map
+                }
                 return program;
             }
 
@@ -2387,6 +2429,14 @@ void main()
                 const std::string shading = std::string(kShade) + kMeshFinish;
                 m_programs[kMeshCopies] = link(copies.c_str(), shading.c_str(), kMeshFragment);
                 m_programs[kShadowCopies] = link(copiesShadow.c_str(), "", kShadowFragment);
+#ifndef __EMSCRIPTEN__
+                // Cut into more as it is drawn, where the driver is OpenGL 4 (not WebGL): none is no fault.
+                const char* version = reinterpret_cast<const char*>(gl.GetString(GL_VERSION));
+                if (gl.PatchParameteri && version && version[0] >= '4' && version[0] <= '9' && version[1] == '.')
+                {
+                    m_tessProgram = link(kMeshVertex, shading.c_str(), kMeshFragment, kMeshTessControl, kMeshTessEvaluation);
+                }
+#endif
                 gl.GenBuffers(1, &m_copyBuffer);
                 for (const GLuint program : m_programs)
                 {
@@ -2633,6 +2683,7 @@ void main()
             float m_viewTime = 0;
             HandlePool<MeshSlot, MeshTag> m_meshes;
             GLuint m_programs[kPrograms] = {};
+            GLuint m_tessProgram = 0;   // the mesh's, cut into more as it is drawn (OpenGL 4)
             // Many copies of a mesh at once: a buffer of their worlds and tints, and those being drawn.
             GLuint m_copyBuffer = 0;
             const MeshCopy* m_copies = nullptr;

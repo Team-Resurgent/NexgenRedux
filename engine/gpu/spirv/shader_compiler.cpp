@@ -25,6 +25,7 @@ namespace nx::gpu::spirv
             { "image", 4 }, { "shadowMap", 5 }, { "volumeImage", 6 }, { "normalMap", 7 }, { "materialMap", 8 },
             { "emissiveMap", 9 }, { "occlusionMap", 10 }, { "skyPicture", 11 }, { "effectExtra1", 12 }, { "effectExtra2", 13 },
             { "effectDepth", 14 }, { "depthImage", 14 }, { "extraImage", 15 }, { "places", 16 }, { "speeds", 17 }, { "picture", 18 },
+            { "heightMap", 16 },   // tessellation's, in space's own draws, where particles' places never are
             { "Swarm", 2 },
         };
 
@@ -57,6 +58,8 @@ namespace nx::gpu::spirv
         }
         replaceAll(s, "gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;", "");
         replaceAll(s, "gl_VertexID", "gl_VertexIndex");
+        // Tessellation's triangles: Vulkan's y is the other way up from OpenGL's, so the way round they are made is too.
+        replaceAll(s, "fractional_odd_spacing, ccw", "fractional_odd_spacing, cw");
         // Passes over the screen: OpenGL's pictures are read bottom row first, Vulkan's and Metal's top row first.
         replaceAll(s, "at * 0.5 + 0.5", "vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5)");
         replaceAll(s, "vec2(p.x, 1.0 - p.y)", "p");
@@ -104,39 +107,71 @@ namespace nx::gpu::spirv
         }
     }
 
+    namespace
+    {
+        // Stages linked together, so that what passes between them is placed alike: each one's SPIR-V.
+        bool compileStages(const char* const* sources, const EShLanguage* stages, u32 count, std::vector<u32>* out, char* error, size_t errorSize, bool old)
+        {
+            static const char* const kNames[] = { "vertex", "control", "evaluation", "geometry", "fragment" };
+            glslang::TShader* shaders[4] = {};
+            bool fine = true;
+            {
+                glslang::TProgram program;   // gone before the shaders it was given
+                for (u32 i = 0; i < count && fine; i++)
+                {
+                    shaders[i] = new glslang::TShader(stages[i]);
+                    shaders[i]->setStrings(&sources[i], 1);
+                    shaders[i]->setEnvInput(glslang::EShSourceGlsl, stages[i], glslang::EShClientVulkan, 100);
+                    shaders[i]->setEnvClient(glslang::EShClientVulkan, old ? glslang::EShTargetVulkan_1_1 : glslang::EShTargetVulkan_1_3);
+                    shaders[i]->setEnvTarget(glslang::EShTargetSpv, old ? glslang::EShTargetSpv_1_3 : glslang::EShTargetSpv_1_6);
+                    shaders[i]->setAutoMapLocations(true);
+                    if (!shaders[i]->parse(GetDefaultResources(), 450, false, EShMsgDefault))
+                    {
+                        snprintf(error, errorSize, "%s: %s", stages[i] <= EShLangFragment ? kNames[stages[i]] : "?", shaders[i]->getInfoLog());
+                        fine = false;
+                        break;
+                    }
+                    program.addShader(shaders[i]);
+                }
+                if (fine && (!program.link(EShMsgDefault) || !program.mapIO()))
+                {
+                    snprintf(error, errorSize, "%s", program.getInfoLog());
+                    fine = false;
+                }
+                for (u32 i = 0; i < count && fine; i++)
+                {
+                    std::vector<unsigned int> words;
+                    glslang::GlslangToSpv(*program.getIntermediate(stages[i]), words);
+                    out[i].assign(words.begin(), words.end());
+                    fine = !out[i].empty();
+                }
+            }
+            for (glslang::TShader* shader : shaders)
+            {
+                delete shader;
+            }
+            return fine;
+        }
+    }
+
     bool compile(const char* vertexSource, const char* fragmentSource, std::vector<u32>& vertex, std::vector<u32>& fragment, char* error, size_t errorSize, bool old)
     {
-        glslang::TShader vs(EShLangVertex), fs(EShLangFragment);
-        glslang::TShader* both[2] = { &vs, &fs };
         const char* sources[2] = { vertexSource, fragmentSource };
-        glslang::TProgram program;
-        for (u32 i = 0; i < 2; i++)
+        const EShLanguage stages[2] = { EShLangVertex, EShLangFragment };
+        std::vector<u32> out[2];
+        if (!compileStages(sources, stages, 2, out, error, errorSize, old))
         {
-            const EShLanguage stage = i ? EShLangFragment : EShLangVertex;
-            both[i]->setStrings(&sources[i], 1);
-            both[i]->setEnvInput(glslang::EShSourceGlsl, stage, glslang::EShClientVulkan, 100);
-            both[i]->setEnvClient(glslang::EShClientVulkan, old ? glslang::EShTargetVulkan_1_1 : glslang::EShTargetVulkan_1_3);
-            both[i]->setEnvTarget(glslang::EShTargetSpv, old ? glslang::EShTargetSpv_1_3 : glslang::EShTargetSpv_1_6);
-            both[i]->setAutoMapLocations(true);
-            if (!both[i]->parse(GetDefaultResources(), 450, false, EShMsgDefault))
-            {
-                snprintf(error, errorSize, "%s: %s", i ? "fragment" : "vertex", both[i]->getInfoLog());
-                return false;
-            }
-            program.addShader(both[i]);
-        }
-        if (!program.link(EShMsgDefault) || !program.mapIO())
-        {
-            snprintf(error, errorSize, "%s", program.getInfoLog());
             return false;
         }
-        std::vector<unsigned int> words;
-        glslang::GlslangToSpv(*program.getIntermediate(EShLangVertex), words);
-        vertex.assign(words.begin(), words.end());
-        words.clear();
-        glslang::GlslangToSpv(*program.getIntermediate(EShLangFragment), words);
-        fragment.assign(words.begin(), words.end());
-        return !vertex.empty() && !fragment.empty();
+        vertex.swap(out[0]);
+        fragment.swap(out[1]);
+        return true;
+    }
+
+    bool compileTessellated(const char* const sources[4], std::vector<u32> words[4], char* error, size_t errorSize, bool old)
+    {
+        const EShLanguage stages[4] = { EShLangVertex, EShLangTessControl, EShLangTessEvaluation, EShLangFragment };
+        return compileStages(sources, stages, 4, words, error, errorSize, old);
     }
 
 #if defined(NX_GPU_SPIRV_MSL)

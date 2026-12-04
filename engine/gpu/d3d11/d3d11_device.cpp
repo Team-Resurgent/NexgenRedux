@@ -901,7 +901,7 @@ namespace nx::gpu
                     return;
                 }
                 m_context->IASetVertexBuffers(0, 1, &m->vertices, &stride, &offset);
-                if (draw.tessellate > 0 && m_meshDs && !m_shadowing && !effect && !draw.lines)
+                if (draw.tessellate > 0 && m_meshDs && !m_shadowing && !effect)
                 {
                     // Cut into more as it is drawn: each triangle a patch of three, through the hull and domain.
                     ID3D11Buffer* blocks[2] = { m_viewUniforms, m_objectUniforms };

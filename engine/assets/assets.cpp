@@ -1,9 +1,9 @@
 #include "assets/assets.h"
 #include "assets/bitmap_font.h"
 #include "assets/decode.h"
-#include "assets/formats.h"
 #include "assets/model.h"
 #include "base/log.h"
+#include "formats/formats.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -30,6 +30,32 @@ namespace nx
             }
             return hash;
         }
+
+        // A font being made, let go of on every way out unless it is handed to its asset.
+        class FontMaking : NonCopyable
+        {
+        public:
+            explicit FontMaking(gpu::Device& device) : m_device(&device), m_font(create<FontData>(MemTag::UI)) {}
+            ~FontMaking()
+            {
+                if (m_font)
+                {
+                    freeExtras(*m_font, *m_device);
+                    destroy(m_font);
+                }
+            }
+            FontData* get() const { return m_font; }
+            FontData* release()
+            {
+                FontData* font = m_font;
+                m_font = nullptr;
+                return font;
+            }
+
+        private:
+            gpu::Device* m_device;
+            FontData* m_font;
+        };
     }
 
     // One file on its way in. The worker fills it and sets done; the game thread does the rest.
@@ -101,6 +127,52 @@ namespace nx
         }
         out[length] = 0;
         return length > 0;
+    }
+
+    bool resolveAssetName(const char* folder, const char* name, char* out, size_t size)
+    {
+        if (strncmp(name, "https://", 8) == 0 || strncmp(name, "http://", 7) == 0)
+        {
+            const int length = snprintf(out, size, "%s", name);
+            return length > 0 && static_cast<size_t>(length) < size;
+        }
+        const char* rest = strchr(name, ':');
+        if (rest == nullptr)
+        {
+            return false;
+        }
+        rest++;
+        // Every part of what follows the scheme, whichever slash ends it: never "..", never a drive or a stream.
+        for (const char* p = rest; *p;)
+        {
+            const size_t part = strcspn(p, "/\\");
+            if ((part == 2 && p[0] == '.' && p[1] == '.') || memchr(p, ':', part))
+            {
+                return false;
+            }
+            p += part;
+            p += *p ? 1 : 0;
+        }
+        const int scheme = static_cast<int>(rest - name);
+        int length = -1;
+        if (scheme == 7 && strncmp(name, "engine:", 7) == 0)
+        {
+            length = snprintf(out, size, "engine/%s", rest);
+        }
+        else if (scheme == 7 && strncmp(name, "shared:", 7) == 0)
+        {
+            // The game's shared folder: beside its screens, in the folder the running screen is in.
+            length = snprintf(out, size, "%.*s/shared/%s", static_cast<int>(strcspn(folder, "/")), folder, rest);
+        }
+        else if (scheme == 6 && strncmp(name, "asset:", 6) == 0)
+        {
+            length = snprintf(out, size, "%s/asset/%s", folder, rest);
+        }
+        else if (scheme == 4 && strncmp(name, "own:", 4) == 0)
+        {
+            length = snprintf(out, size, "own/%s", rest);
+        }
+        return length > 0 && static_cast<size_t>(length) < size;
     }
 
     bool Assets::init(gpu::Device& device, Platform& platform, size_t textureBudget, size_t soundBudget)
@@ -233,9 +305,16 @@ namespace nx
         {
             return nullptr;
         }
-        char key[32];
         static u32 made = 0;
-        snprintf(key, sizeof(key), "target!%u", ++made);
+        return addMade(texture, width, height, "target!", made);
+    }
+
+    // A texture made here rather than loaded, under a name of its own (kind and a count; one starting "target!" is
+    // freed when it is let go), counted in the budget. It is destroyed if there is no room for it.
+    Asset* Assets::addMade(gpu::Texture texture, u32 width, u32 height, const char* kind, u32& made)
+    {
+        char key[32];
+        snprintf(key, sizeof(key), "%s%u", kind, ++made);
         Asset* asset = add(key, hashText(key), AssetType::Texture);
         if (asset == nullptr)
         {
@@ -277,22 +356,8 @@ namespace nx
             return nullptr;
         }
         // Freed when it is let go, as a picture drawn into is.
-        char key[32];
         static u32 made = 0;
-        snprintf(key, sizeof(key), "target!d%u", ++made);
-        Asset* asset = add(key, hashText(key), AssetType::Texture);
-        if (asset == nullptr)
-        {
-            m_device->destroyTexture(texture);
-            return nullptr;
-        }
-        asset->texture = texture;
-        asset->width = width;
-        asset->height = height;
-        asset->ready = true;
-        asset->bytes = m_device->textureInfo(texture).bytes;
-        m_bytes[budgetIndex(AssetType::Texture)] += asset->bytes;
-        return asset;
+        return addMade(texture, width, height, "target!d", made);
     }
 
     Asset* Assets::sound(const char* path)
@@ -565,6 +630,8 @@ namespace nx
                 m_device->destroyEffect(asset.effect);
                 asset.effect = made;
             }
+            // Counted again below, so what was counted before comes off first.
+            m_bytes[budgetIndex(asset.type)] -= asset.bytes;
             asset.bytes = 1024;
         }
         else if (load.type == AssetType::Model)
@@ -667,7 +734,8 @@ namespace nx
         {
             return false;
         }
-        FontData* font = create<FontData>(MemTag::UI);
+        FontMaking making(*m_device);
+        FontData* font = making.get();
         if (font == nullptr)
         {
             return false;
@@ -677,12 +745,11 @@ namespace nx
         if (glyphs == nullptr)
         {
             // The .fnt, then its picture, beside it.
+            const char* text = reinterpret_cast<const char*>(file.data);
             char page[96], picture[256];
             u32 w = 0, h = 0;
-            if (!parseBitmapFont(reinterpret_cast<const char*>(file.data), file.size, *font, page, sizeof(page), w, h) || strstr(page, "..") || page[0] == '/')
+            if (!parseBitmapFont(text, file.size, *font, page, sizeof(page), w, h) || strstr(page, "..") || page[0] == '/')
             {
-                if (font) freeExtras(*font, *m_device);
-                destroy(font);
                 return false;
             }
             const char* slash = strrchr(path, '/');
@@ -690,8 +757,6 @@ namespace nx
             FileData image;
             if (snprintf(picture, sizeof(picture), "%.*s%s", folder, path, page) >= static_cast<int>(sizeof(picture)) || !m_platform->readFile(picture, image, MemTag::Texture))
             {
-                if (font) freeExtras(*font, *m_device);
-                destroy(font);
                 return false;
             }
             gpu::TextureData cooked;
@@ -706,28 +771,26 @@ namespace nx
                     {
                         m_device->destroyTexture(texture);
                     }
-                    if (font) freeExtras(*font, *m_device);
-                    destroy(font);
                     return false;
                 }
                 asset.texture = texture;
                 m_device->setTextureSampling(texture, asset.wrap, asset.anisotropy);
                 asset.width = cooked.width;
                 asset.height = cooked.height;
-                asset.font = font;
+                asset.font = making.release();
                 asset.bytes = m_device->textureInfo(texture).bytes + sizeof(FontData);
                 return true;
             }
             rgba = decodeImage(image.data, image.size, width, height);
             if (rgba && (width != w || height != h))
             {
-                // Its glyphs were placed by the size the .fnt gives: keep to that.
-                for (Glyph& g : font->glyphs)
+                // Its glyphs were placed by the size the .fnt gives: read again by the picture's own size, so that all of
+                // them, those beyond Latin-1 too, keep to that.
+                freeExtras(*font, *m_device);
+                if (!parseBitmapFont(text, file.size, *font, page, sizeof(page), w, h, width, height))
                 {
-                    g.u0 *= static_cast<float>(w) / static_cast<float>(width);
-                    g.u1 *= static_cast<float>(w) / static_cast<float>(width);
-                    g.v0 *= static_cast<float>(h) / static_cast<float>(height);
-                    g.v1 *= static_cast<float>(h) / static_cast<float>(height);
+                    freeImage(rgba);
+                    return false;
                 }
             }
         }
@@ -743,8 +806,6 @@ namespace nx
         if (rgba == nullptr || width > 4096 || height > 4096)
         {
             freeImage(rgba);
-            if (font) freeExtras(*font, *m_device);
-            destroy(font);
             return false;
         }
         makeRoom(AssetType::Font, static_cast<size_t>(width) * height * 4);
@@ -752,14 +813,12 @@ namespace nx
         freeImage(rgba);
         if (!texture)
         {
-            if (font) freeExtras(*font, *m_device);
-            destroy(font);
             return false;
         }
         asset.texture = texture;
         asset.width = width;
         asset.height = height;
-        asset.font = font;
+        asset.font = making.release();
         asset.bytes = m_device->textureInfo(texture).bytes + sizeof(FontData);
         return true;
     }
@@ -807,12 +866,11 @@ namespace nx
         {
             return false;
         }
-        FontData* font = create<FontData>(MemTag::UI);
+        FontMaking making(*m_device);
+        FontData* font = making.get();
         FontImage image;
         if (font == nullptr || !renderFont(file.data, file.size, size, *font, image))
         {
-            if (font) freeExtras(*font, *m_device);
-            destroy(font);
             return false;
         }
         snprintf(font->path, sizeof(font->path), "%s", path);
@@ -821,14 +879,12 @@ namespace nx
         memFree(image.pixels);
         if (!texture)
         {
-            if (font) freeExtras(*font, *m_device);
-            destroy(font);
             return false;
         }
         asset.texture = texture;
         asset.width = image.width;
         asset.height = image.height;
-        asset.font = font;
+        asset.font = making.release();
         asset.bytes = m_device->textureInfo(texture).bytes + sizeof(FontData);
         return true;
     }
@@ -842,7 +898,7 @@ namespace nx
             {
                 // A sound may be playing from its memory, so only those that nobody holds.
                 const u64 time = isWeb(a.path) ? 0 : m_platform->fileTime(a.path);
-                if (time && time != a.fileTime && (a.type == AssetType::Texture || a.refs == 0) && a.type != AssetType::Font)
+                if (time && time != a.fileTime && (a.type == AssetType::Texture || a.refs == 0))
                 {
                     NX_INFO("reloading %s", a.path);
                     a.fileTime = time;

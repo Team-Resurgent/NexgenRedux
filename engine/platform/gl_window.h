@@ -2,6 +2,8 @@
 
 #include "base/types.h"
 
+// The windows a platform makes for the GPU to draw into. They are the platform layer's, which the GPU includes, so that a
+// platform needn't include the GPU's own headers.
 namespace nx
 {
     // What Platform::nativeWindow() points to where the GPU may be OpenGL. The platform makes the window and its 3.3

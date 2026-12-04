@@ -1,39 +1,11 @@
 #include "save/save.h"
-#include "base/json.h"
+#include "base/json_tree.h"
+#include "base/json_value.h"
 
 #include <string.h>
 
 namespace nx
 {
-    namespace
-    {
-        void append(std::string& out, const std::string& text)
-        {
-            static const char digits[] = "0123456789abcdef";
-            out += '"';
-            for (const char c : text)
-            {
-                const u8 byte = static_cast<u8>(c);
-                if (c == '"' || c == '\\')
-                {
-                    out += '\\';
-                    out += c;
-                }
-                else if (byte < 0x20)
-                {
-                    out += "\\u00";
-                    out += digits[byte >> 4];
-                    out += digits[byte & 15];
-                }
-                else
-                {
-                    out += c;
-                }
-            }
-            out += '"';
-        }
-    }
-
     void Save::init(Platform& platform, const char* name)
     {
         m_platform = &platform;
@@ -41,10 +13,17 @@ namespace nx
         FileData file;
         if (platform.loadSave(name, file))
         {
-            // Damaged or out of date: keep whatever can be read.
-            char* value = static_cast<char*>(memAlloc(kMaxValue, MemTag::General));
-            jsonEachString(reinterpret_cast<const char*>(file.data), value, kMaxValue, [](const char* key, const char* text, void* self) { static_cast<Save*>(self)->set(key, text); }, this);
-            memFree(value);
+            // Damaged or out of date: keep whatever can be read, as the tree keeps what came whole before a fault.
+            JsonTree json;
+            json.parse(reinterpret_cast<const char*>(file.data), file.size);
+            const JsonTree::Value top = json.root();
+            for (JsonTree::Value v = top.isObject() ? top.first() : JsonTree::Value(); v.exists(); v = v.next())
+            {
+                if (v.isString())
+                {
+                    set(v.key(), v.text());
+                }
+            }
         }
         m_changed = false;
     }
@@ -114,9 +93,9 @@ namespace nx
         for (u32 i = 0; i < m_count; i++)
         {
             text += i ? ",\n" : "\n";
-            append(text, m_entries[i].key);
+            jsonQuote(text, m_entries[i].key);
             text += ": ";
-            append(text, m_entries[i].value);
+            jsonQuote(text, m_entries[i].value);
         }
         text += "\n}\n";
         m_changed = !m_platform->writeSave(m_name.c_str(), text.data(), text.size());

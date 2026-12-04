@@ -82,6 +82,97 @@ namespace nx
         float turnX = 0, turnY = 0;    // how far the mouse has moved since the start, in pixels, even where the pointer can't
         static constexpr u32 kMouseButtons = 5;
         bool mouseButtons[kMouseButtons] = {};  // left, right, middle, back, forward
+
+        // A key or button pressed and let go between two frames is still seen held for the one frame. Platforms call
+        // press() and pressButton() as presses and releases come, and settle() before taking each frame's events.
+        bool keyFresh[static_cast<size_t>(Key::Count)] = {}, keyLetGo[static_cast<size_t>(Key::Count)] = {};
+        bool buttonFresh[kMouseButtons] = {}, buttonLetGo[kMouseButtons] = {};
+
+        void press(Key key, bool down)
+        {
+            const size_t k = static_cast<size_t>(key);
+            if (key == Key::None || k >= static_cast<size_t>(Key::Count))
+            {
+                return;
+            }
+            if (down)
+            {
+                // A key repeating while held isn't a new press.
+                keyFresh[k] = !keys[k] || keyFresh[k];
+                keyLetGo[k] = false;
+                keys[k] = true;
+            }
+            else if (keyFresh[k])
+            {
+                keyLetGo[k] = true;   // held for the one frame
+            }
+            else
+            {
+                keys[k] = false;
+            }
+        }
+
+        void pressButton(u32 button, bool down)
+        {
+            if (button >= kMouseButtons)
+            {
+                return;
+            }
+            if (down)
+            {
+                buttonFresh[button] = !mouseButtons[button] || buttonFresh[button];
+                buttonLetGo[button] = false;
+                mouseButtons[button] = true;
+            }
+            else if (buttonFresh[button])
+            {
+                buttonLetGo[button] = true;
+            }
+            else
+            {
+                mouseButtons[button] = false;
+            }
+        }
+
+        // What was let go in the frame it was pressed in has now been seen held, once.
+        void settle()
+        {
+            for (size_t k = 0; k < static_cast<size_t>(Key::Count); k++)
+            {
+                keys[k] = keys[k] && !keyLetGo[k];
+            }
+            for (u32 b = 0; b < kMouseButtons; b++)
+            {
+                mouseButtons[b] = mouseButtons[b] && !buttonLetGo[b];
+            }
+            memset(keyFresh, 0, sizeof(keyFresh));
+            memset(keyLetGo, 0, sizeof(keyLetGo));
+            memset(buttonFresh, 0, sizeof(buttonFresh));
+            memset(buttonLetGo, 0, sizeof(buttonLetGo));
+            // Touches the same: one lifted in the frame it came in has been seen once, and goes.
+            for (u32 i = 0; i < touchCount;)
+            {
+                if (touches[i].letGo)
+                {
+                    removeTouch(i);
+                    continue;
+                }
+                touches[i].fresh = false;
+                i++;
+            }
+        }
+
+        // Everything let go at once, as when the window loses focus.
+        void releaseAll()
+        {
+            memset(keys, 0, sizeof(keys));
+            memset(mouseButtons, 0, sizeof(mouseButtons));
+            memset(keyFresh, 0, sizeof(keyFresh));
+            memset(keyLetGo, 0, sizeof(keyLetGo));
+            memset(buttonFresh, 0, sizeof(buttonFresh));
+            memset(buttonLetGo, 0, sizeof(buttonLetGo));
+        }
+
         bool hasMouse = false;
         // The button held on the original Xbox's DVD remote: its code, 0 for none.
         u32 remote = 0;
@@ -100,6 +191,8 @@ namespace nx
         {
             u32 id = 0;
             float x = 0, y = 0;   // pixels from the top left
+            bool fresh = false;   // come in since the last settle()
+            bool letGo = false;   // lifted in the frame it came in: kept for that frame, as a quick key press is
         };
         static constexpr u32 kTouches = 10;
         Touch touches[kTouches];
@@ -115,22 +208,31 @@ namespace nx
                     {
                         touches[i].x = x;
                         touches[i].y = y;
+                        touches[i].letGo = false;
+                    }
+                    else if (touches[i].fresh)
+                    {
+                        touches[i].letGo = true;   // a tap quicker than a frame: down until the frame has seen it
                     }
                     else
                     {
-                        for (u32 k = i + 1; k < touchCount; k++)
-                        {
-                            touches[k - 1] = touches[k];
-                        }
-                        touchCount--;
+                        removeTouch(i);
                     }
                     return;
                 }
             }
             if (down && touchCount < kTouches)
             {
-                touches[touchCount++] = { id, x, y };
+                touches[touchCount++] = { id, x, y, true, false };
             }
+        }
+        void removeTouch(u32 i)
+        {
+            for (u32 k = i + 1; k < touchCount; k++)
+            {
+                touches[k - 1] = touches[k];
+            }
+            touchCount--;
         }
         // What a keyboard types, after layouts and Shift: the latest, round and round. Backspace is 8, Enter 13.
         static constexpr u32 kTyped = 32;
@@ -267,6 +369,12 @@ namespace nx
         // The system's own dialog for a folder, waited for: each file directly in it is brought in as the player's own, as
         // chooseFile brings one, and their names given back ("own:name"). None if nothing was chosen.
         virtual std::vector<std::string> chooseFolder(const char*) { return {}; }
+        // A web address, file or folder opened by what the system opens it with, where the machine layer (machines.h)
+        // has none: Android and the web. False where it can't be.
+        virtual bool openOutside(const char*) { return false; }
+        // The machine's battery, 0 to 100, and whether it is charging, where the machine layer has none: -1 without one,
+        // or where it can't be told (yet: the web is told a moment after it is first asked).
+        virtual int battery(bool& charging) { charging = false; return -1; }
         // A notice from the system, outside the game's window.
         virtual bool notify(const char*, const char*) { return false; }
         // Keeps the screen on and the machine awake meanwhile, as a film or a long wait wants.

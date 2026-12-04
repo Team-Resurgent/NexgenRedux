@@ -79,7 +79,7 @@ elseif(UNIX)
 else()
   set(_thread base/thread_none.cpp)
 endif()
-add_library(nx_base STATIC ${_thread} base/jobs.cpp base/json.cpp base/json_tree.cpp base/json_value.cpp base/log.cpp base/math.cpp base/memory.cpp base/noise.cpp base/path.cpp base/shapes2d.cpp base/curve.cpp)
+add_library(nx_base STATIC ${_thread} base/jobs.cpp base/json_tree.cpp base/json_value.cpp base/log.cpp base/math.cpp base/memory.cpp base/noise.cpp base/path.cpp base/shapes2d.cpp base/curve.cpp)
 target_include_directories(nx_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/generated)
 nx_options(nx_base)
 if(XBOX360)
@@ -184,7 +184,7 @@ target_link_libraries(nx_input PUBLIC nx_base)
 nx_options(nx_input)
 
 # Sound: output is the desktop's through miniaudio, the original Xbox's own, or none yet.
-add_library(nx_audio STATIC audio/audio.cpp audio/effects.cpp audio/decoder.cpp audio/tracker.cpp audio/third_party.c audio/mpeg.c assets/adpcm.cpp)
+add_library(nx_audio STATIC audio/audio.cpp audio/effects.cpp audio/decoder.cpp audio/tracker.cpp audio/third_party.c audio/mpeg.c formats/adpcm.cpp)
 target_link_libraries(nx_audio PUBLIC nx_base)
 nx_options(nx_audio)
 nx_no_warnings(audio/third_party.c)
@@ -220,7 +220,7 @@ add_library(nx_canvas STATIC canvas/canvas.cpp canvas/look.cpp canvas/rich.cpp)
 target_link_libraries(nx_canvas PUBLIC nx_assets)
 nx_options(nx_canvas)
 
-add_library(nx_scene STATIC scene/physics.cpp scene/space.cpp scene/land.cpp scene/sculpt.cpp scene/shell.cpp scene/hulls.cpp scene/convex.cpp scene/cards.cpp scene/nav.cpp scene/mist.cpp scene/voxels.cpp scene/physics3.cpp scene/space_load.cpp scene/prefab.cpp scene/world.cpp scene/paths2d.cpp scene/lights2d.cpp)
+add_library(nx_scene STATIC scene/physics.cpp scene/space.cpp scene/land.cpp scene/land_shape.cpp scene/sculpt.cpp scene/shell.cpp scene/hulls.cpp scene/convex.cpp scene/cards.cpp scene/nav.cpp scene/nav_grid.cpp scene/mist.cpp scene/water.cpp scene/particles3.cpp scene/fields.cpp scene/voxels.cpp scene/physics3.cpp scene/space_load.cpp scene/prefab.cpp scene/world.cpp scene/paths2d.cpp scene/lights2d.cpp)
 target_link_libraries(nx_scene PUBLIC nx_canvas nx_script)
 nx_options(nx_scene)
 
@@ -256,6 +256,9 @@ target_link_libraries(nx_net PUBLIC nx_base PRIVATE nx_tls)
 nx_options(nx_net)
 if(WIN32 AND NOT XBOXOG)
   target_link_libraries(nx_net PRIVATE ws2_32 bcrypt)
+elseif(EMSCRIPTEN)
+  # In a browser the browser asks the web, and keeps WebSockets: none of its own store is used for what comes.
+  target_link_options(nx_net PUBLIC -sFETCH -sFETCH_SUPPORT_INDEXEDDB=0 -lwebsocket.js)
 endif()
 
 if(XBOXOG)
@@ -316,7 +319,7 @@ if(NX_PLATFORM)
   if(NX_PLATFORM STREQUAL "win32")
     target_link_libraries(nx_platform PRIVATE xinput comdlg32 ole32 sapi)
   elseif(NX_PLATFORM STREQUAL "linux")
-    target_link_libraries(nx_platform PRIVATE X11 GL)
+    target_link_libraries(nx_platform PRIVATE X11 GL ${CMAKE_DL_LIBS})   # XRandR, if there, is opened as it runs
   elseif(NX_PLATFORM STREQUAL "android")
     target_include_directories(nx_platform PUBLIC third_party/android_native_app_glue)
     target_link_libraries(nx_platform PUBLIC android log)
@@ -350,9 +353,9 @@ if(NX_PLATFORM)
     else()
       add_executable(showcase app/main.cpp)
       target_link_libraries(showcase PRIVATE nx_screens nx_platform)
-      # Its icon.
       if(NX_PLATFORM STREQUAL "win32")
-        target_sources(showcase PRIVATE app/nexgen.rc)
+        # Its icon; and UTF-8 for the command line and narrow file names (--saves, --record, shots), as cook has.
+        target_sources(showcase PRIVATE app/nexgen.rc app/nexgen.manifest)
         target_include_directories(showcase PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)   # for the .rc
       elseif(APPLE)
         target_sources(showcase PRIVATE app/nexgen.icns)
@@ -420,8 +423,9 @@ if(NX_PLATFORM)
 endif()
 
 # --- Tools and tests, on the machine that builds ---
+# Not when building for another kind of machine (Android, the web, the consoles): cook and the tests run here.
 
-if(NOT XBOXOG AND NOT XBOX360 AND NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
+if(NOT CMAKE_CROSSCOMPILING AND NOT XBOXOG AND NOT XBOX360 AND NOT CMAKE_SYSTEM_NAME STREQUAL "WindowsStore")
   # Ogg Vorbis written, for the cook tool only: the engine plays Ogg with stb_vorbis.
   set(_vorbis analysis bitrate block codebook envelope floor0 floor1 info lookup lpc lsp mapping0 mdct psy registry res0 sharedbook smallft
       synthesis vorbisenc window)

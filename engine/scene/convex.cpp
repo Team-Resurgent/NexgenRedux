@@ -706,17 +706,18 @@ namespace nx
         return count;
     }
 
-    // A collider's hulls: of what it looks like, made once for each model, mesh or shape, and each count of corners and
-    // pieces, and kept while the world is.
-    const HullSet* Space::hullsFor(u32 owner, u32 points, u32 pieces) const
+    // What a collider's hulls are made of: its model, mesh or shape, and for a mesh which edition of it: its latest, if
+    // they follow its vertices as they move, or the one it was last made again at.
+    void Space::hullSource(u32 owner, bool follows, const void*& source, u32& edition) const
     {
+        source = nullptr;
+        edition = 0;
         const u32 part = m_world.m_entities[owner].parts3[1];
         if (part == kNone)
         {
-            return nullptr;
+            return;
         }
         const Appearance& a = m_appearances[part];
-        const void* source = nullptr;
         if (a.model)
         {
             source = a.model->model;   // not there until it has come
@@ -724,18 +725,29 @@ namespace nx
         else if (a.custom)
         {
             source = a.custom;
+            edition = follows ? a.custom->edition : a.custom->made;
         }
         else if (a.solid != Solid::None)
         {
             source = reinterpret_cast<const void*>(static_cast<uintptr_t>(a.solid));
         }
+    }
+
+    // A collider's hulls: of what it looks like, made once for each model, mesh (each edition of it) or shape, and each
+    // count of corners and pieces, and kept while something uses them (see pruneHulls).
+    const HullSet* Space::hullsFor(u32 owner, u32 points, u32 pieces, bool follows) const
+    {
+        const void* source = nullptr;
+        u32 edition = 0;
+        hullSource(owner, follows, source, edition);
         if (source == nullptr)
         {
             return nullptr;
         }
+        const Appearance& a = m_appearances[m_world.m_entities[owner].parts3[1]];
         for (const HullCache& c : m_hullCache)
         {
-            if (c.source == source && c.points == points && c.pieces == pieces)
+            if (c.source == source && c.edition == edition && c.points == points && c.pieces == pieces)
             {
                 return c.set;
             }
@@ -822,6 +834,7 @@ namespace nx
         }
         HullCache c = {};
         c.source = source;
+        c.edition = edition;
         c.points = points;
         c.pieces = pieces;
         c.set = set;
@@ -872,6 +885,52 @@ namespace nx
             return c.mesh;
         }
         return {};
+    }
+
+    // Hulls no collider holds any more: of a mesh let go of or made again, of a model given up, or of entities gone. Only
+    // at the start of a step, when no Rigid is left holding them; otherwise they would build up while the world lasts.
+    void Space::pruneHulls()
+    {
+        // Now and then, not every step: it looks at every collider.
+        if (m_hullCache.count() == 0 || ++m_pruneSteps < 64)
+        {
+            return;
+        }
+        m_pruneSteps = 0;
+        for (HullCache& h : m_hullCache)
+        {
+            h.used = false;
+        }
+        for (const Collider3& c : m_colliders)
+        {
+            if (c.hulls == nullptr)
+            {
+                continue;
+            }
+            for (HullCache& h : m_hullCache)
+            {
+                if (h.set == c.hulls)
+                {
+                    h.used = true;
+                    break;
+                }
+            }
+        }
+        for (u32 i = 0; i < m_hullCache.count();)
+        {
+            HullCache& h = m_hullCache[i];
+            if (h.used)
+            {
+                i++;
+                continue;
+            }
+            if (h.mesh && m_solids)
+            {
+                m_solids->device()->destroyMesh(h.mesh);
+            }
+            destroy(h.set);
+            m_hullCache.swapRemove(i);
+        }
     }
 
     void Space::freeHulls()

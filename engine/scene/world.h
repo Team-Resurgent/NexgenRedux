@@ -415,6 +415,7 @@ namespace nx
     private:
         friend struct EntityRef;
         friend class Space;
+        friend class Particles3;
 
         static constexpr u32 kNone = 0xFFFFFFFF;
         static constexpr u32 kIndexBits = 16;

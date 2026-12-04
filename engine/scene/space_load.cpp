@@ -53,6 +53,11 @@ namespace nx
             u32 id = 0;
             if (!readThing(v, at, streamed, path, id))
             {
+                // The one that failed goes, rather than staying with only some of its parts.
+                if (id)
+                {
+                    m_world.destroyEntity(id);
+                }
                 return -1;
             }
             count++;
@@ -275,7 +280,7 @@ namespace nx
             }
             else if (is("convex"))
             {
-                // true, or [corners, pieces]
+                // true, or [corners, pieces, follow]
                 Collider3* c = v.flag() || v[0u].exists() ? collider(id) : nullptr;
                 if (c)
                 {
@@ -285,6 +290,7 @@ namespace nx
                     c->hulls = nullptr;
                     c->hullPoints = static_cast<u8>(points < 4 ? 4 : points > kHullPointsMost ? kHullPointsMost : points);
                     c->hullPieces = static_cast<u8>(pieces < 1 ? 1 : pieces > kHullPiecesMost ? kHullPiecesMost : pieces);
+                    c->hullFollows = v[2u].flag();
                     c->group = static_cast<u8>(group);
                     c->hits = static_cast<u16>(hits);
                     c->wall = json["wall"].flag();

@@ -248,7 +248,19 @@ namespace nx
 
     bool Room::open(u16 port)
     {
+#if defined(__EMSCRIPTEN__)
+        // A page can neither send datagrams nor be reached by others, and rooms are made of them.
+        (void)port;
+        static bool said = false;
+        if (!said)
+        {
+            said = true;
+            NX_WARN("room: a browser can't send datagrams or be reached, so rooms need the engine on a computer, phone or console");
+        }
+        return false;
+#else
         return m_net.start() && m_socket.open(port, m_net.onlyHere());
+#endif
     }
 
     void Room::closeLink(Link& link)
@@ -315,6 +327,7 @@ namespace nx
         {
             Writer out;
             out.start(m_game, kUnlist);
+            out.u32_(m_cookie);
             toMeeting(out.data, out.size);
         }
         reset();
@@ -438,6 +451,13 @@ namespace nx
         }
         m_met = false;
         m_meeting = {};
+        m_cookie = 0;
+#if defined(__EMSCRIPTEN__)
+        if (place[0])
+        {
+            return open(0);   // which a browser refuses, saying why
+        }
+#endif
         const size_t length = strlen(place);
         if (length == 0 || length >= sizeof(m_place))
         {
@@ -493,14 +513,15 @@ namespace nx
         {
             return;
         }
-        u8 out[kPacket + kRelayHeader];
+        u8 out[kPacket + kRelayHeader + kCookieBytes];
         put32(out, kMagic);
         put32(out + 4, m_game);
         out[8] = kRelay;
-        put32(out + 9, to.ip);
-        put16(out + 13, to.port);
-        memcpy(out + kRelayHeader, data, size);
-        toMeeting(out, kRelayHeader + size);
+        put32(out + 9, m_cookie);
+        put32(out + 13, to.ip);
+        put16(out + 17, to.port);
+        memcpy(out + kRelayHeader + kCookieBytes, data, size);
+        toMeeting(out, kRelayHeader + kCookieBytes + size);
     }
 
     bool Room::reachable() const
@@ -517,7 +538,17 @@ namespace nx
         const u8 kind = data[8];
         const u8* p = data + 9;
         const size_t left = size - 9;
-        if (kind == kRelayed && left >= 6)
+        if (kind == kCookie && left >= kCookieBytes)
+        {
+            // What it said last wasn't taken without one (or the one it had has grown old): said again at once.
+            const u32 cookie = get32(p);
+            if (cookie != m_cookie)
+            {
+                m_cookie = cookie;
+                m_listed = m_findAsked = m_meetAsked = -10;
+            }
+        }
+        else if (kind == kRelayed && left >= 6)
         {
             Endpoint from;
             from.ip = get32(p);
@@ -619,6 +650,7 @@ namespace nx
             m_listed = now;
             Writer out;
             out.start(m_game, kList);
+            out.u32_(m_cookie);
             out.u32_(m_nonce);
             out.name(m_name);
             out.u8_(static_cast<u8>(players()));
@@ -632,6 +664,7 @@ namespace nx
             m_findAsked = now;
             Writer out;
             out.start(m_game, kAsk);
+            out.u32_(m_cookie);
             toMeeting(out.data, out.size);
         }
     }
@@ -1244,6 +1277,7 @@ namespace nx
                 m_meetAsked = now;
                 Writer out;
                 out.start(m_game, kMeet);
+                out.u32_(m_cookie);
                 out.u32_(m_server.ip);
                 out.u16_(m_server.port);
                 toMeeting(out.data, out.size);

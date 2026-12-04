@@ -16,11 +16,6 @@ namespace nx
         constexpr float kDegrees = 3.14159265f / 180.0f;
         constexpr gpu::Color kWhite = { 1, 1, 1, 1 };
 
-        float largest(const Vec3& v)
-        {
-            return fmaxf(fabsf(v.x), fmaxf(fabsf(v.y), fabsf(v.z)));
-        }
-
         // How much a matrix enlarges, at most.
         float enlarges(const Mat4& m)
         {
@@ -252,12 +247,20 @@ float4 effect(float2 uv, float4 color)
         }
     }
 
+    u32 CustomMesh::newEdition()
+    {
+        static u32 editions = 0;
+        editions = editions + 1 != 0 ? editions + 1 : 1;
+        return editions;
+    }
+
     void CustomMesh::upload()
     {
         if ((!changed && !moved) || device == nullptr)
         {
             return;
         }
+        edition = newEdition();   // a new shape: hulls that follow it are made again
         data.bounds(middle, radius);
         if (!changed && dynamic && mesh)
         {
@@ -266,7 +269,8 @@ float4 effect(float2 uv, float4 color)
             device->updateMesh(mesh, data.vertices.begin(), data.vertices.count());
             return;
         }
-        // Made again; to be written over from now on, once something has moved its vertices.
+        // Made again; to be written over from now on, once something has moved its vertices. Every hull of it is made again.
+        made = edition;
         dynamic = dynamic || moved;
         changed = moved = false;
         device->destroyMesh(mesh);
@@ -514,21 +518,8 @@ float4 effect(float2 uv, float4 color)
         forget();
         m_joints3.clear();
         gpu::Device* device = m_solids ? m_solids->device() : nullptr;
-        if (device)
-        {
-            device->destroyMesh(m_waterMesh);
-            for (gpu::Mesh& m : m_particleMeshes)
-            {
-                device->destroyMesh(m);
-                m = {};
-            }
-            for (gpu::Mesh& m : m_fieldMeshes)
-            {
-                device->destroyMesh(m);
-                m = {};
-            }
-        }
-        m_waterMesh = {};
+        m_waters.forgetMesh(device);
+        m_particles.forgetMeshes(device);
         clearParticles();
         m_hdr = false;
         m_hdrLook = {};
@@ -537,9 +528,7 @@ float4 effect(float2 uv, float4 color)
             removeChunk(m_chunks.count() - 1);
         }
         m_landOn = false;
-        m_field.count = 0;
-        m_fieldMade = -1;
-        m_fieldMadeFrom = {};
+        m_fields.clear(device);
     }
 
     void Space::setModel(u32 id, Asset* model)
@@ -1448,18 +1437,6 @@ float4 effect(float2 uv, float4 color)
 
     // --- Seeing ---
 
-    bool Space::Frustum::sees(const Vec3& m, float radius) const
-    {
-        for (const auto& p : planes)
-        {
-            if (p[0] * m.x + p[1] * m.y + p[2] * m.z + p[3] < -radius)
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-
     bool Space::toScreen(const Vec3& place, Vec2& out) const
     {
         const Mat4 m = m_lastView.projection * m_lastView.view;
@@ -1836,98 +1813,28 @@ float4 effect(float2 uv, float4 color)
         traceLand();
         traceVoxels();
         // The field, as triangles standing in for it, where it isn't repeated for ever.
-        if (m_field.count && m_field.repeat <= 0)
+        if (m_fields.field().count && m_fields.field().repeat <= 0)
         {
             gpu::RayThing t;
             t.standIn = true;
-            t.mesh = fieldTriangles(device);
+            t.mesh = m_fields.triangles(device, m_time);
             if (t.mesh)
             {
                 m_rayThings.push(t);
             }
-            for (u32 i = 0; i < m_field.count; i++)
+            for (u32 i = 0; i < m_fields.field().count; i++)
             {
-                const gpu::FieldShape& s = m_field.shapes[i];
+                const gpu::FieldShape& s = m_fields.field().shapes[i];
                 if (s.kind == gpu::FieldKind::Plane && s.operation == gpu::FieldOperation::Join)
                 {
                     t.mesh = m_solids->get(Solid::Plane, 0);
-                    t.world = compose({ m_from.x, s.place.y, m_from.z }, Quat(), Vec3(1, 1, 1) * (m_field.farthest * 2));
+                    t.world = compose({ m_from.x, s.place.y, m_from.z }, Quat(), Vec3(1, 1, 1) * (m_fields.field().farthest * 2));
                     t.color = s.color;
                     m_rayThings.push(t);
                 }
             }
         }
         return m_rayThings.count() && device.traceScene(m_rayThings.begin(), m_rayThings.count());
-    }
-
-    gpu::Mesh Space::fieldTriangles(gpu::Device& device)
-    {
-        gpu::Field solid;
-        solid.repeat = m_field.repeat;
-        for (u32 i = 0; i < m_field.count; i++)
-        {
-            const gpu::FieldShape& s = m_field.shapes[i];
-            if (s.kind != gpu::FieldKind::Plane || s.operation != gpu::FieldOperation::Join)
-            {
-                solid.shapes[solid.count++] = s;
-            }
-        }
-        const auto same = [](const gpu::Field& a, const gpu::Field& b)
-        {
-            if (a.count != b.count || a.repeat != b.repeat)
-            {
-                return false;
-            }
-            for (u32 i = 0; i < a.count; i++)
-            {
-                const gpu::FieldShape &x = a.shapes[i], &y = b.shapes[i];
-                if (x.kind != y.kind || x.operation != y.operation || x.place.x != y.place.x || x.place.y != y.place.y || x.place.z != y.place.z ||
-                    x.size.x != y.size.x || x.size.y != y.size.y || x.size.z != y.size.z || x.soft != y.soft || x.turn != y.turn ||
-                    x.color.r != y.color.r || x.color.g != y.color.g || x.color.b != y.color.b || x.color.a != y.color.a)
-                {
-                    return false;
-                }
-            }
-            return true;
-        };
-        if (solid.count == 0 || (m_fieldMade >= 0 && same(solid, m_fieldMadeFrom)) || (m_time - m_fieldMade <= 0.045f && m_fieldMade >= 0))
-        {
-            return solid.count ? m_fieldMeshes[m_fieldLatest] : gpu::Mesh();
-        }
-        m_fieldMade = m_time;
-        m_fieldMadeFrom = solid;
-        Vec3 low(1e6f, 1e6f, 1e6f), high(-1e6f, -1e6f, -1e6f);
-        for (u32 i = 0; i < solid.count; i++)
-        {
-            const gpu::FieldShape& s = solid.shapes[i];
-            if (s.operation != gpu::FieldOperation::Join)
-            {
-                continue;
-            }
-            Vec3 reach = Vec3(1, 1, 1) * s.size.x;
-            if (s.kind == gpu::FieldKind::Box)
-            {
-                const float across = sqrtf(s.size.x * s.size.x + s.size.z * s.size.z);
-                reach = { across, s.size.y, across };
-            }
-            else if (s.kind == gpu::FieldKind::Torus)
-            {
-                reach = { s.size.x + s.size.y, s.size.y, s.size.x + s.size.y };
-            }
-            else if (s.kind != gpu::FieldKind::Sphere)
-            {
-                reach.y = s.kind == gpu::FieldKind::Capsule ? s.size.x + s.size.y : s.size.y;
-            }
-            reach = reach + Vec3(1, 1, 1) * (s.soft * 0.3f + 0.08f);
-            low = { fminf(low.x, s.place.x - reach.x), fminf(low.y, s.place.y - reach.y), fminf(low.z, s.place.z - reach.z) };
-            high = { fmaxf(high.x, s.place.x + reach.x), fmaxf(high.y, s.place.y + reach.y), fmaxf(high.z, s.place.z + reach.z) };
-        }
-        MeshData& made = m_fieldData;
-        fieldMesh(solid, (low + high) * 0.5f, largest(high - low) * 0.5f, 24, made);
-        m_fieldLatest = (m_fieldLatest + 1) % 4;
-        device.destroyMesh(m_fieldMeshes[m_fieldLatest]);
-        m_fieldMeshes[m_fieldLatest] = made.indices.count() ? device.createMesh(made.vertices.begin(), made.vertices.count(), made.indices.begin(), made.indices.count(), false) : gpu::Mesh();
-        return m_fieldMeshes[m_fieldLatest];
     }
 
     void Space::draw(Canvas& canvas, float x, float y, float w, float h)
@@ -2312,37 +2219,37 @@ float4 effect(float2 uv, float4 color)
             }
         }
         drawCards(view);
-        if (m_field.count && !device.drawField(m_field))
+        if (m_fields.field().count && !device.drawField(m_fields.field()))
         {
             // As triangles, made afresh as it moves. Planes go on for ever, so they are drawn as they are.
-            for (u32 i = 0; i < m_field.count; i++)
+            for (u32 i = 0; i < m_fields.field().count; i++)
             {
-                const gpu::FieldShape& s = m_field.shapes[i];
+                const gpu::FieldShape& s = m_fields.field().shapes[i];
                 if (s.kind == gpu::FieldKind::Plane && s.operation == gpu::FieldOperation::Join)
                 {
                     gpu::MeshDraw d;
                     d.mesh = m_solids->get(Solid::Plane, 0);
-                    d.world = compose({ m_from.x, s.place.y, m_from.z }, Quat(), Vec3(1, 1, 1) * (m_field.farthest * 2));
+                    d.world = compose({ m_from.x, s.place.y, m_from.z }, Quat(), Vec3(1, 1, 1) * (m_fields.field().farthest * 2));
                     d.color = s.color;
                     device.drawMesh(d);
                 }
             }
-            fieldTriangles(device);
-            if (m_fieldMeshes[m_fieldLatest])
+            m_fields.triangles(device, m_time);
+            if (m_fields.latest())
             {
                 gpu::MeshDraw d;
-                d.mesh = m_fieldMeshes[m_fieldLatest];
-                d.shine = m_field.shine;
+                d.mesh = m_fields.latest();
+                d.shine = m_fields.field().shine;
                 d.cull = gpu::Cull::None;
                 device.drawMesh(d);
                 // Once more to each side, if it goes on and on.
-                for (int along = -2; m_field.repeat > 0 && along <= 2; along++)
+                for (int along = -2; m_fields.field().repeat > 0 && along <= 2; along++)
                 {
                     for (int side = -2; side <= 2; side++)
                     {
                         if (side || along)
                         {
-                            d.world = Mat4::translation({ static_cast<float>(side) * m_field.repeat, 0, static_cast<float>(along) * m_field.repeat });
+                            d.world = Mat4::translation({ static_cast<float>(side) * m_fields.field().repeat, 0, static_cast<float>(along) * m_fields.field().repeat });
                             device.drawMesh(d);
                         }
                     }
@@ -2431,56 +2338,7 @@ float4 effect(float2 uv, float4 color)
         {
             return false;
         }
-        const ParticleStyle& s = m_world.style(index);
-        const Vec3 up = aim.length() > 0.0001f ? aim.normalized() : Vec3(0, 1, 0);
-        const Vec3 side = (fabsf(up.x) > 0.7f ? Vec3(0, 1, 0) : Vec3(1, 0, 0)).cross(up).normalized();
-        const Vec3 along = up.cross(side);
-        const float widest = cosf(fminf(s.spread, 360) * 0.5f * kDegrees);
-        if (onGpu(index))
-        {
-            // As many as there is room for this frame; the newest take the place of the oldest.
-            GrowArray<gpu::SwarmStart, MemTag::General>& fresh = m_fresh[index];
-            for (u32 i = 0; i < count && fresh.count() < 65536; i++)
-            {
-                const float height = m_world.random(widest, 1), angle = m_world.random(0, 6.2831853f);
-                const float out = sqrtf(fmaxf(0, 1 - height * height));
-                const Vec3 velocity = (up * height + side * (out * cosf(angle)) + along * (out * sinf(angle))) * m_world.random(s.speedMin, s.speedMax);
-                Vec3 at = place;
-                if (s.radius > 0)
-                {
-                    const float a = m_world.random(0, 6.2831853f), away = sqrtf(m_world.random(0, 1)) * s.radius;
-                    at = at + side * (cosf(a) * away) + along * (sinf(a) * away);
-                }
-                if (!fresh.push({ at.x, at.y, at.z, 0, velocity.x, velocity.y, velocity.z, m_world.random(s.lifeMin, s.lifeMax) }))
-                {
-                    break;
-                }
-            }
-            return true;
-        }
-        for (u32 i = 0; i < count && m_particleCount + m_world.m_particleCount < m_world.m_maxParticles; i++)
-        {
-            Particle3 p;
-            // Evenly over the cap of a ball.
-            const float height = m_world.random(widest, 1), angle = m_world.random(0, 6.2831853f);
-            const float out = sqrtf(fmaxf(0, 1 - height * height));
-            p.velocity = (up * height + side * (out * cosf(angle)) + along * (out * sinf(angle))) * m_world.random(s.speedMin, s.speedMax);
-            p.place = place;
-            if (s.radius > 0)
-            {
-                const float a = m_world.random(0, 6.2831853f), away = sqrtf(m_world.random(0, 1)) * s.radius;
-                p.place = p.place + side * (cosf(a) * away) + along * (sinf(a) * away);
-            }
-            p.age = 0;
-            p.life = m_world.random(s.lifeMin, s.lifeMax);
-            p.turn = s.spin != 0 ? m_world.random(0, 6.2831853f) : 0;
-            p.spin = m_world.random(-s.spin, s.spin) * kDegrees;
-            if (!m_particles[index].push(p))
-            {
-                break;
-            }
-            m_particleCount++;
-        }
+        m_particles.burst(m_world, index, place, count, aim, m_solids ? m_solids->device() : nullptr);
         return true;
     }
 
@@ -2499,92 +2357,6 @@ float4 effect(float2 uv, float4 color)
             e->rate = rate < 0 ? 0 : rate;
         }
         return true;
-    }
-
-    void Space::clearParticles()
-    {
-        for (auto& particles : m_particles)
-        {
-            particles.clear();
-        }
-        m_particleCount = 0;
-        for (u32 i = 0; i < 16; i++)
-        {
-            if (m_swarms[i] && m_solids && m_solids->device())
-            {
-                m_solids->device()->destroySwarm(m_swarms[i]);
-            }
-            m_swarms[i] = {};
-            m_swarmFailed[i] = false;
-            m_fresh[i].clear();
-        }
-    }
-
-    bool Space::onGpu(u32 style)
-    {
-        if (style >= 16 || m_swarmFailed[style] || !m_world.style(style).gpu || m_solids == nullptr || m_solids->device() == nullptr)
-        {
-            return false;
-        }
-        if (!m_swarms[style])
-        {
-            const u32 most = m_world.style(style).most;
-            m_swarms[style] = m_solids->device()->createSwarm(most ? most : 65536);
-            m_swarmFailed[style] = !m_swarms[style];
-        }
-        return static_cast<bool>(m_swarms[style]);
-    }
-
-    gpu::SwarmLook Space::swarmLook(u32 index) const
-    {
-        const ParticleStyle& style = m_world.style(index);
-        gpu::SwarmLook look;
-        look.gravity = m_gravity * style.gravity;
-        look.drag = style.drag;
-        look.turbulence = style.turbulence;
-        look.sizeStart = style.sizeStart;
-        look.sizeEnd = style.sizeEnd;
-        look.fadeIn = style.fadeIn;
-        look.colorStart = { style.colorStart.r, style.colorStart.g, style.colorStart.b, style.colorStart.a };
-        look.colorEnd = { style.colorEnd.r, style.colorEnd.g, style.colorEnd.b, style.colorEnd.a };
-        look.blend = style.blend;
-        look.texture = style.texture && style.texture->ready ? style.texture->texture : gpu::Texture();
-        if (style.blend != gpu::Blend::Additive)
-        {
-            // Smoke is lit by the day, all over, as on the CPU.
-            look.light = { fminf(1, m_ambientSky.r * 0.7f + m_sunColor.r * 0.5f), fminf(1, m_ambientSky.g * 0.7f + m_sunColor.g * 0.5f), fminf(1, m_ambientSky.b * 0.7f + m_sunColor.b * 0.5f), 1 };
-        }
-        return look;
-    }
-
-    // Each frame, before the view: what is new joins them, and all move on.
-    void Space::stepSwarms(gpu::Device& device)
-    {
-        const float seconds = m_swarmSeconds < 0.1f ? m_swarmSeconds : 0.1f;
-        m_swarmSeconds = 0;
-        for (u32 i = 0; i < 16; i++)
-        {
-            if (m_swarms[i])
-            {
-                device.stepSwarm(m_swarms[i], swarmLook(i), m_fresh[i].begin(), m_fresh[i].count(), seconds, m_time);
-                m_fresh[i].clear();
-            }
-        }
-    }
-
-    void Space::drawSwarms(gpu::Device& device)
-    {
-        // Those that cover first, then those that add light.
-        for (u32 pass = 0; pass < 2; pass++)
-        {
-            for (u32 i = 0; i < 16; i++)
-            {
-                if (m_swarms[i] && (m_world.style(i).blend == gpu::Blend::Additive) == (pass == 1))
-                {
-                    device.drawSwarm(m_swarms[i], swarmLook(i));
-                }
-            }
-        }
     }
 
     void Space::emitParticles(float dt)
@@ -2608,170 +2380,17 @@ float4 effect(float2 uv, float4 color)
         }
     }
 
-    void Space::moveParticles(float dt)
+    // Smoke is lit by the day, all over: by the sky and the sun.
+    gpu::Color Space::dayLight() const
     {
-        m_swarmSeconds += dt;
-        for (u32 s = 0; s < 16; s++)
-        {
-            GrowArray<Particle3>& particles = m_particles[s];
-            if (particles.count() == 0)
-            {
-                continue;
-            }
-            const ParticleStyle& style = m_world.style(s);
-            const Vec3 pull = m_gravity * (style.gravity * dt);
-            const float kept = fmaxf(0, 1 - style.drag * dt);
-            for (u32 i = 0; i < particles.count();)
-            {
-                Particle3& p = particles[i];
-                p.age += dt;
-                if (p.age >= p.life)
-                {
-                    particles.swapRemove(i);
-                    m_particleCount--;
-                    continue;
-                }
-                p.velocity = (p.velocity + pull) * kept;
-                p.place = p.place + p.velocity * dt;
-                p.turn += p.spin * dt;
-                i++;
-            }
-        }
+        return { fminf(1, m_ambientSky.r * 0.7f + m_sunColor.r * 0.5f), fminf(1, m_ambientSky.g * 0.7f + m_sunColor.g * 0.5f), fminf(1, m_ambientSky.b * 0.7f + m_sunColor.b * 0.5f), 1 };
     }
 
-    // Squares that face the camera: those that cover, from far to near, and then those that add light.
     void Space::drawParticles(const gpu::View& view)
     {
-        if (m_particleCount == 0)
+        if (m_particles.count())
         {
-            return;
-        }
-        gpu::Device& device = *m_solids->device();
-        constexpr u32 kMost = 4096;
-        MeshData& data = m_particleData;
-        if (data.indices.count() == 0)
-        {
-            // The corners never change which is joined to which.
-            for (u32 i = 0; i < kMost; i++)
-            {
-                for (u32 k = 0; k < 4; k++)
-                {
-                    data.vertex({}, { 0, 1, 0 }, kWhite, k == 1 || k == 2 ? 1.0f : 0.0f, k >= 2 ? 0.0f : 1.0f);
-                }
-                data.triangle(i * 4, i * 4 + 1, i * 4 + 2);
-                data.triangle(i * 4, i * 4 + 2, i * 4 + 3);
-            }
-        }
-        const Vec3 right = view.right.normalized(), up = view.up.normalized(), ahead = view.forward;
-        struct Run
-        {
-            u32 style, first, count;
-        };
-        Run runs[16];
-        u32 runCount = 0, used = 0;
-        const gpu::Color day = { fminf(1, m_ambientSky.r * 0.7f + m_sunColor.r * 0.5f), fminf(1, m_ambientSky.g * 0.7f + m_sunColor.g * 0.5f), fminf(1, m_ambientSky.b * 0.7f + m_sunColor.b * 0.5f), 1 };
-        for (u32 pass = 0; pass < 2; pass++)
-        {
-            for (u32 s = 0; s < 16; s++)
-            {
-                const GrowArray<Particle3>& particles = m_particles[s];
-                if (particles.count() == 0)
-                {
-                    continue;
-                }
-                const ParticleStyle& style = m_world.style(s);
-                const bool adds = style.blend == gpu::Blend::Additive;
-                if (adds != (pass == 1) || (style.texture && !style.texture->ready))
-                {
-                    continue;
-                }
-                m_items.clear();
-                for (u32 i = 0; i < particles.count(); i++)
-                {
-                    const float far = (particles[i].place - view.eye).dot(ahead);
-                    if (far > 0.1f && far < m_far)
-                    {
-                        m_items.push({ far, i });
-                    }
-                }
-                if (!adds)
-                {
-                    std::sort(m_items.begin(), m_items.end(), [](const Item& a, const Item& b) { return a.key > b.key; });
-                }
-                runs[runCount] = { s, used, 0 };
-                for (const Item& item : m_items)
-                {
-                    if (used == kMost)
-                    {
-                        break;
-                    }
-                    const Particle3& p = particles[item.index];
-                    const float t = p.age / p.life;
-                    const float size = (style.sizeStart + (style.sizeEnd - style.sizeStart) * t) * 0.5f;
-                    gpu::Color c = { style.colorStart.r + (style.colorEnd.r - style.colorStart.r) * t, style.colorStart.g + (style.colorEnd.g - style.colorStart.g) * t,
-                        style.colorStart.b + (style.colorEnd.b - style.colorStart.b) * t, style.colorStart.a + (style.colorEnd.a - style.colorStart.a) * t };
-                    c.a *= style.fadeIn > 0 && t < style.fadeIn ? t / style.fadeIn : 1;
-                    if (!adds)
-                    {
-                        // Smoke is lit by the day, all over.
-                        c.r *= day.r;
-                        c.g *= day.g;
-                        c.b *= day.b;
-                    }
-                    const gpu::MeshVertex shade = meshVertex({}, {}, { fminf(1, c.r), fminf(1, c.g), fminf(1, c.b), fminf(1, fmaxf(0, c.a)) }, 0, 0);
-                    Vec3 x = right * size, y = up * size;
-                    if (p.turn != 0)
-                    {
-                        const float cs = cosf(p.turn), sn = sinf(p.turn);
-                        const Vec3 rx = x * cs + y * sn;
-                        y = y * cs - x * sn;
-                        x = rx;
-                    }
-                    const Vec3 corners[4] = { p.place - x - y, p.place + x - y, p.place + x + y, p.place - x + y };
-                    for (u32 k = 0; k < 4; k++)
-                    {
-                        gpu::MeshVertex& v = data.vertices[used * 4 + k];
-                        v.x = corners[k].x;
-                        v.y = corners[k].y;
-                        v.z = corners[k].z;
-                        v.r = shade.r;
-                        v.g = shade.g;
-                        v.b = shade.b;
-                        v.a = shade.a;
-                    }
-                    used++;
-                }
-                runs[runCount].count = used - runs[runCount].first;
-                runCount += runs[runCount].count ? 1 : 0;
-            }
-        }
-        if (used == 0)
-        {
-            return;
-        }
-        m_particleMesh = (m_particleMesh + 1) % 6;
-        gpu::Mesh& mesh = m_particleMeshes[m_particleMesh];
-        if (mesh)
-        {
-            device.updateMesh(mesh, data.vertices.begin(), used * 4);
-        }
-        else
-        {
-            mesh = device.createMesh(data.vertices.begin(), data.vertices.count(), data.indices.begin(), data.indices.count(), true);
-        }
-        for (u32 i = 0; mesh && i < runCount; i++)
-        {
-            const ParticleStyle& style = m_world.style(runs[i].style);
-            gpu::MeshDraw d;
-            d.mesh = mesh;
-            d.first = runs[i].first * 6;
-            d.count = runs[i].count * 6;
-            d.texture = style.texture ? style.texture->texture : m_solids->soft();
-            d.blend = style.blend == gpu::Blend::None ? gpu::Blend::Alpha : style.blend;
-            d.cull = gpu::Cull::None;
-            d.depthWrite = d.lit = false;
-            d.fogged = style.blend != gpu::Blend::Additive;
-            device.drawMesh(d);
+            m_particles.draw(*m_solids->device(), m_world, view, m_far, dayLight(), m_solids->soft());
         }
     }
 

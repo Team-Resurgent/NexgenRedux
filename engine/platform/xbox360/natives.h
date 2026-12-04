@@ -8,5 +8,5 @@ namespace nx::xbox360
     inline void* g_d3d = nullptr;       // IDirect3DDevice9*
     inline void* g_xaudio2 = nullptr;   // IXAudio2*
     inline void (*g_drawOver)() = nullptr;
-    inline void (*g_drawBefore)() = nullptr;   // at the start of each frame, before anything else: films into their pictures
+    inline void (*g_drawBefore)() = nullptr;   // at the start of each frame, before anything else: films into their pictures (setDrawFilms)
 }

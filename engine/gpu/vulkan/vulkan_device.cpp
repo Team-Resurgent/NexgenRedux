@@ -13,10 +13,11 @@
 // scene's built each frame from them (traceScene), read by the shaders under NX_RAYS.
 
 #include "gpu/gpu.h"
+#include "gpu/common.h"
 #include "gpu/effect_source.h"
 #include "gpu/gl/mesh_shaders.h"
 #include "gpu/gl/space_shaders.h"
-#include "gpu/gl/gl_window.h"
+#include "platform/gl_window.h"
 #include "gpu/spirv/shader_compiler.h"
 #include "gpu/mesh_uniforms.h"
 #include "base/handle.h"
@@ -93,7 +94,8 @@ namespace nx::gpu
             Wrap wrap = Wrap::Usual;
             u32 anisotropy = 0;
             bool dynamic = false;
-            Block staging;   // a dynamic one's next pixels
+            Block staging;   // a dynamic one's next pixels, a whole picture's room for each frame in flight
+            u64 uploaded = ~0ull;   // the frame whose uploads copy it in, once
             // A picture drawn into (Assets::target) has depth and stencil of its own too.
             VkImage depthImage = VK_NULL_HANDLE;
             VkDeviceMemory depthMemory = VK_NULL_HANDLE;
@@ -126,15 +128,8 @@ namespace nx::gpu
             Work state[2][2];
         };
 
-        // What the Swarm block holds: see kSwarmCommon.
-        struct SwarmUniforms
-        {
-            float viewProjection[16];
-            float right[4], up[4], colorStart[4], colorEnd[4], light[4], sizes[4], move[4], more[4], fresh[4];
-        };
         constexpr u32 kSwarms = 16;
         constexpr u32 kFreshMost = 65536;
-        constexpr u32 kBlurs = 5;   // half the size each time
 
         // Many samples to a pixel: colour and depth, brought to one a pixel at endSmooth.
         struct Smooth
@@ -209,6 +204,8 @@ namespace nx::gpu
         struct Frame
         {
             VkCommandBuffer commands = VK_NULL_HANDLE;
+            VkCommandBuffer uploads = VK_NULL_HANDLE;   // dynamic pictures' new pixels, run just before the frame
+            bool uploading = false;                      // begun, and not yet run
             VkFence done = VK_NULL_HANDLE;
             VkSemaphore acquired = VK_NULL_HANDLE;
             Block stream;
@@ -218,7 +215,6 @@ namespace nx::gpu
             VkDeviceSize copied = 0;
             std::vector<VkDescriptorPool> pools;
             u32 pool = 0;
-            std::vector<Garbage> garbage;
             // The scene as rays see it: its acceleration structure, and each thing's record.
             VkAccelerationStructureKHR scene = VK_NULL_HANDLE;
             Block sceneStorage, instances, records;
@@ -245,9 +241,9 @@ namespace nx::gpu
                 if (m_device)
                 {
                     vkDeviceWaitIdle(m_device);
+                    collectAll();
                     for (Frame& f : m_frames)
                     {
-                        collect(f);
                         freeBlock(f.stream);
                         freeBlock(f.uniforms);
                         freeBlock(f.copies);
@@ -276,10 +272,7 @@ namespace nx::gpu
                     {
                         destroySwarm(Swarm{ i + 1 });
                     }
-                    for (Frame& f : m_frames)
-                    {
-                        collect(f);
-                    }
+                    collectAll();
                     m_effects.forEach([this](EffectSlot& e) { freeModules(e.modules); });
                     for (const Cached& c : m_cache)
                     {
@@ -438,12 +431,27 @@ namespace nx::gpu
                 {
                     return {};
                 }
+                // Compressed pictures the GPU can't read (Android's can't) are made RGBA here, as they are loaded.
+                PixelFormat format = data.format;
+                const u8* pixels = data.pixels;
+                u8* decoded = nullptr;
+                if (format != PixelFormat::Rgba8 && !m_bc)
+                {
+                    decoded = static_cast<u8*>(memAlloc(pixelBytes(PixelFormat::Rgba8, data.fullWidth, data.fullHeight), MemTag::Texture));
+                    if (decoded == nullptr)
+                    {
+                        return {};
+                    }
+                    decodeBc(data, decoded);
+                    format = PixelFormat::Rgba8;
+                    pixels = decoded;
+                }
                 TextureSlot t;
-                t.format = data.format == PixelFormat::Bc1 ? VK_FORMAT_BC1_RGB_UNORM_BLOCK : data.format == PixelFormat::Bc3 ? VK_FORMAT_BC3_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM;
+                t.format = format == PixelFormat::Bc1 ? VK_FORMAT_BC1_RGB_UNORM_BLOCK : format == PixelFormat::Bc3 ? VK_FORMAT_BC3_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM;
                 t.fullWidth = data.fullWidth;
                 t.fullHeight = data.fullHeight;
                 t.dynamic = data.dynamic;
-                if (data.mips && data.format == PixelFormat::Rgba8 && !data.dynamic)
+                if (data.mips && format == PixelFormat::Rgba8 && !data.dynamic)
                 {
                     for (u32 side = data.fullWidth > data.fullHeight ? data.fullWidth : data.fullHeight; side > 1; side >>= 1)
                     {
@@ -454,13 +462,15 @@ namespace nx::gpu
                 t.info.height = data.height;
                 t.info.uMax = static_cast<float>(data.width) / static_cast<float>(data.fullWidth);
                 t.info.vMax = static_cast<float>(data.height) / static_cast<float>(data.fullHeight);
-                t.info.bytes = pixelBytes(data.format, data.fullWidth, data.fullHeight) * (t.mips > 1 ? 4 : 3) / 3;
-                if (!makeImage(t) || !upload(t, data.pixels, pixelBytes(data.format, data.fullWidth, data.fullHeight)))
+                t.info.bytes = pixelBytes(format, data.fullWidth, data.fullHeight) * (t.mips > 1 ? 4 : 3) / 3;
+                const bool made = makeImage(t) && upload(t, pixels, pixelBytes(format, data.fullWidth, data.fullHeight));
+                memFree(decoded);
+                if (!made)
                 {
                     freeTexture(t);
                     return {};
                 }
-                if (t.dynamic && !makeBlock(t.staging, static_cast<VkDeviceSize>(t.fullWidth) * t.fullHeight * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
+                if (t.dynamic && !makeBlock(t.staging, static_cast<VkDeviceSize>(t.fullWidth) * t.fullHeight * 4 * kFrames, VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
                 {
                     freeTexture(t);
                     return {};
@@ -538,17 +548,21 @@ namespace nx::gpu
                 if (TextureSlot* t = m_textures.get(handle))
                 {
                     m_textureBytes -= t->info.bytes;
+                    if (t->uploaded == m_frameCount)
+                    {
+                        flushUploads();   // they copy from it
+                    }
                     Garbage g;
                     g.image = t->image;
                     g.view = t->view;
                     g.memory = t->memory;
-                    m_frames[m_frame].garbage.push_back(g);
+                    retire(g);
                     if (t->depthImage)
                     {
                         g.image = t->depthImage;
                         g.view = t->depthView;
                         g.memory = t->depthMemory;
-                        m_frames[m_frame].garbage.push_back(g);
+                        retire(g);
                     }
                     throwAway(t->staging);
                     m_textures.remove(handle);
@@ -562,9 +576,61 @@ namespace nx::gpu
                 {
                     return false;
                 }
-                // Copied in at once and waited for: what the frames in flight drew from it is done by then.
-                memcpy(t->staging.mapped, rgba, static_cast<size_t>(t->fullWidth) * t->fullHeight * 4);
-                return copyIn(*t, t->staging.buffer);
+                // Copied in just before the frame is drawn, from this frame's own part of its staging, so nothing waits:
+                // what the frame in flight draws from it is done before the copy starts, as the copy comes after it.
+                Frame& f = m_frames[m_frame];
+                if (!m_inFrame)
+                {
+                    // Between frames, this frame's part may still be read by the frame before last.
+                    waitDone(f);
+                }
+                const VkDeviceSize bytes = static_cast<VkDeviceSize>(t->fullWidth) * t->fullHeight * 4;
+                const VkDeviceSize at = bytes * m_frame;
+                memcpy(static_cast<u8*>(t->staging.mapped) + at, rgba, static_cast<size_t>(bytes));
+                if (t->uploaded == m_frameCount)
+                {
+                    return true;   // again in the same frame: the copy already made reads the newer pixels
+                }
+                if (!f.uploading)
+                {
+                    VkCommandBufferBeginInfo begin = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+                    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+                    if (vkResetCommandBuffer(f.uploads, 0) != VK_SUCCESS || vkBeginCommandBuffer(f.uploads, &begin) != VK_SUCCESS)
+                    {
+                        return false;
+                    }
+                    f.uploading = true;
+                }
+                VkCommandBuffer drawing = m_commands;
+                m_commands = f.uploads;
+                barrier(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                VkBufferImageCopy copy = {};
+                copy.bufferOffset = at;
+                copy.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+                copy.imageExtent = { t->fullWidth, t->fullHeight, 1 };
+                vkCmdCopyBufferToImage(f.uploads, t->staging.buffer, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+                barrier(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                m_commands = drawing;
+                t->uploaded = m_frameCount;
+                return true;
+            }
+
+            // The uploads waiting for the next frame, run now and waited for: before a picture they copy into goes.
+            void flushUploads()
+            {
+                Frame& f = m_frames[m_frame];
+                if (!f.uploading)
+                {
+                    return;
+                }
+                f.uploading = false;
+                vkEndCommandBuffer(f.uploads);
+                VkSubmitInfo submit = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+                submit.commandBufferCount = 1;
+                submit.pCommandBuffers = &f.uploads;
+                vkQueueSubmit(m_queue, 1, &submit, VK_NULL_HANDLE);
+                vkQueueWaitIdle(m_queue);
+                m_textures.forEach([&](TextureSlot& t) { t.uploaded = ~0ull; });
             }
 
             void setTextureSampling(Texture handle, Wrap wrap, u32 anisotropy) override
@@ -779,14 +845,13 @@ namespace nx::gpu
                 {
                     return;
                 }
-                Frame& f = m_frames[m_frame];
                 for (size_t i = 0; i < m_cache.size();)
                 {
                     if (m_cache[i].fs == slot->modules[1])
                     {
                         Garbage g;
                         g.pipeline = m_cache[i].pipeline;
-                        f.garbage.push_back(g);
+                        retire(g);
                         m_cache[i] = m_cache.back();
                         m_cache.pop_back();
                         continue;
@@ -797,7 +862,7 @@ namespace nx::gpu
                 {
                     Garbage g;
                     g.module = m;
-                    f.garbage.push_back(g);
+                    retire(g);
                 }
                 m_effects.remove(handle);
             }
@@ -814,7 +879,7 @@ namespace nx::gpu
             bool applyEffect(Effect handle, const float (&values)[16], float time, const Scissor& area) override
             {
                 const EffectSlot* slot = m_effects.get(handle);
-                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || slot == nullptr || slot->kind != EffectKind::Picture || !copyTargets())
+                if (!readable() || slot == nullptr || slot->kind != EffectKind::Picture || !copyTargets())
                 {
                     return false;   // for the screen only
                 }
@@ -830,17 +895,13 @@ namespace nx::gpu
 
             bool blur(float pixels, const Scissor& area) override
             {
-                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || pixels <= 0 || !copyTargets())
+                if (!readable() || pixels <= 0 || !copyTargets())
                 {
                     return false;
                 }
                 copyPicture();
                 // Halved until a pixel there is about as wide as the blur, then back.
-                u32 levels = 1;
-                while (levels < kBlurs && static_cast<float>(1u << levels) < pixels * static_cast<float>(m_height) / 720.0f)
-                {
-                    levels++;
-                }
+                const u32 levels = blurLevels(pixels, m_height);
                 const Scissor all;
                 const auto step = [&](float what, u32 width, u32 height)
                 {
@@ -863,7 +924,7 @@ namespace nx::gpu
 
             bool bloom(const Bloom& bloom, const Scissor& area) override
             {
-                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || bloom.strength <= 0 || !copyTargets())
+                if (!readable() || bloom.strength <= 0 || !copyTargets())
                 {
                     return false;
                 }
@@ -875,7 +936,7 @@ namespace nx::gpu
             bool grade(Texture table, float strength, const Scissor& area) override
             {
                 const TextureSlot* t = m_textures.get(table);
-                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || t == nullptr || !t->volume || !copyTargets() || !passModules(Pass::Grade))
+                if (!readable() || t == nullptr || !t->volume || !copyTargets() || !passModules(Pass::Grade))
                 {
                     return false;
                 }
@@ -892,7 +953,7 @@ namespace nx::gpu
 
             bool spaceLook(const SpaceLook& look, const Scissor& area) override
             {
-                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || !m_viewDrawn || !copyTargets() || !workTargets())
+                if (!readable() || !m_viewDrawn || !copyTargets() || !workTargets())
                 {
                     return false;
                 }
@@ -944,7 +1005,7 @@ namespace nx::gpu
             // Drawn in float colour, from what the screen has so far, over the screen's own depth.
             bool beginHdr() override
             {
-                if (m_drawing || m_smoothing || !m_inFrame || m_hdrOn || m_shadowing || !copyTargets() || !passModules(Pass::Tonemap))
+                if (!readable() || m_hdrOn || !copyTargets() || !passModules(Pass::Tonemap))
                 {
                     return false;
                 }
@@ -1095,11 +1156,7 @@ namespace nx::gpu
                 }
                 SwarmSlot& s = m_swarmSlots[slot];
                 s = SwarmSlot();
-                s.side = 64;
-                while (s.side * s.side < most && s.side < 1024)
-                {
-                    s.side *= 2;
-                }
+                s.side = swarmSide(most);
                 s.used = true;
                 const Swarm handle{ slot + 1 };
                 // None alive: no age, no life.
@@ -1147,6 +1204,10 @@ namespace nx::gpu
                     return;
                 }
                 const u32 values = swarmValues(*s, look, seconds, time);
+                if (values == kNoBlock)
+                {
+                    return;
+                }
                 const u32 other = 1 - s->current;
                 const VkFormat formats[2] = { VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT };
                 VkPipeline step = cached(m_swarmModules[0][1], formats[0], kSwarmStep, [&]()
@@ -1244,6 +1305,11 @@ namespace nx::gpu
                     return;
                 }
                 const u32 values = swarmValues(*s, look, 0, 0);
+                if (values == kNoBlock)
+                {
+                    m_current.rejected++;
+                    return;
+                }
                 const u32 blend = static_cast<u32>(look.blend);
                 VkPipeline chosen = cached(m_swarmModules[2][1], m_colorFormat, kSwarmDraw + blend, [&]()
                 {
@@ -1288,6 +1354,10 @@ namespace nx::gpu
             bool beginFrame(const Color& clear) override
             {
                 NX_ASSERT(!m_inFrame);
+                if (m_lost)
+                {
+                    return false;
+                }
                 u32 w = 0, h = 0;
                 windowSize(w, h);
                 if (w == 0 || h == 0)
@@ -1320,8 +1390,11 @@ namespace nx::gpu
                     }
                 }
                 Frame& f = m_frames[m_frame];
-                vkWaitForFences(m_device, 1, &f.done, VK_TRUE, UINT64_MAX);
-                collect(f);
+                if (!waitDone(f))
+                {
+                    return false;
+                }
+                collect(m_frame);
                 for (VkDescriptorPool p : f.pools)
                 {
                     vkResetDescriptorPool(m_device, p, 0);
@@ -1333,6 +1406,11 @@ namespace nx::gpu
                     m_stale = true;
                     return false;
                 }
+                if (got == VK_ERROR_DEVICE_LOST)
+                {
+                    noteLost(got, "acquire");
+                    return false;
+                }
                 if (got != VK_SUCCESS && got != VK_SUBOPTIMAL_KHR)
                 {
                     NX_ERROR("vulkan: no picture to draw into (%d)", static_cast<int>(got));
@@ -1342,15 +1420,20 @@ namespace nx::gpu
                 vkResetCommandBuffer(f.commands, 0);
                 VkCommandBufferBeginInfo begin = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
                 begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-                vkBeginCommandBuffer(f.commands, &begin);
+                const VkResult begun = vkBeginCommandBuffer(f.commands, &begin);
+                if (begun != VK_SUCCESS)
+                {
+                    // The image acquired is never drawn, and its semaphore is left signalled: the frame can't go on.
+                    noteLost(begun, "begin");
+                    return false;
+                }
                 m_commands = f.commands;
                 barrier(m_screenImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                 barrier(m_depthImage, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
 
-                Frame& now = m_frames[m_frame];
-                now.used = 0;
-                now.copied = 0;
-                now.traced = false;
+                f.used = 0;
+                f.copied = 0;
+                f.traced = false;
                 m_inFrame = true;
                 m_viewDrawn = false;
                 drawToScreen();
@@ -1380,7 +1463,7 @@ namespace nx::gpu
                 const PipelineDesc* pipeline = m_pipelines.get(draw.pipeline);
                 TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
                 const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || draw.first > available || draw.count > available - draw.first)
+                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !drawFits(draw, available))
                 {
                     m_current.rejected++;
                     return;
@@ -1452,6 +1535,11 @@ namespace nx::gpu
                         return;
                     }
                     const u32 offsets[kBlocks] = { 0, 0, 0, setValues(draw.values, draw.time, {}) };
+                    if (offsets[3] == kNoBlock)
+                    {
+                        m_current.rejected++;
+                        return;
+                    }
                     vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
                 }
                 else
@@ -1499,16 +1587,33 @@ namespace nx::gpu
                 vkCmdBlitImage(m_commands, m_screenImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_swapImages[m_image], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &whole, VK_FILTER_NEAREST);
                 barrier(m_swapImages[m_image], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
                 vkEndCommandBuffer(m_commands);
+                // Dynamic pictures' new pixels first, then the frame.
+                VkCommandBuffer commands[2] = { f.uploads, m_commands };
+                const u32 first = f.uploading ? 0 : 1;
+                if (f.uploading)
+                {
+                    vkEndCommandBuffer(f.uploads);
+                    f.uploading = false;
+                }
                 const VkPipelineStageFlags waitAt = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
                 VkSubmitInfo submit = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
                 submit.waitSemaphoreCount = 1;
                 submit.pWaitSemaphores = &f.acquired;
                 submit.pWaitDstStageMask = &waitAt;
-                submit.commandBufferCount = 1;
-                submit.pCommandBuffers = &m_commands;
+                submit.commandBufferCount = 2 - first;
+                submit.pCommandBuffers = commands + first;
                 submit.signalSemaphoreCount = 1;
                 submit.pSignalSemaphores = &m_drawn[m_image];
-                vkQueueSubmit(m_queue, 1, &submit, f.done);
+                const VkResult submitted = vkQueueSubmit(m_queue, 1, &submit, f.done);
+                if (submitted != VK_SUCCESS)
+                {
+                    // Nothing will signal the frame's fence, so nothing more is begun that would wait on it for good.
+                    noteLost(submitted, "submit");
+                    m_last = m_current;
+                    m_frame = (m_frame + 1) % kFrames;
+                    m_frameCount++;
+                    return;
+                }
                 VkPresentInfoKHR present = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
                 present.waitSemaphoreCount = 1;
                 present.pWaitSemaphores = &m_drawn[m_image];
@@ -1516,6 +1621,10 @@ namespace nx::gpu
                 present.pSwapchains = &m_swapchain;
                 present.pImageIndices = &m_image;
                 const VkResult shown = vkQueuePresentKHR(m_queue, &present);
+                if (shown == VK_ERROR_DEVICE_LOST)
+                {
+                    noteLost(shown, "present");
+                }
                 // Suboptimal only as it is turned by Android, as asked, isn't made again: a new size is seen by the window's.
                 m_stale = m_stale || shown == VK_ERROR_OUT_OF_DATE_KHR || (shown == VK_SUBOPTIMAL_KHR && !m_turned);
                 m_last = m_current;
@@ -1569,12 +1678,13 @@ namespace nx::gpu
                     // would draw some of the next frame's. Once a frame; again in the same frame, into the same.
                     if (m->swapped != m_frameCount)
                     {
+                        // Between frames, the spare may still be read by the frame before last.
+                        if (!m_inFrame)
+                        {
+                            waitDone(m_frames[m_frame]);
+                        }
                         std::swap(m->vertices, m->spare);
                         m->swapped = m_frameCount;
-                        if (vertexCount < m->vertexCount)
-                        {
-                            memcpy(m->vertices.mapped, m->spare.mapped, m->vertexCount * sizeof(MeshVertex));
-                        }
                     }
                     memcpy(m->vertices.mapped, vertices, vertexCount * sizeof(MeshVertex));
                 }
@@ -1613,7 +1723,7 @@ namespace nx::gpu
                 m_swarmRight = view.right.normalized();
                 m_swarmUp = view.up.normalized();
                 m_viewTime = view.time;
-                sceneOf(view, m_scene);
+                fillScene(view, m_scene);
                 m_viewDrawn = m_viewDrawn || !m_drawing;
                 const TextureSlot* sky = view.skyPicture ? m_textures.get(view.skyPicture) : nullptr;
                 u.skyInfo[0] = sky ? 1.0f : 0.0f;
@@ -1635,8 +1745,8 @@ namespace nx::gpu
                 NX_ASSERT(m_inFrame);
                 const MeshSlot* m = m_meshes.get(draw.mesh);
                 const TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
-                const u32 count = m && draw.count == 0 && draw.first <= m->indexCount ? m->indexCount - draw.first : draw.count;
-                if (m == nullptr || texture == nullptr || draw.first > m->indexCount || count > m->indexCount - draw.first || draw.lightCount > kMeshLights)
+                u32 count = 0;
+                if (m == nullptr || texture == nullptr || !meshDrawCount(draw, m->indexCount, count))
                 {
                     m_current.rejected++;
                     return;
@@ -1668,6 +1778,11 @@ namespace nx::gpu
                     return;
                 }
                 const u32 offsets[kBlocks] = { m_viewOffset, object, 0, effect ? setValues(draw.values, m_viewTime, {}) : 0 };
+                if (offsets[0] == kNoBlock || offsets[1] == kNoBlock || offsets[3] == kNoBlock)
+                {
+                    m_current.rejected++;
+                    return;
+                }
                 vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
                 const VkDeviceSize zero = 0;
                 vkCmdBindVertexBuffers(m_commands, 0, 1, &m->vertices.buffer, &zero);
@@ -1903,11 +2018,20 @@ namespace nx::gpu
                     return false;
                 }
                 VkCommandBuffer once = beginOnce();
+                if (once == VK_NULL_HANDLE)
+                {
+                    freeBlock(read);
+                    return false;
+                }
                 VkBufferImageCopy copy = {};
                 copy.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
                 copy.imageExtent = { m_width, m_height, 1 };
                 vkCmdCopyImageToBuffer(once, m_screenImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, read.buffer, 1, &copy);
-                endOnce(once);
+                if (!endOnce(once))
+                {
+                    freeBlock(read);
+                    return false;
+                }
                 memcpy(pixels, read.mapped, static_cast<size_t>(m_width) * m_height * 4);
                 for (size_t i = 0; i < static_cast<size_t>(m_width) * m_height; i++)
                 {
@@ -2221,6 +2345,16 @@ namespace nx::gpu
                 VkFormatProperties p;
                 vkGetPhysicalDeviceFormatProperties(m_gpu, VK_FORMAT_D24_UNORM_S8_UINT, &p);
                 m_depthFormat = (p.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
+                // Compressed pictures (BC1 and BC3) as they are, where the GPU reads them; else they are made RGBA.
+                VkFormatProperties bc1, bc3;
+                vkGetPhysicalDeviceFormatProperties(m_gpu, VK_FORMAT_BC1_RGB_UNORM_BLOCK, &bc1);
+                vkGetPhysicalDeviceFormatProperties(m_gpu, VK_FORMAT_BC3_UNORM_BLOCK, &bc3);
+                const VkFormatFeatureFlags reads = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+                m_bc = wanted.features.textureCompressionBC && (bc1.optimalTilingFeatures & reads) == reads && (bc3.optimalTilingFeatures & reads) == reads;
+                if (!m_bc)
+                {
+                    NX_INFO("vulkan: the GPU can't read BC1 and BC3, so compressed pictures are made RGBA as they are loaded");
+                }
                 return true;
             }
 
@@ -2349,11 +2483,9 @@ namespace nx::gpu
                 vkGetSwapchainImagesKHR(m_device, m_swapchain, &count, nullptr);
                 m_swapImages.resize(count);
                 vkGetSwapchainImagesKHR(m_device, m_swapchain, &count, m_swapImages.data());
-                m_swapViews.resize(count);
                 m_drawn.resize(count);
                 for (u32 i = 0; i < count; i++)
                 {
-                    m_swapViews[i] = view(m_swapImages[i], m_swapFormat, VK_IMAGE_ASPECT_COLOR_BIT, 1);
                     VkSemaphoreCreateInfo semaphore = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
                     vkCreateSemaphore(m_device, &semaphore, nullptr, &m_drawn[i]);
                 }
@@ -2386,15 +2518,10 @@ namespace nx::gpu
             void freeSwapchain()
             {
                 freeWorks();   // the screen's size
-                for (VkImageView v : m_swapViews)
-                {
-                    vkDestroyImageView(m_device, v, nullptr);
-                }
                 for (VkSemaphore s : m_drawn)
                 {
                     vkDestroySemaphore(m_device, s, nullptr);
                 }
-                m_swapViews.clear();
                 m_drawn.clear();
                 m_swapImages.clear();
                 vkDestroyImageView(m_device, m_screenView, nullptr);
@@ -2424,7 +2551,7 @@ namespace nx::gpu
                     VkFenceCreateInfo fence = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
                     fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
                     VkSemaphoreCreateInfo semaphore = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-                    if (vkAllocateCommandBuffers(m_device, &info, &f.commands) != VK_SUCCESS || vkCreateFence(m_device, &fence, nullptr, &f.done) != VK_SUCCESS ||
+                    if (vkAllocateCommandBuffers(m_device, &info, &f.commands) != VK_SUCCESS || vkAllocateCommandBuffers(m_device, &info, &f.uploads) != VK_SUCCESS || vkCreateFence(m_device, &fence, nullptr, &f.done) != VK_SUCCESS ||
                         vkCreateSemaphore(m_device, &semaphore, nullptr, &f.acquired) != VK_SUCCESS || !makeBlock(f.stream, kStreamVertices * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
                         !makeBlock(f.uniforms, kUniformBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) || !makeBlock(f.copies, kCopyBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT))
                     {
@@ -2480,11 +2607,23 @@ namespace nx::gpu
                 return m;
             }
 
+            // A sample count as it goes in a pipeline's key: its power of two, 0 for one sample up to 6 for 64.
+            static u32 samplesKey(u32 samples)
+            {
+                u32 k = 0;
+                while (k < 7 && (1u << k) < samples)
+                {
+                    k++;
+                }
+                return k;
+            }
+
             // The 2D pipeline for a blend, lines or triangles, and whether colour is written (not while marking a mask).
-            // Everything else is set as each draw is made.
+            // Keyed on the sample count, as a pipeline made for one count can't draw into another. Everything else is set
+            // as each draw is made.
             VkPipeline flat(Blend blend, bool lines, bool colour, bool bright)
             {
-                const u32 key = (((static_cast<u32>(blend) * 2 + (lines ? 1 : 0)) * 2 + (colour ? 1 : 0)) * 2 + (bright ? 1 : 0)) * 2 + (m_samples > 1 ? 1 : 0);
+                const u32 key = (((static_cast<u32>(blend) * 2 + (lines ? 1 : 0)) * 2 + (colour ? 1 : 0)) * 2 + (bright ? 1 : 0)) * 8 + samplesKey(m_samples);
                 if (key >= kFlatPipelines)
                 {
                     return VK_NULL_HANDLE;
@@ -2591,17 +2730,8 @@ namespace nx::gpu
 
             void setScissor(const Scissor& s)
             {
-                i32 left = 0, top = 0, right = static_cast<i32>(m_width), bottom = static_cast<i32>(m_height);
-                if (s.enabled)
-                {
-                    const i32 r = s.x + (s.width > 0 ? s.width : 0);
-                    const i32 b = s.y + (s.height > 0 ? s.height : 0);
-                    left = s.x > 0 ? s.x : 0;
-                    top = s.y > 0 ? s.y : 0;
-                    right = r < right ? r : right;
-                    bottom = b < bottom ? b : bottom;
-                }
-                const VkRect2D rect = { { left, top }, { static_cast<u32>(right > left ? right - left : 0), static_cast<u32>(bottom > top ? bottom - top : 0) } };
+                const ClipRect c = clampScissor(s, m_width, m_height);
+                const VkRect2D rect = { { c.x, c.y }, { static_cast<u32>(c.width), static_cast<u32>(c.height) } };
                 vkCmdSetScissor(m_commands, 0, 1, &rect);
             }
 
@@ -2779,29 +2909,38 @@ namespace nx::gpu
                     Garbage g;
                     g.buffer = b.buffer;
                     g.memory = b.memory;
-                    m_frames[m_frame].garbage.push_back(g);
+                    retire(g);
                 }
                 b = Block();
             }
 
-            // What a frame threw away, now that the frames before it are done too.
-            void collect(Frame& f)
+            // Kept until the frames that may use it are done: see RetireQueue.
+            void retire(const Garbage& g) { m_garbage.add(g, m_frame, m_inFrame); }
+
+            void letGo(const Garbage& g)
             {
-                for (const Garbage& g : f.garbage)
+                vkDestroyImageView(m_device, g.view, nullptr);
+                vkDestroyImage(m_device, g.image, nullptr);
+                if (g.structure)
                 {
-                    vkDestroyImageView(m_device, g.view, nullptr);
-                    vkDestroyImage(m_device, g.image, nullptr);
-                    if (g.structure)
-                    {
-                        vkDestroyAccelerationStructureKHR(m_device, g.structure, nullptr);
-                    }
-                    vkDestroyBuffer(m_device, g.buffer, nullptr);
-                    vkFreeMemory(m_device, g.memory, nullptr);
-                    vkDestroyPipeline(m_device, g.pipeline, nullptr);
-                    vkDestroyShaderModule(m_device, g.module, nullptr);
-                    vkDestroyFramebuffer(m_device, g.framebuffer, nullptr);
+                    vkDestroyAccelerationStructureKHR(m_device, g.structure, nullptr);
                 }
-                f.garbage.clear();
+                vkDestroyBuffer(m_device, g.buffer, nullptr);
+                vkFreeMemory(m_device, g.memory, nullptr);
+                vkDestroyPipeline(m_device, g.pipeline, nullptr);
+                vkDestroyShaderModule(m_device, g.module, nullptr);
+                vkDestroyFramebuffer(m_device, g.framebuffer, nullptr);
+            }
+
+            // What the frame in that slot threw away, now that its fence is done.
+            void collect(u32 slot)
+            {
+                m_garbage.collect(slot, [this](const Garbage& g) { letGo(g); });
+            }
+
+            void collectAll()
+            {
+                m_garbage.collectAll([this](const Garbage& g) { letGo(g); });
             }
 
             bool bindImage(VkImage image, VkDeviceMemory& memory)
@@ -2825,6 +2964,75 @@ namespace nx::gpu
                 VkImageView v = VK_NULL_HANDLE;
                 vkCreateImageView(m_device, &info, nullptr, &v);
                 return v;
+            }
+
+            // BC1 or BC3 as RGBA, rows top first as they were, for a GPU that can't read them. BC1's four colours, or three
+            // and black, have no alpha, as VK_FORMAT_BC1_RGB_UNORM_BLOCK's don't.
+            static void decodeBc(const TextureData& data, u8* rgba)
+            {
+                const bool bc3 = data.format == PixelFormat::Bc3;
+                const u32 across = (data.fullWidth + 3) / 4, down = (data.fullHeight + 3) / 4;
+                const u8* block = data.pixels;
+                for (u32 by = 0; by < down; by++)
+                {
+                    for (u32 bx = 0; bx < across; bx++, block += bc3 ? 16 : 8)
+                    {
+                        u8 alphas[8] = { 255, 255, 255, 255, 255, 255, 255, 255 };
+                        u64 alphaBits = 0;
+                        const u8* colour = block;
+                        if (bc3)
+                        {
+                            const u32 a0 = block[0], a1 = block[1];
+                            for (u32 i = 0; i < 8; i++)
+                            {
+                                const u32 a = i == 0 ? a0 : i == 1 ? a1 : a0 > a1 ? ((8 - i) * a0 + (i - 1) * a1) / 7 : i < 6 ? ((6 - i) * a0 + (i - 1) * a1) / 5 : i == 6 ? 0u : 255u;
+                                alphas[i] = static_cast<u8>(a);
+                            }
+                            for (u32 i = 0; i < 6; i++)
+                            {
+                                alphaBits |= static_cast<u64>(block[2 + i]) << (8 * i);
+                            }
+                            colour = block + 8;
+                        }
+                        const u32 c0 = static_cast<u32>(colour[0] | (colour[1] << 8)), c1 = static_cast<u32>(colour[2] | (colour[3] << 8));
+                        const u32 bits = static_cast<u32>(colour[4] | (colour[5] << 8) | (colour[6] << 16)) | (static_cast<u32>(colour[7]) << 24);
+                        u32 palette[4][3];
+                        const u32 ends[2] = { c0, c1 };
+                        for (u32 e = 0; e < 2; e++)
+                        {
+                            palette[e][0] = (((ends[e] >> 11) & 31) * 255 + 15) / 31;
+                            palette[e][1] = (((ends[e] >> 5) & 63) * 255 + 31) / 63;
+                            palette[e][2] = ((ends[e] & 31) * 255 + 15) / 31;
+                        }
+                        for (u32 k = 0; k < 3; k++)
+                        {
+                            if (c0 > c1 || bc3)
+                            {
+                                palette[2][k] = (2 * palette[0][k] + palette[1][k]) / 3;
+                                palette[3][k] = (palette[0][k] + 2 * palette[1][k]) / 3;
+                            }
+                            else
+                            {
+                                palette[2][k] = (palette[0][k] + palette[1][k]) / 2;
+                                palette[3][k] = 0;
+                            }
+                        }
+                        for (u32 i = 0; i < 16; i++)
+                        {
+                            const u32 x = bx * 4 + i % 4, y = by * 4 + i / 4;
+                            if (x >= data.fullWidth || y >= data.fullHeight)
+                            {
+                                continue;
+                            }
+                            const u32 c = (bits >> (2 * i)) & 3;
+                            u8* to = rgba + (static_cast<size_t>(y) * data.fullWidth + x) * 4;
+                            to[0] = static_cast<u8>(palette[c][0]);
+                            to[1] = static_cast<u8>(palette[c][1]);
+                            to[2] = static_cast<u8>(palette[c][2]);
+                            to[3] = alphas[(alphaBits >> (3 * i)) & 7];
+                        }
+                    }
+                }
             }
 
             bool makeImage(TextureSlot& t)
@@ -2941,6 +3149,33 @@ namespace nx::gpu
                 return fine;
             }
 
+            // A frame's fence waited for. Once lost, not waited for at all: a frame whose submit failed never signals it.
+            bool waitDone(Frame& f)
+            {
+                if (m_lost)
+                {
+                    return false;
+                }
+                const VkResult waited = vkWaitForFences(m_device, 1, &f.done, VK_TRUE, UINT64_MAX);
+                if (waited != VK_SUCCESS)
+                {
+                    noteLost(waited, "wait");
+                    return false;
+                }
+                return true;
+            }
+
+            // The device lost (a reset, a driver update), or a frame not submitted: said once, with where and why, and no
+            // frame is begun again.
+            void noteLost(VkResult result, const char* where)
+            {
+                if (!m_lost)
+                {
+                    m_lost = true;
+                    NX_ERROR("vulkan: the device was lost at %s (%d); nothing more is drawn", where, static_cast<int>(result));
+                }
+            }
+
             // Commands made and run at once, and waited for: for what is loaded, not for each frame.
             VkCommandBuffer beginOnce()
             {
@@ -2955,7 +3190,11 @@ namespace nx::gpu
                 }
                 VkCommandBufferBeginInfo begin = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
                 begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-                vkBeginCommandBuffer(once, &begin);
+                if (vkBeginCommandBuffer(once, &begin) != VK_SUCCESS)
+                {
+                    vkFreeCommandBuffers(m_device, m_commandPool, 1, &once);
+                    return VK_NULL_HANDLE;
+                }
                 return once;
             }
 
@@ -3103,7 +3342,7 @@ namespace nx::gpu
                     NX_ERROR("vulkan: no framebuffer");
                     return;
                 }
-                m_frames[m_frame].garbage.push_back(g);
+                retire(g);
                 VkRenderPassBeginInfo begin = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
                 begin.renderPass = frame.renderPass;
                 begin.framebuffer = g.framebuffer;
@@ -3252,7 +3491,8 @@ namespace nx::gpu
                 }
             }
 
-            // A block for the shaders in space, in this frame's ring: its offset.
+            // A block for the shaders in space, in this frame's ring: its offset, or kNoBlock when the ring is full, and
+            // then what would have used it is refused rather than reading another draw's block.
             u32 uniforms(const void* data, size_t size)
             {
                 Frame& f = m_frames[m_frame];
@@ -3260,8 +3500,12 @@ namespace nx::gpu
                 const VkDeviceSize at = (f.used + align - 1) / align * align;
                 if (at + kBlockBytes > f.uniforms.size)
                 {
-                    NX_WARN("vulkan: more blocks of uniforms in a frame than there is room for");
-                    return 0;
+                    if (f.used < f.uniforms.size)
+                    {
+                        NX_WARN("vulkan: more blocks of uniforms in a frame than there is room for; the rest of the frame's are refused");
+                        f.used = f.uniforms.size;   // said once a frame
+                    }
+                    return kNoBlock;
                 }
                 memset(static_cast<u8*>(f.uniforms.mapped) + at, 0, kBlockBytes);
                 memcpy(static_cast<u8*>(f.uniforms.mapped) + at, data, size);
@@ -3406,6 +3650,11 @@ namespace nx::gpu
                 vkCmdSetCullMode(m_commands, VK_CULL_MODE_NONE);
                 vkCmdSetDepthWriteEnable(m_commands, program == Program::Field);
                 const u32 offsets[kBlocks] = { m_viewOffset, 0, field ? uniforms(field, size) : 0, 0 };
+                if (offsets[0] == kNoBlock || offsets[2] == kNoBlock)
+                {
+                    m_current.rejected++;
+                    return false;
+                }
                 vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
                 vkCmdDraw(m_commands, 3, 1, 0, 0);
                 m_current.draws++;
@@ -3572,7 +3821,7 @@ namespace nx::gpu
             {
                 const bool shadowing = program == Program::Shadow || program == Program::ShadowCopies;
                 const u32 sampleCount = shadowing ? 1 : m_samples;
-                const u32 key = (((static_cast<u32>(program) * static_cast<u32>(Blend::Count) + static_cast<u32>(blend)) * 2 + (lines ? 1 : 0)) * 2 + (bright ? 1 : 0)) * 2 + (sampleCount > 1 ? 1 : 0);
+                const u32 key = (((static_cast<u32>(program) * static_cast<u32>(Blend::Count) + static_cast<u32>(blend)) * 2 + (lines ? 1 : 0)) * 2 + (bright ? 1 : 0)) * 8 + samplesKey(sampleCount);
                 if (key >= kSpacePipelines)
                 {
                     return VK_NULL_HANDLE;
@@ -3713,7 +3962,7 @@ namespace nx::gpu
                 g.structure = structure;
                 g.buffer = storage.buffer;
                 g.memory = storage.memory;
-                m_frames[m_frame].garbage.push_back(g);
+                retire(g);
                 structure = VK_NULL_HANDLE;
                 storage = Block();
             }
@@ -4195,7 +4444,7 @@ namespace nx::gpu
                     shape.formats[0] = format;
                     return shape;
                 });
-                VkDescriptorSet set = chosen ? setOf(images) : VK_NULL_HANDLE;
+                VkDescriptorSet set = chosen && values != kNoBlock ? setOf(images) : VK_NULL_HANDLE;
                 if (set == VK_NULL_HANDLE)
                 {
                     return;
@@ -4275,55 +4524,13 @@ namespace nx::gpu
             // Effects' block: see EffectUniforms. Its offset in this frame's ring.
             u32 setValues(const float* values, float time, const Scissor& area)
             {
-                shaders::EffectUniforms u = {};
-                if (values)
-                {
-                    memcpy(u.values, values, sizeof(u.values));
-                }
-                const float w = static_cast<float>(m_width), h = static_cast<float>(m_height);
-                u.area[2] = u.area[3] = 1;
-                u.info[0] = w;
-                u.info[1] = h;
-                u.info[2] = time;
-                if (area.enabled)
-                {
-                    u.area[0] = static_cast<float>(area.x) / w;
-                    u.area[1] = static_cast<float>(area.y) / h;
-                    u.area[2] = static_cast<float>(area.width) / w;
-                    u.area[3] = static_cast<float>(area.height) / h;
-                    u.info[0] = static_cast<float>(area.width);
-                    u.info[1] = static_cast<float>(area.height);
-                }
-                memcpy(u.scene, m_scene, sizeof(u.scene) + sizeof(u.up) + sizeof(u.sun));
-                if (!m_viewDrawn)
-                {
-                    u.scene[0] = 0;
-                    u.up[3] = 1e6f;
-                }
+                shaders::EffectUniforms u;
+                fillEffect(u, values, time, area, m_width, m_height, m_scene, m_viewDrawn);
                 return uniforms(&u, sizeof(u));
             }
 
-            // What effects are told of a view: see EffectUniforms.
-            static void sceneOf(const View& view, float (&out)[12])
-            {
-                const Mat4& p = view.projection;
-                out[0] = p.m[0];
-                out[1] = p.m[5];
-                out[2] = p.m[10];
-                out[3] = p.m[14];
-                // Up and the sun, as the camera sees them: right, up and away.
-                const Vec3 up = view.view.transformDirection({ 0, 1, 0 });
-                out[4] = up.x;
-                out[5] = up.y;
-                out[6] = -up.z;
-                out[7] = p.m[10] + 1 != 0 ? p.m[14] / (1 + p.m[10]) : 1e6f;
-                const Vec3 sun = view.view.transformDirection(view.sunDirection);
-                const float ahead = -sun.z;
-                out[8] = ahead > 1e-4f ? 0.5f + 0.5f * sun.x * p.m[0] / ahead : 0.5f;
-                out[9] = ahead > 1e-4f ? 0.5f - 0.5f * sun.y * p.m[5] / ahead : 0.5f;
-                out[10] = ahead > 1e-4f ? 1.0f : 0.0f;
-                out[11] = 0;
-            }
+            // Whether what has been drawn can be read back now: see canReadBack.
+            bool readable() const { return canReadBack(m_inFrame, static_cast<bool>(m_drawing), m_smoothing != nullptr, m_shadowing); }
 
             // Bloom: what is bright in from, smaller and smaller, then larger again and added up, and added onto to
             // (none: what is being drawn into), only within clip.
@@ -4520,7 +4727,7 @@ namespace nx::gpu
                 g.image = w.image;
                 g.view = w.view;
                 g.memory = w.memory;
-                m_frames[m_frame].garbage.push_back(g);
+                retire(g);
                 w = Work();
             }
 
@@ -4625,31 +4832,13 @@ namespace nx::gpu
 
             u32 swarmValues(const SwarmSlot& s, const SwarmLook& look, float seconds, float time)
             {
-                SwarmUniforms u = {};
-                memcpy(u.viewProjection, m_swarmViewProjection.m, sizeof(u.viewProjection));
-                const auto put3 = [](float (&to)[4], const Vec3& v, float w) { to[0] = v.x; to[1] = v.y; to[2] = v.z; to[3] = w; };
-                const auto putColor = [](float (&to)[4], const Color& c) { to[0] = c.r; to[1] = c.g; to[2] = c.b; to[3] = c.a; };
-                put3(u.right, m_swarmRight, 0);
-                put3(u.up, m_swarmUp, 0);
-                putColor(u.colorStart, look.colorStart);
-                putColor(u.colorEnd, look.colorEnd);
-                putColor(u.light, look.light);
                 const TextureSlot* picture = look.texture ? m_textures.get(look.texture) : nullptr;
-                u.sizes[0] = look.sizeStart;
-                u.sizes[1] = look.sizeEnd;
-                u.sizes[2] = look.fadeIn;
-                u.sizes[3] = picture ? 1.0f : 0.0f;
-                put3(u.move, look.gravity, look.drag);
-                u.more[0] = look.turbulence;
-                u.more[1] = seconds;
-                u.more[2] = time;
-                u.more[3] = static_cast<float>(s.side);
-                u.fresh[0] = static_cast<float>(s.next);
-                u.fresh[1] = static_cast<float>(s.side * s.side);
+                SwarmUniforms u;
+                fillSwarm(u, m_swarmViewProjection, m_swarmRight, m_swarmUp, look, picture != nullptr, seconds, time, s.side, s.next);
                 return uniforms(&u, sizeof(u));
             }
 
-            static constexpr u32 kFlatPipelines = static_cast<u32>(Blend::Count) * 16;
+            static constexpr u32 kFlatPipelines = static_cast<u32>(Blend::Count) * 8 * 8;
             static constexpr u32 kSamplers = 2 * 4 * 17 * 2;
 
 #if defined(_WIN32)
@@ -4676,7 +4865,6 @@ namespace nx::gpu
             VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
             VkFormat m_swapFormat = VK_FORMAT_B8G8R8A8_UNORM;
             std::vector<VkImage> m_swapImages;
-            std::vector<VkImageView> m_swapViews;
             std::vector<VkSemaphore> m_drawn;   // a picture drawn, to be shown: one each
             // What is drawn into, the screen's size: copied to the swapchain's at the end of each frame, read back by
             // capture, and (later) read by effects.
@@ -4686,6 +4874,7 @@ namespace nx::gpu
             static constexpr VkFormat kScreenFormat = VK_FORMAT_R8G8B8A8_UNORM;
             static constexpr VkFormat kBrightFormat = VK_FORMAT_R16G16B16A16_SFLOAT;   // light brighter than white
             VkFormat m_depthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
+            bool m_bc = false;          // the GPU reads BC1 and BC3 pictures as they are
             VkImage m_depthImage = VK_NULL_HANDLE;
             VkDeviceMemory m_depthMemory = VK_NULL_HANDLE;
             VkImageView m_depthView = VK_NULL_HANDLE;
@@ -4703,9 +4892,11 @@ namespace nx::gpu
             u32 m_width = 0, m_height = 0;
             bool m_stale = false;   // the swapchain no longer fits
             bool m_wait = true;
+            bool m_lost = false;    // lost, or a frame's submit failed: said once, and no frame is begun again
 
             Frame m_frames[kFrames];
             u32 m_frame = 0;
+            RetireQueue<Garbage, kFrames> m_garbage;
             u64 m_frameCount = 0;   // frames ended, all told
             u32 m_image = 0;
             VkCommandBuffer m_commands = VK_NULL_HANDLE;
@@ -4728,9 +4919,10 @@ namespace nx::gpu
             // Space.
             static constexpr VkDeviceSize kUniformBytes = 8u * 1024 * 1024;   // a frame's blocks of uniforms
             static constexpr VkDeviceSize kBlockBytes = 2048;                  // room for the largest block
+            static constexpr u32 kNoBlock = 0xFFFFFFFFu;                       // no room left in the frame's ring
             static constexpr VkDeviceSize kCopyBytes = 4u * 1024 * 1024;       // a frame's copies
             static constexpr u32 kShadowSlices = 5;
-            static constexpr u32 kSpacePipelines = static_cast<u32>(Program::Count) * static_cast<u32>(Blend::Count) * 8;
+            static constexpr u32 kSpacePipelines = static_cast<u32>(Program::Count) * static_cast<u32>(Blend::Count) * 4 * 8;
             VkShaderModule m_spaceModules[kPrograms * 2] = {};
             VkDescriptorSetLayout m_spaceSetLayout = VK_NULL_HANDLE;
             VkPipelineLayout m_spaceLayout = VK_NULL_HANDLE;

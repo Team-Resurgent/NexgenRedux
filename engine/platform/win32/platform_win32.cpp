@@ -11,6 +11,8 @@
 #include <sapi.h>
 #include <xinput.h>
 
+#include "platform/windows/wide.h"
+
 #include <string.h>
 #include <wchar.h>
 
@@ -100,6 +102,19 @@ namespace nx
         public:
             ~PlatformWin32() override
             {
+                // The notices' icon beside the clock, which would otherwise stay there after the game is gone.
+                if (m_noticeIcon)
+                {
+                    NOTIFYICONDATAW icon = {};
+                    icon.cbSize = sizeof(icon);
+                    icon.hWnd = m_window;
+                    icon.uID = 1;
+                    Shell_NotifyIconW(NIM_DELETE, &icon);
+                }
+                if (m_voice)
+                {
+                    m_voice->Release();
+                }
                 if (m_window)
                 {
                     DestroyWindow(m_window);
@@ -183,27 +198,19 @@ namespace nx
 
             // --- The system's own: dialogs, notices, staying awake, a voice, batteries ---
 
-            static std::wstring wide(const char* text)
-            {
-                std::wstring out(static_cast<size_t>(MultiByteToWideChar(CP_UTF8, 0, text ? text : "", -1, nullptr, 0)), L'\0');
-                MultiByteToWideChar(CP_UTF8, 0, text ? text : "", -1, &out[0], static_cast<int>(out.size()));
-                out.resize(out.size() ? out.size() - 1 : 0);
-                return out;
-            }
-
             std::string chooseFile(const char* title, const char* kinds, bool save, const char* suggested) override
             {
                 // "Pictures (*.png;*.jpg)", then the pattern, then the end, as the dialog takes them.
                 std::wstring patterns, filter;
-                for (const wchar_t c : wide(kinds))
+                for (const wchar_t c : windows::wide(kinds))
                 {
                     patterns += patterns.empty() || patterns.back() == L';' ? std::wstring(L"*.") + c : std::wstring(1, c);
                 }
                 filter = patterns.empty() ? std::wstring(L"All\0*.*\0", 8) : patterns + L'\0' + patterns + L'\0';
                 filter += L'\0';
                 wchar_t path[kMaxPath] = L"";
-                wcsncpy_s(path, wide(suggested).c_str(), _TRUNCATE);
-                const std::wstring heading = wide(title);
+                wcsncpy_s(path, windows::wide(suggested).c_str(), _TRUNCATE);
+                const std::wstring heading = windows::wide(title);
                 OPENFILENAMEW how = {};
                 how.lStructSize = sizeof(how);
                 how.hwndOwner = m_window;
@@ -239,7 +246,7 @@ namespace nx
                 DWORD how = 0;
                 dialog->GetOptions(&how);
                 dialog->SetOptions(how | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-                dialog->SetTitle(wide(title).c_str());
+                dialog->SetTitle(windows::wide(title).c_str());
                 std::vector<std::string> names;
                 IShellItem* item = nullptr;
                 wchar_t* path = nullptr;
@@ -283,9 +290,9 @@ namespace nx
                 icon.uFlags = NIF_INFO | NIF_ICON | NIF_TIP;
                 icon.hIcon = reinterpret_cast<HICON>(GetClassLongPtrW(m_window, GCLP_HICON));
                 icon.dwInfoFlags = NIIF_NONE;
-                wcsncpy_s(icon.szTip, wide(title).c_str(), _TRUNCATE);
-                wcsncpy_s(icon.szInfoTitle, wide(title).c_str(), _TRUNCATE);
-                wcsncpy_s(icon.szInfo, wide(text).c_str(), _TRUNCATE);
+                wcsncpy_s(icon.szTip, windows::wide(title).c_str(), _TRUNCATE);
+                wcsncpy_s(icon.szInfoTitle, windows::wide(title).c_str(), _TRUNCATE);
+                wcsncpy_s(icon.szInfo, windows::wide(text).c_str(), _TRUNCATE);
                 if (!m_noticeIcon)
                 {
                     m_noticeIcon = Shell_NotifyIconW(NIM_ADD, &icon) != FALSE;
@@ -307,7 +314,7 @@ namespace nx
                         return false;
                     }
                 }
-                return SUCCEEDED(m_voice->Speak(wide(text).c_str(), SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, nullptr));
+                return SUCCEEDED(m_voice->Speak(windows::wide(text).c_str(), SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, nullptr));
             }
 
             void stopSaying() override
@@ -332,6 +339,7 @@ namespace nx
 
             bool pumpEvents() override
             {
+                m_input.settle();
                 MSG message;
                 while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
                 {
@@ -1032,12 +1040,19 @@ namespace nx
 
             void mouse(u32 button, bool down)
             {
-                m_input.mouseButtons[button] = down;
+                m_input.pressButton(button, down);
                 if (down)
                 {
                     SetCapture(m_window);
+                    return;
                 }
-                else if (!m_input.mouseButtons[0] && !m_input.mouseButtons[1] && !m_input.mouseButtons[2] && !m_input.mouseButtons[3] && !m_input.mouseButtons[4])
+                // A button kept for the frame it was tapped in is already up.
+                bool held = false;
+                for (u32 b = 0; b < InputState::kMouseButtons; b++)
+                {
+                    held = held || (m_input.mouseButtons[b] && !m_input.buttonLetGo[b]);
+                }
+                if (!held)
                 {
                     ReleaseCapture();
                 }
@@ -1082,8 +1097,7 @@ namespace nx
                 case WM_KILLFOCUS:
                     // Key-ups go elsewhere from here on, so nothing may stay held.
                     m_focused = false;
-                    memset(m_input.keys, 0, sizeof(m_input.keys));
-                    memset(m_input.mouseButtons, 0, sizeof(m_input.mouseButtons));
+                    m_input.releaseAll();
                     return 0;
                 case WM_SETCURSOR:
                     // Its own pointer over the inside of the window, as a script chose.
@@ -1094,17 +1108,25 @@ namespace nx
                     }
                     break;
                 case WM_SYSKEYDOWN:
+                case WM_SYSKEYUP:
                     // Alt and Enter: full-screen, or back.
-                    if (wParam == VK_RETURN && (HIWORD(lParam) & KF_ALTDOWN) && !(HIWORD(lParam) & KF_REPEAT))
+                    if (message == WM_SYSKEYDOWN && wParam == VK_RETURN && (HIWORD(lParam) & KF_ALTDOWN) && !(HIWORD(lParam) & KF_REPEAT))
                     {
                         setFullscreen(!m_fullscreen);
+                        return 0;
+                    }
+                    // While Alt is held, keys come and go as these: a key let go then must not stay held.
+                    m_input.press(translateKey(static_cast<u32>(wParam)), message == WM_SYSKEYDOWN);
+                    // Alt or F10 alone would start the menu's keyboard mode, which eats the next key. Other keys go
+                    // on to Windows, so Alt and F4 still closes and Alt and Space opens the window's menu.
+                    if (wParam == VK_MENU || wParam == VK_F10)
+                    {
                         return 0;
                     }
                     break;
                 case WM_KEYDOWN:
                 case WM_KEYUP:
-                    m_input.keys[static_cast<size_t>(translateKey(static_cast<u32>(wParam)))] = message == WM_KEYDOWN;
-                    m_input.keys[static_cast<size_t>(Key::None)] = false;
+                    m_input.press(translateKey(static_cast<u32>(wParam)), message == WM_KEYDOWN);
                     return 0;
                 case WM_CHAR:
                     // In two halves outside the basic plane, which no font here has.
@@ -1215,10 +1237,10 @@ namespace nx
             Hid m_hid;
             std::vector<HidPad> m_hidPads;
             std::vector<HANDLE> m_notPads;   // raw input devices that aren't pads to read
-            bool m_xinput[kMaxPads] = {};
+            bool m_xinput[kMaxPads] = {};   // the slots XInput's pads have
             std::wstring m_chosen;          // where the player last chose to save
             bool m_noticeIcon = false;
-            ISpVoice* m_voice = nullptr;    // the slots XInput's pads have
+            ISpVoice* m_voice = nullptr;
             HCURSOR m_picture = nullptr;   // made of a script's picture
             PointerShape m_shape = PointerShape::Arrow;
             TitleBar m_titleBar;

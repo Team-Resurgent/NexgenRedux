@@ -112,6 +112,7 @@ namespace nx::xbox360
     bool xmvDone(void*) { return true; }
     float xmvDuration(void*) { return 0; }
     float xmvFramerate(void*) { return 0; }
+    void setDrawFilms(void (*)()) {}
     bool showAvatar(u32, float, float, float, float, u32) { return false; }
     bool animateAvatar(u32, u32) { return false; }
     bool startVoice() { return false; }

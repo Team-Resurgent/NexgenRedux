@@ -1,6 +1,7 @@
 #include "screens/screens.h"
+#include "base/utf8.h"
 #include "ui/ui.h"
-#include "base/json.h"
+#include "base/json_tree.h"
 #include "base/log.h"
 #include "bindings/bindings.h"
 #include "screens/playlist.h"
@@ -130,25 +131,34 @@ namespace nx
         snprintf(path, sizeof(path), "%s/%s/screen.json", m_folder, folderName);
         FileData file;
         ScreenInfo info;
-        if (!m_services->platform->readFile(path, file, MemTag::General) || !jsonString(reinterpret_cast<const char*>(file.data), "title", info.title, sizeof(info.title)))
+        JsonTree tree;
+        // What was read whole is kept even if the file goes wrong further on.
+        if (m_services->platform->readFile(path, file, MemTag::General))
+        {
+            tree.parse(reinterpret_cast<const char*>(file.data), file.size);
+        }
+        const JsonTree::Value top = tree.root();
+        if (!top["title"].isString())
         {
             NX_WARN("%s needs a title", path);
             return;
         }
-        const char* text = reinterpret_cast<const char*>(file.data);
+        snprintf(info.title, sizeof(info.title), "%s", top["title"].text());
         // Made only for some machines, as "xboxog" or "windows, linux, macos": elsewhere it isn't offered, unless every
         // screen is wanted, as a tour that tests them all does.
-        char platforms[96] = "";
-        if (jsonString(text, "platforms", platforms, sizeof(platforms)) && platforms[0] && !m_services->everyScreen && !madeFor(platforms, m_services->platform->name()))
+        char platforms[96];
+        snprintf(platforms, sizeof(platforms), "%s", top["platforms"].text());
+        if (platforms[0] && !m_services->everyScreen && !madeFor(platforms, m_services->platform->name()))
         {
             return;
         }
         snprintf(info.id, sizeof(info.id), "%s", folderName);
-        jsonString(text, "description", info.description, sizeof(info.description));
-        jsonString(text, "category", info.category, sizeof(info.category));
-        jsonString(text, "needs", info.needs, sizeof(info.needs));
+        snprintf(info.description, sizeof(info.description), "%s", top["description"].text());
+        snprintf(info.category, sizeof(info.category), "%s", top["category"].text());
+        snprintf(info.needs, sizeof(info.needs), "%s", top["needs"].text());
         char demo[kMostDemo];
-        if (jsonString(text, "demo", demo, sizeof(demo)) && demo[0])
+        snprintf(demo, sizeof(demo), "%s", top["demo"].text());
+        if (demo[0])
         {
             const size_t length = strlen(demo) + 1;
             m_demos[m_count] = static_cast<char*>(memAlloc(length, MemTag::General));
@@ -158,12 +168,8 @@ namespace nx
                 info.demo = m_demos[m_count];
             }
         }
-        double seconds = 0;
-        jsonNumber(text, "seconds", seconds);
-        info.seconds = static_cast<float>(seconds);
-        double order = 1000;
-        jsonNumber(text, "order", order);
-        info.order = static_cast<int>(order);
+        info.seconds = top["seconds"].number(0);
+        info.order = static_cast<int>(top["order"].isNumber() ? top["order"].exact() : 1000);
         m_infos[m_count++] = info;
     }
 
@@ -328,6 +334,7 @@ namespace nx
         m_included.clear();
         if (!include(source, shown(entry), included, 0))
         {
+            host.clearSections();   // what it did include isn't left for the next to be compiled
             entry.failed = true;
             snprintf(entry.error, sizeof(entry.error), "%s", included.c_str());
             return false;
@@ -596,28 +603,8 @@ namespace nx
             {
                 continue;
             }
-            if (c < 0x80)
-            {
-                text += static_cast<char>(c);
-            }
-            else if (c < 0x800)
-            {
-                text += static_cast<char>(0xC0 | (c >> 6));
-                text += static_cast<char>(0x80 | (c & 63));
-            }
-            else if (c < 0x10000)
-            {
-                text += static_cast<char>(0xE0 | (c >> 12));
-                text += static_cast<char>(0x80 | ((c >> 6) & 63));
-                text += static_cast<char>(0x80 | (c & 63));
-            }
-            else
-            {
-                text += static_cast<char>(0xF0 | (c >> 18));
-                text += static_cast<char>(0x80 | ((c >> 12) & 63));
-                text += static_cast<char>(0x80 | ((c >> 6) & 63));
-                text += static_cast<char>(0x80 | (c & 63));
-            }
+            char bytes[4];
+            text.append(bytes, utf8Put(bytes, c));
         }
         if (!text.empty() && !entry.failed)
         {
@@ -909,6 +896,7 @@ namespace nx
         m_menuTime = m_services->platform->fileTime(path);
         if (!include(source, "engine/menu.as", error, 0))
         {
+            host.clearSections();
             NX_ERROR("%s. The menus are plain text", error.c_str());
             return;
         }

@@ -267,6 +267,9 @@ namespace nx
                 u32 connected;
             } pads[kMaxPads];
         };
+        // Each step as it is kept: its parts in order, little-endian whatever the machine, so that a recording made on
+        // a PC replays on the Xbox 360 and the other way round.
+        static constexpr size_t kStepBytes = sizeof(Step::keys) + 6 * 4 + 4 + 4 + 8 * 4 + InputState::kTouches * 3 * 4 + kMaxPads * 8 * 4;
         Step stepOf(const InputState& state) const;
         void play(const Step& step, InputState& into) const;
         std::string m_recorded;

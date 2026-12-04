@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform/platform.h"
+#include "platform/save_files.h"
 
 #include <string>
 #include <vector>
@@ -8,7 +9,7 @@
 namespace nx
 {
     // Time and files, which Linux and macOS share. Windows and input are in the classes made from it.
-    class PlatformPosix : public Platform
+    class PlatformPosix : public Platform, private SaveFiles
     {
     public:
         double seconds() override;
@@ -49,6 +50,12 @@ namespace nx
     private:
         bool mediaPath(const char* path, char (&full)[kMaxPath]) const;
         bool savePath(const char* name, const char* suffix, char (&full)[kMaxPath]) const;
+
+        // The saves' own files, as SaveFiles keeps them: name.sav, and name.sav.new written beside it.
+        bool readCopy(const char* name, Copy copy, FileData& out) override;
+        bool hasData(const char* name, Copy copy) override;
+        bool writeFresh(const char* name, const void* data, size_t size) override;
+        bool putInPlace(const char* name) override;
 
         char m_media[kMaxPath] = {};
         char m_saves[kMaxPath] = {};

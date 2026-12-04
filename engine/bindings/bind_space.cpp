@@ -1,4 +1,5 @@
 #include "base/json_value.h"
+#include "base/math.h"
 #include "bindings/script_refs.h"
 #include "scene/hulls.h"
 
@@ -553,13 +554,14 @@ namespace nx
         void entityCube(const Vec3& size, u32 group, u32 hits, EntityRef* e) { collide(e, Shape3::Box, size * 0.5f, group, hits); }
         void entityCapsule(float radius, float height, u32 group, u32 hits, EntityRef* e) { collide(e, Shape3::Capsule, { radius, height * 0.5f, radius }, group, hits); }
         void entityExact(u32 group, u32 hits, EntityRef* e) { collide(e, Shape3::Shell, { 0.01f, 0.01f, 0.01f }, group, hits); }
-        void entityConvex(u32 points, u32 pieces, u32 group, u32 hits, EntityRef* e)
+        void entityConvex(u32 points, u32 pieces, u32 group, u32 hits, bool follow, EntityRef* e)
         {
             collide(e, Shape3::Hull, { 0.5f, 0.5f, 0.5f }, group, hits);
             if (Collider3* c = e->world ? e->world->space().getCollider(e->id) : nullptr)
             {
                 c->hullPoints = static_cast<u8>(points < 4 ? 4 : points > kHullPointsMost ? kHullPointsMost : points);
                 c->hullPieces = static_cast<u8>(pieces < 1 ? 1 : pieces > kHullPiecesMost ? kHullPiecesMost : pieces);
+                c->hullFollows = follow;
             }
         }
         void setColliderAt(const Vec3& v, EntityRef* e) { if (Collider3* c = e->world ? e->world->space().getCollider(e->id) : nullptr) c->middle = v; }
@@ -783,7 +785,6 @@ namespace nx
         bool spaceEdges() { return space().edges(); }
         void spaceSetEdges(bool v) { space().setEdges(v); }
         void spaceSkyPicture(const TextureRef* t) { space().setSkyPicture(t ? t->asset : nullptr); }
-        float clampFloat(float v, float low, float high) { return v < low ? low : v > high ? high : v; }
         void spaceOcclusion(float strength, float radius)
         {
             space().look().occlusion = clampFloat(strength, 0, 1);
@@ -1121,7 +1122,7 @@ namespace nx
         b.method("void cube(const Vec3 &in size, uint group = 0, uint hits = 0)", NX_OBJ_LAST(entityCube), "The same with a box, which turns with it.");
         b.method("void capsule(float radius, float height, uint group = 0, uint hits = 0)", NX_OBJ_LAST(entityCapsule), "The same with an upright cylinder with round ends, included in its height.");
         b.method("void exact(uint group = 0, uint hits = 0)", NX_OBJ_LAST(entityExact), "The same with every triangle of its model, from both sides, so that what has an inside can be gone into. For walls: what moves is a box instead, as is a model with bones.");
-        b.method("void convex(uint points = 24, uint pieces = 8, uint group = 0, uint hits = 0)", NX_OBJ_LAST(entityConvex), "The same with a convex shape round its model, mesh or solid, with no more than points corners (4 to 64), made once and kept. With pieces above 1, what bends inward (a bowl, an arch, a torus) is split into up to that many, each convex, so things go into it. It moves as well as stands: what is round tumbles, what is flat rests flat.");
+        b.method("void convex(uint points = 24, uint pieces = 8, uint group = 0, uint hits = 0, bool follow = false)", NX_OBJ_LAST(entityConvex), "The same with a convex shape round its model, mesh or solid, with no more than points corners (4 to 64), made once and kept. With pieces above 1, what bends inward (a bowl, an arch, a torus) is split into up to that many, each convex, so things go into it. It moves as well as stands: what is round tumbles, what is flat rests flat. A mesh's shape is made again when the mesh is; with follow, also each time its vertices move, which costs every step they do: for a mesh that changes shape now and then, not a wave or a flag.");
         b.method("Vec3 get_colliderAt() const property", NX_OBJ_LAST(getColliderAt), "Where its collider is, from its place.");
         b.method("void set_colliderAt(const Vec3 &in) property", NX_OBJ_LAST(setColliderAt), "Moves its collider from its place: up by half its height, for something whose place is at its feet.");
 
@@ -1226,7 +1227,7 @@ namespace nx
         b.function("void waterWaves(float height = 0.18f, float length = 9, float speed = 1, float choppy = 0.2f)", NX_FN(spaceWaterWaves), "How high the waves are, how long from one to the next, how fast as waves that long go, and how sharp their crests: 0 round, 1 pointed.");
         b.function("void waterColors(const Color &in shallow, const Color &in deep)", NX_FN(spaceWaterColors), "Its colour where it is shallow and where it is deep; alpha is how much it hides.");
         b.function("void waterFoam(float shore = 1, float crests = 0)", NX_FN(spaceWaterFoam), "How much foam where it meets the land, and on the tops of waves.");
-        b.function("void land(uint seed, uint squares, float spacing, float height, float roughness = 0.5, bool island = false)", NX_FN(spaceLand), "Makes hills: so many squares each way (a multiple of 32, up to 256), metres to a square, and about how high. An island goes down all round, to below 0.");
+        b.function("void land(uint seed, uint squares, float spacing, float height, float roughness = 0.5, bool island = false)", NX_FN(spaceLand), "Makes hills: so many squares each way (a multiple of 64, up to 256), metres to a square, and about how high. An island goes down all round, to below 0.");
         b.function("void landFrom(const Pixels@+ heights, float spacing = 1, float height = 20)", NX_FN(spaceLandFrom), "Makes land as a picture says: the brighter, the higher, from 0 to so many metres. A pixel to each square, up to 256 each way, its middle at 0, 0. Raise, flatten and paint it as any land.");
         b.function("void endlessLand(uint seed, float spacing, float height, float roughness = 0.5, uint reach = 5)", NX_FN(spaceEndless), "The same without end: regions of 32 squares are made in the background as the camera comes near, up to so many away, and go when it leaves.");
         b.function("bool nextRegion(int &out x, int &out z, bool &out arrived)", NX_FN(spaceNextRegion), "A region that has come or gone, or false when there is no more to tell. Ask each update, to put things in those that arrive; make them streamed and they go by themselves.");

@@ -367,6 +367,7 @@ namespace cookfont
         r.u16be();                                   // reserved
         r.u32be();                                   // the size of the font it was
         const u32 packedSize = r.u32be();
+        if (!r.need(24)) return false;               // a header cut short: skipping on would leave the end behind
         r.p += 24;                                   // versions, metadata and private data
         if (!r.ok || count == 0) return false;
         struct Entry { u32 name; u32 length; u32 stored; bool changed; };

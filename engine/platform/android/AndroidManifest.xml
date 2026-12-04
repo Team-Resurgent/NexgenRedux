@@ -12,6 +12,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- system.notify: asked for when first used, on Android 13 and later -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- system.say: the system's speech engine must be seen to be used (Android 11 and later) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
     <application
         android:label="Nexgen"
         android:icon="@mipmap/ic_launcher"

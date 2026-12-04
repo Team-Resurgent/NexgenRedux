@@ -367,10 +367,18 @@ namespace nx
             }
             return windows::available() ? windows::open(what.c_str()) : mac::available() ? mac::open(what.c_str()) : linux_::available() ? linux_::open(what.c_str())
                                                                                      : xboxone::available() ? xboxone::openUri(what.c_str())
-                                                                                                             : false;
+                                                                                                             : platform().openOutside(what.c_str());
         }
-        int systemBattery() { return windows::available() ? windows::battery() : mac::available() ? mac::battery() : linux_::available() ? linux_::battery() : -1; }
-        bool systemCharging() { return windows::available() ? windows::charging() : mac::available() ? mac::charging() : linux_::available() ? linux_::charging() : false; }
+        int systemBattery()
+        {
+            bool charging = false;
+            return windows::available() ? windows::battery() : mac::available() ? mac::battery() : linux_::available() ? linux_::battery() : platform().battery(charging);
+        }
+        bool systemCharging()
+        {
+            bool charging = false;
+            return windows::available() ? windows::charging() : mac::available() ? mac::charging() : linux_::available() ? linux_::charging() : platform().battery(charging) >= 0 && charging;
+        }
     }
 
     bool windowWaits() { return windowVsync(); }
@@ -460,7 +468,7 @@ namespace nx
         b.function("bool smallest(uint width, uint height)", NX_FN(windowMinimumSize), "The smallest the player may make its inside, in pixels: 0 for no less than the system's own. False where it can't be.");
         b.function("bool get_maximised() property", NX_FN(windowMaximised), "Whether it fills the desktop, its frame still round it.");
         b.function("void set_maximised(bool) property", NX_FN(windowSetMaximised), "Fills the desktop, or goes back to its size.");
-        b.function("float get_refreshRate() property", NX_FN(windowRefreshRate), "How many times a second the display it is on is drawn: 60, 144... 0 where it can't be said, as on Linux.");
+        b.function("float get_refreshRate() property", NX_FN(windowRefreshRate), "How many times a second the display it is on is drawn: 60, 144... 0 where it can't be said, as on Linux without XRandR.");
         b.function("bool get_vsync() property", NX_FN(windowVsync), "Whether each frame waits for the screen's refresh: true to begin with.");
         b.function("void set_vsync(bool) property", NX_FN(windowSetVsync), "Waits for the refresh, smooth and without tearing, or doesn't, for as many frames as it can make. Consoles always wait.");
         b.function("Antialias get_antialias() property", NX_FN(windowAntialias), "How the edges of things in space are smoothed. Off at first: a game that lets the player choose keeps the choice itself.");
@@ -482,12 +490,12 @@ namespace nx
         b.function("string chooseFile(const string &in title, const string &in kinds = \"\", bool save = false, const string &in suggested = \"\")", NX_FN(systemChooseFile), "The system's own dialog for a file, waited for; kinds are its endings, as \"png;jpg\". To open, the file is brought in as the player's own and its name given back, as \"own:level.json\", for Assets and the rest to read. To save, its name is given back and writeChosen writes it. Empty if nothing was chosen. On Windows, Linux (with zenity or kdialog) and macOS.");
         b.function("array<string>@ chooseFolder(const string &in title)", NX_FN(systemChooseFolder), "The system's own dialog for a folder, waited for: each file directly in it is brought in as the player's own, as chooseFile brings one, and their names given back, as \"own:level1.json\". None if nothing was chosen. On Windows, Linux (with zenity or kdialog) and macOS.");
         b.function("bool writeChosen(const string &in bytes)", NX_FN(systemWriteChosen), "Writes the whole of the file where the player last chose to save one: there, and nowhere else.");
-        b.function("bool notify(const string &in title, const string &in text)", NX_FN(systemNotify), "A notice from the system, outside the window, as when something long has finished. On Linux it needs notify-send.");
+        b.function("bool notify(const string &in title, const string &in text)", NX_FN(systemNotify), "A notice from the system, outside the window, as when something long has finished. On Linux it needs notify-send. Android 13 and later ask the player the first time: false until they have let it.");
         b.function("bool get_keepAwake() property", NX_FN(systemAwake), "Whether the screen is kept on.");
         b.function("void set_keepAwake(bool) property", NX_FN(systemSetAwake), "Keeps the screen on and the machine awake meanwhile, for a film or a long wait.");
         b.function("Orientation get_orientation() property", NX_FN(systemOrientation), "Which way round the screen is held for the game, on Android: OrientationLandscape until changed.");
         b.function("void set_orientation(Orientation) property", NX_FN(systemSetOrientation), "Turns it so, and keeps it so; elsewhere nothing happens. The window's width and height follow once it has turned.");
-        b.function("bool say(const string &in text)", NX_FN(systemSay), "Says words aloud in the system's own voice, over any it was saying. On Linux it needs spd-say or espeak-ng.");
+        b.function("bool say(const string &in text)", NX_FN(systemSay), "Says words aloud in the system's own voice, over any it was saying. On Linux it needs spd-say or espeak-ng. On Android the voice may take a moment to be ready the first time.");
         b.function("void stopSaying()", NX_FN(systemStopSaying), "Stops it.");
         b.function("string get_clipboard() property", NX_FN(systemClipboard), "The text that was copied. Where the system has no clipboard, as on a console, the game keeps its own.");
         b.function("void set_clipboard(const string &in) property", NX_FN(systemSetClipboard), "Copies text, to paste elsewhere or here. On Linux it needs wl-copy, xclip or xsel.");
@@ -498,7 +506,7 @@ namespace nx
         b.function("int get_second() property", NX_FN(systemSecond), "The second, 0 to 59.");
         b.function("string clock(bool twelveHour = false)", NX_FN(systemClock), "The time as a clock shows it: \"16:55\", or \"4:55 pm\". Empty if it can't be told.");
         b.function("uint get_processors() property", NX_FN(systemProcessors), "Threads it can run at once: 1 on the original Xbox, 6 on the 360.");
-        b.function("bool open(const string &in address)", NX_FN(systemOpen), "A web page, file or folder, in what the system opens it with. False where it can't: the consoles but the Xbox One.");
+        b.function("bool open(const string &in address)", NX_FN(systemOpen), "A web page, file or folder, in what the system opens it with. False where it can't: the consoles but the Xbox One. In a browser, a new tab, which it may refuse unless the player has just clicked or pressed something.");
         b.function("int get_battery() property", NX_FN(systemBattery), "How full the battery is, 0 to 100, or -1 without one.");
         b.function("bool get_charging() property", NX_FN(systemCharging), "Whether it is plugged in.");
         b.names("");

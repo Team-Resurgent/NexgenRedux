@@ -6,6 +6,7 @@
 // contours made of fragments that glyphs share, and kerning in groups. What sfnconv makes with FreeType, this makes
 // with stb_truetype, so that nothing else has to be brought in.
 #include "assets/decode.h"
+#include "base/endian.h"
 #include "base/types.h"
 #include "tools/cook/font.h"
 
@@ -30,9 +31,9 @@ using nx::deflateBytes;
 using nx::freeImage;
 using nx::i16;
 using nx::inflateBytes;
+using nx::readU32;
 using nx::uncompressBytes;
 using namespace cookfont;
-
 
 bool cookfont::g_replace = false;
 
@@ -116,7 +117,6 @@ namespace
         out.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
         return true;
     }
-
 
     // 65, 0x41, U+0041 or a single character.
     bool parseCode(const std::string& text, u32& code)
@@ -241,7 +241,6 @@ namespace
         return "";
     }
 
-
     // WOFF 1: each table on its own, compressed with zlib if that made it smaller.
     bool unpackWoff(const Bytes& data, Bytes& out, std::string& why)
     {
@@ -324,9 +323,11 @@ namespace
         if (font.names[4].empty()) font.names[4] = nameOf(info, 9);   // the designer, if no maker
         if (font.type < 0)
         {
-            const u8* head = table(data, static_cast<u32>(start), "head");
-            const u8* post = table(data, static_cast<u32>(start), "post");
-            const u16 style = head ? be16(head + 44) : 0;
+            u32 headSize = 0, postSize = 0;
+            const u8* head = table(data, static_cast<u32>(start), "head", &headSize);
+            const u8* post = table(data, static_cast<u32>(start), "post", &postSize);
+            post = postSize >= 10 ? post : nullptr;
+            const u16 style = head && headSize >= 46 ? be16(head + 44) : 0;
             // Sans, even when every glyph is as wide: a monospaced SSFN font is sized by its whole grid, not by its
             // height above the baseline, and would come out smaller than others at the same size. --type mono asks for it.
             font.type = 1 | ((style & 1) ? 0x10 : 0) | ((style & 2) ? 0x20 : 0);
@@ -410,8 +411,6 @@ namespace
 
     // --- Reading SSFN ---
 
-    u32 le32(const u8* p) { return p[0] | (static_cast<u32>(p[1]) << 8) | (static_cast<u32>(p[2]) << 16) | (static_cast<u32>(p[3]) << 24); }
-
     // The font itself, unpacked from gzip if it was.
     bool unpackSsfn(const Bytes& file, Bytes& out)
     {
@@ -436,7 +435,8 @@ namespace
         {
             out = file;
         }
-        return out.size() >= 36 && memcmp(out.data(), "SFN2", 4) == 0 && le32(&out[4]) <= out.size();
+        // The size it says it is must be in the file, and hold at least its header.
+        return out.size() >= 36 && memcmp(out.data(), "SFN2", 4) == 0 && readU32(&out[4]) >= 36 && readU32(&out[4]) <= out.size();
     }
 
     bool readSsfn(const Bytes& file, const Choice& choice, Font& font, u32& added, u32& bitmaps, std::string& why)
@@ -447,7 +447,7 @@ namespace
             why = memcmp(file.data(), "SFNC", 4) == 0 ? "a collection of SSFN fonts: give one at a time" : "not an SSFN 2 font";
             return false;
         }
-        const u32 size = le32(&data[4]);
+        const u32 size = readU32(&data[4]);
         const u8 height = data[11], baseline = data[12];
         if (height == 0)
         {
@@ -462,25 +462,42 @@ namespace
             font.type = data[8];
             font.underline = (static_cast<float>(data[13]) - baseline) * unit;
         }
-        // Its names.
+        // Its names, each ending in a zero inside the font.
         u32 at = 32;
         for (u32 i = 0; i < 6 && at < size; i++)
         {
-            const std::string name(reinterpret_cast<const char*>(&data[at]));
+            const u8* zero = std::find(&data[at], &data[0] + size, 0);
+            const std::string name(reinterpret_cast<const char*>(&data[at]), reinterpret_cast<const char*>(zero));
             at += static_cast<u32>(name.size()) + 1;
             if (font.names[i].empty()) font.names[i] = name;
         }
-        const u32 characters = le32(&data[16]);
+        // Everything below is read only as far as `end`: a damaged or cut-short font stops there rather than reading on.
+        const u32 characters = readU32(&data[16]);
+        if (characters < 32 || characters > size - 4)
+        {
+            why = "damaged: its characters aren't inside it";
+            return false;
+        }
         const u8* p = &data[characters];
         const u8* end = &data[size - 4];
+        const u32 map = readU32(&data[28]);
+        const auto colourOf = [&](u32 k, u32 otherwise) { return map && static_cast<u64>(map) + k * 4u + 4 <= size ? readU32(&data[map + k * 4u]) : otherwise; };
         for (u32 code = 0; code < 0x110000 && p < end;)
         {
             if (p[0] == 0xFF) { code += 65536; p++; continue; }
-            if ((p[0] & 0xC0) == 0xC0) { code += (((p[0] & 0x3F) << 8) | p[1]) + 1; p += 2; continue; }
+            if ((p[0] & 0xC0) == 0xC0)
+            {
+                if (p + 2 > end) break;
+                code += (((p[0] & 0x3F) << 8) | p[1]) + 1;
+                p += 2;
+                continue;
+            }
             if ((p[0] & 0xC0) == 0x80) { code += (p[0] & 0x3F) + 1; p++; continue; }
+            if (p + 6 > end) break;
             const bool large = (p[0] & 0x40) != 0;
             const u32 overlap = p[0] & 0x3F, count = p[1], advance = p[4];
             const u8* d = p + 6;
+            if (static_cast<size_t>(end - d) < static_cast<size_t>(count) * (large ? 6 : 5)) break;
             p += 6 + count * (large ? 6 : 5);
             const bool wanted = choice.wants(code) && (g_replace || !font.glyphs.count(code));
             if (!wanted)
@@ -498,30 +515,32 @@ namespace
                 if (d[0] == 255 && d[1] == 255)
                 {
                     // A colour for what follows. Outlines here are one colour; bitmaps keep theirs.
-                    const u32 map = le32(&data[28]);
-                    colour = map && d[2] < 254 && map + d[2] * 4u + 4 <= size ? le32(&data[map + d[2] * 4u]) : 0xFFFFFFFFu;
+                    colour = d[2] < 254 ? colourOf(d[2], 0xFFFFFFFFu) : 0xFFFFFFFFu;
                     continue;
                 }
-                const u32 offset = large ? le32(d + 2) : (d[2] | (d[3] << 8) | (d[4] << 16));
+                const u32 offset = large ? readU32(d + 2) : (d[2] | (d[3] << 8) | (d[4] << 16));
                 if (offset >= characters)
                 {
                     continue;
                 }
                 const u8* f = &data[offset];
-                if ((f[0] & 0xE0) == 0xC0 && d[0] && le32(&data[24]))
+                if ((f[0] & 0xE0) == 0xC0 && d[0] && readU32(&data[24]))
                 {
                     // Kerning: groups of the characters after this one, each with its run of distances.
-                    const u32 table = le32(&data[24]);
+                    const u32 table = readU32(&data[24]);
                     u32 groups = (((f[0] & 0x1F) << 8) | f[1]) + 1;
                     for (const u8* k = f + 2; groups-- > 0 && k + 8 <= end; k += 8)
                     {
                         const u32 first = ((k[2] & 0xFu) << 16) | (k[1] << 8) | k[0];
                         const u32 last = ((k[5] & 0xFu) << 16) | (k[4] << 8) | k[3];
-                        const u8* run = &data[0] + table + (((k[2] >> 4) << 24) | ((k[5] >> 4) << 16) | (k[7] << 8) | k[6]);
+                        const u64 runAt = static_cast<u64>(table) + (((k[2] >> 4) << 24) | ((k[5] >> 4) << 16) | (k[7] << 8) | k[6]);
+                        if (runAt >= size - 4) continue;
+                        const u8* run = &data[0] + runAt;
                         for (u32 next = first; next <= last && run + 1 < end;)
                         {
                             const u32 length = (run[0] & 0x7Fu) + 1;
                             const bool repeated = (run[0] & 0x80) != 0;
+                            if (static_cast<size_t>(end - run) < (repeated ? 2u : 1u + length)) break;
                             for (u32 i = 0; i < length && next <= last; i++, next++)
                             {
                                 const int v = static_cast<int8_t>(run[1 + (repeated ? 0 : i)]);
@@ -561,16 +580,16 @@ namespace
                         for (const u8* q = f + 4; q < f + 4 + packed && q < end && indices.size() < static_cast<size_t>(b.width) * b.height;)
                         {
                             const u32 run = (q[0] & 0x7Fu) + 1;
+                            if (static_cast<size_t>(end - q) < ((q[0] & 0x80) ? 2u : 1u + run)) break;
                             if (q[0] & 0x80) { indices.insert(indices.end(), run, q[1]); q += 2; }
                             else { indices.insert(indices.end(), q + 1, q + 1 + run); q += 1 + run; }
                         }
                         indices.resize(static_cast<size_t>(b.width) * b.height, 0xFF);
-                        const u32 map = le32(&data[28]);
                         b.pixels.resize(indices.size());
                         for (size_t i = 0; i < indices.size(); i++)
                         {
                             const u8 k = indices[i];
-                            b.pixels[i] = k == 0xFF ? 0 : k == 0xFE || !map || map + k * 4u + 4 > size ? colour : le32(&data[map + k * 4u]);
+                            b.pixels[i] = k == 0xFF ? 0 : k == 0xFE ? colour : colourOf(k, colour);
                         }
                     }
                     g.bitmaps.push_back(std::move(b));
@@ -587,6 +606,10 @@ namespace
                 j++;
                 f++;
                 const u8* kinds = f;
+                if (f > end || static_cast<size_t>(end - f) < (j + 3) / 4)
+                {
+                    continue;   // cut short
+                }
                 f += (j + 3) / 4;
                 g.contours.emplace_back();
                 for (u32 i = 0; i < j; i++)
@@ -595,6 +618,10 @@ namespace
                     if (i > 0 && kind == 0)
                     {
                         break;   // padding
+                    }
+                    if (f + (kind == 3 ? 6 : kind == 2 ? 4 : 2) > end)
+                    {
+                        break;   // cut short
                     }
                     Command c;
                     c.kind = kind;
@@ -1619,7 +1646,7 @@ namespace
         }
         static const char* families[] = { "serif", "sans", "decor", "mono", "hand" };
         printf("%s\n  %s, grid %u by %u, baseline %u, underline %u, %u bytes%s\n", path.string().c_str(),
-               (data[8] & 15) < 5 ? families[data[8] & 15] : "?", data[10], data[11], data[12], data[13], le32(&data[4]), file[0] == 0x1F ? " (gzipped)" : "");
+               (data[8] & 15) < 5 ? families[data[8] & 15] : "?", data[10], data[11], data[12], data[13], readU32(&data[4]), file[0] == 0x1F ? " (gzipped)" : "");
         const u32 style = data[8] >> 4;
         if (style & 3) printf("  %s%s\n", style & 1 ? "bold " : "", style & 2 ? "italic" : "");
         static const char* labels[] = { "name", "family", "subfamily", "version", "maker", "license" };
@@ -1631,8 +1658,8 @@ namespace
             if (!name.empty()) printf("  %-9s %s\n", labels[i], name.c_str());
         }
         // The characters it has, as ranges.
-        const u8* p = &data[le32(&data[16])];
-        const u8* end = &data[le32(&data[4]) - 4];
+        const u8* p = &data[readU32(&data[16])];
+        const u8* end = &data[readU32(&data[4]) - 4];
         u32 count = 0, kerned = 0, runFrom = 0, runTo = 0;
         bool inRun = false;
         std::string ranges;
@@ -1652,7 +1679,7 @@ namespace
             for (u32 n = 0; n < p[1]; n++)
             {
                 const u8* d = p + 6 + n * (large ? 6 : 5);
-                const u32 offset = large ? le32(d + 2) : (d[2] | (d[3] << 8) | (d[4] << 16));
+                const u32 offset = large ? readU32(d + 2) : (d[2] | (d[3] << 8) | (d[4] << 16));
                 if (!(d[0] == 255 && d[1] == 255) && offset < data.size() && (data[offset] & 0xE0) == 0xC0) { kerned++; break; }
             }
             if (!inRun) { inRun = true; runFrom = code; }

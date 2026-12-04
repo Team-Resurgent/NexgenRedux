@@ -1,4 +1,5 @@
 #include "input/input.h"
+#include "base/endian.h"
 
 #include <math.h>
 #include <string.h>
@@ -24,6 +25,65 @@ namespace nx
 
         const char* const kButtonNames[] = { "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Start", "Back", "Left stick", "Right stick", "A", "B", "X", "Y", "Left shoulder", "Right shoulder", "None" };
         static_assert(sizeof(kButtonNames) / sizeof(kButtonNames[0]) == static_cast<size_t>(Button::Count) + 1);
+
+        // A recorded step's parts, little-endian, one after another: written from a step, or read into one.
+        struct StepWriter
+        {
+            u8* at;
+            void word(u32 v) { writeU32(at, v); at += 4; }
+            void real(float v) { u32 bits; memcpy(&bits, &v, 4); word(bits); }
+            void byte(u8 v) { *at++ = v; }
+        };
+
+        struct StepReader
+        {
+            const u8* at;
+            void word(u32& v) { v = readU32(at); at += 4; }
+            void real(float& v) { u32 bits; word(bits); memcpy(&v, &bits, 4); }
+            void byte(u8& v) { v = *at++; }
+        };
+
+        // In the order the parts lie in a step, so that recordings made before, on a little-endian machine, still play.
+        template <typename S, typename Io>
+        void walkStep(S& s, Io& io)
+        {
+            for (auto& bits : s.keys)
+            {
+                io.word(bits);
+            }
+            io.real(s.mouseX);
+            io.real(s.mouseY);
+            io.real(s.wheel);
+            io.real(s.wheelX);
+            io.real(s.turnX);
+            io.real(s.turnY);
+            io.byte(s.buttons);
+            io.byte(s.hasMouse);
+            io.byte(s.touchCount);
+            io.byte(s.typedCount);
+            io.word(s.remote);
+            for (auto& letter : s.typed)
+            {
+                io.word(letter);
+            }
+            for (auto& finger : s.touches)
+            {
+                io.word(finger.id);
+                io.real(finger.x);
+                io.real(finger.y);
+            }
+            for (auto& pad : s.pads)
+            {
+                io.word(pad.buttons);
+                io.real(pad.leftX);
+                io.real(pad.leftY);
+                io.real(pad.rightX);
+                io.real(pad.rightY);
+                io.real(pad.leftTrigger);
+                io.real(pad.rightTrigger);
+                io.word(pad.connected);
+            }
+        }
     }
 
     const char* Input::keyName(Key key)
@@ -360,8 +420,9 @@ namespace nx
     {
         m_recording = false;
         std::string out(kRecording, sizeof(kRecording));
-        const u32 size = sizeof(Step);
-        out.append(reinterpret_cast<const char*>(&size), sizeof(size));
+        u8 size[4];
+        writeU32(size, static_cast<u32>(kStepBytes));
+        out.append(reinterpret_cast<const char*>(size), sizeof(size));
         out += m_recorded;
         m_recorded.clear();
         return out;
@@ -369,13 +430,12 @@ namespace nx
 
     bool Input::replay(const std::string& bytes)
     {
-        u32 size = 0;
         if (bytes.size() < sizeof(kRecording) + 4 || memcmp(bytes.data(), kRecording, sizeof(kRecording)) != 0)
         {
             return false;
         }
-        memcpy(&size, bytes.data() + sizeof(kRecording), 4);
-        if (size != sizeof(Step) || (bytes.size() - sizeof(kRecording) - 4) % size != 0)
+        const u32 size = readU32(reinterpret_cast<const u8*>(bytes.data()) + sizeof(kRecording));
+        if (size != kStepBytes || (bytes.size() - sizeof(kRecording) - 4) % size != 0)
         {
             return false;
         }
@@ -389,11 +449,12 @@ namespace nx
     {
         // A recording replayed: every device as it was then, whatever they do now. Pads' names stay as they are.
         const InputState* source = &live;
-        if (m_replayAt + sizeof(Step) <= m_replay.size())
+        if (m_replayAt + kStepBytes <= m_replay.size())
         {
-            Step s;
-            memcpy(&s, m_replay.data() + m_replayAt, sizeof(Step));
-            m_replayAt += sizeof(Step);
+            Step s = {};
+            StepReader reader = { reinterpret_cast<const u8*>(m_replay.data()) + m_replayAt };
+            walkStep(s, reader);
+            m_replayAt += kStepBytes;
             m_replayed = live;
             play(s, m_replayed);
             source = &m_replayed;
@@ -409,7 +470,10 @@ namespace nx
                 m_lastRecorded = m_lastGiven;
             }
             const Step s = stepOf(*source);
-            m_recorded.append(reinterpret_cast<const char*>(&s), sizeof(s));
+            u8 kept[kStepBytes];
+            StepWriter writer = { kept };
+            walkStep(s, writer);
+            m_recorded.append(reinterpret_cast<const char*>(kept), kStepBytes);
             m_lastRecorded = *source;
         }
         m_lastGiven = *source;

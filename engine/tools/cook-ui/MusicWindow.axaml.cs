@@ -1053,9 +1053,10 @@ public partial class MusicWindow : Window
             _order = 0;
             Shown();
         }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        // A damaged song the readers didn't foresee is told of too, rather than taking the app and every song open with it.
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or IndexOutOfRangeException or ArgumentException or OverflowException)
         {
-            Status.Text = e.Message;
+            Status.Text = e is IOException or InvalidDataException or UnauthorizedAccessException ? e.Message : $"It can't be read: it looks damaged ({e.Message})";
         }
     }
 
@@ -1182,12 +1183,20 @@ public partial class MusicWindow : Window
             Title = "A recording", FileTypeFilter = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }],
         });
         if (files.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
-        if (Wav.ReadAny(path, out int rate) is not { } mono)
+        // Called from a click with nothing to catch what goes wrong: a damaged file is told of, not the end of the app.
+        try
         {
-            Status.Text = "That WAV can't be read: 8, 16, 24 or 32-bit PCM, or float";
-            return;
+            if (Wav.ReadAny(path, out int rate) is not { } mono)
+            {
+                Status.Text = "That WAV can't be read: 8, 16, 24 or 32-bit PCM, or float";
+                return;
+            }
+            UseSamples(mono, rate, Path.GetFileNameWithoutExtension(path), false);
         }
-        UseSamples(mono, rate, Path.GetFileNameWithoutExtension(path), false);
+        catch (Exception e)
+        {
+            Status.Text = $"That WAV can't be read: {e.Message}";
+        }
     }
 
     private async Task FromLine(bool quietly = false)

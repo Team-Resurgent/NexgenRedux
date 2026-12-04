@@ -4,7 +4,6 @@
 // neither) and models of every kind become .glb, under the same names, so scripts don't change. Whatever wouldn't get smaller is copied. Only files that have changed
 // are done again, and files whose originals are gone are removed.
 #include "assets/decode.h"
-#include "assets/formats.h"
 #include "assets/import.h"
 #include "assets/model.h"
 #include "audio/decoder.h"
@@ -12,12 +11,15 @@
 #include "base/log.h"
 #include "base/memory.h"
 #include "base/version.h"
+#include "formats/formats.h"
 
 #include "third_party/stb/stb_dxt.h"
 #include "tools/cook/third_party.h"
+#include "tools/cook/wav.h"
 
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <stdio.h>
 #include <string.h>
@@ -65,10 +67,11 @@ namespace
         out.push_back(static_cast<u8>(value >> 8));
     }
 
-    void put32(Bytes& out, u32 value)
+    // Room for a header at the end of out, for formats.h's writers to fill.
+    u8* grow(Bytes& out, size_t bytes)
     {
-        put16(out, value);
-        put16(out, value >> 16);
+        out.resize(out.size() + bytes);
+        return out.data() + out.size() - bytes;
     }
 
     u32 powerOfTwo(u32 value)
@@ -182,12 +185,7 @@ namespace
         const size_t compressed = gpu::pixelBytes(format, fullWidth, fullHeight);
         if (width * height >= kSmallestCompressed && gpu::validTextureSize(fullWidth, fullHeight) && compressed < static_cast<size_t>(width) * height * 4)
         {
-            put32(out, kTextureMagic);
-            put16(out, width);
-            put16(out, height);
-            put16(out, fullWidth);
-            put16(out, fullHeight);
-            put32(out, static_cast<u32>(format));
+            writeCookedTextureHeader(grow(out, kTextureHeader), width, height, fullWidth, fullHeight, format);
             for (u32 y = 0; y < fullHeight; y += 4)
             {
                 for (u32 x = 0; x < fullWidth; x += 4)
@@ -283,10 +281,7 @@ namespace
 
     void writeAdpcm(const Samples& s, Bytes& out)
     {
-        put32(out, kAdpcmMagic);
-        put32(out, s.rate);
-        put32(out, s.frames);
-        put32(out, s.channels);
+        writeAdpcmHeader(grow(out, kAdpcmHeader), s.rate, s.frames, s.channels);
         int steps[2] = {};
         for (u32 at = 0; at < s.frames; at += kAdpcmFrames)
         {
@@ -298,19 +293,8 @@ namespace
 
     void writeWav(const Samples& s, Bytes& out)
     {
-        const u32 bytes = s.frames * s.channels * 2;
-        out.insert(out.end(), { 'R', 'I', 'F', 'F' });
-        put32(out, 36 + bytes);
-        out.insert(out.end(), { 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ' });
-        put32(out, 16);
-        put16(out, 1);   // PCM
-        put16(out, s.channels);
-        put32(out, s.rate);
-        put32(out, s.rate * s.channels * 2);
-        put16(out, s.channels * 2);
-        put16(out, 16);
-        out.insert(out.end(), { 'd', 'a', 't', 'a' });
-        put32(out, bytes);
+        const std::string header = wavHeader(s.channels, s.rate, s.frames);
+        out.insert(out.end(), header.begin(), header.end());
         for (const i16 v : s.data)
         {
             put16(out, static_cast<u16>(v));
@@ -386,16 +370,29 @@ namespace
         return format == SoundFormat::Wav || format == SoundFormat::Adpcm ? ".wav" : nullptr;
     }
 
+    // Where a model's own files are, and, if asked, each one it asked for: a .bin, an .mtl, its pictures.
+    struct Beside
+    {
+        fs::path folder;
+        std::vector<std::string>* asked = nullptr;
+    };
+
     // What it names is beside it, as it was, not as it is cooked.
     bool readBeside(const char* name, Bytes& out, void* user)
     {
-        return readAll(*static_cast<const fs::path*>(user) / fs::path(name), out);
+        const Beside& beside = *static_cast<const Beside*>(user);
+        if (beside.asked != nullptr)
+        {
+            // Asked for and not there is noted too: when it turns up, the model is made again.
+            beside.asked->push_back(name);
+        }
+        return readAll(beside.folder / fs::path(name), out);
     }
 
-    bool cookModel(const fs::path& source, const Bytes& in, Bytes& out, std::string& why)
+    bool cookModel(const fs::path& source, const Bytes& in, Bytes& out, std::string& why, std::vector<std::string>* asked)
     {
-        fs::path folder = source.parent_path();
-        if (!importModel(source.filename().string().c_str(), in.data(), in.size(), readBeside, &folder, out, why))
+        Beside beside{ source.parent_path(), asked };
+        if (!importModel(source.filename().string().c_str(), in.data(), in.size(), readBeside, &beside, out, why))
         {
             return false;
         }
@@ -682,12 +679,7 @@ namespace
         }
         const size_t block = dds.format == gpu::PixelFormat::Bc1 ? 8 : 16;
         const u32 across = dds.fullWidth / 4, down = dds.fullHeight / 4;
-        put32(out, kTextureMagic);
-        put16(out, dds.width);
-        put16(out, dds.height);
-        put16(out, fullWidth);
-        put16(out, fullHeight);
-        put32(out, static_cast<u32>(dds.format));
+        writeCookedTextureHeader(grow(out, kTextureHeader), dds.width, dds.height, fullWidth, fullHeight, dds.format);
         for (u32 y = 0; y < fullHeight / 4; y++)
         {
             for (u32 x = 0; x < fullWidth / 4; x++)
@@ -699,8 +691,9 @@ namespace
         return true;
     }
 
-    // What to do with a file, and what comes of it. Nothing in `out`: it stays as it is.
-    const char* cookOne(const fs::path& source, const Bytes& in, Bytes& out, std::string& why, const FileSettings& settings = {})
+    // What to do with a file, and what comes of it. Nothing in `out`: it stays as it is. `asked`, if given, gets the
+    // names of the other files that went into it, as they are named beside it.
+    const char* cookOne(const fs::path& source, const Bytes& in, Bytes& out, std::string& why, const FileSettings& settings = {}, std::vector<std::string>* asked = nullptr)
     {
         const std::string extension = lower(utf8(source.extension()));
         if (isImage(extension) && g_options.images && !inFontFolder(source))
@@ -732,7 +725,7 @@ namespace
         }
         if (modelKindByName(utf8(source).c_str()) > ModelKind::Glb && g_options.models)
         {
-            return cookModel(source, in, out, why) ? "model" : "failed";
+            return cookModel(source, in, out, why, asked) ? "model" : "failed";
         }
         return "copied";
     }
@@ -755,6 +748,98 @@ namespace
         }
         fs::rename(fresh, path, error);
         return !error;
+    }
+
+    // A file's size and time as they are now, or "none" when it isn't there. Only the same is unchanged: a file put
+    // back with an older time (a copy, an unzip) is changed too.
+    std::string fileState(const fs::path& path)
+    {
+        std::error_code sized, timed;
+        const u64 size = fs::file_size(path, sized);
+        const auto time = fs::last_write_time(path, timed);
+        if (sized || timed)
+        {
+            return "none";
+        }
+        return std::to_string(size) + " " + std::to_string(static_cast<long long>(time.time_since_epoch().count()));
+    }
+
+    // What a source was when it was cooked, and each file it read then (a model's .bin, .mtl and pictures, by the
+    // names it gave them), with what that was.
+    struct Noted
+    {
+        std::string state;
+        std::vector<std::pair<std::string, std::string>> read;
+    };
+
+    // A name with a tab or a line break in it can't be kept in the list: that source is cooked every time.
+    bool notable(const std::string& name)
+    {
+        return !name.empty() && name.find_first_of("\t\r\n") == std::string::npos;
+    }
+
+    // The list kept beside the stamp: a line "name<tab>state" for each source, and below it "<tab>name<tab>state" for
+    // each file it read. Anything not in that shape and the whole list is set aside, so that everything is cooked again.
+    std::map<std::string, Noted> readNoted(const fs::path& path)
+    {
+        std::map<std::string, Noted> noted;
+        Bytes bytes;
+        if (!readAll(path, bytes))
+        {
+            return noted;
+        }
+        const std::string text(bytes.begin(), bytes.end());
+        Noted* last = nullptr;
+        for (size_t at = 0; at < text.size();)
+        {
+            size_t end = text.find('\n', at);
+            end = end == std::string::npos ? text.size() : end;
+            const std::string line = text.substr(at, end - at);
+            at = end + 1;
+            const bool read = !line.empty() && line[0] == '\t';
+            const size_t start = read ? 1 : 0;
+            const size_t tab = line.find('\t', start);
+            if (tab == std::string::npos || tab == start || (read && last == nullptr))
+            {
+                return {};
+            }
+            const std::string name = line.substr(start, tab - start), state = line.substr(tab + 1);
+            if (read)
+            {
+                last->read.emplace_back(name, state);
+            }
+            else
+            {
+                last = &noted[name];
+                *last = Noted{ state, {} };
+            }
+        }
+        return noted;
+    }
+
+    void writeNoted(const fs::path& path, const std::map<std::string, Noted>& noted)
+    {
+        std::string text;
+        for (const auto& [name, was] : noted)
+        {
+            text += name + "\t" + was.state + "\n";
+            for (const auto& [other, state] : was.read)
+            {
+                text += "\t" + other + "\t" + state + "\n";
+            }
+        }
+        writeAll(path, Bytes(text.begin(), text.end()));
+    }
+
+    // Windows and macOS find a file whatever the case of its name, so there two names differing only by case are the
+    // same file: one renamed only by case must not take its cooked file away.
+    std::string sameFile(const fs::path& path)
+    {
+#if defined(_WIN32) || defined(__APPLE__)
+        return lower(utf8(path));
+#else
+        return utf8(path);
+#endif
     }
 
     int finish(const Totals& t)
@@ -866,8 +951,16 @@ namespace
         }
         if (!g_options.dry)
         {
-            std::ofstream(stamp, std::ios::binary) << stampText;
+            // The folder is marked as this tool's at once. When everything is to be done again, the mark is what it
+            // says only once the run is through: one stopped part way is then done again in full, not taken for new.
+            std::ofstream(stamp, std::ios::binary) << (again ? std::string("nexgen cook unfinished\n") : stampText);
         }
+        // What each source was when it was last cooked, kept beside the stamp. It is written again only at the end, so a
+        // run stopped part way leaves the old list: what it did is then done again, and what it didn't reach still shows
+        // as changed.
+        const fs::path notes = to / ".cooked-files";
+        const std::map<std::string, Noted> noted = again ? std::map<std::string, Noted>() : readNoted(notes);
+        std::map<std::string, Noted> noting;
 
         std::vector<fs::path> sources;
         for (auto it = fs::recursive_directory_iterator(from, error); !error && it != fs::recursive_directory_iterator(); it.increment(error))
@@ -888,19 +981,28 @@ namespace
         }
 
         Totals totals;
-        std::set<fs::path> made;
+        std::set<std::string> made;
         for (const fs::path& source : sources)
         {
             const fs::path name = fs::relative(source, from, error);
             const fs::path target = to / name;
-            made.insert(target.lexically_normal());
+            made.insert(sameFile(target.lexically_normal()));
             const u64 size = fs::file_size(source, error);
             totals.before += size;
-            const auto sourceTime = fs::last_write_time(source, error);
+            // Unchanged only when it, and each file it read, is just as it was when it was cooked, and what was made is
+            // still there.
+            const std::string key = utf8(name);
+            const std::string state = fileState(source);
+            const auto was = noted.find(key);
             std::error_code missing;
-            const auto targetTime = fs::last_write_time(target, missing);
-            if (!again && !missing && targetTime >= sourceTime)
+            bool same = !again && was != noted.end() && was->second.state == state && fs::is_regular_file(target, missing);
+            for (size_t i = 0; same && i < was->second.read.size(); i++)
             {
+                same = fileState(source.parent_path() / fs::path(was->second.read[i].first)) == was->second.read[i].second;
+            }
+            if (same)
+            {
+                noting[key] = was->second;
                 totals.kept++;
                 const u64 now = fs::file_size(target, error);
                 totals.after += now;
@@ -910,9 +1012,10 @@ namespace
             Bytes in, out;
             std::string why;
             const char* what = "failed";
+            std::vector<std::string> asked;
             if (readAll(source, in))
             {
-                what = cookOne(source, in, out, why, settingsFor(rules, utf8(name)));
+                what = cookOne(source, in, out, why, settingsFor(rules, utf8(name)), &asked);
             }
             else
             {
@@ -939,12 +1042,23 @@ namespace
             (out.empty() ? totals.copied : totals.done)++;
             totals.after += write.size();
             tell(name, what, size, write.size());
+            Noted now{ state, {} };
+            bool keep = notable(key);
+            for (const std::string& other : asked)
+            {
+                keep = keep && notable(other);
+                now.read.emplace_back(other, fileState(source.parent_path() / fs::path(other)));
+            }
+            if (keep)
+            {
+                noting[key] = std::move(now);
+            }
         }
 
         std::vector<fs::path> gone;
         for (auto it = fs::recursive_directory_iterator(to, error); !error && it != fs::recursive_directory_iterator(); it.increment(error))
         {
-            if (it->is_regular_file(error) && it->path() != stamp && made.count(it->path().lexically_normal()) == 0)
+            if (it->is_regular_file(error) && it->path() != stamp && it->path() != notes && made.count(sameFile(it->path().lexically_normal())) == 0)
             {
                 gone.push_back(it->path());
             }
@@ -959,6 +1073,14 @@ namespace
             }
             totals.removed++;
             tell(fs::relative(path, to, ignored), "removed", size, 0);
+        }
+        if (!g_options.dry)
+        {
+            writeNoted(notes, noting);
+            if (again)
+            {
+                std::ofstream(stamp, std::ios::binary) << stampText;
+            }
         }
         return finish(totals);
     }

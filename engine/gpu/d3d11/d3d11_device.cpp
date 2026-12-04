@@ -4,6 +4,7 @@
 #include "gpu/d3d11/shaders/mesh_source.h"
 #include "gpu/d3d11/shaders/post_shaders.h"
 #include "gpu/d3d11/shaders/swarm_shaders.h"
+#include "gpu/common.h"
 #include "gpu/effect_source.h"
 #include "gpu/mesh_uniforms.h"
 
@@ -65,8 +66,7 @@ namespace nx::gpu
             Texture extras[2];
         };
 
-        // Half the size each time.
-        constexpr u32 kBlurs = 5;
+        // Half the size each time (kBlurs of them).
         struct Blur
         {
             ID3D11Texture2D* texture;
@@ -118,14 +118,6 @@ namespace nx::gpu
             u32 side, current, next;
             bool used;
         };
-
-        // What swarm.hlsl is told: see its Swarm.
-        struct SwarmUniforms
-        {
-            float viewProjection[16];
-            float right[4], up[4], colorStart[4], colorEnd[4], light[4], sizes[4], move[4], more[4], fresh[4];
-        };
-        static_assert(sizeof(SwarmUniforms) % 16 == 0);
 
         constexpr u32 kSwarms = 16;
         constexpr u32 kFreshMost = 65536;   // new ones in a frame, for each swarm
@@ -615,7 +607,8 @@ namespace nx::gpu
             {
                 NX_ASSERT(!m_inFrame);
                 m_viewDrawn = false;
-                if (!resize())
+                // A removed or reset device draws nothing again: every frame is skipped, and the log says why.
+                if (m_lost || !resize())
                 {
                     return false;
                 }
@@ -660,7 +653,7 @@ namespace nx::gpu
                 PipelineSlot* pipeline = m_pipelines.get(draw.pipeline);
                 TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
                 const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || draw.first > available || draw.count > available - draw.first)
+                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !drawFits(draw, available))
                 {
                     m_current.rejected++;
                     return;
@@ -771,8 +764,12 @@ namespace nx::gpu
             void updateMesh(Mesh handle, const MeshVertex* vertices, u32 count) override
             {
                 MeshSlot* m = m_meshes.get(handle);
+                if (m == nullptr || !m->dynamic || vertices == nullptr || count > m->vertexCount)
+                {
+                    return;
+                }
                 D3D11_MAPPED_SUBRESOURCE mapped;
-                if (m && m->dynamic && count <= m->vertexCount && SUCCEEDED(m_context->Map(m->vertices, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+                if (SUCCEEDED(m_context->Map(m->vertices, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
                 {
                     memcpy(mapped.pData, vertices, count * sizeof(MeshVertex));
                     m_context->Unmap(m->vertices, 0);
@@ -805,7 +802,7 @@ namespace nx::gpu
                 }
                 upload(m_viewUniforms, &u, sizeof(u));
                 m_viewTime = view.time;
-                sceneOf(view, m_scene);
+                fillScene(view, m_scene);
                 m_swarmViewProjection = view.projection * view.view;
                 m_swarmRight = view.right.normalized();
                 m_swarmUp = view.up.normalized();
@@ -821,8 +818,8 @@ namespace nx::gpu
                 const MeshSlot* m = m_meshes.get(draw.mesh);
                 const Texture handle = draw.texture ? draw.texture : m_white;
                 const TextureSlot* texture = m_textures.get(handle);
-                const u32 count = m && draw.count == 0 && draw.first <= m->indexCount ? m->indexCount - draw.first : draw.count;
-                if (m == nullptr || texture == nullptr || draw.first > m->indexCount || count > m->indexCount - draw.first || draw.lightCount > kMeshLights)
+                u32 count = 0;
+                if (m == nullptr || texture == nullptr || !meshDrawCount(draw, m->indexCount, count))
                 {
                     m_current.rejected++;
                     return;
@@ -1032,36 +1029,8 @@ namespace nx::gpu
                 using namespace shaders;
                 EffectSlot slot = {};
                 slot.kind = kind;
-                std::string pixel, vertex;
-                if (kind == EffectKind::Picture)
-                {
-                    pixel = std::string(kEffectHlslWords) +
-                            "Texture2D image : register(t0);\nSamplerState imageSampler : register(s0);\n"
-                            "Texture2D effectDepth : register(t2);\nSamplerState effectPoint : register(s1);\n"
-                            "float4 picture(float2 uv) { return image.SampleLevel(imageSampler, effectArea.xy + saturate(uv) * effectArea.zw, 0); }\n"
-                            "float depthAt(float2 uv) { if (effectScene.x == 0.0) return farthest; float d = effectDepth.SampleLevel(effectPoint, effectArea.xy + saturate(uv) * effectArea.zw, 0).r; "
-                            "return d > 0.99995 ? farthest : min(effectScene.w / (d + effectScene.z), farthest); }\n#line 1\n" +
-                            source +
-                            "\nfloat4 effectMain(float2 at : TEXCOORD0) : SV_Target { float2 uv = float2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5); return float4(effect(uv, picture(uv)).rgb, 1.0); }\n";
-                }
-                else if (kind == EffectKind::Drawing)
-                {
-                    pixel = std::string(kEffectHlslWords) +
-                            "Texture2D image : register(t0);\nSamplerState imageSampler : register(s0);\n"
-                            "struct VertexOut { float4 color : COLOR; float2 uv : TEXCOORD; float4 position : SV_Position; };\n"
-                            "static float2 place;\nfloat4 picture(float2 uv) { return image.Sample(imageSampler, uv); }\n#line 1\n" +
-                            source + "\nfloat4 effectMain(VertexOut input) : SV_Target { place = input.position.xy; return shade(input.color, input.uv); }\n";
-                }
-                else
-                {
-                    const std::string start = std::string(kMeshSource) + kEffectHlslWords;
-                    pixel = start + "float4 picture(float2 uv) { return image.Sample(imageSampler, uv); }\n#line 1\n" + source +
-                            "\nfloat4 effectMain(MeshOut input) : SV_Target { float glow = surface.x; float4 base = paint(image.Sample(imageSampler, input.uv) * input.color, input.uv, input.place, normalize(input.normal), glow); "
-                            "if (base.a < 0.004) discard; return finish(input, base, glow); }\n";
-                    // Corners have no image to look at.
-                    vertex = start + "float4 picture(float2 uv) { return float4(1.0, 1.0, 1.0, 1.0); }\n#line 1\n" + source +
-                             "\nMeshOut effectMain(MeshIn input) {\n#ifdef MOVES\ninput.position = move(input.position, input.normal, input.uv);\n#endif\nreturn meshVs(input); }\n";
-                }
+                const std::string pixel = hlslEffect(kind, source, kMeshSource, false);
+                const std::string vertex = kind == EffectKind::Surface ? hlslEffect(kind, source, kMeshSource, true) : std::string();
                 ID3DBlob* code = compile(pixel, "ps_4_0", error, errorSize);
                 bool fine = code && ok(m_device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &slot.pixel), "effect");
                 release(code);
@@ -1121,9 +1090,8 @@ namespace nx::gpu
                 {
                     return usual;
                 }
-                const Wrap wrap = t.wrap != Wrap::Usual ? t.wrap : repeat ? Wrap::Repeat : Wrap::Clamp;
-                const u32 slant = t.anisotropy ? t.anisotropy : repeat ? 8 : 1;
-                const u32 level = nearest ? 0 : slant >= 16 ? 4 : slant >= 8 ? 3 : slant >= 4 ? 2 : slant >= 2 ? 1 : 0;
+                const Wrap wrap = wrapOf(t.wrap, repeat);
+                const u32 level = nearest ? 0 : slantLevel(t.anisotropy ? t.anisotropy : repeat ? 8 : 1);
                 ID3D11SamplerState*& made = m_sampling[nearest][static_cast<u32>(wrap) - 1][level];
                 if (made == nullptr)
                 {
@@ -1155,12 +1123,8 @@ namespace nx::gpu
 
             bool applyEffect(Effect handle, const float (&values)[16], float time, const Scissor& area) override
             {
-                if (m_screen.colorView)
-                {
-                    return false;   // for the screen only
-                }
                 const EffectSlot* slot = m_effects.get(handle);
-                if (!m_inFrame || slot == nullptr || slot->kind != EffectKind::Picture || !copyTargets())
+                if (!readable() || slot == nullptr || slot->kind != EffectKind::Picture || !copyTargets())
                 {
                     return false;
                 }
@@ -1178,7 +1142,7 @@ namespace nx::gpu
 
             bool beginHdr() override
             {
-                if (m_screen.colorView || !m_inFrame || m_hdrOn || m_smoothing || m_tonemapPs == nullptr || !copyTargets())
+                if (!readable() || m_hdrOn || m_tonemapPs == nullptr || !copyTargets())
                 {
                     return false;
                 }
@@ -1277,11 +1241,7 @@ namespace nx::gpu
                 }
                 SwarmSlot& s = m_swarmSlots[slot];
                 s = {};
-                s.side = 64;
-                while (s.side * s.side < most && s.side < 1024)
-                {
-                    s.side *= 2;
-                }
+                s.side = swarmSide(most);
                 D3D11_TEXTURE2D_DESC desc = {};
                 desc.Width = desc.Height = s.side;
                 desc.MipLevels = desc.ArraySize = 1;
@@ -1338,27 +1298,9 @@ namespace nx::gpu
 
             void swarmValues(const SwarmSlot& s, const SwarmLook& look, float seconds, float time)
             {
-                SwarmUniforms u = {};
-                memcpy(u.viewProjection, m_swarmViewProjection.m, sizeof(u.viewProjection));
-                const auto put3 = [](float (&to)[4], const Vec3& v, float w) { to[0] = v.x; to[1] = v.y; to[2] = v.z; to[3] = w; };
-                const auto putColor = [](float (&to)[4], const Color& c) { to[0] = c.r; to[1] = c.g; to[2] = c.b; to[3] = c.a; };
-                put3(u.right, m_swarmRight, 0);
-                put3(u.up, m_swarmUp, 0);
-                putColor(u.colorStart, look.colorStart);
-                putColor(u.colorEnd, look.colorEnd);
-                putColor(u.light, look.light);
                 const TextureSlot* picture = look.texture ? m_textures.get(look.texture) : nullptr;
-                u.sizes[0] = look.sizeStart;
-                u.sizes[1] = look.sizeEnd;
-                u.sizes[2] = look.fadeIn;
-                u.sizes[3] = picture && picture->view ? 1.0f : 0.0f;
-                put3(u.move, look.gravity, look.drag);
-                u.more[0] = look.turbulence;
-                u.more[1] = seconds;
-                u.more[2] = time;
-                u.more[3] = static_cast<float>(s.side);
-                u.fresh[0] = static_cast<float>(s.next);
-                u.fresh[1] = static_cast<float>(s.side * s.side);
+                SwarmUniforms u;
+                fillSwarm(u, m_swarmViewProjection, m_swarmRight, m_swarmUp, look, picture && picture->view, seconds, time, s.side, s.next);
                 upload(m_swarmUniforms, &u, sizeof(u));
             }
 
@@ -1468,11 +1410,7 @@ namespace nx::gpu
 
             bool bloom(const Bloom& bloom, const Scissor& area) override
             {
-                if (m_screen.colorView)
-                {
-                    return false;   // for the screen only
-                }
-                if (!m_inFrame || bloom.strength <= 0 || !copyTargets())
+                if (!readable() || bloom.strength <= 0 || !copyTargets())
                 {
                     return false;
                 }
@@ -1501,12 +1439,8 @@ namespace nx::gpu
 
             bool grade(Texture table, float strength, const Scissor& area) override
             {
-                if (m_screen.colorView)
-                {
-                    return false;   // for the screen only
-                }
                 const TextureSlot* t = m_textures.get(table);
-                if (!m_inFrame || t == nullptr || t->volume == nullptr || m_gradePs == nullptr || !copyTargets())
+                if (!readable() || t == nullptr || t->volume == nullptr || m_gradePs == nullptr || !copyTargets())
                 {
                     return false;
                 }
@@ -1523,21 +1457,13 @@ namespace nx::gpu
 
             bool blur(float pixels, const Scissor& area) override
             {
-                if (m_screen.colorView)
-                {
-                    return false;   // for the screen only
-                }
-                if (!m_inFrame || pixels <= 0 || !copyTargets())
+                if (!readable() || pixels <= 0 || !copyTargets())
                 {
                     return false;
                 }
                 m_context->CopyResource(m_copy, m_color);
                 // Halved until a pixel there is about as wide as the blur, then back.
-                u32 levels = 1;
-                while (levels < kBlurs && static_cast<float>(1u << levels) < pixels * static_cast<float>(m_height) / 720.0f)
-                {
-                    levels++;
-                }
+                const u32 levels = blurLevels(pixels, m_height);
                 const Scissor all;
                 const auto step = [&](float what, u32 width, u32 height)
                 {
@@ -1564,7 +1490,7 @@ namespace nx::gpu
 
             bool spaceLook(const SpaceLook& look, const Scissor& area) override
             {
-                if (m_screen.colorView || !m_inFrame || !m_viewDrawn || !seesDepth() || !copyTargets() || !workTargets())
+                if (!readable() || !m_viewDrawn || !seesDepth() || !copyTargets() || !workTargets())
                 {
                     return false;
                 }
@@ -1658,28 +1584,6 @@ namespace nx::gpu
             {
                 ID3D11ShaderResourceView* none[2] = {};
                 m_context->PSSetShaderResources(2, 2, none);
-            }
-
-            // What effects are told of a view: see EffectUniforms.
-            static void sceneOf(const View& view, float (&out)[12])
-            {
-                const Mat4& p = view.projection;
-                out[0] = p.m[0];
-                out[1] = p.m[5];
-                out[2] = p.m[10];
-                out[3] = p.m[14];
-                // Up and the sun, as the camera sees them: right, up and away.
-                const Vec3 up = view.view.transformDirection({ 0, 1, 0 });
-                out[4] = up.x;
-                out[5] = up.y;
-                out[6] = -up.z;
-                out[7] = p.m[10] + 1 != 0 ? p.m[14] / (1 + p.m[10]) : 1e6f;
-                const Vec3 sun = view.view.transformDirection(view.sunDirection);
-                const float ahead = -sun.z;
-                out[8] = ahead > 1e-4f ? 0.5f + 0.5f * sun.x * p.m[0] / ahead : 0.5f;
-                out[9] = ahead > 1e-4f ? 0.5f - 0.5f * sun.y * p.m[5] / ahead : 0.5f;
-                out[10] = ahead > 1e-4f ? 1.0f : 0.0f;
-                out[11] = 0;
             }
 
             bool beginSmooth(u32 samples) override
@@ -1791,7 +1695,13 @@ namespace nx::gpu
                     m_context->CopyResource(backBuffer, m_color);
                     release(backBuffer);
                 }
-                m_swapchain->Present(m_wait ? 1 : 0, 0);
+                const HRESULT shown = m_swapchain->Present(m_wait ? 1 : 0, 0);
+                if (shown == DXGI_ERROR_DEVICE_REMOVED || shown == DXGI_ERROR_DEVICE_RESET)
+                {
+                    m_lost = true;
+                    NX_ERROR("d3d11: the device was lost (0x%08lx, reason 0x%08lx); nothing more is drawn",
+                             static_cast<unsigned long>(shown), static_cast<unsigned long>(m_device->GetDeviceRemovedReason()));
+                }
                 m_last = m_current;
             }
 
@@ -1907,33 +1817,13 @@ namespace nx::gpu
                 return code;
             }
 
+            // Whether what has been drawn can be read back now: see canReadBack.
+            bool readable() const { return canReadBack(m_inFrame, m_screen.colorView != nullptr, m_smoothing != nullptr, m_shadowing); }
+
             void setValues(const float* values, float time, const Scissor& area)
             {
-                shaders::EffectUniforms u = {};
-                if (values)
-                {
-                    memcpy(u.values, values, sizeof(u.values));
-                }
-                const float w = static_cast<float>(m_width), h = static_cast<float>(m_height);
-                u.area[2] = u.area[3] = 1;
-                memcpy(u.scene, m_scene, sizeof(u.scene) + sizeof(u.up) + sizeof(u.sun));
-                if (!m_viewDrawn)
-                {
-                    u.scene[0] = 0;
-                    u.up[3] = 1e6f;
-                }
-                u.info[0] = w;
-                u.info[1] = h;
-                u.info[2] = time;
-                if (area.enabled)
-                {
-                    u.area[0] = static_cast<float>(area.x) / w;
-                    u.area[1] = static_cast<float>(area.y) / h;
-                    u.area[2] = static_cast<float>(area.width) / w;
-                    u.area[3] = static_cast<float>(area.height) / h;
-                    u.info[0] = static_cast<float>(area.width);
-                    u.info[1] = static_cast<float>(area.height);
-                }
+                shaders::EffectUniforms u;
+                fillEffect(u, values, time, area, m_width, m_height, m_scene, m_viewDrawn);
                 upload(m_effectUniforms, &u, sizeof(u));
                 m_context->PSSetConstantBuffers(3, 1, &m_effectUniforms);
             }
@@ -2204,14 +2094,8 @@ namespace nx::gpu
 
             void setScissor(const Scissor& s)
             {
-                D3D11_RECT rect = { 0, 0, static_cast<LONG>(m_width), static_cast<LONG>(m_height) };
-                if (s.enabled)
-                {
-                    rect.left = s.x;
-                    rect.top = s.y;
-                    rect.right = s.x + (s.width > 0 ? s.width : 0);
-                    rect.bottom = s.y + (s.height > 0 ? s.height : 0);
-                }
+                const ClipRect c = clampScissor(s, m_width, m_height);
+                const D3D11_RECT rect = { c.x, c.y, c.x + c.width, c.y + c.height };
                 m_context->RSSetScissorRects(1, &rect);
             }
 
@@ -2525,6 +2409,7 @@ namespace nx::gpu
             bool m_wait = true;
             bool m_inFrame = false;
             bool m_warp = false;
+            bool m_lost = false;    // removed or reset: Present said so, once
         };
     }
 

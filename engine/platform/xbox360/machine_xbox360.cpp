@@ -1242,6 +1242,11 @@ namespace nx::xbox360
         return film && SUCCEEDED(film->player->GetVideoDescriptor(&video)) && video.fFrameRate > 0 ? video.fFrameRate : 0;
     }
 
+    void setDrawFilms(void (*draw)())
+    {
+        g_drawBefore = draw;
+    }
+
     // --- Avatars, drawn by the system's own renderer over the frame ---
 
     namespace

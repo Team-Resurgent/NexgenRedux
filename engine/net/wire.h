@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/endian.h"
 #include "base/types.h"
 
 // What rooms and the meeting place say to each other: every packet begins with these, then its kind.
@@ -10,6 +11,11 @@ namespace nx
         constexpr u32 kMagic = 0x3252584E;   // "NXR2"
         constexpr size_t kPacket = 1200;     // what a room sends at most; passed on, a little more
         constexpr size_t kRelayHeader = 9 + 6;
+        // Everything sent to the meeting place carries, after its kind, the cookie the meeting place gave the sender's
+        // address (0 before it has one). Only one who can hear at that address has it, so the meeting place answers
+        // and passes things on only to addresses that are really there; to any other it sends a cookie, no larger than
+        // what was sent to it.
+        constexpr size_t kCookieBytes = 4;
 
         enum Kind : u8
         {
@@ -24,23 +30,13 @@ namespace nx
             kPunch,        // a host to a joiner, through its own router, so the joiner's packets are let in
             kRelay,        // to the meeting place: pass this on
             kRelayed,      // from it: this came from someone
+            kCookie,       // from it: the cookie for the address this came to, to send with everything after
         };
 
-        inline void put16(u8* p, u16 v)
-        {
-            p[0] = static_cast<u8>(v);
-            p[1] = static_cast<u8>(v >> 8);
-        }
-
-        inline void put32(u8* p, u32 v)
-        {
-            p[0] = static_cast<u8>(v);
-            p[1] = static_cast<u8>(v >> 8);
-            p[2] = static_cast<u8>(v >> 16);
-            p[3] = static_cast<u8>(v >> 24);
-        }
-
-        inline u16 get16(const u8* p) { return static_cast<u16>(p[0] | p[1] << 8); }
-        inline u32 get32(const u8* p) { return static_cast<u32>(p[0]) | static_cast<u32>(p[1]) << 8 | static_cast<u32>(p[2]) << 16 | static_cast<u32>(p[3]) << 24; }
+        // Packets are little endian, as files are.
+        inline void put16(u8* p, u16 v) { writeU16(p, v); }
+        inline void put32(u8* p, u32 v) { writeU32(p, v); }
+        inline u16 get16(const u8* p) { return readU16(p); }
+        inline u32 get32(const u8* p) { return readU32(p); }
     }
 }

@@ -9,8 +9,8 @@ From this folder:
 | Target | Commands |
 |---|---|
 | Windows | `cmake --preset windows`, `cmake --build --preset windows`, `ctest --preset windows` |
-| Linux | `cmake -S . -B build/linux -DCMAKE_BUILD_TYPE=Release`, `cmake --build build/linux`, `ctest --test-dir build/linux` |
-| macOS | The same as Linux. Tested in CI only, without a screen |
+| Linux | `cmake --preset linux`, `cmake --build --preset linux`, `ctest --preset linux` |
+| macOS | `cmake --preset macos`, `cmake --build --preset macos`, `ctest --preset macos`. Tested in CI only, without a screen |
 | Original Xbox | `cmake --preset xboxog-release`, `cmake --build --preset xboxog-release`, then run `build/xboxog-release/XISO/showcase.iso` |
 | Xbox 360 | `cmake --preset xbox360 -DRXDK360_CC=<RXDK-360 source tree>/build/llvm/bin/clang.exe`, `cmake --build --preset xbox360`, then run `build/xbox360/nexgen/default.xex` in Xenia |
 | UWP: Xbox One, Series and Windows | `cmake --preset uwp`, `cmake --build --preset uwp`; the package is in `build/uwp/AppPackages` |

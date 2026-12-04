@@ -15,6 +15,7 @@ typedef struct NxDevice
     ma_device device;
     NxMix mix;
     void* user;
+    ma_uint32 lost; /* set when it stops without being asked to: unplugged, say */
 } NxDevice;
 
 static NxDevice g_device; /* there is one, and its address must not change */
@@ -24,6 +25,16 @@ static void fill(ma_device* device, void* output, const void* input, ma_uint32 f
     NxDevice* self = (NxDevice*)device->pUserData;
     (void)input;
     self->mix((short*)output, frames, self->user);
+}
+
+/* Told by miniaudio from its own thread. A stop it was asked for is told too; only the game's side knows which. */
+static void told(const ma_device_notification* notification)
+{
+    if (notification->type == ma_device_notification_type_stopped)
+    {
+        NxDevice* self = (NxDevice*)notification->pDevice->pUserData;
+        ma_atomic_store_32(&self->lost, 1);
+    }
 }
 
 /* What there is to play on and to listen to, and those chosen: by name, "" for the system's own. */
@@ -184,7 +195,9 @@ int nx_device_start(NxMix mix, void* user, unsigned int rate, int steady)
     config.playback.pDeviceID = chosenId(0, &id);
     config.sampleRate = rate;
     config.dataCallback = fill;
+    config.notificationCallback = told;
     config.pUserData = &g_device;
+    ma_atomic_store_32(&g_device.lost, 0);
     g_device.mix = mix;
     g_device.user = user;
     if (ma_device_init(contextOf(), &config, &g_device.device) != MA_SUCCESS)
@@ -290,6 +303,12 @@ unsigned int nx_capture_take(float* into, unsigned int most)
 void nx_device_stop(void)
 {
     ma_device_uninit(&g_device.device);
+}
+
+/* Whether the one started has stopped by itself since, as one unplugged does: nothing is mixed until it is started again. */
+int nx_device_lost(void)
+{
+    return ma_atomic_load_32(&g_device.lost) != 0 && !ma_device_is_started(&g_device.device);
 }
 
 const char* nx_device_name(void)

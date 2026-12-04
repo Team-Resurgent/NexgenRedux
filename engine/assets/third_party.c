@@ -105,8 +105,85 @@ static void fontFree(void* memory)
 struct NxFont
 {
     ssfn_t context;
-    unsigned char* data;
+    unsigned char* data;   /* a gzipped font, as it was unpacked */
 };
+
+/* A gzipped font unpacked here, with its end known: ssfn's own reader would go on past it. */
+static unsigned char* fontGunzip(const unsigned char* data, size_t size, size_t* outSize)
+{
+    size_t at = 10;
+    unsigned char flags;
+    int got = 0;
+    unsigned char* out;
+    if (size < 18 || data[2] != 8)
+    {
+        return NULL;
+    }
+    flags = data[3];
+    if (flags & 4)
+    {
+        at = at + 2 > size ? size : at + 2 + (data[at] | (data[at + 1] << 8));
+    }
+    if (flags & 8)
+    {
+        while (at < size && data[at]) at++;
+        at++;
+    }
+    if (flags & 16)
+    {
+        while (at < size && data[at]) at++;
+        at++;
+    }
+    if (flags & 2)
+    {
+        at += 2;
+    }
+    if (at + 8 > size || size - at - 8 > 0x7FFFFFFF)
+    {
+        return NULL;
+    }
+    out = (unsigned char*)stbi_zlib_decode_noheader_malloc((const char*)data + at, (int)(size - at - 8), &got);
+    if (out != NULL && got <= 0)
+    {
+        STBI_FREE(out);
+        out = NULL;
+    }
+    *outSize = (size_t)got;
+    return out;
+}
+
+/* A font, or each font of a collection, within the bytes there are: ssfn takes the sizes they give as true. */
+static int fontFits(const unsigned char* data, size_t size)
+{
+    const ssfn_font_t* font = (const ssfn_font_t*)data;
+    const size_t least = sizeof(ssfn_font_t) + 4;
+    size_t at = 8, end;
+    if (size < least || le32(font->size) > size)
+    {
+        return 0;
+    }
+    end = le32(font->size);
+    if (memcmp(font->magic, SSFN_COLLECTION, 4) != 0)
+    {
+        return memcmp(font->magic, SSFN_MAGIC, 4) == 0 && end >= least;
+    }
+    while (at < end)
+    {
+        const ssfn_font_t* f = (const ssfn_font_t*)(data + at);
+        size_t length;
+        if (end - at < least)
+        {
+            return 0;
+        }
+        length = le32(f->size);
+        if (memcmp(f->magic, SSFN_MAGIC, 4) != 0 || length < least || length > end - at)
+        {
+            return 0;
+        }
+        at += length;
+    }
+    return 1;
+}
 
 NxFont* nx_font_open(const unsigned char* data, size_t size, int pixels)
 {
@@ -116,7 +193,17 @@ NxFont* nx_font_open(const unsigned char* data, size_t size, int pixels)
         return NULL;
     }
     memset(font, 0, sizeof(*font));
-    if (size < sizeof(ssfn_font_t) || ssfn_load(&font->context, data) != SSFN_OK ||
+    if (size >= 2 && data[0] == 0x1f && data[1] == 0x8b)
+    {
+        font->data = fontGunzip(data, size, &size);
+        if (font->data == NULL)
+        {
+            nx_font_close(font);
+            return NULL;
+        }
+        data = font->data;
+    }
+    if (!fontFits(data, size) || ssfn_load(&font->context, data) != SSFN_OK ||
         ssfn_select(&font->context, SSFN_FAMILY_ANY, NULL, SSFN_STYLE_REGULAR | SSFN_STYLE_NOKERN | SSFN_STYLE_NOCACHE | SSFN_STYLE_NODEFGLYPH, pixels) != SSFN_OK)
     {
         nx_font_close(font);
@@ -124,7 +211,7 @@ NxFont* nx_font_open(const unsigned char* data, size_t size, int pixels)
     }
     /* ssfn reads a colour map as the machine's own words, which it wrote little-endian: on a big-endian machine, as the
        Xbox 360, they are turned round once here. A font not gzipped is read where it is, so it must be the caller's
-       own copy. */
+       own copy; a gzipped one is unpacked into font->data. */
     {
         const unsigned int one = 1;
         int family, i;
@@ -296,6 +383,10 @@ int nx_font_kerning(NxFont* font, NxKern* out, int most)
 void nx_font_close(NxFont* font)
 {
     ssfn_free(&font->context);
+    if (font->data)
+    {
+        STBI_FREE(font->data);
+    }
     fontFree(font);
 }
 

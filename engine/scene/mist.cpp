@@ -1,4 +1,5 @@
-#include "scene/space.h"
+#include "scene/mists.h"
+#include "base/math.h"
 
 #include <math.h>
 #include <string.h>
@@ -14,8 +15,6 @@ namespace nx
         constexpr u32 kSlices = 20;
         constexpr u32 kGrid = 8;        // squares across each slice
         constexpr u32 kSliceVertices = (kGrid + 1) * (kGrid + 1);
-
-        float clampFloat(float v, float low, float high) { return v < low ? low : v > high ? high : v; }
 
         float lattice(int x, int y, int z, int period, u32 seed)
         {
@@ -56,9 +55,9 @@ namespace nx
     }
 
     // White, with how thick the mist is there as its alpha: billows, and finer wisps on them.
-    gpu::Texture Space::noiseVolume()
+    gpu::Texture Mists::noiseVolume(gpu::Device& device)
     {
-        if (m_noiseVolume || !m_solids)
+        if (m_noiseVolume)
         {
             return m_noiseVolume;
         }
@@ -82,15 +81,15 @@ namespace nx
                 }
             }
         }
-        m_noiseVolume = m_solids->device()->createVolume(pixels, kNoise);
+        m_noiseVolume = device.createVolume(pixels, kNoise);
         memFree(pixels);
         return m_noiseVolume;
     }
 
-    u32 Space::addMist(const Vec3& middle, const Vec3& size, const gpu::Color& color, float thickness, float swirl, float grain)
+    u32 Mists::add(const Vec3& middle, const Vec3& size, const gpu::Color& color, float thickness, float swirl, float grain)
     {
         Mist m = {};
-        m.id = ++m_nextMist;
+        m.id = ++m_next;
         m.middle = middle;
         m.size = size;
         m.color = color;
@@ -100,7 +99,7 @@ namespace nx
         return m_mists.push(m) ? m.id : 0;
     }
 
-    bool Space::moveMist(u32 id, const Vec3& middle)
+    bool Mists::move(u32 id, const Vec3& middle)
     {
         for (Mist& m : m_mists)
         {
@@ -113,15 +112,15 @@ namespace nx
         return false;
     }
 
-    void Space::removeMist(u32 id)
+    void Mists::remove(u32 id, gpu::Device* device)
     {
         for (u32 i = 0; i < m_mists.count(); i++)
         {
             if (m_mists[i].id == id)
             {
-                if (m_solids)
+                if (device)
                 {
-                    m_solids->device()->destroyMesh(m_mists[i].mesh);
+                    device->destroyMesh(m_mists[i].mesh);
                 }
                 m_mists.swapRemove(i);
                 return;
@@ -129,28 +128,34 @@ namespace nx
         }
     }
 
-    void Space::clearMists()
+    void Mists::clear(gpu::Device* device)
     {
         while (m_mists.count())
         {
-            removeMist(m_mists[0].id);
+            remove(m_mists[0].id, device);
         }
-        if (m_noiseVolume && m_solids)
+        if (m_noiseVolume && device)
         {
-            m_solids->device()->destroyTexture(m_noiseVolume);
+            device->destroyTexture(m_noiseVolume);
         }
         m_noiseVolume = {};
+        m_vertices.free();
     }
 
-    void Space::drawMists(const gpu::View& view, const Frustum& frustum)
+    void Mists::draw(gpu::Device& device, const gpu::View& view, const Frustum& frustum, const Vec3& wind, float time)
     {
-        if (m_mists.count() == 0 || m_lines || !m_solids)
+        if (m_mists.count() == 0)
         {
             return;
         }
-        gpu::Device& device = *m_solids->device();
-        const gpu::Texture volume = noiseVolume();
-        static gpu::MeshVertex vertices[kSlices * kSliceVertices];
+        const gpu::Texture volume = noiseVolume(device);
+        // Kept by each Space's mists, so two Spaces don't share them, and given back with the mists.
+        if (!m_vertices.reserve(kSlices * kSliceVertices))
+        {
+            return;
+        }
+        m_vertices.resize(kSlices * kSliceVertices);
+        gpu::MeshVertex* vertices = m_vertices.begin();
         const Vec3 forward = view.forward.normalized(), right = view.right.normalized(), up = view.up.normalized();
         for (Mist& m : m_mists)
         {
@@ -163,7 +168,12 @@ namespace nx
             if (!m.mesh)
             {
                 // The same squares for every frame; only where their corners are changes.
-                static u16 indices[kSlices * kGrid * kGrid * 6];
+                GrowArray<u16> indices;
+                if (!indices.reserve(kSlices * kGrid * kGrid * 6))
+                {
+                    continue;
+                }
+                indices.resize(kSlices * kGrid * kGrid * 6);
                 u32 n = 0;
                 for (u32 s = 0; s < kSlices; s++)
                 {
@@ -181,8 +191,8 @@ namespace nx
                         }
                     }
                 }
-                memset(vertices, 0, sizeof(vertices));
-                m.mesh = device.createMesh(vertices, kSlices * kSliceVertices, indices, n, true);
+                memset(vertices, 0, sizeof(gpu::MeshVertex) * kSlices * kSliceVertices);
+                m.mesh = device.createMesh(vertices, kSlices * kSliceVertices, indices.begin(), n, true);
                 if (!m.mesh)
                 {
                     continue;
@@ -257,8 +267,8 @@ namespace nx
             // Drifting with the wind, and rising: a bank of it hardly at all, smoke steadily, fire in leaps. In metres a
             // second, and the noise is moved the other way to move what is seen this way.
             const float rise = 0.04f * m.swirl * m.swirl;
-            const Vec3 drift = Vec3(m_wind.x * 0.35f, rise, m_wind.z * 0.35f);
-            d.volumeOffset = drift * (-m_time * d.volumeScale);
+            const Vec3 drift = Vec3(wind.x * 0.35f, rise, wind.z * 0.35f);
+            d.volumeOffset = drift * (-time * d.volumeScale);
             if (!volume)
             {
                 // Without volumes: plain, which is still soft at its edges.

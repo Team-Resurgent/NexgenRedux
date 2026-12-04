@@ -662,13 +662,14 @@ NX_TEST(landComesFromAPicture)
     // Flattened as any land, and made again from nothing as it was.
     p.space.flatten(20, 0, 6, 3);
     NX_EXPECT(fabsf(p.space.heightAt(20, 0) - 3) < 0.05f);
-    NX_EXPECT(p.space.makeLand(7, 32, 2, 4, 0.5f, false) && p.space.landSize() < 65);
+    // The least there is: two chunks each way, so that its middle is at 0, 0.
+    NX_EXPECT(p.space.makeLand(7, 32, 2, 4, 0.5f, false) && fabsf(p.space.landSize() - 128) < 0.01f);
 }
 
 NX_TEST(landHasWallsAtItsSides)
 {
     Place p;
-    NX_EXPECT(p.space.makeLand(7, 32, 2, 0.001f, 0.5f, false));
+    NX_EXPECT(p.space.makeLand(7, 64, 1, 0.001f, 0.5f, false));
     const u32 w = p.walker({ 28, 0.5f, 0 }), ball = p.thing({ 0, 1, 25 }, Shape3::Sphere, { 0.5f, 0, 0 }, 1);
     for (const bool edges : { true, false })
     {
@@ -1552,16 +1553,18 @@ NX_TEST(meshVerticesMoveInPlace)
     m->moved = true;
     m->upload();
     const gpu::Mesh second = m->mesh;
-    NX_EXPECT(second && m->dynamic && !m->moved && m->radius > 1);
+    NX_EXPECT(second && m->dynamic && !m->moved && m->radius > 1 && m->made == m->edition);
+    // Written over: a new edition, for hulls that follow it, but not made again, for those that don't.
+    const u32 made = m->made;
     m->data.vertices[0].y = 5;
     m->moved = true;
     m->upload();
-    NX_EXPECT(m->mesh == second && !m->moved && m->radius > 2.5f);
+    NX_EXPECT(m->mesh == second && !m->moved && m->radius > 2.5f && m->made == made && m->edition != made);
     // Added to: made again, still to be written over.
     m->data.vertex({ 0, 0, 0 }, { 0, 1, 0 }, { 1, 1, 1, 1 }, 0, 0);
     m->changed = true;
     m->upload();
-    NX_EXPECT(m->mesh && m->dynamic && !m->changed);
+    NX_EXPECT(m->mesh && m->dynamic && !m->changed && m->made == m->edition && m->made != made);
     m->release();
     destroy(device);
 }
@@ -1844,6 +1847,17 @@ NX_TEST(blocksAreDugAndBuiltAndStoodOn)
     NX_EXPECT(p.space.voxelTop(10, 10) > 2 && p.space.voxelTop(10, 10) < 32 && p.space.voxel(10, 0, 10) == 10);
     p.space.clearVoxels();
     NX_EXPECT(!p.space.hasVoxels() && p.space.voxel(10, 0, 10) == 0);
+    // Something far wider than 24 blocks still stands on them rather than falling through.
+    NX_EXPECT(p.space.makeVoxels({ -16, 0, -16 }, 64, 8, 64, 0.5f));
+    NX_EXPECT(p.space.fillVoxels(0, 0, 0, 63, 3, 63, 3) == 64 * 4 * 64);
+    const u32 slab = p.thing({ 0, 3, 0 }, Shape3::Box, { 8, 0.5f, 8 }, 1);
+    p.step(60);
+    NX_EXPECT(p.at(slab).y > 1.5f);
+    // Dug out whole, a chunk is given back, and built again when a block is put there.
+    NX_EXPECT(p.space.fillVoxels(0, 0, 0, 15, 7, 15, 0) > 0);
+    p.draw();
+    NX_EXPECT(p.space.voxel(5, 1, 5) == 0 && p.space.setVoxel(5, 1, 5, 2) && p.space.voxel(5, 1, 5) == 2);
+    p.space.clearVoxels();
 }
 
 NX_TEST(everyModelCanBeUsed)

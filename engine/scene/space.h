@@ -6,6 +6,15 @@
 #include "base/grow_array.h"
 #include "base/json_tree.h"
 #include "canvas/canvas.h"
+#include "scene/fields.h"
+#include "scene/frustum.h"
+#include "scene/land_edits.h"
+#include "scene/land_shape.h"
+#include "scene/mists.h"
+#include "scene/nav_grid.h"
+#include "scene/particles3.h"
+#include "scene/water.h"
+#include "scene/voxels.h"
 
 #include <string>
 
@@ -69,10 +78,16 @@ namespace nx
         bool changed = true;   // made again: vertices or triangles added or taken away
         bool moved = false;    // only its vertices changed, as many as there were: written over in place
         bool dynamic = false;  // made to be written over, once its vertices have been moved
+        // Which shape of it this is: new for each mesh, and again each time a change to it is taken up, so that hulls
+        // made of it are made again, and never mistaken for another mesh's made at the same address. made is the
+        // edition it was last made again at: hulls that don't follow its vertices as they move are made again only then.
+        u32 edition = newEdition();
+        u32 made = edition;
 
         void addRef() { refs++; }
         void release();
         void upload();
+        static u32 newEdition();
     };
 
     // A shader and what it is to be told, shared by all that use it together.
@@ -276,7 +291,10 @@ namespace nx
         const ModelData* model;  // a shell's, once it has arrived
         Vec3 size;
         const HullSet* hulls;    // a hull's, once what it looks like has arrived
+        const void* hullSource;  // what they were made of, and which edition of it: changed, they are made again
+        u32 hullEdition;
         u8 hullPoints, hullPieces;
+        bool hullFollows;        // a mesh's hulls made again as its vertices move, not only as it is made again
     };
 
     struct Body3
@@ -300,13 +318,6 @@ namespace nx
         u32 owner;
         u32 style;
         float rate, owed;
-    };
-
-    struct Particle3
-    {
-        Vec3 place, velocity;
-        float age, life;
-        float turn, spin;   // radians
     };
 
     struct SpaceStats
@@ -397,10 +408,11 @@ namespace nx
         // Thrown along a direction, as widely as the style spreads them. False for a style that isn't there.
         bool burst(const char* style, const Vec3& place, u32 count, const Vec3& aim);
         bool emit(u32 id, const char* style, float rate);
-        u32 particles() const { return m_particleCount; }
-        void clearParticles();
+        u32 particles() const { return m_particles.count(); }
+        // They are kept in m_particles (see particles3.h); these hand on to it.
+        void clearParticles() { m_particles.clear(m_solids ? m_solids->device() : nullptr); }
         // Whether a style's particles are on the GPU: asked for, and the GPU can.
-        bool onGpu(u32 style);
+        bool onGpu(u32 style) { return m_particles.onGpu(m_world, style, m_solids ? m_solids->device() : nullptr); }
 
         // --- Light brighter than white: drawn so, then brought back for the screen, where the GPU can ---
         void setHdr(bool on) { m_hdr = on; }
@@ -453,7 +465,7 @@ namespace nx
         float roll() const { return m_roll; }
         // Where a ray through a place on the screen starts: the eye, or in orthographic, on the picture.
         Vec3 rayStart(const Vec2& screen) const;
-        void setCamera(const Vec3& from, const Vec3& to, float angle) { m_from = from; m_to = to; m_focusTo[m_focusCount < 3 ? m_focusCount : 3] = to; m_focus[m_focusCount < 3 ? m_focusCount++ : 3] = from; m_angle = angle < 5 ? 5 : angle > 150 ? 150 : angle; }
+        void setCamera(const Vec3& from, const Vec3& to, float angle) { m_from = from; m_to = to; m_focusTo[m_focusCount < 4 ? m_focusCount : 3] = to; m_focus[m_focusCount < 4 ? m_focusCount++ : 3] = from; m_angle = angle < 5 ? 5 : angle > 150 ? 150 : angle; }
         void setSun(const Vec3& direction, const gpu::Color& color) { m_sun = direction.normalized(); m_sunColor = color; }
         void setAmbient(const gpu::Color& sky, const gpu::Color& ground) { m_ambientSky = sky; m_ambientGround = ground; }
         void setSky(const gpu::Color& top, const gpu::Color& horizon) { m_skyTop = top; m_skyHorizon = horizon; m_hasSky = true; }
@@ -472,19 +484,24 @@ namespace nx
         // Where things can walk, in squares over a part of the world: what is under each, from above, of the
         // groups given; a step between squares no higher than a climb. Up to 256 squares a side.
         bool navigate(const Vec3& middle, float size, float cell, float climb, u32 groups);
-        void clearNav();
-        bool hasNav() const { return m_navSide != 0; }
+        // The squares are kept in m_nav (see nav_grid.h); these hand on to it.
+        void clearNav() { m_nav.clear(); }
+        bool hasNav() const { return m_nav.has(); }
         // The way from one place to another, straightened, from where it starts. False if the end can't be
         // reached: then as near as it can get.
-        bool findPath(const Vec3& from, const Vec3& to, GrowArray<Vec3>& out);
-        bool walkable(const Vec3& at) const;
-        bool nearestWalkable(const Vec3& at, Vec3& out) const;
+        bool findPath(const Vec3& from, const Vec3& to, GrowArray<Vec3>& out) { return m_nav.findPath(from, to, out); }
+        bool walkable(const Vec3& at) const { return m_nav.walkable(at); }
+        bool nearestWalkable(const Vec3& at, Vec3& out) const { return m_nav.nearestWalkable(at, out); }
         // Mist that can be walked into, in a box: its colour's alpha is how thick, swirl how fast it drifts, and grain how
         // many metres its billows are. An id for moving or taking it away; 0 if there is no room.
-        u32 addMist(const Vec3& middle, const Vec3& size, const gpu::Color& color, float thickness, float swirl, float grain);
-        bool moveMist(u32 id, const Vec3& middle);
-        void removeMist(u32 id);
-        void clearMists();
+        // They are kept in m_mists (see mists.h); these hand on to it.
+        u32 addMist(const Vec3& middle, const Vec3& size, const gpu::Color& color, float thickness, float swirl, float grain)
+        {
+            return m_mists.add(middle, size, color, thickness, swirl, grain);
+        }
+        bool moveMist(u32 id, const Vec3& middle) { return m_mists.move(id, middle); }
+        void removeMist(u32 id) { m_mists.remove(id, m_solids ? m_solids->device() : nullptr); }
+        void clearMists() { m_mists.clear(m_solids ? m_solids->device() : nullptr); }
         u32 mists() const { return m_mists.count(); }
         // Pictures drawn instead of things, last frame.
         u32 cardsDrawn() const { return m_cardsDrawn; }
@@ -501,27 +518,14 @@ namespace nx
         // A picture all round, instead of the sky's colours. nullptr for none.
         void setSkyPicture(Asset* texture);
         // The shallow colour is the one given, and the deep one a darker, clearer-less copy of it, until waterColors.
-        void setWater(float height, const gpu::Color& color)
-        {
-            m_hasWater = true;
-            m_water = height;
-            m_waterColor = color;
-            m_waterShallow = { color.r * 1.25f + 0.05f, color.g * 1.25f + 0.08f, color.b * 1.15f + 0.05f, color.a * 0.75f };
-            m_waterDeep = { color.r * 0.55f, color.g * 0.6f, color.b * 0.75f, color.a < 1 ? 0.92f : 1.0f };
-        }
+        void setWater(float height, const gpu::Color& color) { m_waters.set(height, color); }
         // How it moves: how high the waves are, how long, how fast, and how sharp their crests (0 round, 1 pointed).
-        void setWaterWaves(float height, float length, float speed, float choppy)
-        {
-            m_waveHeight = height < 0 ? 0 : height;
-            m_waveLength = length < 0.5f ? 0.5f : length;
-            m_waveSpeed = speed;
-            m_waveChop = choppy < 0 ? 0 : choppy > 1 ? 1 : choppy;
-        }
-        void setWaterColors(const gpu::Color& shallow, const gpu::Color& deep) { m_waterShallow = shallow; m_waterDeep = deep; }
+        void setWaterWaves(float height, float length, float speed, float choppy) { m_waters.setWaves(height, length, speed, choppy); }
+        void setWaterColors(const gpu::Color& shallow, const gpu::Color& deep) { m_waters.setColors(shallow, deep); }
         // White where it meets the land, and on the tops of waves.
-        void setWaterFoam(float shore, float crests) { m_foamShore = shore; m_foamCrests = crests; }
+        void setWaterFoam(float shore, float crests) { m_waters.setFoam(shore, crests); }
         // Flat colours in bands, and a hard line of foam, for a drawn look.
-        void setWaterCartoon(bool on) { m_waterCartoon = on; }
+        void setWaterCartoon(bool on) { m_waters.setCartoon(on); }
 
         // --- Land ---
 
@@ -536,10 +540,10 @@ namespace nx
         bool makeEndlessLand(u32 seed, float spacing, float height, float roughness, u32 reach);
         // What has come or gone since it was last asked. False when there is no more.
         bool nextRegion(int& x, int& z, bool& arrived);
-        float regionSize() const { return static_cast<float>(kChunk) * m_landSpacing; }
+        float regionSize() const { return static_cast<float>(kChunk) * m_shape.spacing; }
         u32 regions() const { return m_chunks.count(); }
         u32 regionsWaiting() const { return m_regionsWaiting; }
-        bool streaming() const { return m_landOn && m_landSquares == 0; }
+        bool streaming() const { return m_landOn && m_shape.squares == 0; }
         // Something that goes when the region it is in does.
         void setStreamed(u32 id, bool streamed);
         // Entities from a file, at a place. How many, or -1 with the world's error set.
@@ -563,55 +567,95 @@ namespace nx
         void setEdges(bool edges) { m_edges = edges; }
         bool edges() const { return m_edges; }
         // All of that, as text, by region. Empty if there is none.
-        std::string landEdits() const;
+        std::string landEdits() const { return m_landEdits.text(); }
         bool setLandEdits(const std::string& text);
         void setLandColors(const gpu::Color& low, const gpu::Color& middle, const gpu::Color& high, const gpu::Color& steep, float lowHeight, float highHeight);
         bool hasLand() const { return m_landOn; }
         // Of the land or the ground; far below if there is neither.
         float heightAt(float x, float z) const;
         Vec3 normalAt(float x, float z) const;
-        float landSize() const { return static_cast<float>(m_landSquares) * m_landSpacing; }
+        float landSize() const { return static_cast<float>(m_shape.squares) * m_shape.spacing; }
 
         // --- Blocks ---
 
         // A world of blocks, from a corner, so many each way (up to 1024 across and 256 high), each so many
         // metres. Empty until filled. Things stand on them, and lines meet them, as they do the land.
-        bool makeVoxels(const Vec3& origin, u32 sizeX, u32 sizeY, u32 sizeZ, float cell);
-        void clearVoxels();
-        bool hasVoxels() const { return m_voxelSize[0] != 0; }
+        // They are kept in m_voxels (see voxels.h); these hand on to it, and say when the land has changed.
+        bool makeVoxels(const Vec3& origin, u32 sizeX, u32 sizeY, u32 sizeZ, float cell)
+        {
+            clearVoxels();
+            if (!m_voxels.make(origin, sizeX, sizeY, sizeZ, cell))
+            {
+                return false;
+            }
+            m_landChanges++;
+            return true;
+        }
+        void clearVoxels()
+        {
+            m_voxels.clear(m_solids ? m_solids->device() : nullptr);
+            m_landChanges++;
+        }
+        bool hasVoxels() const { return m_voxels.has(); }
         // 0 is nothing; 1 to 255 are kinds, coloured by voxelColor.
-        u8 voxel(int x, int y, int z) const;
-        bool setVoxel(int x, int y, int z, u32 type);
+        u8 voxel(int x, int y, int z) const { return m_voxels.voxel(x, y, z); }
+        bool setVoxel(int x, int y, int z, u32 type)
+        {
+            if (!m_voxels.set(x, y, z, type))
+            {
+                return false;
+            }
+            m_landChanges++;
+            return true;
+        }
         // Corners included. How many changed.
-        u32 fillVoxels(int x0, int y0, int z0, int x1, int y1, int z1, u32 type);
+        u32 fillVoxels(int x0, int y0, int z0, int x1, int y1, int z1, u32 type)
+        {
+            const u32 changed = m_voxels.fill(x0, y0, z0, x1, y1, z1, type);
+            if (changed)
+            {
+                m_landChanges++;
+            }
+            return changed;
+        }
         // Those whose middles are within, in metres: 0 digs a hole, anything else builds.
-        u32 voxelBall(const Vec3& middle, float radius, u32 type);
+        u32 voxelBall(const Vec3& middle, float radius, u32 type)
+        {
+            const u32 changed = m_voxels.ball(middle, radius, type);
+            if (changed)
+            {
+                m_landChanges++;
+            }
+            return changed;
+        }
         // Hills of grass and earth on stone, sand by the sea and snow on the tops, and hollows under them.
-        void voxelHills(u32 seed, float height, float roughness, int sea, float caves);
-        void setVoxelColor(u32 type, const gpu::Color& top, const gpu::Color& side);
+        void voxelHills(u32 seed, float height, float roughness, int sea, float caves)
+        {
+            if (m_voxels.has())
+            {
+                m_voxels.hills(seed, height, roughness, sea, caves);
+                m_landChanges++;
+            }
+        }
+        void setVoxelColor(u32 type, const gpu::Color& top, const gpu::Color& side) { m_voxels.setColor(type, top, side); }
         // The highest block there, or -1.
-        int voxelTop(int x, int z) const;
-        Vec3 voxelCell(const Vec3& at) const;
-        Vec3 voxelPlace(int x, int y, int z) const;
-        float voxelSize() const { return m_voxelCell; }
+        int voxelTop(int x, int z) const { return m_voxels.highest(x, z); }
+        Vec3 voxelCell(const Vec3& at) const { return m_voxels.cellOf(at); }
+        Vec3 voxelPlace(int x, int y, int z) const { return m_voxels.place(x, y, z); }
+        float voxelSize() const { return m_voxels.cellSize(); }
         // The first block on a line, which way the face it meets looks, and where.
-        bool voxelRay(const Vec3& from, const Vec3& to, Vec3& cell, Vec3& face, Vec3& hit) const;
-        u32 voxelChunks() const;
-        u32 voxelsWaiting() const;
+        bool voxelRay(const Vec3& from, const Vec3& to, Vec3& cell, Vec3& face, Vec3& hit) const { return m_voxels.line(from, to, cell, face, hit); }
+        u32 voxelChunks() const { return m_voxels.chunks(); }
+        u32 voxelsWaiting() const { return m_voxels.waiting(); }
 
         // --- Shapes by their distance ---
 
-        gpu::Field& field() { return m_field; }
+        // They are kept in m_fields (see fields.h); these hand on to it.
+        gpu::Field& field() { return m_fields.field(); }
         // Their distance, as the GPU works it out.
-        static float fieldDistance(const gpu::Field& field, const Vec3& at, gpu::Color* color);
-        struct FieldTurns
-        {
-            float cosine[gpu::kFieldShapes], sine[gpu::kFieldShapes];
-        };
-        static void turnField(const gpu::Field& field, FieldTurns& turns);
-        static float fieldDistance(const gpu::Field& field, const FieldTurns& turns, const Vec3& at, gpu::Color* color);
+        static float fieldDistance(const gpu::Field& field, const Vec3& at, gpu::Color* color) { return Fields::distance(field, at, color); }
         // The same as triangles, for a GPU that can't, and for tests. Cells along each side of a cube.
-        static void fieldMesh(const gpu::Field& field, const Vec3& middle, float half, u32 cells, MeshData& out);
+        static void fieldMesh(const gpu::Field& field, const Vec3& middle, float half, u32 cells, MeshData& out) { Fields::mesh(field, middle, half, cells, out); }
 
         // --- Questions ---
 
@@ -671,15 +715,8 @@ namespace nx
         static constexpr u32 kRow = kChunk + 3;
         static constexpr u32 kChunkDetails = 3;
 
-        // What was done by hand, by region, made when something first is.
-        struct Edit
-        {
-            int x, z;
-            float raised[32 * 32];
-            u8 paint[32 * 32 * 4];
-            u8 holes[32 * 32];
-        };
-        static constexpr u32 kMostEdits = 1024;
+        // What was done by hand, by region, made when something first is: kept in m_landEdits (see land_edits.h).
+        using Edit = LandEdits::Edit;
 
         // A region of the land.
         struct Chunk
@@ -691,10 +728,6 @@ namespace nx
             bool changed;
         };
 
-        struct Flat
-        {
-            float x, z, radius, level;
-        };
 
         struct RegionEvent
         {
@@ -723,11 +756,7 @@ namespace nx
             float volume, range;
         };
 
-        struct Frustum
-        {
-            float planes[6][4];
-            bool sees(const Vec3& middle, float radius) const;
-        };
+        using Frustum = nx::Frustum;
 
         struct Item
         {
@@ -820,11 +849,11 @@ namespace nx
         bool m_seeingSet = false;
         void drawBlobs(const gpu::View& view, const Frustum& frustum);
         void emitParticles(float dt);
-        void moveParticles(float dt);
+        void moveParticles(float dt) { m_particles.move(m_world, m_gravity, dt); }
         void drawParticles(const gpu::View& view);
-        void stepSwarms(gpu::Device& device);
-        void drawSwarms(gpu::Device& device);
-        gpu::SwarmLook swarmLook(u32 style) const;
+        gpu::Color dayLight() const;
+        void stepSwarms(gpu::Device& device) { m_particles.stepSwarms(device, m_world, m_gravity, dayLight(), m_time); }
+        void drawSwarms(gpu::Device& device) { m_particles.drawSwarms(device, m_world, m_gravity, dayLight()); }
         // Colliders and where things can walk, drawn as lines over the view.
         void drawOverlays();
         void listen(float dt);
@@ -832,7 +861,7 @@ namespace nx
 
         // land.cpp
         void buildChunk(Chunk& chunk);
-        float generate(int x, int z) const;
+        float generate(int x, int z) const { return m_shape.generate(x, z) + sculpted(x, z); }
         float corner(int x, int z) const;
         bool addChunk(int x, int z);
         void fillChunk(Chunk& chunk);
@@ -859,6 +888,7 @@ namespace nx
             Asset* model;      // held
             gpu::Texture texture;
             float half, low, high;
+            u32 seen;          // m_impostorTick when last drawn
         };
         struct CardBatch
         {
@@ -876,39 +906,25 @@ namespace nx
         bool buildGrass(GrassCell& cell);
         // The land there changed: its grass is made again, a few squares a frame.
         void grassChanged(float fromX, float fromZ, float toX, float toZ);
-        // mist.cpp
-        struct Mist
+        void drawMists(const gpu::View& view, const Frustum& frustum)
         {
-            u32 id;
-            Vec3 middle, size;
-            gpu::Color color;
-            float thickness, swirl, grain;
-            gpu::Mesh mesh;
-        };
-        gpu::Texture noiseVolume();
-        void drawMists(const gpu::View& view, const Frustum& frustum);
-        // voxels.cpp
-        struct VoxelChunk;
-        void defaultVoxelColors();
-        bool putVoxel(int x, int y, int z, u8 type);
-        void voxelsChanged(int fromX, int fromY, int fromZ, int toX, int toY, int toZ);
-        void buildVoxelChunk(u32 index);
+            if (!m_lines && m_solids)
+            {
+                m_mists.draw(*m_solids->device(), view, frustum, m_wind, m_time);
+            }
+        }
+        // voxels.cpp: what of the blocks needs the view or the solver.
         void drawVoxels(const gpu::View& view, const Frustum& frustum, bool shadow);
         void traceVoxels();
         u32 touchVoxels(const Rigid& a, Contact (&contacts)[4]) const;
-        float rayVoxels(const Vec3& from, const Vec3& way, int (&cell)[3], Vec3& normal) const;
-        // nav.cpp
-        bool navStep(u32 a, u32 b) const;
-        bool navCellOf(const Vec3& at, u32& cell) const;
-        bool navNearest(const Vec3& at, u32& cell) const;
-        Vec3 navPlace(u32 cell) const;
-        bool navStraight(u32 from, u32 to) const;
+        float rayVoxels(const Vec3& from, const Vec3& way, int (&cell)[3], Vec3& normal) const { return m_voxels.ray(from, way, cell, normal); }
         gpu::Color groundColor(float x, float z) const;
         const Impostor* impostorOf(Asset* model);
+        void pruneImpostors();
         bool card(const Appearance& a, const Mat4& world, const gpu::View& view);
         void drawCards(const gpu::View& view);
         void freeCards();
-        gpu::Color landColor(float height, const Vec3& normal, float x, float z) const;
+        gpu::Color landColor(float height, const Vec3& normal, float x, float z) const { return m_shape.color(height, normal, x, z); }
 
         // shell.cpp
         template <typename F>
@@ -922,16 +938,20 @@ namespace nx
         struct HullCache
         {
             const void* source;
+            u32 edition;
             u32 points, pieces;
             HullSet* set;
             gpu::Mesh mesh;
+            bool used;   // by some collider, while pruning
         };
         static u32 touchHull(const Rigid& a, const Rigid& b, Contact (&contacts)[4]);
         static u32 touchHullTriangles(const Rigid& a, const Rigid& shell, Contact (&contacts)[4]);
         static float rayHull(const Rigid& r, const Vec3& from, const Vec3& way, float most, Vec3& normal);
         static u32 hullCorners(const Rigid& r, Vec3* out, u32 room);
-        const HullSet* hullsFor(u32 owner, u32 points, u32 pieces) const;
+        void hullSource(u32 owner, bool follows, const void*& source, u32& edition) const;
+        const HullSet* hullsFor(u32 owner, u32 points, u32 pieces, bool follows) const;
         gpu::Mesh hullMesh(const HullSet* set) const;
+        void pruneHulls();
         void freeHulls();
 
         // sculpt.cpp
@@ -944,11 +964,10 @@ namespace nx
         template <typename F>
         bool change(float x, float z, float radius, const F& by);
         bool moveCorners(int fromX, int fromZ, int toX, int toZ, const float* moved);
-        Edit* editAt(int rx, int rz, bool make);
-        const Edit* editAt(int rx, int rz) const;
-        void clearEdits();
-        float sculpted(int x, int z) const;
-        const u8* painted(int x, int z) const;
+        Edit* editAt(int rx, int rz, bool make) { return m_landEdits.at(rx, rz, make); }
+        void clearEdits() { m_landEdits.clear(); }
+        float sculpted(int x, int z) const { return m_landEdits.sculpted(x, z); }
+        const u8* painted(int x, int z) const { return m_landEdits.painted(x, z); }
         bool isHole(int x, int z) const;
         void changeHoles(int fromX, int fromZ, int toX, int toZ);
         void keepIn(Vec3& place, Vec3& velocity, const Vec3& reach, float bounce) const;
@@ -1015,30 +1034,19 @@ namespace nx
         GrowArray<Light3> m_lights;
         GrowArray<Collider3> m_colliders;
         GrowArray<HullCache> m_hullCache;
+        u32 m_pruneSteps = 0;   // steps since unused hulls were last looked for
         GrowArray<Body3> m_bodies;
         GrowArray<Joint3> m_joints3;
         GrowArray<u32> m_rigidOf;     // each entity's place in m_rigid this step, for joints
         GrowArray<Emitter3> m_emitters;
-        GrowArray<Particle3> m_particles[16];
-        u32 m_particleCount = 0;
-        // Styles on the GPU: each its own swarm, and those that are new this frame.
-        gpu::Swarm m_swarms[16];
-        bool m_swarmFailed[16] = {};
-        GrowArray<gpu::SwarmStart, MemTag::General> m_fresh[16];
-        float m_swarmSeconds = 0;
+        Particles3 m_particles;
         bool m_hdr = false;
         bool m_rays = false, m_rayReflections = true, m_traced = false;
         u32 m_raySamples = 4;
         float m_raySunSize = 1.5f, m_rayLightSize = 0.15f, m_rayOcclusion = 0.8f;
         GrowArray<gpu::RayThing> m_rayThings;
         bool traceRays(gpu::Device& device);
-        // The field's shapes as triangles, but planes that join, which go on for ever: made again when they have
-        // changed (no more than about twenty times a second).
-        gpu::Mesh fieldTriangles(gpu::Device& device);
         gpu::Hdr m_hdrLook;
-        gpu::Mesh m_particleMeshes[6];      // used in turn, as each can be filled once a frame
-        u32 m_particleMesh = 0;
-        MeshData m_particleData;
         GrowArray<Heard> m_heard;
         GrowArray<Waiting> m_waiting;
         Audio* m_audio = nullptr;
@@ -1054,16 +1062,11 @@ namespace nx
         gpu::Color m_fog = { 0.75f, 0.85f, 0.95f, 1 };
         float m_fogStart = 1e6f, m_fogEnd = 2e6f;
         float m_shadowStrength = 0.75f, m_shadowDistance = 40;
-        bool m_lines = false, m_edges = false, m_hasSky = false, m_hasGround = false, m_hasWater = false;
-        float m_ground = 0, m_water = 0;
+        bool m_lines = false, m_edges = false, m_hasSky = false, m_hasGround = false;
+        float m_ground = 0;
         Asset* m_skyPicture = nullptr;
-        gpu::Color m_waterColor = { 0.15f, 0.35f, 0.5f, 0.75f };
-        gpu::Color m_waterShallow = { 0.25f, 0.52f, 0.62f, 0.55f }, m_waterDeep = { 0.08f, 0.21f, 0.37f, 0.92f };
-        float m_waveHeight = 0.18f, m_waveLength = 9, m_waveSpeed = 1, m_waveChop = 0.2f, m_foamShore = 1, m_foamCrests = 0;
-        bool m_waterCartoon = false;
-        GrowArray<float> m_waterDepth;
-        float m_waterDepthX = 0, m_waterDepthZ = 0, m_waterDepthReach = 0, m_waterDepthLevel = 0;
-        u32 m_waterDepthChanges = 0, m_landChanges = 0;
+        Water m_waters;
+        u32 m_landChanges = 0;
         Vec3 m_gravity = { 0, -9.8f, 0 };
         float m_time = 0;
         Vec3 m_wind = { 0.94f, 0, 0.34f };
@@ -1071,29 +1074,17 @@ namespace nx
         float m_grassDensity = 0, m_grassFar = 30;
         GrowArray<GrassCell> m_grass;
         GrowArray<Impostor> m_impostorList;
+        u32 m_impostorTick = 0;   // drawCards so far
         float m_impostorFar = 0;
         GrowArray<CardBatch> m_batches;
         GrowArray<Card> m_cards;
         u32 m_cardsDrawn = 0;
         u32 m_animFrame = 0;
-        GrowArray<Mist> m_mists;
-        u32 m_nextMist = 0;
-        gpu::Texture m_noiseVolume;
-        GrowArray<VoxelChunk*> m_voxelChunks;
-        Vec3 m_voxelOrigin;
-        int m_voxelSize[3] = {};
-        u32 m_voxelChunkSide[3] = {};
-        float m_voxelCell = 1;
-        bool m_voxelColorsSet = false;
-        gpu::Color m_voxelTop[256], m_voxelSide[256];
-        u32 m_navSide = 0, m_navVisit = 0;
-        float m_navCell = 1, m_navClimb = 0.6f;
-        Vec3 m_navLow;
-        GrowArray<float> m_navHeight, m_navCost;
-        GrowArray<u8> m_navFlags;
-        GrowArray<u32> m_navFrom, m_navSeen;
+        Mists m_mists;
+        Voxels m_voxels;
+        NavGrid m_nav;
 
-        bool m_landOn = false, m_island = false, m_started = false;
+        bool m_landOn = false, m_started = false;
         GrowArray<u32> m_decals;
         u32 m_decalLimit = 64;
         gpu::SpaceLook m_look;
@@ -1123,42 +1114,26 @@ namespace nx
         }
         u32 debugLines() const { return m_debug.vertices.count() / 3; }
     private:
-        u32 m_navVersion = 0, m_navMeshVersion = 0;
+        u32 m_navMeshVersion = 0xFFFFFFFF;
     public:
         bool m_showShapes = false;      // colliders drawn as lines: grey walls, green bodies, blue walkers, orange ragdolls, yellow areas
         bool m_showNavigation = false;  // where things can walk, from navigate
         float m_doppler = 0;      // how much sounds in space bend with how fast they come and go; 1 as they would
     private:
         float m_exposureSpeed = 2;
-        u32 m_landSquares = 0;       // 0: endless
-        GrowArray<float, MemTag::General> m_heightmap;   // from a picture, 0 to 1: how high each corner is
-        u32 m_heightsAcross = 0, m_heightsDown = 0;      // 0: from noise
-        float pictureHeight(int x, int z) const;
-        u32 m_landSeed = 0, m_reach = 0, m_regionsWaiting = 0;
-        float m_landSpacing = 1, m_landHeight = 0, m_landRough = 0;
+        u32 m_reach = 0, m_regionsWaiting = 0;
+        LandShape m_shape;
         GrowArray<Chunk> m_chunks;
         u16 m_table[32 * 32] = {};   // of regions, by the last bits of where they are; 0 is none
-        GrowArray<Flat> m_flats;
-        GrowArray<Edit*> m_edits;
-        Edit* m_lastEdit = nullptr;
-        bool m_anyHoles = false;
+        LandEdits m_landEdits;
         GrowArray<RegionEvent> m_regionEvents;
         u32 m_regionNext = 0;
         Vec3 m_focus[4], m_focusTo[4];
         Vec3 m_ears[4], m_earSides[4];   // where it is heard from, and which way is right
         u32 m_earCount = 0;
         u32 m_focusCount = 0;
-        gpu::Color m_landColors[4] = { { 0.76f, 0.7f, 0.5f, 1 }, { 0.33f, 0.5f, 0.22f, 1 }, { 0.9f, 0.92f, 0.95f, 1 }, { 0.42f, 0.38f, 0.34f, 1 } };
-        float m_landLow = 0, m_landHigh = 30;
-        gpu::Mesh m_waterMesh;
-        MeshData m_waterData;
 
-        gpu::Field m_field;
-        gpu::Mesh m_fieldMeshes[4];   // those that the GPU may still be drawing, and the latest
-        u32 m_fieldLatest = 0;
-        MeshData m_fieldData;
-        float m_fieldMade = -1;
-        gpu::Field m_fieldMadeFrom;   // what the latest triangles are of
+        Fields m_fields;
 
         GrowArray<Rigid> m_rigid;
         GrowArray<u32> m_rigidOrder, m_hitters;

@@ -218,7 +218,8 @@ namespace nx
         gpu::Blend m_batchBlend = gpu::Blend::Alpha;
         gpu::Effect m_batchEffect;
         float m_batchValues[16] = {};
-        float m_time = 0;
+        float m_time = 0;        // the effect's, for what is drawn next
+        float m_batchTime = 0;   // the effect's, for what has been collected: its own, whatever comes after
         gpu::Filter m_batchFilter = gpu::Filter::Linear;
         gpu::Scissor m_batchScissor;
         gpu::Stencil m_stencil = gpu::Stencil::None, m_batchStencil = gpu::Stencil::None;

@@ -50,6 +50,8 @@ namespace nx
         bool compile(const char* module, const char* file, const char* code, size_t length);
         // Other files, put in with the next to be compiled: those that it includes.
         void addSection(const char* file, const char* code, size_t length);
+        // Forgets those, when what included them won't be compiled after all.
+        void clearSections() { m_sections.clear(); }
         void discard(const char* module);
 
         // Looks up a function by declaration; nullptr if the module doesn't have it.
@@ -64,19 +66,19 @@ namespace nx
         void release(asIScriptObject* object);
 
         // Runs a function. A script error or a runaway loop stops that call, is logged with its
-        // line, and returns false; the engine carries on. Not for use inside another call.
+        // line, and returns false; the engine carries on. Every call here may be made inside another
+        // (from something a script called, or while the debugger holds one at a breakpoint), which waits.
         bool call(asIScriptFunction* function);
         bool call(asIScriptFunction* function, float argument);
         bool callInt(asIScriptFunction* function, int& result);
         bool callMethod(asIScriptObject* object, asIScriptFunction* method);
         bool callMethod(asIScriptObject* object, asIScriptFunction* method, float argument);
         bool callMethod(asIScriptObject* object, asIScriptFunction* method, void* argument);
-        // A function, or a method bound to its object, with up to two objects and then a number. May be
-        // used inside another call, which waits.
+        // A function, or a method bound to its object, with up to two objects and then a number.
         // What it gives back, if it gives back a handle, is held for the caller, who releases it.
         bool callEvent(asIScriptFunction* function, void* first, void* second, const int* number, void** returned = nullptr);
         // A function with any mix of arguments, in order: objects (a handle, or an object passed by
-        // reference, such as a string or an array), whole numbers and fractions. Not for use inside another call.
+        // reference, such as a string or an array), whole numbers and fractions.
         struct Argument
         {
             Argument(void* value) : object(value) {}
@@ -90,7 +92,7 @@ namespace nx
         };
         // What it gives back, if it is a whole number, in answer.
         bool callWith(asIScriptFunction* function, const Argument* arguments, u32 count, int* answer = nullptr);
-        // The same for a method; what it gives back, if it is a bool, in answer. Not for use inside another call.
+        // The same for a method; what it gives back, if it is a bool, in answer.
         bool callMethodWith(asIScriptObject* object, asIScriptFunction* method, const Argument* arguments, u32 count, bool* answer = nullptr);
 
         // For coroutines: a context of their own, with the same limits.
@@ -122,8 +124,24 @@ namespace nx
         static bool usesNativeCalls();
 
     private:
-        bool prepare(asIScriptFunction* function);
-        bool prepareMethod(asIScriptObject* object, asIScriptFunction* method);
+        // One call's turn on the context. When a call is already running there, it is put aside for this one and
+        // taken back, with its count of statements, when this goes out of scope: after what was given back is read.
+        // When nothing is running it only looks at the context's state.
+        class Nest : NonCopyable
+        {
+        public:
+            explicit Nest(ScriptHost& host);
+            ~Nest();
+
+        private:
+            friend class ScriptHost;
+            ScriptHost* m_host;
+            u32 m_statements = 0;
+            bool m_pushed = false;
+            bool m_refused = false;
+        };
+        bool prepare(Nest& nest, asIScriptFunction* function);
+        bool prepareMethod(Nest& nest, asIScriptObject* object, asIScriptFunction* method);
         bool setArguments(const Argument* arguments, u32 count);
         bool run();
         bool finished(asIScriptContext* context, int result);

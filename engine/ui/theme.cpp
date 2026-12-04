@@ -65,24 +65,8 @@ namespace nx
 
     bool Theme::path(const char* folder, const char* name, char* out, size_t size)
     {
-        int length = -1;
-        if (strncmp(name, "engine:", 7) == 0)
-        {
-            length = snprintf(out, size, "engine/%s", name + 7);
-        }
-        else if (strncmp(name, "shared:", 7) == 0 && strstr(name, "..") == nullptr)
-        {
-            length = snprintf(out, size, "%.*s/shared/%s", static_cast<int>(strcspn(folder, "/")), folder, name + 7);
-        }
-        else if (strncmp(name, "asset:", 6) == 0)
-        {
-            length = snprintf(out, size, "%s/asset/%s", folder, name + 6);
-        }
-        else if (strncmp(name, "https://", 8) == 0 || strncmp(name, "http://", 7) == 0)
-        {
-            length = snprintf(out, size, "%s", name);
-        }
-        return length > 0 && static_cast<size_t>(length) < size;
+        // A theme's pictures and fonts are the game's, not the player's.
+        return strncmp(name, "own:", 4) != 0 && resolveAssetName(folder, name, out, size);
     }
 
     void Theme::clear()

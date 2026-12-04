@@ -1,3 +1,5 @@
+#include "scene/land_edits.h"
+#include "base/math.h"
 #include "scene/space.h"
 
 #include <math.h>
@@ -10,11 +12,6 @@ namespace nx
     {
         constexpr int kWidestBrush = 48;   // squares, from the middle
         constexpr float kFarthest = 300;   // metres, either way
-
-        float clamped(float v, float low, float high)
-        {
-            return v < low ? low : v > high ? high : v;
-        }
 
         template <typename T, MemTag Tag>
         bool zeros(GrowArray<T, Tag>& a, u32 count)
@@ -37,7 +34,7 @@ namespace nx
 
         u8 byteOf(float v)
         {
-            return static_cast<u8>(clamped(v, 0, 1) * 255 + 0.5f);
+            return static_cast<u8>(clampFloat(v, 0, 1) * 255 + 0.5f);
         }
 
         const char kLetters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -126,7 +123,7 @@ namespace nx
 
     // --- Where what was done by hand is kept: by region of 32 squares, whether the land there is now or not ---
 
-    Space::Edit* Space::editAt(int rx, int rz, bool make)
+    LandEdits::Edit* LandEdits::at(int rx, int rz, bool make)
     {
         if (m_lastEdit && m_lastEdit->x == rx && m_lastEdit->z == rz)
         {
@@ -139,7 +136,7 @@ namespace nx
                 return m_lastEdit = e;
             }
         }
-        if (!make || m_edits.count() >= kMostEdits)
+        if (!make || m_edits.count() >= kMost)
         {
             return nullptr;
         }
@@ -155,12 +152,7 @@ namespace nx
         return m_lastEdit = e;
     }
 
-    const Space::Edit* Space::editAt(int rx, int rz) const
-    {
-        return const_cast<Space*>(this)->editAt(rx, rz, false);
-    }
-
-    void Space::clearEdits()
+    void LandEdits::clear()
     {
         for (Edit* e : m_edits)
         {
@@ -171,38 +163,36 @@ namespace nx
         m_anyHoles = false;
     }
 
-    // Corners and squares are numbered from the middle; each region has the 32 from its least one.
-    float Space::sculpted(int x, int z) const
+    float LandEdits::sculpted(int x, int z) const
     {
-        const Edit* e = m_edits.count() ? editAt(x >> 5, z >> 5) : nullptr;
+        const Edit* e = m_edits.count() ? at(x >> 5, z >> 5) : nullptr;
         return e ? e->raised[(z & 31) * 32 + (x & 31)] : 0;
     }
 
-    const u8* Space::painted(int x, int z) const
+    const u8* LandEdits::painted(int x, int z) const
     {
-        const Edit* e = m_edits.count() ? editAt(x >> 5, z >> 5) : nullptr;
+        const Edit* e = m_edits.count() ? at(x >> 5, z >> 5) : nullptr;
         const u8* p = e ? &e->paint[((z & 31) * 32 + (x & 31)) * 4] : nullptr;
         return p && p[3] ? p : nullptr;
     }
 
     bool Space::isHole(int x, int z) const
     {
-        if (!m_anyHoles)
+        if (!m_landEdits.anyHoles())
         {
             return false;
         }
-        const int half = static_cast<int>(m_landSquares) / 2;
-        if (m_landSquares && (x < -half || z < -half || x >= half || z >= half))
+        const int half = static_cast<int>(m_shape.squares) / 2;
+        if (m_shape.squares && (x < -half || z < -half || x >= half || z >= half))
         {
             return false;
         }
-        const Edit* e = editAt(x >> 5, z >> 5);
-        return e && e->holes[(z & 31) * 32 + (x & 31)];
+        return m_landEdits.hole(x, z);
     }
 
     void Space::changeHoles(int fromX, int fromZ, int toX, int toZ)
     {
-        grassChanged(static_cast<float>(fromX - 1) * m_landSpacing, static_cast<float>(fromZ - 1) * m_landSpacing, static_cast<float>(toX + 1) * m_landSpacing, static_cast<float>(toZ + 1) * m_landSpacing);
+        grassChanged(static_cast<float>(fromX - 1) * m_shape.spacing, static_cast<float>(fromZ - 1) * m_shape.spacing, static_cast<float>(toX + 1) * m_shape.spacing, static_cast<float>(toZ + 1) * m_shape.spacing);
         for (Chunk& c : m_chunks)
         {
             c.changed = c.changed || (c.x * 32 <= toX && c.x * 32 + 32 > fromX && c.z * 32 <= toZ && c.z * 32 + 32 > fromZ);
@@ -220,12 +210,12 @@ namespace nx
         {
             return false;
         }
-        const int half = m_landSquares ? static_cast<int>(m_landSquares) / 2 : 30000;
-        const float gx = x / m_landSpacing, gz = z / m_landSpacing;
-        b.radius = clamped(radius / m_landSpacing, 0.75f, static_cast<float>(kWidestBrush));
+        const int half = m_shape.squares ? static_cast<int>(m_shape.squares) / 2 : 30000;
+        const float gx = x / m_shape.spacing, gz = z / m_shape.spacing;
+        b.radius = clampFloat(radius / m_shape.spacing, 0.75f, static_cast<float>(kWidestBrush));
         b.x = gx;
         b.z = gz;
-        const auto within = [&](float v) { return static_cast<int>(clamped(v, static_cast<float>(-half), static_cast<float>(half))); };
+        const auto within = [&](float v) { return static_cast<int>(clampFloat(v, static_cast<float>(-half), static_cast<float>(half))); };
         b.fromX = within(ceilf(gx - b.radius));
         b.toX = within(floorf(gx + b.radius));
         b.fromZ = within(ceilf(gz - b.radius));
@@ -257,7 +247,7 @@ namespace nx
                 const float much = falloff(sqrtf(dx * dx + dz * dz), b.radius);
                 const float was = sculpted(cx, cz);
                 const float want = much > 0 ? was + by(cx, cz, corner(cx, cz), much) : was;
-                moved[static_cast<u32>(cz - b.fromZ) * wide + static_cast<u32>(cx - b.fromX)] = clamped(want, -kFarthest, kFarthest) - was;
+                moved[static_cast<u32>(cz - b.fromZ) * wide + static_cast<u32>(cx - b.fromX)] = clampFloat(want, -kFarthest, kFarthest) - was;
             }
         }
         return moveCorners(b.fromX, b.fromZ, b.toX, b.toZ, moved.begin());
@@ -265,7 +255,7 @@ namespace nx
 
     bool Space::moveCorners(int fromX, int fromZ, int toX, int toZ, const float* moved)
     {
-        grassChanged(static_cast<float>(fromX - 1) * m_landSpacing, static_cast<float>(fromZ - 1) * m_landSpacing, static_cast<float>(toX + 1) * m_landSpacing, static_cast<float>(toZ + 1) * m_landSpacing);
+        grassChanged(static_cast<float>(fromX - 1) * m_shape.spacing, static_cast<float>(fromZ - 1) * m_shape.spacing, static_cast<float>(toX + 1) * m_shape.spacing, static_cast<float>(toZ + 1) * m_shape.spacing);
         const u32 wide = static_cast<u32>(toX - fromX + 1);
         bool room = true;
         for (int z = fromZ; z <= toZ; z++)
@@ -323,7 +313,7 @@ namespace nx
 
     bool Space::smooth(float x, float z, float radius, float amount)
     {
-        amount = clamped(amount, 0, 1);
+        amount = clampFloat(amount, 0, 1);
         return change(x, z, radius, [&](int cx, int cz, float height, float much)
         {
             const float round = (corner(cx - 1, cz) + corner(cx + 1, cz) + corner(cx, cz - 1) + corner(cx, cz + 1)) * 0.25f;
@@ -333,9 +323,9 @@ namespace nx
 
     bool Space::level(float x, float z, float radius, float height, float amount)
     {
-        amount = clamped(amount, 0, 1);
+        amount = clampFloat(amount, 0, 1);
         // Its middle is flat, unlike the others'.
-        return change(x, z, radius, [&](int, int, float now, float much) { return (height - now) * amount * clamped(much * 2, 0, 1); });
+        return change(x, z, radius, [&](int, int, float now, float much) { return (height - now) * amount * clampFloat(much * 2, 0, 1); });
     }
 
     bool Space::paint(float x, float z, float radius, const gpu::Color& color, float amount)
@@ -345,13 +335,13 @@ namespace nx
         {
             return false;
         }
-        amount = clamped(amount, 0, 1);
+        amount = clampFloat(amount, 0, 1);
         for (int cz = b.fromZ; cz <= b.toZ; cz++)
         {
             for (int cx = b.fromX; cx <= b.toX; cx++)
             {
                 const float dx = static_cast<float>(cx) - b.x, dz = static_cast<float>(cz) - b.z;
-                const float much = amount * clamped(falloff(sqrtf(dx * dx + dz * dz), b.radius) * 2, 0, 1);
+                const float much = amount * clampFloat(falloff(sqrtf(dx * dx + dz * dz), b.radius) * 2, 0, 1);
                 if (much < 0.002f)
                 {
                     continue;
@@ -366,7 +356,7 @@ namespace nx
                 if (color.a <= 0)
                 {
                     // Wiped away, and always by something.
-                    const float now = clamped(was - much, 0, 1);
+                    const float now = clampFloat(was - much, 0, 1);
                     p[3] = byteOf(now) == p[3] && p[3] ? static_cast<u8>(p[3] - 1) : byteOf(now);
                     if (p[3] == 0)
                     {
@@ -374,8 +364,8 @@ namespace nx
                     }
                     continue;
                 }
-                const float now = clamped(was + (1 - was) * much * color.a, 0, 1);
-                const float share = now > 0 ? clamped(much * color.a / now, 0, 1) : 1;
+                const float now = clampFloat(was + (1 - was) * much * color.a, 0, 1);
+                const float share = now > 0 ? clampFloat(much * color.a / now, 0, 1) : 1;
                 const float to[3] = { color.r, color.g, color.b };
                 for (u32 i = 0; i < 3; i++)
                 {
@@ -386,7 +376,7 @@ namespace nx
                 p[3] = byteOf(now) == p[3] && p[3] < 255 ? static_cast<u8>(p[3] + 1) : byteOf(now);
             }
         }
-        const float size = regionSize(), reach = (b.radius + 1) * m_landSpacing;
+        const float size = regionSize(), reach = (b.radius + 1) * m_shape.spacing;
         for (Chunk& c : m_chunks)
         {
             const float lx = static_cast<float>(c.x) * size, lz = static_cast<float>(c.z) * size;
@@ -403,7 +393,7 @@ namespace nx
         {
             return false;
         }
-        const int half = m_landSquares ? static_cast<int>(m_landSquares) / 2 : 30000;
+        const int half = m_shape.squares ? static_cast<int>(m_shape.squares) / 2 : 30000;
         for (int sz = b.fromZ - 1; sz <= b.toZ; sz++)
         {
             for (int sx = b.fromX - 1; sx <= b.toX; sx++)
@@ -416,7 +406,7 @@ namespace nx
                 if (Edit* e = editAt(sx >> 5, sz >> 5, open))
                 {
                     e->holes[(sz & 31) * 32 + (sx & 31)] = open ? 1 : 0;
-                    m_anyHoles = m_anyHoles || open;
+                    m_landEdits.opened(open);
                 }
             }
         }
@@ -427,7 +417,7 @@ namespace nx
     // Walls at the sides of the land.
     void Space::keepIn(Vec3& place, Vec3& velocity, const Vec3& reach, float bounce) const
     {
-        if (!m_edges || !m_landOn || m_landSquares == 0)
+        if (!m_edges || !m_landOn || m_shape.squares == 0)
         {
             return;
         }
@@ -567,7 +557,7 @@ namespace nx
     }
 
     // "2", how many regions, and each: where it is, and then as putRegion has it. As letters, so that it can be in JSON.
-    std::string Space::landEdits() const
+    std::string LandEdits::text() const
     {
         std::string body;
         u32 count = 0;
@@ -628,7 +618,7 @@ namespace nx
         if (ok && version == 2 && !text.empty())
         {
             const u32 count = in.number();
-            ok = in.ok && count <= kMostEdits;
+            ok = in.ok && count <= LandEdits::kMost;
             for (u32 i = 0; ok && i < count; i++)
             {
                 const int x = unzigzag(in.number()), z = unzigzag(in.number());
@@ -640,7 +630,7 @@ namespace nx
         {
             // As the first of these had it: the whole land, which must have as many squares.
             const u32 squares = in.number();
-            ok = in.ok && squares == m_landSquares && squares > 0;
+            ok = in.ok && squares == m_shape.squares && squares > 0;
             const u32 corners = (squares + 1) * (squares + 1);
             GrowArray<float> raised;
             GrowArray<u8> paint, holes;
@@ -712,17 +702,13 @@ namespace nx
                 moveCorners(rx * 32, rz * 32, rx * 32 + 31, rz * 32 + 31, moved);
             }
         };
-        for (Edit* e : m_edits)
+        // Every edit there is taken off the land; the regions read are put on below, each once.
+        for (Edit* e : m_landEdits.all())
         {
-            const Read* now = nullptr;
-            for (const Read* r : regions)
-            {
-                now = r->x == e->x && r->z == e->z ? r : now;
-            }
             float was[1024];
             memcpy(was, e->raised, sizeof(was));
             memset(e->raised, 0, sizeof(e->raised));
-            moveRegion(e->x, e->z, was, now ? now->raised : nullptr);
+            moveRegion(e->x, e->z, was, nullptr);
             changeHoles(e->x * 32 - 1, e->z * 32 - 1, e->x * 32 + 32, e->z * 32 + 32);
         }
         clearEdits();
@@ -740,7 +726,7 @@ namespace nx
             memcpy(e->holes, r->holes, sizeof(e->holes));
             for (const u8 h : e->holes)
             {
-                m_anyHoles = m_anyHoles || h;
+                m_landEdits.opened(h != 0);
             }
             // The heights are in the edit already: the land is moved to them.
             float zero[1024] = {};

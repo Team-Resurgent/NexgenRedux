@@ -29,7 +29,7 @@ public static class Remaker
     {
         if (m.Data.Length < 64) return (null, "it is too short");
         double rate = RateOf(m);
-        string from = temp.Next(".wav"), to = temp.Next(".wav");
+        string from = temp.Own(".wav"), to = temp.Own(".wav");   // its own: other jobs' files never take them
         try
         {
             using (var w = new BinaryWriter(File.Create(from)))

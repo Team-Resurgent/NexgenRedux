@@ -448,7 +448,7 @@ Actions are `up`, `down`, `left`, `right`, `accept`, `cancel`, `fire`, `alternat
 | `bool Input::key(const string &in name)` | Whether a key is down, by its name: `A`, `1`, `Up`, `Space`, `Shift`, `Control`. Not while someone is typing. Actions are better for playing with, as they can be changed. |
 | `bool Input::padConnected(uint pad)` | Whether a gamepad (0 to 3) is plugged in. |
 | `string Input::padName(uint pad)` | What it is, as the system or the pad database says: Xbox controller, a PlayStation or Switch pad's own name. Empty if none is plugged in. |
-| `int Input::padBattery(uint pad)` | How full a pad's battery is, 0 to 100, as the system says: in steps, from an Xbox pad on Windows or the Xbox One. -1 if it has none, as one on a cable, or it can't be told. |
+| `int Input::padBattery(uint pad)` | How full a pad's battery is, 0 to 100, as the system says: in steps, from an Xbox pad on Windows or the Xbox One; also on Linux, macOS and Android 12 and later. -1 if it has none, as one on a cable, or it can't be told. |
 | `bool Input::addPadMapping(const string &in line)` | Which of a gamepad's buttons and axes is which, as a line of SDL's gamecontrollerdb.txt, for pads plugged in after it: on Windows and Linux, for pads that aren't XInput's or the kernel's own gamepads. False if it isn't one, or is for another system. A gamecontrollerdb.txt in the game's shared folder is read as the engine starts. |
 | `Vec2 Input::padLeft(uint pad)` | Left stick, -1 to 1, y up. |
 | `Vec2 Input::padRight(uint pad)` | Right stick, -1 to 1, y up. |
@@ -1203,7 +1203,7 @@ Entities that move, collide and are drawn by the engine. Each screen has its own
 | `void cube(const Vec3 &in size, uint group = 0, uint hits = 0)` | The same with a box, which turns with it. |
 | `void capsule(float radius, float height, uint group = 0, uint hits = 0)` | The same with an upright cylinder with round ends, included in its height. |
 | `void exact(uint group = 0, uint hits = 0)` | The same with every triangle of its model, from both sides, so that what has an inside can be gone into. For walls: what moves is a box instead, as is a model with bones. |
-| `void convex(uint points = 24, uint pieces = 8, uint group = 0, uint hits = 0)` | The same with a convex shape round its model, mesh or solid, with no more than points corners (4 to 64), made once and kept. With pieces above 1, what bends inward (a bowl, an arch, a torus) is split into up to that many, each convex, so things go into it. It moves as well as stands: what is round tumbles, what is flat rests flat. |
+| `void convex(uint points = 24, uint pieces = 8, uint group = 0, uint hits = 0, bool follow = false)` | The same with a convex shape round its model, mesh or solid, with no more than points corners (4 to 64), made once and kept. With pieces above 1, what bends inward (a bowl, an arch, a torus) is split into up to that many, each convex, so things go into it. It moves as well as stands: what is round tumbles, what is flat rests flat. A mesh's shape is made again when the mesh is; with follow, also each time its vertices move, which costs every step they do: for a mesh that changes shape now and then, not a wave or a flag. |
 | `Vec3 get_colliderAt() const property` | Where its collider is, from its place. |
 | `void set_colliderAt(const Vec3 &in) property` | Moves its collider from its place: up by half its height, for something whose place is at its feet. |
 | `bool get_streamed() const property` | Whether it goes with its region. |
@@ -1322,7 +1322,7 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::waterWaves(float height = 0.18f, float length = 9, float speed = 1, float choppy = 0.2f)` | How high the waves are, how long from one to the next, how fast as waves that long go, and how sharp their crests: 0 round, 1 pointed. |
 | `void Space::waterColors(const Color &in shallow, const Color &in deep)` | Its colour where it is shallow and where it is deep; alpha is how much it hides. |
 | `void Space::waterFoam(float shore = 1, float crests = 0)` | How much foam where it meets the land, and on the tops of waves. |
-| `void Space::land(uint seed, uint squares, float spacing, float height, float roughness = 0.5, bool island = false)` | Makes hills: so many squares each way (a multiple of 32, up to 256), metres to a square, and about how high. An island goes down all round, to below 0. |
+| `void Space::land(uint seed, uint squares, float spacing, float height, float roughness = 0.5, bool island = false)` | Makes hills: so many squares each way (rounded up to a multiple of 64, up to 256), metres to a square, and about how high. An island goes down all round, to below 0. |
 | `void Space::landFrom(const Pixels@+ heights, float spacing = 1, float height = 20)` | Makes land as a picture says: the brighter, the higher, from 0 to so many metres. A pixel to each square, up to 256 each way, its middle at 0, 0. Raise, flatten and paint it as any land. |
 | `void Space::endlessLand(uint seed, float spacing, float height, float roughness = 0.5, uint reach = 5)` | The same without end: regions of 32 squares are made in the background as the camera comes near, up to so many away, and go when it leaves. |
 | `bool Space::nextRegion(int &out x, int &out z, bool &out arrived)` | A region that has come or gone, or false when there is no more to tell. Ask each update, to put things in those that arrive; make them streamed and they go by themselves. |
@@ -2070,7 +2070,7 @@ The window, on a computer: full-screen or not, its size, title and pointer, and 
 | `bool Window::smallest(uint width, uint height)` | The smallest the player may make its inside, in pixels: 0 for no less than the system's own. False where it can't be. |
 | `bool Window::get_maximised() property` | Whether it fills the desktop, its frame still round it. |
 | `void Window::set_maximised(bool) property` | Fills the desktop, or goes back to its size. |
-| `float Window::get_refreshRate() property` | How many times a second the display it is on is drawn: 60, 144... 0 where it can't be said, as on Linux. |
+| `float Window::get_refreshRate() property` | How many times a second the display it is on is drawn: 60, 144... 0 where it can't be said, as on Linux without XRandR. |
 | `bool Window::get_vsync() property` | Whether each frame waits for the screen's refresh: true to begin with. |
 | `void Window::set_vsync(bool) property` | Waits for the refresh, smooth and without tearing, or doesn't, for as many frames as it can make. Consoles always wait. |
 | `Antialias Window::get_antialias() property` | How the edges of things in space are smoothed. Off at first: a game that lets the player choose keeps the choice itself. |
@@ -2095,12 +2095,12 @@ What every machine can say about itself, and do, in the same way.
 | `string System::chooseFile(const string &in title, const string &in kinds = "", bool save = false, const string &in suggested = "")` | The system's own dialog for a file, waited for; kinds are its endings, as "png;jpg". To open, the file is brought in as the player's own and its name given back, as "own:level.json", for Assets and the rest to read. To save, its name is given back and writeChosen writes it. Empty if nothing was chosen. On Windows, Linux (with zenity or kdialog) and macOS. |
 | `array<string>@ System::chooseFolder(const string &in title)` | The system's own dialog for a folder, waited for: each file directly in it is brought in as the player's own, as chooseFile brings one, and their names given back, as "own:level1.json". None if nothing was chosen. On Windows, Linux (with zenity or kdialog) and macOS. |
 | `bool System::writeChosen(const string &in bytes)` | Writes the whole of the file where the player last chose to save one: there, and nowhere else. |
-| `bool System::notify(const string &in title, const string &in text)` | A notice from the system, outside the window, as when something long has finished. On Linux it needs notify-send. |
+| `bool System::notify(const string &in title, const string &in text)` | A notice from the system, outside the window, as when something long has finished. On Linux it needs notify-send. Android 13 and later ask the player the first time: false until they have let it. |
 | `bool System::get_keepAwake() property` | Whether the screen is kept on. |
 | `void System::set_keepAwake(bool) property` | Keeps the screen on and the machine awake meanwhile, for a film or a long wait. |
 | `Orientation System::get_orientation() property` | Which way round the screen is held for the game, on Android: OrientationLandscape until changed. |
 | `void System::set_orientation(Orientation) property` | Turns it so, and keeps it so; elsewhere nothing happens. The window's width and height follow once it has turned. |
-| `bool System::say(const string &in text)` | Says words aloud in the system's own voice, over any it was saying. On Linux it needs spd-say or espeak-ng. |
+| `bool System::say(const string &in text)` | Says words aloud in the system's own voice, over any it was saying. On Linux it needs spd-say or espeak-ng. On Android the voice may take a moment to be ready the first time. |
 | `void System::stopSaying()` | Stops it. |
 | `string System::get_clipboard() property` | The text that was copied. Where the system has no clipboard, as on a console, the game keeps its own. |
 | `void System::set_clipboard(const string &in) property` | Copies text, to paste elsewhere or here. On Linux it needs wl-copy, xclip or xsel. |
@@ -2111,7 +2111,7 @@ What every machine can say about itself, and do, in the same way.
 | `int System::get_second() property` | The second, 0 to 59. |
 | `string System::clock(bool twelveHour = false)` | The time as a clock shows it: "16:55", or "4:55 pm". Empty if it can't be told. |
 | `uint System::get_processors() property` | Threads it can run at once: 1 on the original Xbox, 6 on the 360. |
-| `bool System::open(const string &in address)` | A web page, file or folder, in what the system opens it with. False where it can't: the consoles but the Xbox One. |
+| `bool System::open(const string &in address)` | A web page, file or folder, in what the system opens it with. False where it can't: the consoles but the Xbox One. In a browser, a new tab, which it may refuse unless the player has just clicked or pressed something. |
 | `int System::get_battery() property` | How full the battery is, 0 to 100, or -1 without one. |
 | `bool System::get_charging() property` | Whether it is plugged in. |
 

@@ -90,6 +90,28 @@ NX_TEST(jsonPartsAreCopiedAndKept)
     NX_EXPECT(!at->setCopy(*other.v));
 }
 
+NX_TEST(jsonTooDeepIsAnErrorNotCutOff)
+{
+    // As deep as may be (the innermost at kJsonMaxDepth) comes back whole; one more is refused.
+    const std::string deep = std::string(kJsonMaxDepth + 1, '[') + std::string(kJsonMaxDepth + 1, ']');
+    const std::string deeper = std::string(kJsonMaxDepth + 2, '[') + std::string(kJsonMaxDepth + 2, ']');
+    Held j;
+    NX_EXPECT(j.parse(deep.c_str()) && j->write(true) == deep);
+    std::string error;
+    NX_EXPECT(!j->parse(deeper.data(), deeper.size(), error) && error.find("nested too deeply") != std::string::npos && j->type() == JsonValue::Type::Null);
+    // Into a part, it may not go deeper than it could from the top: refused, not left out.
+    JsonValue* inside = j->put("x");
+    NX_EXPECT(!inside->parse(deep.data(), deep.size(), error) && inside->type() == JsonValue::Type::Null && !error.empty());
+    NX_EXPECT(inside->parse("[[1]]", 5, error) && j->write(true) == "{\"x\": [[1]]}");
+    // Written one way everywhere: what must be escaped is, and it reads back the same.
+    const std::string text("a\"\\\n\t\x01" "b", 7);
+    std::string quoted;
+    jsonQuote(quoted, text);
+    NX_EXPECT(quoted == "\"a\\\"\\\\\\n\\t\\u0001b\"");
+    Held back;
+    NX_EXPECT(back.parse(quoted.c_str()) && back->text() == text);
+}
+
 NX_TEST(scriptsHaveJson)
 {
     Rig r;

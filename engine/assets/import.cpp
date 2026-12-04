@@ -434,8 +434,14 @@ namespace nx
             {
                 for (u64 i = 0; i < triangles; i++)
                 {
+                    // Little endian in the file, whatever this machine's order.
                     float corners[3][3];
-                    memcpy(corners, data + 84 + i * 50 + 12, sizeof(corners));
+                    const u8* at = data + 84 + i * 50 + 12;
+                    for (u32 k = 0; k < 9; k++)
+                    {
+                        const u32 bits = readU32(at + k * 4);
+                        memcpy(&corners[k / 3][k % 3], &bits, 4);
+                    }
                     bool fine = true;
                     for (const auto& c : corners)
                     {
@@ -912,20 +918,30 @@ namespace nx
 
             static std::string quoted(const std::string& text)
             {
-                std::string out = "\"";
-                for (const char c : text)
-                {
-                    out += c == '"' || c == '\\' ? std::string("\\") + c : static_cast<u8>(c) < 32 ? std::string(" ") : std::string(1, c);
-                }
-                return out + "\"";
+                std::string out;
+                jsonQuote(out, text);
+                return out;
             }
 
-            u32 view(const void* data, size_t size, u32 stride = 0)
+            // words: how many bytes at the start of each item (of stride, or of words where there is none) are floats
+            // or 32-bit numbers. glTF has those little endian, so they are put that way whatever this machine's order.
+            u32 view(const void* data, size_t size, u32 stride = 0, u32 words = 0)
             {
                 pad(bin, 0);
                 views += (viewCount ? "," : "") + std::string("{\"buffer\":0,\"byteOffset\":") + std::to_string(bin.size()) + ",\"byteLength\":" + std::to_string(size) + (stride ? ",\"byteStride\":" + std::to_string(stride) : "") + "}";
                 const u8* bytes = static_cast<const u8*>(data);
+                const size_t at = bin.size();
                 bin.insert(bin.end(), bytes, bytes + size);
+                const size_t step = stride ? stride : words;
+                for (size_t item = 0; words && item + step <= size; item += step)
+                {
+                    for (size_t k = 0; k + 4 <= words; k += 4)
+                    {
+                        u32 v;
+                        memcpy(&v, bytes + item + k, 4);
+                        writeU32(&bin[at + item + k], v);
+                    }
+                }
                 return viewCount++;
             }
 
@@ -986,7 +1002,7 @@ namespace nx
                         }
                     }
                     const u32 stride = sizeof(ImportVertex);
-                    const u32 view = w.view(p.vertices.data(), p.vertices.size() * stride, stride);
+                    const u32 view = w.view(p.vertices.data(), p.vertices.size() * stride, stride, 32);
                     const size_t count = p.vertices.size();
                     const u32 place = w.accessor(view, 0, 5126, "VEC3", count, ",\"min\":" + Writer::numbers(low, 3) + ",\"max\":" + Writer::numbers(high, 3));
                     const u32 normal = w.accessor(view, 12, 5126, "VEC3", count);
@@ -1001,7 +1017,7 @@ namespace nx
                         attributes += ",\"JOINTS_0\":" + std::to_string(w.accessor(view, 36, 5121, "VEC4", count));
                         attributes += ",\"WEIGHTS_0\":" + std::to_string(w.accessor(view, 40, 5121, "VEC4", count, ",\"normalized\":true"));
                     }
-                    const u32 indices = w.accessor(w.view(p.indices.data(), p.indices.size() * 4), 0, 5125, "SCALAR", p.indices.size());
+                    const u32 indices = w.accessor(w.view(p.indices.data(), p.indices.size() * 4, 0, 4), 0, 5125, "SCALAR", p.indices.size());
                     primitives += (primitives.empty() ? "" : ",") + std::string("{\"attributes\":{") + attributes + "},\"indices\":" + std::to_string(indices) + (p.material >= 0 ? ",\"material\":" + std::to_string(p.material) : "") + "}";
                 }
                 std::string children;
@@ -1035,7 +1051,7 @@ namespace nx
                     list += (list.empty() ? "" : ",") + std::to_string(j);
                     binds.insert(binds.end(), scene.nodes[j].inverseBind.m, scene.nodes[j].inverseBind.m + 16);
                 }
-                skins = "{\"joints\":[" + list + "],\"inverseBindMatrices\":" + std::to_string(w.accessor(w.view(binds.data(), binds.size() * 4), 0, 5126, "MAT4", joints.size())) + "}";
+                skins = "{\"joints\":[" + list + "],\"inverseBindMatrices\":" + std::to_string(w.accessor(w.view(binds.data(), binds.size() * 4, 0, 4), 0, 5126, "MAT4", joints.size())) + "}";
             }
             for (size_t i = 0; i < scene.images.size(); i++)
             {
@@ -1057,8 +1073,8 @@ namespace nx
                 for (const ImportChannel& c : a.channels)
                 {
                     const float last[1] = { c.times.back() }, first[1] = { c.times.front() };
-                    const u32 times = w.accessor(w.view(c.times.data(), c.times.size() * 4), 0, 5126, "SCALAR", c.times.size(), ",\"min\":" + Writer::numbers(first, 1) + ",\"max\":" + Writer::numbers(last, 1));
-                    const u32 values = w.accessor(w.view(c.values.data(), c.values.size() * 4), 0, 5126, c.path == 1 ? "VEC4" : "VEC3", c.times.size());
+                    const u32 times = w.accessor(w.view(c.times.data(), c.times.size() * 4, 0, 4), 0, 5126, "SCALAR", c.times.size(), ",\"min\":" + Writer::numbers(first, 1) + ",\"max\":" + Writer::numbers(last, 1));
+                    const u32 values = w.accessor(w.view(c.values.data(), c.values.size() * 4, 0, 4), 0, 5126, c.path == 1 ? "VEC4" : "VEC3", c.times.size());
                     samplers += (count ? "," : "") + std::string("{\"input\":") + std::to_string(times) + ",\"output\":" + std::to_string(values) + "}";
                     channels += (count ? "," : "") + std::string("{\"sampler\":") + std::to_string(count) + ",\"target\":{\"node\":" + std::to_string(c.node) + ",\"path\":\"" + (c.path == 0 ? "translation" : c.path == 1 ? "rotation" : "scale") + "\"}}";
                     count++;

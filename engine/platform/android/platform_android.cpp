@@ -6,7 +6,7 @@
 // mouse is pressed with a finger.
 
 #include "platform/posix/platform_posix.h"
-#include "gpu/gl/gl_window.h"
+#include "platform/gl_window.h"
 #include "base/log.h"
 #include "base/memory.h"
 
@@ -163,6 +163,7 @@ namespace nx
 
             bool pumpEvents() override
             {
+                m_input.settle();
                 // While there is nothing to draw into, or the app is behind another, it waits for Android.
                 while (!g_app->destroyRequested && (m_native.window == nullptr || m_paused))
                 {
@@ -170,6 +171,13 @@ namespace nx
                 }
                 while (!g_app->destroyRequested && poll(0))
                 {
+                }
+                if (m_sayTries > 0)
+                {
+                    if (JNIEnv* env = java())
+                    {
+                        speakWaiting(env);
+                    }
                 }
                 return !g_app->destroyRequested;
             }
@@ -430,20 +438,22 @@ namespace nx
 
             bool mayListen() override
             {
-                JNIEnv* env = nullptr;
-                if (g_app->activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK || env == nullptr)
-                {
-                    return false;
-                }
+                JNIEnv* env = java();
+                return env && permitted(env, "android.permission.RECORD_AUDIO", m_askedToListen);
+            }
+
+            // Whether the player has let the app do something; if not, the system's own question, once a run (its
+            // answer is seen the next time this is asked).
+            static bool permitted(JNIEnv* env, const char* permission, bool& asked)
+            {
                 jobject activity = g_app->activity->clazz;
                 jclass activityClass = env->GetObjectClass(activity);
-                jstring name = env->NewStringUTF("android.permission.RECORD_AUDIO");
+                jstring name = env->NewStringUTF(permission);
                 jmethodID check = env->GetMethodID(activityClass, "checkSelfPermission", "(Ljava/lang/String;)I");
                 const bool allowed = check && env->CallIntMethod(activity, check, name) == 0;   // PERMISSION_GRANTED
-                if (!allowed && !m_askedToListen)
+                if (!allowed && !asked && !thrown(env))
                 {
-                    // The system's own question; its answer is seen the next time this is asked.
-                    m_askedToListen = true;
+                    asked = true;
                     jclass stringClass = env->FindClass("java/lang/String");
                     jobjectArray names = env->NewObjectArray(1, stringClass, name);
                     jmethodID ask = env->GetMethodID(activityClass, "requestPermissions", "([Ljava/lang/String;I)V");
@@ -456,12 +466,423 @@ namespace nx
                 }
                 env->DeleteLocalRef(name);
                 env->DeleteLocalRef(activityClass);
+                return !thrown(env) && allowed;
+            }
+
+            // Words said by the system's voice (TextToSpeech, made with no listener: until its engine is ready, speaking
+            // fails, so the words are kept and tried again each frame, for a while).
+            bool say(const char* text) override
+            {
+                JNIEnv* env = java();
+                if (env == nullptr)
+                {
+                    return false;
+                }
+                if (m_voice == nullptr)
+                {
+                    jclass voiceClass = env->FindClass("android/speech/tts/TextToSpeech");
+                    jmethodID make = voiceClass ? env->GetMethodID(voiceClass, "<init>", "(Landroid/content/Context;Landroid/speech/tts/TextToSpeech$OnInitListener;)V") : nullptr;
+                    jobject voice = make ? env->NewObject(voiceClass, make, g_app->activity->clazz, nullptr) : nullptr;
+                    if (voice && !thrown(env))
+                    {
+                        m_voice = env->NewGlobalRef(voice);
+                        env->DeleteLocalRef(voice);
+                    }
+                    thrown(env);
+                    if (voiceClass)
+                    {
+                        env->DeleteLocalRef(voiceClass);
+                    }
+                    if (m_voice == nullptr)
+                    {
+                        return false;
+                    }
+                }
+                m_toSay = text ? text : "";
+                m_sayTries = 300;   // about five seconds of frames for the engine to be ready
+                speakWaiting(env);
+                return true;
+            }
+
+            void stopSaying() override
+            {
+                m_toSay.clear();
+                m_sayTries = 0;
+                JNIEnv* env = m_voice ? java() : nullptr;
+                if (env)
+                {
+                    jclass voiceClass = env->GetObjectClass(m_voice);
+                    jmethodID stop = env->GetMethodID(voiceClass, "stop", "()I");
+                    if (stop)
+                    {
+                        env->CallIntMethod(m_voice, stop);
+                    }
+                    env->DeleteLocalRef(voiceClass);
+                    thrown(env);
+                }
+            }
+
+            void speakWaiting(JNIEnv* env)
+            {
+                if (m_sayTries == 0 || m_voice == nullptr)
+                {
+                    return;
+                }
+                m_sayTries--;
+                jclass voiceClass = env->GetObjectClass(m_voice);
+                jmethodID speak = env->GetMethodID(voiceClass, "speak", "(Ljava/lang/CharSequence;ILandroid/os/Bundle;Ljava/lang/String;)I");
+                jstring words = env->NewStringUTF(m_toSay.c_str());
+                jstring id = env->NewStringUTF("nexgen");
+                // QUEUE_FLUSH (0): over any said before. SUCCESS is 0; ERROR, -1, while the engine isn't ready.
+                const int said = speak ? env->CallIntMethod(m_voice, speak, words, 0, nullptr, id) : -1;
+                if (thrown(env) || said == 0 || m_sayTries == 0)
+                {
+                    if (said != 0 && m_sayTries == 0)
+                    {
+                        NX_WARN("android: the system's voice isn't ready, or there is none");
+                    }
+                    m_sayTries = 0;
+                    m_toSay.clear();
+                }
+                env->DeleteLocalRef(id);
+                env->DeleteLocalRef(words);
+                env->DeleteLocalRef(voiceClass);
+            }
+
+            // A notice in the system's shade: in a channel of the app's own, with its icon. Android 13 and later ask
+            // the player first, once; until they have let it, false.
+            bool notify(const char* title, const char* text) override
+            {
+                JNIEnv* env = java();
+                if (env == nullptr)
+                {
+                    return false;
+                }
+                if (g_app->config && AConfiguration_getSdkVersion(g_app->config) >= 33 && !permitted(env, "android.permission.POST_NOTIFICATIONS", m_askedToNotify))
+                {
+                    return false;
+                }
+                jobject manager = systemService(env, "notification");
+                if (manager == nullptr)
+                {
+                    return false;
+                }
+                jobject activity = g_app->activity->clazz;
+                jstring channelId = env->NewStringUTF("nexgen");
+                jclass managerClass = env->GetObjectClass(manager);
+                jclass channelClass = env->FindClass("android/app/NotificationChannel");
+                jmethodID makeChannel = channelClass ? env->GetMethodID(channelClass, "<init>", "(Ljava/lang/String;Ljava/lang/CharSequence;I)V") : nullptr;
+                jstring channelName = env->NewStringUTF("Notices");
+                jobject channel = makeChannel ? env->NewObject(channelClass, makeChannel, channelId, channelName, 3) : nullptr;   // IMPORTANCE_DEFAULT
+                jmethodID addChannel = env->GetMethodID(managerClass, "createNotificationChannel", "(Landroid/app/NotificationChannel;)V");
+                if (channel && addChannel && !thrown(env))
+                {
+                    env->CallVoidMethod(manager, addChannel, channel);   // made once; the same again changes nothing
+                }
+                bool shown = false;
+                jclass builderClass = thrown(env) ? nullptr : env->FindClass("android/app/Notification$Builder");
+                jmethodID makeBuilder = builderClass ? env->GetMethodID(builderClass, "<init>", "(Landroid/content/Context;Ljava/lang/String;)V") : nullptr;
+                jobject builder = makeBuilder ? env->NewObject(builderClass, makeBuilder, activity, channelId) : nullptr;
+                if (builder && !thrown(env))
+                {
+                    jclass activityClass = env->GetObjectClass(activity);
+                    jmethodID getInfo = env->GetMethodID(activityClass, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;");
+                    jobject info = getInfo ? env->CallObjectMethod(activity, getInfo) : nullptr;
+                    jclass infoClass = info ? env->GetObjectClass(info) : nullptr;
+                    jfieldID iconField = infoClass ? env->GetFieldID(infoClass, "icon", "I") : nullptr;
+                    const jint icon = iconField ? env->GetIntField(info, iconField) : 0;
+                    jstring heading = env->NewStringUTF(title ? title : "");
+                    jstring words = env->NewStringUTF(text ? text : "");
+                    const auto set = [&](const char* method, const char* signature, auto value)
+                    {
+                        jmethodID m = env->GetMethodID(builderClass, method, signature);
+                        if (m)
+                        {
+                            jobject same = env->CallObjectMethod(builder, m, value);
+                            if (same)
+                            {
+                                env->DeleteLocalRef(same);
+                            }
+                        }
+                    };
+                    set("setSmallIcon", "(I)Landroid/app/Notification$Builder;", icon);
+                    set("setContentTitle", "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;", heading);
+                    set("setContentText", "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;", words);
+                    set("setAutoCancel", "(Z)Landroid/app/Notification$Builder;", static_cast<jboolean>(JNI_TRUE));
+                    jmethodID build = env->GetMethodID(builderClass, "build", "()Landroid/app/Notification;");
+                    jobject notice = build && !thrown(env) ? env->CallObjectMethod(builder, build) : nullptr;
+                    jmethodID post = env->GetMethodID(managerClass, "notify", "(ILandroid/app/Notification;)V");
+                    if (notice && post && !thrown(env))
+                    {
+                        env->CallVoidMethod(manager, post, static_cast<jint>(++m_notices), notice);
+                        shown = !thrown(env);
+                    }
+                    if (notice)
+                    {
+                        env->DeleteLocalRef(notice);
+                    }
+                    env->DeleteLocalRef(words);
+                    env->DeleteLocalRef(heading);
+                    if (infoClass)
+                    {
+                        env->DeleteLocalRef(infoClass);
+                    }
+                    if (info)
+                    {
+                        env->DeleteLocalRef(info);
+                    }
+                    env->DeleteLocalRef(activityClass);
+                    env->DeleteLocalRef(builder);
+                }
+                thrown(env);
+                if (builderClass)
+                {
+                    env->DeleteLocalRef(builderClass);
+                }
+                if (channel)
+                {
+                    env->DeleteLocalRef(channel);
+                }
+                env->DeleteLocalRef(channelName);
+                if (channelClass)
+                {
+                    env->DeleteLocalRef(channelClass);
+                }
+                env->DeleteLocalRef(managerClass);
+                env->DeleteLocalRef(channelId);
+                env->DeleteLocalRef(manager);
+                return shown;
+            }
+
+            // Java, from the engine's thread: attached once, and an exception thrown is cleared and is a failure.
+            static JNIEnv* java()
+            {
+                JNIEnv* env = nullptr;
+                return g_app->activity->vm->AttachCurrentThread(&env, nullptr) == JNI_OK ? env : nullptr;
+            }
+            static bool thrown(JNIEnv* env)
+            {
                 if (env->ExceptionCheck())
                 {
                     env->ExceptionClear();
+                    return true;
+                }
+                return false;
+            }
+            jobject systemService(JNIEnv* env, const char* which)
+            {
+                jobject activity = g_app->activity->clazz;
+                jclass activityClass = env->GetObjectClass(activity);
+                jmethodID service = env->GetMethodID(activityClass, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+                jstring name = env->NewStringUTF(which);
+                jobject got = service ? env->CallObjectMethod(activity, service, name) : nullptr;
+                env->DeleteLocalRef(name);
+                env->DeleteLocalRef(activityClass);
+                return thrown(env) ? nullptr : got;
+            }
+
+            // An address opened by the app the player has for it (Intent.ACTION_VIEW): a browser for a web page.
+            bool openOutside(const char* what) override
+            {
+                JNIEnv* env = java();
+                if (env == nullptr || what == nullptr)
+                {
                     return false;
                 }
-                return allowed;
+                jclass uriClass = env->FindClass("android/net/Uri");
+                jmethodID parse = uriClass ? env->GetStaticMethodID(uriClass, "parse", "(Ljava/lang/String;)Landroid/net/Uri;") : nullptr;
+                jstring text = env->NewStringUTF(what);
+                jobject uri = parse ? env->CallStaticObjectMethod(uriClass, parse, text) : nullptr;
+                jclass intentClass = env->FindClass("android/content/Intent");
+                jmethodID make = intentClass ? env->GetMethodID(intentClass, "<init>", "(Ljava/lang/String;Landroid/net/Uri;)V") : nullptr;
+                jstring action = env->NewStringUTF("android.intent.action.VIEW");
+                jobject intent = make && uri ? env->NewObject(intentClass, make, action, uri) : nullptr;
+                bool started = false;
+                if (intent && !thrown(env))
+                {
+                    jobject activity = g_app->activity->clazz;
+                    jclass activityClass = env->GetObjectClass(activity);
+                    jmethodID start = env->GetMethodID(activityClass, "startActivity", "(Landroid/content/Intent;)V");
+                    if (start)
+                    {
+                        env->CallVoidMethod(activity, start, intent);
+                        started = !thrown(env);   // no app for it: ActivityNotFoundException
+                    }
+                    env->DeleteLocalRef(activityClass);
+                    env->DeleteLocalRef(intent);
+                }
+                thrown(env);
+                env->DeleteLocalRef(action);
+                env->DeleteLocalRef(text);
+                if (uri)
+                {
+                    env->DeleteLocalRef(uri);
+                }
+                if (intentClass)
+                {
+                    env->DeleteLocalRef(intentClass);
+                }
+                if (uriClass)
+                {
+                    env->DeleteLocalRef(uriClass);
+                }
+                return started;
+            }
+
+            // A pad's battery, where Android tells it (12 and later).
+            int padBattery(u32 pad) const override
+            {
+                JNIEnv* env = pad < kMaxPads && m_padDevices[pad] != 0 ? java() : nullptr;
+                if (env == nullptr)
+                {
+                    return -1;
+                }
+                int level = -1;
+                jclass deviceClass = env->FindClass("android/view/InputDevice");
+                jmethodID getDevice = deviceClass ? env->GetStaticMethodID(deviceClass, "getDevice", "(I)Landroid/view/InputDevice;") : nullptr;
+                jobject device = getDevice ? env->CallStaticObjectMethod(deviceClass, getDevice, m_padDevices[pad]) : nullptr;
+                jmethodID getState = device ? env->GetMethodID(deviceClass, "getBatteryState", "()Landroid/hardware/BatteryState;") : nullptr;
+                thrown(env);   // before Android 12: no such method
+                jobject state = getState ? env->CallObjectMethod(device, getState) : nullptr;
+                if (state && !thrown(env))
+                {
+                    jclass stateClass = env->GetObjectClass(state);
+                    jmethodID present = env->GetMethodID(stateClass, "isPresent", "()Z");
+                    jmethodID capacity = env->GetMethodID(stateClass, "getCapacity", "()F");
+                    if (present && capacity && env->CallBooleanMethod(state, present))
+                    {
+                        const float full = env->CallFloatMethod(state, capacity);   // NaN if not known
+                        level = full >= 0 && full <= 1 ? static_cast<int>(full * 100 + 0.5f) : -1;
+                    }
+                    env->DeleteLocalRef(stateClass);
+                    env->DeleteLocalRef(state);
+                }
+                if (thrown(env))
+                {
+                    level = -1;
+                }
+                if (device)
+                {
+                    env->DeleteLocalRef(device);
+                }
+                if (deviceClass)
+                {
+                    env->DeleteLocalRef(deviceClass);
+                }
+                return level;
+            }
+
+            int battery(bool& charging) override
+            {
+                charging = false;
+                JNIEnv* env = java();
+                jobject manager = env ? systemService(env, "batterymanager") : nullptr;
+                if (manager == nullptr)
+                {
+                    return -1;
+                }
+                jclass managerClass = env->GetObjectClass(manager);
+                jmethodID property = env->GetMethodID(managerClass, "getIntProperty", "(I)I");
+                jmethodID isCharging = env->GetMethodID(managerClass, "isCharging", "()Z");
+                const int level = property ? env->CallIntMethod(manager, property, 4) : -1;   // BATTERY_PROPERTY_CAPACITY
+                charging = isCharging && env->CallBooleanMethod(manager, isCharging);
+                env->DeleteLocalRef(managerClass);
+                env->DeleteLocalRef(manager);
+                if (thrown(env) || level < 0 || level > 100)
+                {
+                    charging = false;
+                    return -1;
+                }
+                return level;
+            }
+
+            // The system's clipboard. False (the engine keeps its own) if Android won't give it.
+            bool clipboard(std::string& text) override
+            {
+                JNIEnv* env = java();
+                jobject manager = env ? systemService(env, "clipboard") : nullptr;
+                if (manager == nullptr)
+                {
+                    return false;
+                }
+                bool ok = false;
+                jclass managerClass = env->GetObjectClass(manager);
+                jmethodID primary = env->GetMethodID(managerClass, "getPrimaryClip", "()Landroid/content/ClipData;");
+                jobject clip = primary ? env->CallObjectMethod(manager, primary) : nullptr;
+                text.clear();
+                if (clip && !thrown(env))
+                {
+                    jclass clipClass = env->GetObjectClass(clip);
+                    jmethodID count = env->GetMethodID(clipClass, "getItemCount", "()I");
+                    jmethodID item = env->GetMethodID(clipClass, "getItemAt", "(I)Landroid/content/ClipData$Item;");
+                    jobject first = count && item && env->CallIntMethod(clip, count) > 0 ? env->CallObjectMethod(clip, item, 0) : nullptr;
+                    if (first && !thrown(env))
+                    {
+                        jclass itemClass = env->GetObjectClass(first);
+                        jmethodID coerce = env->GetMethodID(itemClass, "coerceToText", "(Landroid/content/Context;)Ljava/lang/CharSequence;");
+                        jobject chars = coerce ? env->CallObjectMethod(first, coerce, g_app->activity->clazz) : nullptr;
+                        if (chars && !thrown(env))
+                        {
+                            jclass charsClass = env->GetObjectClass(chars);
+                            jmethodID toString = env->GetMethodID(charsClass, "toString", "()Ljava/lang/String;");
+                            jstring string = toString ? static_cast<jstring>(env->CallObjectMethod(chars, toString)) : nullptr;
+                            if (string && !thrown(env))
+                            {
+                                const char* utf = env->GetStringUTFChars(string, nullptr);
+                                text = utf ? utf : "";
+                                env->ReleaseStringUTFChars(string, utf);
+                                env->DeleteLocalRef(string);
+                            }
+                            env->DeleteLocalRef(charsClass);
+                            env->DeleteLocalRef(chars);
+                        }
+                        env->DeleteLocalRef(itemClass);
+                        env->DeleteLocalRef(first);
+                    }
+                    env->DeleteLocalRef(clipClass);
+                    env->DeleteLocalRef(clip);
+                }
+                ok = !thrown(env);
+                env->DeleteLocalRef(managerClass);
+                env->DeleteLocalRef(manager);
+                return ok;
+            }
+
+            bool setClipboard(const char* text) override
+            {
+                JNIEnv* env = java();
+                jobject manager = env ? systemService(env, "clipboard") : nullptr;
+                if (manager == nullptr)
+                {
+                    return false;
+                }
+                jclass clipClass = env->FindClass("android/content/ClipData");
+                jmethodID plain = clipClass ? env->GetStaticMethodID(clipClass, "newPlainText", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;") : nullptr;
+                jstring label = env->NewStringUTF("text");
+                jstring value = env->NewStringUTF(text ? text : "");
+                jobject clip = plain ? env->CallStaticObjectMethod(clipClass, plain, label, value) : nullptr;
+                bool ok = false;
+                if (clip && !thrown(env))
+                {
+                    jclass managerClass = env->GetObjectClass(manager);
+                    jmethodID set = env->GetMethodID(managerClass, "setPrimaryClip", "(Landroid/content/ClipData;)V");
+                    if (set)
+                    {
+                        env->CallVoidMethod(manager, set, clip);
+                        ok = !thrown(env);
+                    }
+                    env->DeleteLocalRef(managerClass);
+                    env->DeleteLocalRef(clip);
+                }
+                thrown(env);
+                env->DeleteLocalRef(value);
+                env->DeleteLocalRef(label);
+                if (clipClass)
+                {
+                    env->DeleteLocalRef(clipClass);
+                }
+                env->DeleteLocalRef(manager);
+                return ok;
             }
 
             bool setOrientation(int way) override
@@ -582,9 +1003,11 @@ namespace nx
                     break;
                 case APP_CMD_LOST_FOCUS:
                     m_focused = false;
+                    letGo();
                     break;
                 case APP_CMD_PAUSE:
                     m_paused = true;
+                    letGo();
                     // Not while behind another app: the engine tells it again when it next changes.
                     if (m_phoneBuzzing)
                     {
@@ -660,7 +1083,13 @@ namespace nx
                     m_input.mouseX = m_input.touches[0].x;
                     m_input.mouseY = m_input.touches[0].y;
                 }
-                m_input.mouseButtons[0] = m_input.touchCount > 0;
+                // Down while a finger is (one lifted already, kept for the frame, isn't: the button keeps its own).
+                bool held = false;
+                for (u32 t = 0; t < m_input.touchCount; t++)
+                {
+                    held = held || !m_input.touches[t].letGo;
+                }
+                m_input.pressButton(0, held);
                 m_input.hasMouse = true;
                 return 1;
             }
@@ -692,10 +1121,7 @@ namespace nx
                     return 0;
                 }
                 const Key key = keyOf(code);
-                if (key != Key::None)
-                {
-                    m_input.keys[static_cast<size_t>(key)] = down;
-                }
+                m_input.press(key, down);
                 bool typed = false;
                 if (down)
                 {
@@ -785,6 +1211,17 @@ namespace nx
                 return nullptr;
             }
 
+            // Key and button ups go elsewhere while another app has focus, so nothing may stay held. Pad buttons are kept
+            // from their events, not read each frame, so they are let go too.
+            void letGo()
+            {
+                m_input.releaseAll();
+                for (Gamepad& pad : m_input.pads)
+                {
+                    pad.buttons = 0;
+                }
+            }
+
             static void setButton(Gamepad& pad, Button button, bool down, u32&)
             {
                 const u32 bit = 1u << static_cast<u32>(button);
@@ -801,6 +1238,11 @@ namespace nx
             jobject m_phoneVibrator = nullptr;   // a global reference, kept
             bool m_phoneBuzzing = false;
             bool m_askedToListen = false;   // the player, for the microphone: once a run
+            bool m_askedToNotify = false;   // and for notices
+            u32 m_notices = 0;
+            jobject m_voice = nullptr;      // TextToSpeech, once something is said
+            std::string m_toSay;            // waiting for its engine to be ready
+            u32 m_sayTries = 0;
             jclass m_keyEventClass = nullptr;   // a global reference, kept
             jmethodID m_keyEventMake = nullptr, m_keyEventChar = nullptr;
             SleepHandler m_sleep = nullptr;

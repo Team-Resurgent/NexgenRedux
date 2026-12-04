@@ -1,4 +1,5 @@
 #include "platform/machines.h"
+#include "platform/posix/spawn.h"
 
 #include <pwd.h>
 #include <stdio.h>
@@ -30,34 +31,6 @@ namespace nx::linux_
             fclose(f);
             line[strcspn(line, "\r\n")] = 0;
             return line;
-        }
-
-        // Started on its own: a child that starts it and goes at once, so nothing is left waiting to be reaped.
-        bool start(std::vector<std::string> words)
-        {
-            std::vector<char*> argv;
-            for (std::string& w : words)
-            {
-                argv.push_back(w.data());
-            }
-            argv.push_back(nullptr);
-            const pid_t child = fork();
-            if (child < 0)
-            {
-                return false;
-            }
-            if (child == 0)
-            {
-                if (fork() == 0)
-                {
-                    setsid();
-                    execvp(argv[0], argv.data());
-                }
-                _exit(0);
-            }
-            int status = 0;
-            waitpid(child, &status, 0);
-            return true;
         }
 
         // The first battery the kernel knows of.
@@ -129,7 +102,7 @@ namespace nx::linux_
         }
     }
 
-    bool open(const char* what) { return start({ "xdg-open", what }); }
+    bool open(const char* what) { return posix::runAway({ "xdg-open", what }); }
 
     bool run(const char* program, const char* arguments)
     {
@@ -151,7 +124,7 @@ namespace nx::linux_
             }
             at = end;
         }
-        return start(words);
+        return posix::runAway(words);
     }
 
     int battery()

@@ -135,6 +135,9 @@ namespace nx
         bool xmvDone(void* film);
         float xmvDuration(void* film);
         float xmvFramerate(void* film);   // frames a second, as the film says
+        // What draws the films that are open into their pictures: called at the start of each frame, before anything
+        // else is drawn. Set once, as the first film opens.
+        void setDrawFilms(void (*draw)());
 
         // A player's avatar, drawn by the system's own renderer over the whole picture this frame, in a rectangle of the
         // screen in pixels: its whole body (0), head (1), or head and shoulders (2). Asked for each frame it is to be

@@ -1,4 +1,5 @@
 #include "ui/ui.h"
+#include "base/utf8.h"
 
 #include <string.h>
 
@@ -18,29 +19,6 @@ namespace nx
         const char* const kPageNames[] = { "#+=", "\xC3\xA0\xC3\xA9\xC3\xB6", "abc" };
 
         enum Special : int { kShift = -1, kPage = -2, kSpace = -3, kBack = -4, kDone = -5, kLeft = -6, kRight = -7 };
-
-        u32 decode(const char*& p)
-        {
-            const u8 first = static_cast<u8>(*p++);
-            if (first < 0x80 || *p == 0)
-            {
-                return first;
-            }
-            return ((first & 0x1F) << 6) | (static_cast<u8>(*p++) & 0x3F);
-        }
-
-        void encode(u32 code, char (&out)[4])
-        {
-            if (code < 0x80)
-            {
-                out[0] = static_cast<char>(code);
-                out[1] = 0;
-                return;
-            }
-            out[0] = static_cast<char>(0xC0 | (code >> 6));
-            out[1] = static_cast<char>(0x80 | (code & 0x3F));
-            out[2] = 0;
-        }
 
         u32 upper(u32 code)
         {
@@ -113,8 +91,8 @@ namespace nx
         {
             return;
         }
-        char bytes[4];
-        encode(code, bytes);
+        char bytes[5];
+        bytes[utf8Put(bytes, code)] = 0;
         w->caret = w->caret < w->text.size() ? w->caret : static_cast<u32>(w->text.size());
         w->text.insert(w->caret, bytes);
         w->caret += static_cast<u32>(strlen(bytes));
@@ -227,10 +205,10 @@ namespace nx
             row->justify = UiPlace::Center;
             while (*p)
             {
-                u32 code = decode(p);
+                u32 code = utf8Next(p);
                 code = ui.m_shift ? upper(code) : code;
-                char label[4];
-                encode(code, label);
+                char label[5];
+                label[utf8Put(label, code)] = 0;
                 add(*row, label, static_cast<int>(code), field.numeric ? 110.0f : 72.0f, 0);
             }
             row->release();

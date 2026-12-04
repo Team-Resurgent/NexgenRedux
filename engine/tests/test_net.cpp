@@ -517,6 +517,17 @@ NX_TEST(webAnswersAreRead)
     NX_EXPECT(!chunked->failed() && chunked->text() == "hello, world");
     chunked->release();
 
+    // Pieces read as they are, not by how the answer ends: one that ends as the last would, and lines after the last.
+    Request* trailed = ask(net, server.url("/"));
+    server.answer(*trailed, "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n6\r\nxyz0\r\n\r\n0\r\nx-sum: 1\r\n\r\n");
+    NX_EXPECT(!trailed->failed() && trailed->text() == std::string("xyz0\r\n"));
+    trailed->release();
+
+    Request* unfinished = ask(net, server.url("/"));
+    server.answer(*unfinished, "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n");
+    NX_EXPECT(unfinished->failed());
+    unfinished->release();
+
     Request* missing = ask(net, server.url("/none"));
     server.answer(*missing, "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\nnone");
     NX_EXPECT(!missing->failed() && missing->status() == 404);

@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include "platform/windows/wide.h"
+
 #include <stdio.h>
 
 // Windows on a desktop: its shell, its battery, its look and its clipboard.
@@ -11,24 +13,6 @@ namespace nx::windows
 {
     namespace
     {
-        std::wstring wide(const char* text)
-        {
-            const int length = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
-            std::wstring out(length > 0 ? static_cast<size_t>(length) : 1u, L'\0');
-            MultiByteToWideChar(CP_UTF8, 0, text, -1, out.data(), length);
-            out.resize(wcslen(out.c_str()));
-            return out;
-        }
-
-        std::string narrow(const wchar_t* text)
-        {
-            const int length = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
-            std::string out(length > 0 ? static_cast<size_t>(length) : 1u, '\0');
-            WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), length, nullptr, nullptr);
-            out.resize(strlen(out.c_str()));
-            return out;
-        }
-
         bool shell(const wchar_t* verb, const wchar_t* file, const wchar_t* parameters)
         {
             return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, verb, file, parameters, nullptr, SW_SHOWNORMAL)) > 32;

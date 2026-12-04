@@ -1,4 +1,4 @@
-#include "platform/platform.h"
+#include "platform/xdk/platform_xdk.h"
 #include "base/log.h"
 
 #include "platform/machines.h"
@@ -21,14 +21,15 @@ namespace nx
             OutputDebugStringA(line);
         }
 
-        class PlatformXbox360 final : public Platform
+        class PlatformXbox360 final : public PlatformXdk
         {
         public:
+            // Saves go beside the title until the package on the hard disk is open.
+            PlatformXbox360() : PlatformXdk("game:\\media", "game:\\saves", kAnySize) {}
+
             bool init()
             {
                 setLogSink(debugSink);
-                QueryPerformanceFrequency(&m_frequency);
-                QueryPerformanceCounter(&m_start);
                 mountSaves();
                 return true;
             }
@@ -82,7 +83,7 @@ namespace nx
             }
 
             // What is written is kept once the package is flushed.
-            void keep()
+            void savesChanged() override
             {
                 if (m_mounted)
                 {
@@ -101,6 +102,7 @@ namespace nx
                     m_input.pads[i] = readPad(i);
                     m_input.namePad(i, m_input.pads[i].connected ? "Xbox 360 controller" : "");
                 }
+                m_input.settle();
                 readKeyboard();
                 return true;
             }
@@ -141,10 +143,7 @@ namespace nx
                     const bool up = (stroke.Flags & XINPUT_KEYSTROKE_KEYUP) != 0;
                     xbox360::noteKeystroke(stroke.Flags);
                     const Key key = keyOf(stroke.VirtualKey);
-                    if (key != Key::None)
-                    {
-                        m_input.keys[static_cast<size_t>(key)] = !up;
-                    }
+                    m_input.press(key, !up);
                     if (!up && stroke.Unicode)
                     {
                         m_input.type(stroke.Unicode);
@@ -162,147 +161,12 @@ namespace nx
 
             const InputState& input() const override { return m_input; }
 
-            double seconds() override
-            {
-                LARGE_INTEGER now;
-                QueryPerformanceCounter(&now);
-                return static_cast<double>(now.QuadPart - m_start.QuadPart) / static_cast<double>(m_frequency.QuadPart);
-            }
-
-            void sleep(double seconds) override { Sleep(static_cast<DWORD>(seconds * 1000.0)); }
-
-            bool readFile(const char* path, FileData& out, MemTag tag) override
-            {
-                char full[260];
-                if (!mediaPath(path, "", full))
-                {
-                    return false;
-                }
-                return readWhole(full, out, tag, true);
-            }
-
-            // When it was last written, so that live reload sees a script copied over the network.
-            u64 fileTime(const char* path) override
-            {
-                char full[260];
-                WIN32_FILE_ATTRIBUTE_DATA data;
-                if (!mediaPath(path, "", full) || !GetFileAttributesExA(full, GetFileExInfoStandard, &data))
-                {
-                    return 0;
-                }
-                return (static_cast<u64>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
-            }
-
-            bool loadSave(const char* name, FileData& out) override
-            {
-                char full[96];
-                return savePath(name, "sav", full) && readWhole(full, out, MemTag::General, false);
-            }
-
-            bool writeSave(const char* name, const void* data, size_t size) override
-            {
-                char full[96];
-                char fresh[96];
-                if (!savePath(name, "sav", full) || !savePath(name, "new", fresh))
-                {
-                    return false;
-                }
-                const HANDLE file = CreateFileA(fresh, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-                if (file == INVALID_HANDLE_VALUE)
-                {
-                    NX_ERROR("cannot save %s (%lu)", name, static_cast<unsigned long>(GetLastError()));
-                    return false;
-                }
-                DWORD written = 0;
-                const bool ok = WriteFile(file, data, static_cast<DWORD>(size), &written, nullptr) && written == size;
-                CloseHandle(file);
-                if (!ok)
-                {
-                    return false;
-                }
-                DeleteFileA(full);
-                const bool moved = MoveFileA(fresh, full) != 0;
-                keep();
-                return moved;
-            }
-
-            void removeSave(const char* name) override
-            {
-                char full[96];
-                if (savePath(name, "sav", full))
-                {
-                    DeleteFileA(full);
-                    keep();
-                }
-            }
-
-            void listSaves(const char* prefix, FolderCallback callback, void* user) override
-            {
-                char full[260];
-                if (snprintf(full, sizeof(full), "%s\\%s*", m_saves, prefix) >= static_cast<int>(sizeof(full)))
-                {
-                    return;
-                }
-                WIN32_FIND_DATA found;
-                const HANDLE search = FindFirstFile(full, &found);
-                if (search == INVALID_HANDLE_VALUE)
-                {
-                    return;
-                }
-                do
-                {
-                    std::string name;
-                    if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 && isSave(found.cFileName, prefix, name))
-                    {
-                        callback(name.c_str(), user);
-                    }
-                } while (FindNextFile(search, &found));
-                FindClose(search);
-            }
-
-            u64 saveTime(const char* name) override
-            {
-                char full[96];
-                WIN32_FILE_ATTRIBUTE_DATA data;
-                if (!savePath(name, "sav", full) || !GetFileAttributesExA(full, GetFileExInfoStandard, &data))
-                {
-                    return 0;
-                }
-                return secondsOfFileTime((static_cast<u64>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime);
-            }
-
             bool setSaveFolder(const char* path) override
             {
-                m_saves = path;
                 CreateDirectoryA(path, nullptr);
-                return true;
+                return PlatformXdk::setSaveFolder(path);
             }
 
-            void list(const char* path, bool folders, FolderCallback callback, void* user) override
-            {
-                char full[260];
-                if (!mediaPath(path, "\\*", full))
-                {
-                    return;
-                }
-                WIN32_FIND_DATA found;
-                const HANDLE search = FindFirstFile(full, &found);
-                if (search == INVALID_HANDLE_VALUE)
-                {
-                    return;
-                }
-                do
-                {
-                    if (((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) == folders && found.cFileName[0] != '.')
-                    {
-                        callback(found.cFileName, user);
-                    }
-                } while (FindNextFile(search, &found));
-                FindClose(search);
-            }
-
-            u64 totalMemory() override { return memory().dwTotalPhys; }
-            u64 freeMemory() override { return memory().dwAvailPhys; }
             float refreshRate() override
             {
                 XVIDEO_MODE mode = {};
@@ -311,17 +175,6 @@ namespace nx
             }
             const char* name() const override { return "Xbox 360"; }
             u32 processors() override { return 6; }   // three cores of two threads
-            bool localTime(u32& hour, u32& minute, u32& second) override
-            {
-                // As the dashboard's clock and time zone are set.
-                SYSTEMTIME t;
-                GetLocalTime(&t);
-                hour = t.wHour;
-                minute = t.wMinute;
-                second = t.wSecond;
-                return true;
-            }
-
 
             std::string locale() override
             {
@@ -331,60 +184,6 @@ namespace nx
             }
 
         private:
-            static bool readWhole(const char* full, FileData& out, MemTag tag, bool complain)
-            {
-                const HANDLE file = CreateFileA(full, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-                if (file == INVALID_HANDLE_VALUE)
-                {
-                    if (complain)
-                    {
-                        NX_ERROR("cannot open %s (%lu)", full, static_cast<unsigned long>(GetLastError()));
-                    }
-                    return false;
-                }
-                const DWORD size = GetFileSize(file, nullptr);
-                u8* data = size != 0xFFFFFFFF ? static_cast<u8*>(memAlloc(static_cast<size_t>(size) + 1, tag)) : nullptr;
-                DWORD read = 0;
-                const bool ok = data && ReadFile(file, data, size, &read, nullptr) && read == size;
-                CloseHandle(file);
-                if (!ok)
-                {
-                    NX_ERROR("cannot read %s", full);
-                    memFree(data);
-                    return false;
-                }
-                out.take(data, size);
-                return true;
-            }
-
-            bool savePath(const char* name, const char* ending, char (&full)[96]) const
-            {
-                return snprintf(full, sizeof(full), "%s\\%s.%s", m_saves, name, ending) < static_cast<int>(sizeof(full));
-            }
-
-            static MEMORYSTATUS memory()
-            {
-                MEMORYSTATUS status = {};
-                status.dwLength = sizeof(status);
-                GlobalMemoryStatus(&status);
-                return status;
-            }
-
-            static bool mediaPath(const char* path, const char* suffix, char (&full)[260])
-            {
-                const int length = snprintf(full, sizeof(full), "game:\\media\\%s%s", path, suffix);
-                if (length < 0 || length >= static_cast<int>(sizeof(full)))
-                {
-                    NX_ERROR("path too long: %s", path);
-                    return false;
-                }
-                for (char* c = full; *c; c++)
-                {
-                    *c = *c == '/' ? '\\' : *c;
-                }
-                return true;
-            }
-
             static Gamepad readPad(DWORD index)
             {
                 Gamepad pad;
@@ -425,11 +224,8 @@ namespace nx
                 return pad;
             }
 
-            const char* m_saves = "game:\\saves";
             u32 m_device = 1;
             bool m_mounted = false;
-            LARGE_INTEGER m_frequency = {};
-            LARGE_INTEGER m_start = {};
             InputState m_input;
         };
     }

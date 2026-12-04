@@ -6,11 +6,12 @@ name: Engine
 # VERSION, at the top: a push to main that brings a version with no release yet tags it (v1.0.2) and makes
 # its release, with the commits since the version before as its notes. A push to main with the same version
 # again moves its tag to the new build and replaces its packages, as does a tag pushed for a version
-# whose release is already made.
+# whose release is already made. A push to a version branch (1.0.4) is built and tested the same way, but
+# makes no release.
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "[0-9]+.[0-9]+.[0-9]+" ]
     tags: [ "v*" ]
     paths: [ "engine/**", "NexgenRedux-Media", "VERSION", ".github/workflows/engine.yml" ]
   pull_request:
@@ -21,9 +22,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+# A newer push to the same branch cancels the builds still running for the one before. That is set on each
+# build job rather than here, so that a release already uploading is never cancelled halfway: the release
+# job has its own group, which waits instead.
 
 jobs:
   desktop:
@@ -31,20 +32,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: windows-x64, os: windows-latest }
-          - { name: windows-arm64, os: windows-11-arm }
-          - { name: linux-x64, os: ubuntu-22.04, options: "'-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc'" }
-          - { name: macos-arm64, os: macos-latest }
-          - { name: macos-x64, os: macos-15-intel }
+          - { name: windows-x64, os: windows-latest, preset: windows }
+          - { name: windows-arm64, os: windows-11-arm, preset: windows }
+          - { name: linux-x64, os: ubuntu-22.04, preset: linux, options: "'-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc'" }
+          - { name: macos-arm64, os: macos-latest, preset: macos }
+          - { name: macos-x64, os: macos-15-intel, preset: macos }
 
     name: ${{ matrix.name }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-desktop-${{ matrix.name }}
+      cancel-in-progress: true
     runs-on: ${{ matrix.os }}
+    # Built with engine/CMakePresets.json's presets, as on a desktop, so the two stay the same.
+    env:
+      BUILD: engine/build/${{ matrix.preset }}
     defaults:
       run:
         shell: bash
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
       with:
         submodules: true
 
@@ -53,26 +60,29 @@ jobs:
       run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libx11-dev libgl-dev xvfb libgl1-mesa-dri
 
     - name: Configure
-      run: cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.options }}
+      working-directory: engine
+      run: cmake --preset ${{ matrix.preset }} ${{ matrix.options }}
 
     - name: Build
-      run: cmake --build build --config Release --parallel 4
+      working-directory: engine
+      run: cmake --build --preset ${{ matrix.preset }} --parallel 4
 
     - name: Test
-      run: ctest --test-dir build -C Release --output-on-failure --timeout 300
+      working-directory: engine
+      run: ctest --preset ${{ matrix.preset }} --timeout 300
 
     # With a real window and GPU driver, though a software one.
     - name: Draw every screen
       if: runner.os == 'Linux'
-      run: xvfb-run -a -s "-screen 0 1280x720x24" build/showcase/nexgen --hidden --tour 1
+      run: xvfb-run -a -s "-screen 0 1280x720x24" "$BUILD/showcase/nexgen" --hidden --tour 1
 
     # Through the VS Code extension, as VS Code would: a breakpoint, stepping, and what the scripts hold.
     - name: Debug a script
       if: runner.os != 'macOS'
       run: |
         case "$RUNNER_OS" in
-          Windows) node engine/tools/vscode/test.js build/showcase/Release/nexgen.exe build/showcase/Release/media ;;
-          Linux)   xvfb-run -a -s "-screen 0 1280x720x24" node engine/tools/vscode/test.js build/showcase/nexgen build/showcase/media ;;
+          Windows) node engine/tools/vscode/test.js "$BUILD/showcase/Release/nexgen.exe" "$BUILD/showcase/Release/media" ;;
+          Linux)   xvfb-run -a -s "-screen 0 1280x720x24" node engine/tools/vscode/test.js "$BUILD/showcase/nexgen" "$BUILD/showcase/media" ;;
         esac
 
     - name: Package
@@ -80,9 +90,9 @@ jobs:
         package="Nexgen-${{ matrix.name }}"
         mkdir -p "dist/$package"
         case "$RUNNER_OS" in
-          Windows) cp -r build/showcase/Release/nexgen.exe build/showcase/Release/media "dist/$package/" ;;
-          Linux)   cp -r build/showcase/nexgen build/showcase/media "dist/$package/" ;;
-          macOS)   cp -R build/showcase/nexgen.app "dist/$package/Nexgen.app"
+          Windows) cp -r "$BUILD/showcase/Release/nexgen.exe" "$BUILD/showcase/Release/media" "dist/$package/" ;;
+          Linux)   cp -r "$BUILD/showcase/nexgen" "$BUILD/showcase/media" "dist/$package/" ;;
+          macOS)   cp -R "$BUILD/showcase/nexgen.app" "dist/$package/Nexgen.app"
                    codesign --force --deep --sign - "dist/$package/Nexgen.app" ;;
         esac
         # The demos have to be there, not just the program.
@@ -94,7 +104,7 @@ jobs:
           macOS)   ditto -c -k --keepParent "$package" "$package.zip" ;;
         esac
 
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
       with:
         name: Nexgen-${{ matrix.name }}
         path: |
@@ -108,25 +118,28 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: windows-x64, os: windows-latest, rid: win-x64 }
-          - { name: windows-arm64, os: windows-11-arm, rid: win-arm64 }
-          - { name: linux-x64, os: ubuntu-22.04, rid: linux-x64, options: "'-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc'" }
-          - { name: linux-arm64, os: ubuntu-22.04-arm, rid: linux-arm64, options: "'-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc'" }
-          - { name: macos-arm64, os: macos-latest, rid: osx-arm64 }
-          - { name: macos-x64, os: macos-15-intel, rid: osx-x64 }
+          - { name: windows-x64, os: windows-latest, rid: win-x64, preset: windows }
+          - { name: windows-arm64, os: windows-11-arm, rid: win-arm64, preset: windows }
+          - { name: linux-x64, os: ubuntu-22.04, rid: linux-x64, preset: linux, options: "'-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc'" }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, rid: linux-arm64, preset: linux, options: "'-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc'" }
+          - { name: macos-arm64, os: macos-latest, rid: osx-arm64, preset: macos }
+          - { name: macos-x64, os: macos-15-intel, rid: osx-x64, preset: macos }
 
     name: cook-${{ matrix.name }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-cook-${{ matrix.name }}
+      cancel-in-progress: true
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
       with:
         submodules: true
 
-    - uses: actions/setup-dotnet@v5
+    - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1   # v5.4.0
       with:
         dotnet-version: 10.0.x
 
@@ -135,16 +148,17 @@ jobs:
       run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libx11-dev libgl-dev
 
     - name: Build the tool
+      working-directory: engine
       run: |
-        cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.options }}
-        cmake --build build --config Release --target cook --parallel 4
+        cmake --preset ${{ matrix.preset }} ${{ matrix.options }}
+        cmake --build --preset ${{ matrix.preset }} --target cook --parallel 4
 
     - name: Build the window
       run: dotnet publish engine/tools/cook-ui -c Release -r ${{ matrix.rid }} -o build-ui
 
     - name: Try it
       run: |
-        cook="$(find build -name cook.exe -o -name cook -type f -perm -u+x | head -1)"
+        cook="$(find engine/build/${{ matrix.preset }} -name cook.exe -o -name cook -type f -perm -u+x | head -1)"
         "$cook" --version
         printf 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n' > one.obj
         "$cook" one.obj
@@ -178,7 +192,7 @@ jobs:
           macOS)   ditto -c -k --keepParent "$package" "$package.zip" ;;
         esac
 
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
       with:
         name: Nexgen-cook-${{ matrix.name }}
         path: |
@@ -193,14 +207,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Windows generic calls, os: windows-latest, options: "-DNX_SCRIPT_GENERIC=ON" }
-          - { name: Linux sanitizer, os: ubuntu-latest, options: "-DCMAKE_C_FLAGS=-fsanitize=address -DCMAKE_CXX_FLAGS=-fsanitize=address" }
+          - { name: Windows generic calls, os: windows-latest, preset: windows, options: "-DNX_SCRIPT_GENERIC=ON" }
+          - { name: Linux sanitizer, os: ubuntu-latest, preset: linux, options: "-DCMAKE_C_FLAGS=-fsanitize=address -DCMAKE_CXX_FLAGS=-fsanitize=address" }
 
     name: ${{ matrix.name }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-variants-${{ matrix.name }}
+      cancel-in-progress: true
     runs-on: ${{ matrix.os }}
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
       with:
         submodules: true
 
@@ -209,24 +226,30 @@ jobs:
       run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libx11-dev libgl-dev
 
     - name: Configure
-      run: cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.options }}
+      working-directory: engine
+      run: cmake --preset ${{ matrix.preset }} ${{ matrix.options }}
 
     - name: Build
-      run: cmake --build build --config Release --parallel 4
+      working-directory: engine
+      run: cmake --build --preset ${{ matrix.preset }} --parallel 4
 
     - name: Test
-      run: ctest --test-dir build -C Release --output-on-failure --timeout 300
+      working-directory: engine
+      run: ctest --preset ${{ matrix.preset }} --timeout 300
 
   xboxog:
     name: xbox-og
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-xboxog
+      cancel-in-progress: true
     runs-on: windows-latest
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
       with:
         submodules: true
 
-    - uses: actions/setup-dotnet@v5
+    - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1   # v5.4.0
       with:
         dotnet-version: 8.0.x
 
@@ -262,7 +285,7 @@ jobs:
         test "$(find "dist/$package" -path '*media/showcase/*/main.as' | wc -l)" -ge 20
         cd dist && 7z a -bso0 "$package.zip" "$package"
 
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
       with:
         name: Nexgen-xbox-og
         path: |
@@ -272,10 +295,13 @@ jobs:
 
   uwp:
     name: uwp-x64
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-uwp
+      cancel-in-progress: true
     runs-on: windows-latest
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
       with:
         submodules: true
 
@@ -305,7 +331,7 @@ jobs:
         if ($demos -lt 20) { throw "only $demos demos in the package" }
         Compress-Archive "dist/$package" "dist/$package.zip"
 
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
       with:
         name: Nexgen-uwp-x64
         path: dist/*.zip
@@ -315,21 +341,40 @@ jobs:
   # with the media into an APK signed with a debug key made for this build.
   android:
     name: android-arm64
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-android
+      cancel-in-progress: true
     runs-on: ubuntu-latest
+    env:
+      NDK: 27.2.12479018
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
       with:
         submodules: true
 
     - name: Install Ninja
       run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
 
+    # The NDK named here (r27c), not whichever the runner has that week: kept between runs, installed once.
+    - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25   # v5.1.0
+      id: ndk
+      with:
+        path: ${{ runner.temp }}/android-sdk/ndk/${{ env.NDK }}
+        key: ndk-${{ env.NDK }}-${{ runner.os }}-${{ runner.arch }}
+
+    - name: Install the NDK
+      if: steps.ndk.outputs.cache-hit != 'true'
+      run: |
+        sdk="$RUNNER_TEMP/android-sdk"
+        sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        yes | "$sdkmanager" --sdk_root="$sdk" --licenses > /dev/null || true
+        "$sdkmanager" --sdk_root="$sdk" --install "ndk;$NDK" > /dev/null
+
     - name: Build
       working-directory: engine
-      # The runner's newest NDK is in its own environment, which env. here doesn't see.
       run: |
-        export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+        export ANDROID_NDK_HOME="$RUNNER_TEMP/android-sdk/ndk/$NDK"
         test -f "$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
         cmake --preset android
         cmake --build --preset android --parallel 4 --target showcase
@@ -340,7 +385,7 @@ jobs:
         python3 engine/tools/make_apk.py engine/build/android/libnexgen.so NexgenRedux-Media/media dist/Nexgen-android-arm64.apk
         test "$(python3 -c "import zipfile; print(sum(1 for n in zipfile.ZipFile('dist/Nexgen-android-arm64.apk').namelist() if n.startswith('assets/media/showcase/') and n.endswith('/main.as')))")" -ge 20
 
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
       with:
         name: Nexgen-android-arm64
         path: dist/*.apk
@@ -350,19 +395,33 @@ jobs:
   # the media packed beside it. Served from any web server: nexgen.html, .js, .wasm and .data.
   web:
     name: web
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-web
+      cancel-in-progress: true
     runs-on: ubuntu-latest
+    env:
+      EMSCRIPTEN: 7.0.1
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
       with:
         submodules: true
+
+    # emsdk at the tag of the Emscripten it installs (the version the web preset names), kept between runs.
+    - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25   # v5.1.0
+      id: emsdk
+      with:
+        path: ${{ runner.temp }}/emsdk
+        key: emsdk-${{ env.EMSCRIPTEN }}-${{ runner.os }}-${{ runner.arch }}
 
     - name: Install Ninja and Emscripten
       run: |
         sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
-        git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
-        "$RUNNER_TEMP/emsdk/emsdk" install 7.0.1
-        "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.1
+        if [ ! -x "$RUNNER_TEMP/emsdk/emsdk" ]; then
+          git clone --depth 1 --branch "$EMSCRIPTEN" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSCRIPTEN"
+        fi
+        "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSCRIPTEN"
 
     - name: Build
       working-directory: engine
@@ -378,7 +437,7 @@ jobs:
         cd dist && zip -qr Nexgen-web.zip Nexgen-web
         test "$(stat -c %s Nexgen-web/nexgen.data)" -gt 1000000
 
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
       with:
         name: Nexgen-web
         path: dist/*.zip
@@ -387,10 +446,13 @@ jobs:
   # The extension that debugs scripts in VS Code, packed to be installed.
   vscode:
     name: vscode
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-vscode
+      cancel-in-progress: true
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
 
     - name: Check and pack
       run: |
@@ -401,7 +463,7 @@ jobs:
         python3 engine/tools/vscode/package.py dist/Nexgen-vscode.vsix
         python3 -c "import zipfile; names = zipfile.ZipFile('dist/Nexgen-vscode.vsix').namelist(); assert 'extension/extension.js' in names and 'extension.vsixmanifest' in names, names"
 
-    - uses: actions/upload-artifact@v5
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
       with:
         name: Nexgen-vscode
         path: dist/*.vsix
@@ -410,17 +472,22 @@ jobs:
   release:
     name: Release
     needs: [ desktop, cook, variants, xboxog, uwp, android, web, vscode ]
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    # Only main and v* tags make releases; a version branch is only built and tested.
+    if: (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    # Never cancelled once it has started: a newer push's release waits for it to finish.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-release
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
       with:
         fetch-depth: 0    # every commit and tag, for the notes of a version
 
-    - uses: actions/download-artifact@v5
+    - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0   # v5.0.0
       with:
         path: dist
         pattern: Nexgen-*

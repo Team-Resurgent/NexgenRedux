@@ -812,7 +812,7 @@ A region may come from a file, or be made up from its numbers so that it is the 
 | `sphere`, `cube`, `capsule`, `colliderAt`, `group`, `hits`, `wall` | Its collider |
 | `mass`, `friction`, `bounce`, `gravity`, `drag`, `walker` | How it moves |
 | `exact` | Every triangle of its model is its collider |
-| `convex` | `true`, or `[corners, pieces]`: hulls round what it looks like, as `convex` |
+| `convex` | `true`, or `[corners, pieces, follow]`: hulls round what it looks like, as `convex` |
 | `moves`, `seconds`, `pathTime` | It goes that far and back again, for ever, and takes walkers along |
 | `sound`, `reach`, `volume` | Something to hear from where it is, over and over |
 | `behaviour` | A class in the script |
@@ -1910,6 +1910,13 @@ player chose is downloaded; files dropped on the page, notices and the clipboard
 microphones listed are the browser's, by their names once the player has let the page use the microphone. A page runs
 on one thread, so the script's threads take turns with the game, a few milliseconds each frame: a thread that loops or
 sleeps lets the game draw between its turns, and `join` waits as before.
+
+On the network, a page has only what the browser gives it. `Net::get`, `Net::post` and `WebSocket` work, the browser
+asking for them: what comes is there between frames, as elsewhere. A server must let pages from other sites ask (CORS), and
+a page served over https can't reach http:// or ws://, but for `localhost`. A WebSocket's messages are sent as text, or as
+bytes if they aren't UTF-8. Rooms, meeting places, `Connection`, `Datagrams` and FTP need sockets, which a page hasn't:
+they return false and say why in the log. A picture asked for by its web address isn't loaded either, as a page can't
+wait for it; `Net::get` can ask.
 
 A screen played with a pad can have one drawn on a touch device where none is connected: a d-pad on the left, A, B, X
 and Y on the right, the shoulders above them, and Back and Start low in the middle, faintly over the game. What is touched

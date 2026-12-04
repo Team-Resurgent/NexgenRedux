@@ -1,4 +1,5 @@
 #include "scene/space.h"
+#include "base/math.h"
 #include "scene/world.h"
 #include "assets/assets.h"
 #include "assets/model.h"
@@ -36,8 +37,6 @@ namespace nx
                 return static_cast<float>(state >> 8) / 16777216.0f;
             }
         };
-
-        float clampFloat(float v, float low, float high) { return v < low ? low : v > high ? high : v; }
 
         u8 byte(float v) { return static_cast<u8>(clampFloat(v, 0, 1) * 255 + 0.5f); }
     }
@@ -87,7 +86,7 @@ namespace nx
     {
         const Vec3 n = normalAt(x, z);
         gpu::Color c = landColor(heightAt(x, z), n, x, z);
-        const int ix = static_cast<int>(floorf(x / m_landSpacing + 0.5f)), iz = static_cast<int>(floorf(z / m_landSpacing + 0.5f));
+        const int ix = static_cast<int>(floorf(x / m_shape.spacing + 0.5f)), iz = static_cast<int>(floorf(z / m_shape.spacing + 0.5f));
         if (const u8* paint = painted(ix, iz))
         {
             const float t = static_cast<float>(paint[3]) / 255;
@@ -115,7 +114,7 @@ namespace nx
         const u32 detail = cell.tier ? (kModelDetails > 1 ? 1 : 0) : 0;
         Dice dice = { mixBits(static_cast<u32>(cell.x) * 73856093u ^ static_cast<u32>(cell.z) * 19349663u) };
         const u32 tries = static_cast<u32>(m_grassDensity * kCell * kCell * (cell.tier ? 0.45f : 1.0f));
-        const gpu::Color middle = m_landColors[1];
+        const gpu::Color middle = m_shape.colors[1];
         MeshData d;
         cell.low = 1e9f;
         cell.high = -1e9f;
@@ -125,7 +124,7 @@ namespace nx
             const float turn = dice.next() * 6.2832f, size = 0.55f + dice.next() * 0.5f, keep = dice.next();
             const float wx = static_cast<float>(cell.x) * kCell + lx, wz = static_cast<float>(cell.z) * kCell + lz;
             const float y = heightAt(wx, wz);
-            if (y < -9e5f || (m_hasWater && y < m_water + 0.1f) || normalAt(wx, wz).y < 0.82f)
+            if (y < -9e5f || m_waters.under(y, -0.1f) || normalAt(wx, wz).y < 0.82f)
             {
                 continue;
             }
@@ -321,16 +320,18 @@ namespace nx
     // doesn't bleed dark into what is drawn.
     const Space::Impostor* Space::impostorOf(Asset* asset)
     {
-        for (const Impostor& i : m_impostorList)
+        for (Impostor& i : m_impostorList)
         {
             if (i.model == asset)
             {
+                i.seen = m_impostorTick;
                 return i.texture ? &i : nullptr;
             }
         }
         const ModelData* model = asset->model;
         Impostor made = {};
         made.model = asset;
+        made.seen = m_impostorTick;
         m_assets.addRef(asset);
         if (model && !model->weights.count() && model->high.y > model->low.y)
         {
@@ -659,6 +660,35 @@ namespace nx
             }
             m_batches[b].used = false;
             b++;
+        }
+        pruneImpostors();
+    }
+
+    // Pictures of models no longer drawn as pictures go, rather than staying as long as the Space: those of a model
+    // nothing else holds, and those not drawn for a long while. One wanted again is made again.
+    void Space::pruneImpostors()
+    {
+        // Now and then, not every frame.
+        constexpr u32 kEvery = 256, kUnseen = 4096;
+        if ((++m_impostorTick % kEvery) != 0 || m_impostorList.count() == 0)
+        {
+            return;
+        }
+        gpu::Device* device = m_solids ? m_solids->device() : nullptr;
+        for (u32 i = 0; i < m_impostorList.count();)
+        {
+            Impostor& imp = m_impostorList[i];
+            if (imp.model->refs > 1 && m_impostorTick - imp.seen < kUnseen)
+            {
+                i++;
+                continue;
+            }
+            if (device && imp.texture)
+            {
+                device->destroyTexture(imp.texture);
+            }
+            m_assets.release(imp.model);
+            m_impostorList.swapRemove(i);
         }
     }
 

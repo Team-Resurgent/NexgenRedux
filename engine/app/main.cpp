@@ -1,7 +1,7 @@
 #include "assets/assets.h"
 #include "base/thread.h"
 #include "base/endian.h"
-#include "base/json.h"
+#include "base/json_tree.h"
 #include "base/version.h"
 #include "base/log.h"
 #include "bindings/bindings.h"
@@ -49,6 +49,43 @@ namespace
 
     constexpr float kStep = 1.0f / 60.0f;
 
+    // The touch pad's two fonts, kept from frame to frame: each holds a reference, given back when the pad's size
+    // changes and when the program ends.
+    struct TouchPadFont
+    {
+        Asset* asset = nullptr;
+        u32 size = 0;
+    };
+    TouchPadFont g_touchPadFonts[2];
+
+    const Asset* touchPadFont(Assets& assets, u32 which, u32 size)
+    {
+        TouchPadFont& f = g_touchPadFonts[which];
+        if (f.asset == nullptr || f.size != size)
+        {
+            Asset* asset = assets.font("engine/freesans.sfn", size);
+            if (f.asset)
+            {
+                assets.release(f.asset);
+            }
+            f.asset = asset;
+            f.size = size;
+        }
+        return f.asset;
+    }
+
+    void forgetTouchPadFonts(Assets& assets)
+    {
+        for (TouchPadFont& f : g_touchPadFonts)
+        {
+            if (f.asset)
+            {
+                assets.release(f.asset);
+            }
+            f = TouchPadFont();
+        }
+    }
+
     // The pad on a touch screen, over everything the game draws: faint, and brighter where it is held. A, B, X and Y in
     // their usual colours.
     void drawTouchPad(Canvas& canvas, Assets& assets, const TouchPad& pad, float width, float height)
@@ -57,8 +94,8 @@ namespace
         canvas.push();
         canvas.setAlpha(canvas.alpha() * pad.opacity());
         const float u = pad.unit(), line = 0.006f * u;
-        const Asset* font = assets.font("engine/freesans.sfn", static_cast<u32>(0.04f * u));
-        const Asset* small = assets.font("engine/freesans.sfn", static_cast<u32>(0.026f * u));
+        const Asset* font = touchPadFont(assets, 0, static_cast<u32>(0.04f * u));
+        const Asset* small = touchPadFont(assets, 1, static_cast<u32>(0.026f * u));
         const gpu::Color edge = { 1, 1, 1, 0.4f }, fill = { 1, 1, 1, 0.1f }, held = { 1, 1, 1, 0.35f };
         for (u32 i = 0; i < pad.count(); i++)
         {
@@ -590,16 +627,23 @@ namespace
         {
             return game;
         }
-        const char* text = reinterpret_cast<const char*>(file.data);
-        char folder[64] = "", home[64] = "";
-        jsonString(text, "title", game.title, sizeof(game.title));
+        // What was read whole is kept even if the file goes wrong further on.
+        JsonTree tree;
+        tree.parse(reinterpret_cast<const char*>(file.data), file.size);
+        const JsonTree::Value top = tree.root();
+        if (top["title"].isString())
+        {
+            snprintf(game.title, sizeof(game.title), "%s", top["title"].text());
+        }
         // A folder's name alone: nothing above the media, nor in another folder.
         const auto plain = [](const char* name) { return name[0] && name[0] != '.' && !strpbrk(name, "/\\:"); };
-        if (jsonString(text, "folder", folder, sizeof(folder)) && plain(folder))
+        const char* folder = top["folder"].text();
+        if (plain(folder) && strlen(folder) < sizeof(game.folder))
         {
             snprintf(game.folder, sizeof(game.folder), "%s", folder);
         }
-        if (jsonString(text, "home", home, sizeof(home)) && plain(home))
+        const char* home = top["home"].text();
+        if (plain(home) && strlen(home) < sizeof(game.home))
         {
             snprintf(game.home, sizeof(game.home), "%s", home);
         }
@@ -771,6 +815,7 @@ namespace
                     Sleeper& s = *static_cast<Sleeper*>(user);
                     NX_INFO(asleep ? "put to sleep" : "woken");
                     s.screens->sleep(asleep);
+                    s.services->audio->suspend(asleep);   // no sound, and no listening, while away
                     if (asleep)
                     {
                         saveSettings(*s.services, s.ownWindow);
@@ -933,6 +978,11 @@ namespace
                             done = true;
                         }
                     }
+                    else if (seen)
+                    {
+                        // No frame could be begun (a lost device, a window of no size): not at full speed meanwhile.
+                        platform.sleep(0.03);
+                    }
                     host.collectStep();
                     frame++;
                     // No faster than it is seen, as some of it waits for a disk or a network.
@@ -966,6 +1016,7 @@ namespace
             platform.onSleep(nullptr, nullptr);   // the sleeper it was given is gone
             screens.shutdown();
             forgetPointerPicture();
+            forgetTouchPadFonts(assets);
             // No pad goes on shaking after the program has gone.
             for (u32 i = 0; i < kMaxPads; i++)
             {
@@ -977,13 +1028,14 @@ namespace
             audio.shutdown();
             saveSettings(services, ownWindow);
             save.flush();
+            // Web reads are called off first, so trim doesn't sit waiting for a slow server.
+            webStop();
             assets.trim();
             if (ok && assets.stats().inUse)
             {
                 NX_ERROR("%u assets were still held", static_cast<unsigned>(assets.stats().inUse));
                 ok = false;
             }
-            webStop();
             net.shutdown();
             solids.shutdown();
             canvas.shutdown();

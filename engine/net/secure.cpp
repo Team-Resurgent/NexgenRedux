@@ -402,3 +402,12 @@ extern "C"
         return out;
     }
 }
+
+namespace nx
+{
+    bool secureRandom(void* out, size_t size)
+    {
+        size_t got = 0;
+        return mbedtls_hardware_poll(nullptr, static_cast<unsigned char*>(out), size, &got) == 0 && got == size;
+    }
+}

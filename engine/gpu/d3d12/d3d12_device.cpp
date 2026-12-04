@@ -14,6 +14,7 @@
 #include "gpu/gpu.h"
 #include "gpu/d3d12/d3d12_shaders.h"
 #include "gpu/d3d11/shaders/mesh_source.h"
+#include "gpu/common.h"
 #include "gpu/effect_source.h"
 #include "gpu/mesh_uniforms.h"
 #include "base/log.h"
@@ -51,7 +52,6 @@ namespace nx::gpu
         constexpr u32 kNone = 0xFFFFFFFFu;
         constexpr size_t kUploadBytes = 32u * 1024 * 1024;   // a frame's constants, copies and new particles
         constexpr u32 kRingDescriptors = 200000;             // pictures bound in a frame, ten a draw
-        constexpr u32 kBlurs = 5;
         constexpr u32 kSwarms = 16;
         constexpr u32 kFreshMost = 65536;
         constexpr u32 kShadowLayers = 5;   // the sun far, the sun near, a spotlight, a light all round in two
@@ -119,6 +119,7 @@ namespace nx::gpu
             u32 vertexCount = 0, indexCount = 0;
             bool dynamic = false;
             u32 current = 0;   // a dynamic one's part last written
+            u64 written = 0;   // the frame it was last written in
         };
 
         struct TextureSlot
@@ -147,12 +148,6 @@ namespace nx::gpu
             Target state[2][2];
             u32 side = 0, current = 0, next = 0;
             bool used = false;
-        };
-
-        struct SwarmUniforms
-        {
-            float viewProjection[16];
-            float right[4], up[4], colorStart[4], colorEnd[4], light[4], sizes[4], move[4], more[4], fresh[4];
         };
 
         // A heap of descriptors, handed out one at a time.
@@ -253,7 +248,6 @@ namespace nx::gpu
             size_t used = 0;
             ID3D12Resource* stream = nullptr;
             Vertex* streamed = nullptr;
-            std::vector<IUnknown*> garbage;
             // The scene as rays see it this frame, if it was given: its structure, what each thing is, its meshes' buffers.
             ID3D12Resource* scene = nullptr;
             bool traced = false;
@@ -281,6 +275,7 @@ namespace nx::gpu
             {
                 if (m_device == nullptr)
                 {
+                    release(m_factory);   // made before no device was found
                     return;
                 }
                 waitIdle();
@@ -298,9 +293,9 @@ namespace nx::gpu
                 release(m_scratch);
                 release(m_list4);
                 release(m_device5);
+                collectAll();
                 for (Frame& f : m_frames)
                 {
-                    collect(f);
                     release(f.scene);
                     release(f.allocator);
                     if (f.upload)
@@ -313,6 +308,10 @@ namespace nx::gpu
                         f.stream->Unmap(0, nullptr);
                     }
                     release(f.stream);
+                }
+                for (Filling& b : m_filling)
+                {
+                    release(b.staging);
                 }
                 m_buffers.forEach([](BufferSlot& b) { release(b.buffer); });
                 m_meshes.forEach([](MeshSlot& m) { release(m.vertices); release(m.indices); });
@@ -381,11 +380,12 @@ namespace nx::gpu
                 }
                 BufferSlot b;
                 b.count = count;
-                b.buffer = uploadBuffer(static_cast<size_t>(count) * sizeof(Vertex), vertices);
+                b.buffer = staticBuffer(static_cast<size_t>(count) * sizeof(Vertex), vertices, static_cast<size_t>(count) * sizeof(Vertex));
                 const Buffer handle = b.buffer ? m_buffers.add(b) : Buffer();
                 if (!handle)
                 {
-                    release(b.buffer);
+                    unfill(b.buffer);
+                    throwAway(b.buffer);
                     return {};
                 }
                 m_bufferBytes += count * sizeof(Vertex);
@@ -397,6 +397,7 @@ namespace nx::gpu
                 if (BufferSlot* b = m_buffers.get(handle))
                 {
                     m_bufferBytes -= b->count * sizeof(Vertex);
+                    unfill(b->buffer);
                     throwAway(b->buffer);
                     m_buffers.remove(handle);
                 }
@@ -505,6 +506,36 @@ namespace nx::gpu
                 {
                     return false;
                 }
+                if (!m_inFrame)
+                {
+                    // Between frames (a video's next picture, say): kept, and copied in the next frame's commands, rather
+                    // than by a buffer and commands of its own, waited for at once. The same texture again replaces it.
+                    const size_t bytes = static_cast<size_t>(t->fullWidth) * t->fullHeight * 4;
+                    Waiting* to = nullptr;
+                    for (Waiting& w : m_waiting)
+                    {
+                        if (w.texture == handle)
+                        {
+                            to = &w;
+                            break;
+                        }
+                    }
+                    for (size_t i = 0; to == nullptr && i < m_waiting.size(); i++)
+                    {
+                        if (!m_waiting[i].texture)
+                        {
+                            to = &m_waiting[i];
+                        }
+                    }
+                    if (to == nullptr)
+                    {
+                        m_waiting.emplace_back();
+                        to = &m_waiting.back();
+                    }
+                    to->texture = handle;
+                    to->rgba.assign(rgba, rgba + bytes);
+                    return true;
+                }
                 const u8* levels[1] = { rgba };
                 return fill(t->image, levels, 1);
             }
@@ -514,6 +545,15 @@ namespace nx::gpu
                 if (TextureSlot* t = m_textures.get(handle))
                 {
                     m_textureBytes -= t->info.bytes;
+                    // A picture it was given between frames, and the room kept for the next (a film's), go with it.
+                    for (Waiting& w : m_waiting)
+                    {
+                        if (w.texture == handle)
+                        {
+                            w.texture = {};
+                            std::vector<u8>().swap(w.rgba);
+                        }
+                    }
                     // No longer bound, where it was.
                     for (u32 i = 0; i < kSrvs; i++)
                     {
@@ -524,7 +564,7 @@ namespace nx::gpu
                     }
                     throwAway(t->image.resource);
                     throwAway(t->depth.resource);
-                    m_srvHeap.give(t->srv);
+                    srvGiven(t->srv);
                     m_rtvHeap.give(t->rtv);
                     m_dsvHeap.give(t->dsv);
                     m_textures.remove(handle);
@@ -651,19 +691,26 @@ namespace nx::gpu
             {
                 NX_ASSERT(!m_inFrame);
                 m_viewDrawn = false;
-                if (!resize())
+                // A removed or reset device draws nothing again: every frame is skipped, and the log says why.
+                if (m_lost || !resize())
                 {
                     return false;
                 }
                 Frame& f = m_frames[m_frame];
                 wait(f.fence);
-                collect(f);
+                collect(m_frame);
                 f.used = 0;
                 f.traced = false;
                 m_ringUsed = 0;
                 m_streamed = 0;
-                if (FAILED(f.allocator->Reset()) || FAILED(m_list->Reset(f.allocator, nullptr)))
+                HRESULT reset = f.allocator->Reset();
+                if (SUCCEEDED(reset))
                 {
+                    reset = m_list->Reset(f.allocator, nullptr);
+                }
+                if (FAILED(reset))
+                {
+                    noteLost(reset);
                     return false;
                 }
                 m_cmd = m_list;
@@ -675,6 +722,24 @@ namespace nx::gpu
                 const D3D12_GPU_VIRTUAL_ADDRESS none = constants(zero, sizeof(zero));
                 m_flatCb = m_viewCb = m_objectCb = m_fieldCb = m_effectCb = m_swarmCb = none;
                 m_mode = Mode::None;
+                // Buffers made between frames, filled before anything is drawn from them.
+                for (const Filling& b : m_filling)
+                {
+                    ID3D12Resource* staging = b.staging;
+                    copyBuffer(b.buffer, staging, b.bytes);
+                    throwAway(staging);
+                }
+                m_filling.clear();
+                // Pictures given between frames, copied in before anything is drawn with them.
+                for (Waiting& w : m_waiting)
+                {
+                    if (TextureSlot* t = w.texture ? m_textures.get(w.texture) : nullptr)
+                    {
+                        const u8* levels[1] = { w.rgba.data() };
+                        fill(t->image, levels, 1);
+                    }
+                    w.texture = {};
+                }
                 setTarget(&m_color, m_rtvHeap.cpu(m_colorRtv), DXGI_FORMAT_R8G8B8A8_UNORM, 1, &m_depth, m_dsvHeap.cpu(m_depthDsv));
                 prepareTargets();
                 const float color[4] = { clear.r, clear.g, clear.b, clear.a };
@@ -703,7 +768,7 @@ namespace nx::gpu
                 const PipelineSlot* pipeline = m_pipelines.get(draw.pipeline);
                 TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
                 const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || draw.first > available || draw.count > available - draw.first)
+                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !drawFits(draw, available))
                 {
                     m_current.rejected++;
                     return;
@@ -783,12 +848,21 @@ namespace nx::gpu
                 m_cmd->CopyResource(back.resource, m_color.resource);
                 transition(back, D3D12_RESOURCE_STATE_PRESENT);
                 barriers();
-                m_list->Close();
-                ID3D12CommandList* lists[1] = { m_list };
-                m_queue->ExecuteCommandLists(1, lists);
-                m_swapchain->Present(m_wait ? 1 : 0, 0);
+                // Commands that could not be closed are not run: run, they would take the device down.
+                const HRESULT closed = m_list->Close();
+                if (SUCCEEDED(closed))
+                {
+                    ID3D12CommandList* lists[1] = { m_list };
+                    m_queue->ExecuteCommandLists(1, lists);
+                }
+                const HRESULT shown = m_swapchain->Present(m_wait ? 1 : 0, 0);
+                if (FAILED(closed) || FAILED(shown))
+                {
+                    noteLost(FAILED(shown) ? shown : closed);
+                }
                 f.fence = signal();
                 m_frame = (m_frame + 1) % kFrames;
+                m_frameNumber++;
                 m_last = m_current;
             }
 
@@ -805,22 +879,29 @@ namespace nx::gpu
                 m.indexCount = indexCount;
                 m.dynamic = dynamic;
                 const size_t bytes = static_cast<size_t>(vertexCount) * sizeof(MeshVertex);
-                m.vertices = uploadBuffer(dynamic ? bytes * kFrames : bytes, nullptr);
+                // A dynamic one's vertices where the CPU writes them, once for each frame in flight; what doesn't change,
+                // in the GPU's own memory.
+                if (dynamic)
+                {
+                    m.vertices = uploadBuffer(bytes * kFrames, nullptr);
+                    for (u32 i = 0; m.vertices && i < kFrames; i++)
+                    {
+                        write(m.vertices, i * bytes, vertices, bytes);
+                    }
+                }
+                else
+                {
+                    m.vertices = staticBuffer(bytes, vertices, bytes);
+                }
                 // In whole words, as rays read them.
-                m.indices = uploadBuffer((static_cast<size_t>(indexCount) * sizeof(u16) + 3) & ~static_cast<size_t>(3), nullptr);
-                if (m.indices)
-                {
-                    write(m.indices, 0, indices, static_cast<size_t>(indexCount) * sizeof(u16));
-                }
-                if (m.vertices)
-                {
-                    write(m.vertices, 0, vertices, bytes);
-                }
+                m.indices = staticBuffer((static_cast<size_t>(indexCount) * sizeof(u16) + 3) & ~static_cast<size_t>(3), indices, static_cast<size_t>(indexCount) * sizeof(u16));
                 const Mesh handle = m.vertices && m.indices ? m_meshes.add(m) : Mesh();
                 if (!handle)
                 {
-                    release(m.vertices);
-                    release(m.indices);
+                    unfill(m.vertices);
+                    unfill(m.indices);
+                    throwAway(m.vertices);
+                    throwAway(m.indices);
                     return {};
                 }
                 m_bufferBytes += bytes + indexCount * sizeof(u16);
@@ -833,8 +914,20 @@ namespace nx::gpu
                 MeshSlot* m = m_meshes.get(handle);
                 if (m && m->dynamic && vertices && count <= m->vertexCount)
                 {
-                    m->current = m_frame;
-                    write(m->vertices, static_cast<size_t>(m->current) * m->vertexCount * sizeof(MeshVertex), vertices, count * sizeof(MeshVertex));
+                    // Once a frame, into the part not drawn last: the frame in flight may read that one. The other was
+                    // last read by the frame before, which is waited for at the start of a frame; between frames it
+                    // may still be running.
+                    const size_t part = static_cast<size_t>(m->vertexCount) * sizeof(MeshVertex);
+                    if (m->written != m_frameNumber)
+                    {
+                        if (!m_inFrame)
+                        {
+                            wait(m_frames[m_frame].fence);
+                        }
+                        m->current = (m->current + 1) % kFrames;
+                        m->written = m_frameNumber;
+                    }
+                    write(m->vertices, static_cast<size_t>(m->current) * part, vertices, count * sizeof(MeshVertex));
                 }
             }
 
@@ -843,6 +936,8 @@ namespace nx::gpu
                 if (MeshSlot* m = m_meshes.get(handle))
                 {
                     m_bufferBytes -= m->vertexCount * sizeof(MeshVertex) + m->indexCount * sizeof(u16);
+                    unfill(m->vertices);
+                    unfill(m->indices);
                     throwAway(m->vertices);
                     throwAway(m->indices);
                     m_meshes.remove(handle);
@@ -878,7 +973,7 @@ namespace nx::gpu
                 m_viewCb = constants(&u, sizeof(u));
                 m_cbDirty = true;
                 m_viewTime = view.time;
-                sceneOf(view, m_scene);
+                fillScene(view, m_scene);
                 m_swarmViewProjection = view.projection * view.view;
                 m_swarmRight = view.right.normalized();
                 m_swarmUp = view.up.normalized();
@@ -894,8 +989,8 @@ namespace nx::gpu
                 NX_ASSERT(m_inFrame);
                 const MeshSlot* m = m_meshes.get(draw.mesh);
                 TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
-                const u32 count = m && draw.count == 0 && draw.first <= m->indexCount ? m->indexCount - draw.first : draw.count;
-                if (m == nullptr || texture == nullptr || draw.first > m->indexCount || count > m->indexCount - draw.first || draw.lightCount > kMeshLights)
+                u32 count = 0;
+                if (m == nullptr || texture == nullptr || !meshDrawCount(draw, m->indexCount, count))
                 {
                     m_current.rejected++;
                     return;
@@ -1230,40 +1325,12 @@ namespace nx::gpu
                 using namespace shaders;
                 EffectSlot slot;
                 slot.kind = kind;
-                std::string pixel, vertex;
                 if (source == nullptr)
                 {
                     return {};
                 }
-                if (kind == EffectKind::Picture)
-                {
-                    pixel = std::string(kEffectHlslWords) +
-                            "Texture2D image : register(t0);\nSamplerState imageSampler : register(s0);\n"
-                            "Texture2D effectDepth : register(t2);\nSamplerState effectPoint : register(s1);\n"
-                            "float4 picture(float2 uv) { return image.SampleLevel(imageSampler, effectArea.xy + saturate(uv) * effectArea.zw, 0); }\n"
-                            "float depthAt(float2 uv) { if (effectScene.x == 0.0) return farthest; float d = effectDepth.SampleLevel(effectPoint, effectArea.xy + saturate(uv) * effectArea.zw, 0).r; "
-                            "return d > 0.99995 ? farthest : min(effectScene.w / (d + effectScene.z), farthest); }\n#line 1\n" +
-                            source +
-                            "\nfloat4 effectMain(float2 at : TEXCOORD0) : SV_Target { float2 uv = float2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5); return float4(effect(uv, picture(uv)).rgb, 1.0); }\n";
-                }
-                else if (kind == EffectKind::Drawing)
-                {
-                    pixel = std::string(kEffectHlslWords) +
-                            "Texture2D image : register(t0);\nSamplerState imageSampler : register(s0);\n"
-                            "struct VertexOut { float4 color : COLOR; float2 uv : TEXCOORD; float4 position : SV_Position; };\n"
-                            "static float2 place;\nfloat4 picture(float2 uv) { return image.Sample(imageSampler, uv); }\n#line 1\n" +
-                            source + "\nfloat4 effectMain(VertexOut input) : SV_Target { place = input.position.xy; return shade(input.color, input.uv); }\n";
-                }
-                else
-                {
-                    const std::string start = std::string(kMeshSource) + kEffectHlslWords;
-                    pixel = start + "float4 picture(float2 uv) { return image.Sample(imageSampler, uv); }\n#line 1\n" + source +
-                            "\nfloat4 effectMain(MeshOut input) : SV_Target { float glow = surface.x; float4 base = paint(image.Sample(imageSampler, input.uv) * input.color, input.uv, input.place, normalize(input.normal), glow); "
-                            "if (base.a < 0.004) discard; return finish(input, base, glow); }\n";
-                    // Corners have no image to look at.
-                    vertex = start + "float4 picture(float2 uv) { return float4(1.0, 1.0, 1.0, 1.0); }\n#line 1\n" + source +
-                             "\nMeshOut effectMain(MeshIn input) {\n#ifdef MOVES\ninput.position = move(input.position, input.normal, input.uv);\n#endif\nreturn meshVs(input); }\n";
-                }
+                const std::string pixel = hlslEffect(kind, source, kMeshSource, false);
+                const std::string vertex = kind == EffectKind::Surface ? hlslEffect(kind, source, kMeshSource, true) : std::string();
                 slot.pixel = compile(pixel, "ps_5_0", error, errorSize);
                 if (slot.pixel && kind == EffectKind::Surface)
                 {
@@ -1324,12 +1391,8 @@ namespace nx::gpu
 
             bool applyEffect(Effect handle, const float (&values)[16], float time, const Scissor& area) override
             {
-                if (m_screen.active)
-                {
-                    return false;   // for the screen only
-                }
                 const EffectSlot* slot = m_effects.get(handle);
-                if (!m_inFrame || slot == nullptr || slot->kind != EffectKind::Picture || !copyTargets())
+                if (!readable() || slot == nullptr || slot->kind != EffectKind::Picture || !copyTargets())
                 {
                     return false;
                 }
@@ -1346,7 +1409,7 @@ namespace nx::gpu
 
             bool beginHdr() override
             {
-                if (m_screen.active || !m_inFrame || m_hdrOn || m_smoothing || !copyTargets())
+                if (!readable() || m_hdrOn || !copyTargets())
                 {
                     return false;
                 }
@@ -1392,7 +1455,7 @@ namespace nx::gpu
 
             bool bloom(const Bloom& bloom, const Scissor& area) override
             {
-                if (m_screen.active || !m_inFrame || bloom.strength <= 0 || !copyTargets())
+                if (!readable() || bloom.strength <= 0 || !copyTargets())
                 {
                     return false;
                 }
@@ -1403,12 +1466,8 @@ namespace nx::gpu
 
             bool grade(Texture table, float strength, const Scissor& area) override
             {
-                if (m_screen.active)
-                {
-                    return false;
-                }
                 TextureSlot* t = m_textures.get(table);
-                if (!m_inFrame || t == nullptr || !t->volume || !copyTargets())
+                if (!readable() || t == nullptr || !t->volume || !copyTargets())
                 {
                     return false;
                 }
@@ -1423,17 +1482,13 @@ namespace nx::gpu
 
             bool blur(float pixels, const Scissor& area) override
             {
-                if (m_screen.active || !m_inFrame || pixels <= 0 || !copyTargets())
+                if (!readable() || pixels <= 0 || !copyTargets())
                 {
                     return false;
                 }
                 copyScreen();
                 // Halved until a pixel there is about as wide as the blur, then back.
-                u32 levels = 1;
-                while (levels < kBlurs && static_cast<float>(1u << levels) < pixels * static_cast<float>(m_height) / 720.0f)
-                {
-                    levels++;
-                }
+                const u32 levels = blurLevels(pixels, m_height);
                 const Scissor all;
                 const auto step = [&](float what, u32 width, u32 height)
                 {
@@ -1460,7 +1515,7 @@ namespace nx::gpu
 
             bool spaceLook(const SpaceLook& look, const Scissor& area) override
             {
-                if (m_screen.active || !m_inFrame || !m_viewDrawn || !copyTargets() || !workTargets())
+                if (!readable() || !m_viewDrawn || !copyTargets() || !workTargets())
                 {
                     return false;
                 }
@@ -1630,11 +1685,7 @@ namespace nx::gpu
                 }
                 SwarmSlot& s = m_swarmSlots[slot];
                 s = SwarmSlot();
-                s.side = 64;
-                while (s.side * s.side < most && s.side < 1024)
-                {
-                    s.side *= 2;
-                }
+                s.side = swarmSide(most);
                 s.used = true;
                 handle.value = slot + 1;
                 for (u32 i = 0; i < 2; i++)
@@ -1891,11 +1942,15 @@ namespace nx::gpu
                         NX_INFO("d3d12: checked by its debug layer");
                     }
                 }
-                // Rays: DXR 1.1's ray queries, in shader model 6.5.
+                // Rays: DXR 1.1's ray queries, in shader model 6.5. Their table of meshes' buffers is more than resource
+                // binding tier 1 lets a table hold, so a tier 1 GPU has none (and the root signature leaves it out).
+                D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
+                const bool bindsMany = SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) &&
+                                       options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_2;
                 D3D12_FEATURE_DATA_D3D12_OPTIONS5 five = {};
                 D3D12_FEATURE_DATA_SHADER_MODEL model = { D3D_SHADER_MODEL_6_5 };
                 const char* noRays = getenv("NX_NO_RAYS");
-                m_rays = SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &five, sizeof(five))) && five.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1 &&
+                m_rays = bindsMany && SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &five, sizeof(five))) && five.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1 &&
                          SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &model, sizeof(model))) && model.HighestShaderModel >= D3D_SHADER_MODEL_6_5 &&
                          SUCCEEDED(m_device->QueryInterface(IID_PPV_ARGS(&m_device5))) && !(noRays && noRays[0] == '1');
                 if (m_rays)
@@ -1911,8 +1966,11 @@ namespace nx::gpu
 
             bool createHeaps()
             {
-                if (!m_srvHeap.init(m_device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 16384, false) || !m_rtvHeap.init(m_device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1024, false) ||
-                    !m_dsvHeap.init(m_device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 256, false) || !m_samplerHeap.init(m_device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 256, false) ||
+                // Views to draw into, a few bytes each on the CPU: one of each for every picture the pool of textures can
+                // hold (each picture drawn into has its depth), and more for the engine's own (shadows, the screen,
+                // smoothing, blurs, swarms).
+                if (!m_srvHeap.init(m_device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 16384, false) || !m_rtvHeap.init(m_device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 4096 + 1024, false) ||
+                    !m_dsvHeap.init(m_device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 4096 + 256, false) ||!m_samplerHeap.init(m_device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 256, false) ||
                     !m_ring.init(m_device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kRingDescriptors * kFrames, true) || !m_samplerTables.init(m_device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 2048, true))
                 {
                     NX_ERROR("d3d12: no descriptor heaps");
@@ -1964,7 +2022,7 @@ namespace nx::gpu
                 params[kCbs + 1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
                 params[kCbs + 1].DescriptorTable = { 1, &samplers };
                 params[kCbs + 1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-                // Rays': unread by the other shaders.
+                // Rays': unread by the other shaders, and only there when rays are (they are bound only for rays' shaders).
                 for (u32 i = 0; i < 2; i++)
                 {
                     params[kCbs + 2 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -1976,7 +2034,7 @@ namespace nx::gpu
                 params[kCbs + 4].DescriptorTable = { 1, &buffers };
                 params[kCbs + 4].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
                 D3D12_ROOT_SIGNATURE_DESC desc = {};
-                desc.NumParameters = kCbs + 5;
+                desc.NumParameters = m_rays ? kCbs + 5 : kCbs + 2;
                 desc.pParameters = params;
                 desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
                 ID3DBlob* blob = nullptr;
@@ -2120,10 +2178,7 @@ namespace nx::gpu
                     return true;
                 }
                 waitIdle();
-                for (Frame& f : m_frames)
-                {
-                    collect(f);
-                }
+                collectAll();
                 releaseTargets();
                 for (ID3D12Resource*& b : m_backBuffers)
                 {
@@ -2186,7 +2241,7 @@ namespace nx::gpu
                 release(m_depth.resource);
                 m_rtvHeap.give(m_colorRtv);
                 m_dsvHeap.give(m_depthDsv);
-                m_srvHeap.give(m_depthSrv);
+                srvGiven(m_depthSrv);
                 m_colorRtv = m_depthDsv = m_depthSrv = kNone;
             }
 
@@ -2213,7 +2268,7 @@ namespace nx::gpu
                 return ok(m_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr, IID_PPV_ARGS(&image.resource)), "picture");
             }
 
-            // A buffer the CPU writes and the GPU reads: simple, and quick enough for what is drawn here.
+            // A buffer the CPU writes and the GPU reads, across the bus: for what changes, and to fill others from.
             ID3D12Resource* uploadBuffer(size_t bytes, const void* data)
             {
                 D3D12_HEAP_PROPERTIES heap = {};
@@ -2236,6 +2291,89 @@ namespace nx::gpu
                     write(buffer, 0, data, bytes);
                 }
                 return buffer;
+            }
+
+            // A buffer in the GPU's own memory, for what doesn't change: drawn from without crossing the bus each time, as an
+            // upload buffer is. Filled once: in a frame, from that frame's upload buffer while it keeps half its room for the
+            // rest of the frame (as textures are), so that meshes made every frame cost no more than one buffer each;
+            // otherwise from an upload buffer of its own, let go when the copy is done: in this frame's commands, or
+            // (between frames) in the next frame's, before anything is drawn.
+            ID3D12Resource* staticBuffer(size_t bytes, const void* data, size_t dataBytes)
+            {
+                D3D12_HEAP_PROPERTIES heap = {};
+                heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+                D3D12_RESOURCE_DESC desc = {};
+                desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+                desc.Width = bytes;
+                desc.Height = 1;
+                desc.DepthOrArraySize = 1;
+                desc.MipLevels = 1;
+                desc.SampleDesc.Count = 1;
+                desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+                // Made in the common state, as buffers always are, whatever is asked.
+                ID3D12Resource* buffer = nullptr;
+                if (!ok(m_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&buffer)), "buffer"))
+                {
+                    return nullptr;
+                }
+                if (m_inFrame)
+                {
+                    Frame& f = m_frames[m_frame];
+                    const size_t start = (f.used + 15) / 16 * 16;
+                    D3D12_GPU_VIRTUAL_ADDRESS at = 0;
+                    u8* room = nullptr;
+                    if (bytes <= kUploadBytes / 2 && start + bytes <= kUploadBytes / 2 && (room = ring(bytes, 16, at)) != nullptr)
+                    {
+                        memcpy(room, data, dataBytes);
+                        copyBuffer(buffer, f.upload, bytes, start);
+                        return buffer;
+                    }
+                }
+                ID3D12Resource* staging = uploadBuffer(bytes, nullptr);
+                if (staging == nullptr)
+                {
+                    release(buffer);
+                    return nullptr;
+                }
+                write(staging, 0, data, dataBytes);
+                if (m_inFrame)
+                {
+                    copyBuffer(buffer, staging, bytes);
+                    throwAway(staging);
+                }
+                else
+                {
+                    m_filling.push_back({ buffer, staging, bytes });
+                }
+                return buffer;
+            }
+
+            // A buffer filled, and then read as anything is: vertices, indices, rays' structures and views. In the lists
+            // after this one it is common again, as buffers always are, and goes to whichever of those it is read as.
+            void copyBuffer(ID3D12Resource* buffer, ID3D12Resource* staging, size_t bytes, size_t from = 0)
+            {
+                barriers();
+                m_cmd->CopyBufferRegion(buffer, 0, staging, from, bytes);   // from common, it becomes a copy's destination
+                Image image;
+                image.resource = buffer;
+                image.state = D3D12_RESOURCE_STATE_COPY_DEST;
+                transition(image, D3D12_RESOURCE_STATE_GENERIC_READ);
+                barriers();
+            }
+
+            // One thrown away before the frame that would fill it: it never is, and its upload buffer goes now.
+            void unfill(ID3D12Resource* buffer)
+            {
+                for (size_t i = 0; buffer && i < m_filling.size(); i++)
+                {
+                    if (m_filling[i].buffer == buffer)
+                    {
+                        release(m_filling[i].staging);
+                        m_filling[i] = m_filling.back();
+                        m_filling.pop_back();
+                        return;
+                    }
+                }
             }
 
             static void write(ID3D12Resource* buffer, size_t at, const void* data, size_t bytes)
@@ -2276,7 +2414,7 @@ namespace nx::gpu
             {
                 throwAway(t.image.resource);
                 throwAway(t.depth.resource);
-                m_srvHeap.give(t.srv);
+                srvGiven(t.srv);
                 m_rtvHeap.give(t.rtv);
                 m_dsvHeap.give(t.dsv);
                 t = TextureSlot();
@@ -2292,16 +2430,38 @@ namespace nx::gpu
                 std::vector<UINT64> rowBytes(count);
                 UINT64 total = 0;
                 m_device->GetCopyableFootprints(&desc, 0, count, 0, places.data(), rows.data(), rowBytes.data(), &total);
-                ID3D12Resource* staging = uploadBuffer(static_cast<size_t>(total), nullptr);
-                if (staging == nullptr)
-                {
-                    return false;
-                }
+                // In a frame, by way of its upload buffer, while that keeps half its room for the rest of the frame;
+                // otherwise a buffer of its own.
+                ID3D12Resource* staging = nullptr;
+                ID3D12Resource* source = nullptr;
+                UINT64 base = 0;
                 u8* mapped = nullptr;
-                if (FAILED(staging->Map(0, nullptr, reinterpret_cast<void**>(&mapped))))
+                if (m_inFrame)
                 {
-                    release(staging);
-                    return false;
+                    Frame& f = m_frames[m_frame];
+                    const size_t align = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+                    const size_t start = (f.used + align - 1) / align * align;
+                    D3D12_GPU_VIRTUAL_ADDRESS at = 0;
+                    if (total <= kUploadBytes / 2 && start + static_cast<size_t>(total) <= kUploadBytes / 2 &&
+                        (mapped = ring(static_cast<size_t>(total), align, at)) != nullptr)
+                    {
+                        source = f.upload;
+                        base = start;
+                    }
+                }
+                if (mapped == nullptr)
+                {
+                    staging = uploadBuffer(static_cast<size_t>(total), nullptr);
+                    if (staging == nullptr)
+                    {
+                        return false;
+                    }
+                    if (FAILED(staging->Map(0, nullptr, reinterpret_cast<void**>(&mapped))))
+                    {
+                        release(staging);
+                        return false;
+                    }
+                    source = staging;
                 }
                 for (u32 i = 0; i < count; i++)
                 {
@@ -2315,7 +2475,10 @@ namespace nx::gpu
                         }
                     }
                 }
-                staging->Unmap(0, nullptr);
+                if (staging)
+                {
+                    staging->Unmap(0, nullptr);
+                }
                 const bool once = open();
                 transition(image, D3D12_RESOURCE_STATE_COPY_DEST);
                 barriers();
@@ -2326,9 +2489,10 @@ namespace nx::gpu
                     to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
                     to.SubresourceIndex = i;
                     D3D12_TEXTURE_COPY_LOCATION from = {};
-                    from.pResource = staging;
+                    from.pResource = source;
                     from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
                     from.PlacedFootprint = places[i];
+                    from.PlacedFootprint.Offset += base;
                     m_cmd->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
                 }
                 transition(image, kRead);
@@ -2425,7 +2589,7 @@ namespace nx::gpu
             void freeTarget(Target& t)
             {
                 throwAway(t.image.resource);
-                m_srvHeap.give(t.srv);
+                srvGiven(t.srv);
                 m_rtvHeap.give(t.rtv);
                 t = Target();
             }
@@ -2452,18 +2616,21 @@ namespace nx::gpu
             {
                 if (object)
                 {
-                    m_frames[m_frame].garbage.push_back(object);
+                    // Kept until the frames that may use it are done: see RetireQueue.
+                    m_garbage.add(object, m_frame, m_inFrame);
                     object = nullptr;
                 }
             }
 
-            void collect(Frame& f)
+            // What the frame in that slot threw away, now that its fence is done.
+            void collect(u32 slot)
             {
-                for (IUnknown* o : f.garbage)
-                {
-                    o->Release();
-                }
-                f.garbage.clear();
+                m_garbage.collect(slot, [](IUnknown* o) { o->Release(); });
+            }
+
+            void collectAll()
+            {
+                m_garbage.collectAll([](IUnknown* o) { o->Release(); });
             }
 
             // --- Rays ---
@@ -2634,7 +2801,31 @@ namespace nx::gpu
                 }
             }
 
-            void waitIdle() { wait(signal()); }
+            void waitIdle()
+            {
+                // Not when the queue or fence couldn't be made: there is nothing to wait for, and the device is given up.
+                if (m_queue && m_fence)
+                {
+                    wait(signal());
+                }
+            }
+
+            // A failure that may be the device going (a reset, a driver update, the GPU switched): if it has, it is said
+            // once, with why, and no frame is begun again.
+            void noteLost(HRESULT result)
+            {
+                if (m_lost)
+                {
+                    return;
+                }
+                const HRESULT reason = m_device->GetDeviceRemovedReason();
+                if (result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET || FAILED(reason))
+                {
+                    m_lost = true;
+                    NX_ERROR("d3d12: the device was lost (0x%08lx, reason 0x%08lx); nothing more is drawn",
+                             static_cast<unsigned long>(result), static_cast<unsigned long>(reason));
+                }
+            }
 
             // Commands to record into: this frame's, or (outside one) commands of their own, run by closeOnce. True for
             // the latter.
@@ -2758,21 +2949,27 @@ namespace nx::gpu
 
             // --- What is bound, as Direct3D 11 has it ---
 
-            void bind(u32 slot, TextureSlot& t)
+            // Only a change makes the table be copied again for the next draw. A view given back to the heap and made again
+            // in the same place changes nothing here, so whatever gives one back marks the table as changed (srvGiven).
+            void bindView(u32 slot, D3D12_CPU_DESCRIPTOR_HANDLE handle, Image* image, bool depth)
             {
-                m_srv[slot] = { m_srvHeap.cpu(t.srv), &t.image, false };
-                m_srvDirty = true;
+                Bound& b = m_srv[slot];
+                if (b.handle.ptr != handle.ptr || b.image != image || b.depth != depth)
+                {
+                    b.handle = handle;
+                    b.image = image;
+                    b.depth = depth;
+                    m_srvDirty = true;
+                }
             }
 
-            void bindTarget(u32 slot, Target& t)
-            {
-                m_srv[slot] = { m_srvHeap.cpu(t.srv), &t.image, false };
-                m_srvDirty = true;
-            }
+            void bind(u32 slot, TextureSlot& t) { bindView(slot, m_srvHeap.cpu(t.srv), &t.image, false); }
+            void bindTarget(u32 slot, Target& t) { bindView(slot, m_srvHeap.cpu(t.srv), &t.image, false); }
+            void unbind(u32 slot) { bindView(slot, m_srvHeap.cpu(m_nothing[slot]), nullptr, false); }
 
-            void unbind(u32 slot)
+            void srvGiven(u32 srv)
             {
-                m_srv[slot] = { m_srvHeap.cpu(m_nothing[slot]), nullptr, false };
+                m_srvHeap.give(srv);
                 m_srvDirty = true;
             }
 
@@ -2806,9 +3003,8 @@ namespace nx::gpu
                 {
                     return usual;
                 }
-                const Wrap wrap = t.wrap != Wrap::Usual ? t.wrap : repeat ? Wrap::Repeat : Wrap::Clamp;
-                const u32 slant = t.anisotropy ? t.anisotropy : repeat ? 8 : 1;
-                const u32 level = nearest ? 0 : slant >= 16 ? 4 : slant >= 8 ? 3 : slant >= 4 ? 2 : slant >= 2 ? 1 : 0;
+                const Wrap wrap = wrapOf(t.wrap, repeat);
+                const u32 level = nearest ? 0 : slantLevel(t.anisotropy ? t.anisotropy : repeat ? 8 : 1);
                 D3D12_SAMPLER_DESC desc = {};
                 desc.Filter = nearest ? D3D12_FILTER_MIN_MAG_MIP_POINT : level ? D3D12_FILTER_ANISOTROPIC : D3D12_FILTER_MIN_MAG_MIP_LINEAR;
                 desc.MaxAnisotropy = 1u << level;
@@ -2855,15 +3051,8 @@ namespace nx::gpu
 
             void setScissor(const Scissor& s)
             {
-                D3D12_RECT rect = { 0, 0, static_cast<LONG>(m_width), static_cast<LONG>(m_height) };
-                if (s.enabled)
-                {
-                    rect.left = s.x;
-                    rect.top = s.y;
-                    rect.right = s.x + (s.width > 0 ? s.width : 0);
-                    rect.bottom = s.y + (s.height > 0 ? s.height : 0);
-                }
-                m_scissor = rect;
+                const ClipRect c = clampScissor(s, m_width, m_height);
+                m_scissor = { c.x, c.y, c.x + c.width, c.y + c.height };
                 m_viewportDirty = true;
             }
 
@@ -2889,6 +3078,15 @@ namespace nx::gpu
             // Everything for a draw: barriers, the pipeline object, the targets, the tables. False if it can't be made.
             bool prepare()
             {
+                if (m_samplerDirty && m_inFrame && m_tablesUsed + kSamplers > m_samplerTables.size && tableOf(samplerKey()) == kNone)
+                {
+                    // Every table of samplers is taken, and this set has none: what is drawn so far is run and waited for,
+                    // so no table is read any more, and they are made again from the start. Before anything is bound for
+                    // this draw, as fresh commands know nothing.
+                    flush();
+                    m_tables.clear();
+                    m_tablesUsed = 0;
+                }
                 for (Bound& b : m_srv)
                 {
                     if (b.image)
@@ -2976,20 +3174,39 @@ namespace nx::gpu
                 return true;
             }
 
-            // The seven samplers bound now, as a table: made once for each set of them.
-            u32 samplerTable()
+            // The seven samplers bound now, as one number.
+            u64 samplerKey() const
             {
                 u64 key = 0;
                 for (u32 s : m_sampler)
                 {
                     key = key * 257 + s + 1;
                 }
+                return key;
+            }
+
+            // Where the table for a set of samplers is, if it has been made.
+            u32 tableOf(u64 key) const
+            {
                 for (const auto& t : m_tables)
                 {
                     if (t.first == key)
                     {
                         return t.second;
                     }
+                }
+                return kNone;
+            }
+
+            // The seven samplers bound now, as a table: made once for each set of them, until all are taken (then
+            // prepare starts them again).
+            u32 samplerTable()
+            {
+                const u64 key = samplerKey();
+                const u32 made = tableOf(key);
+                if (made != kNone)
+                {
+                    return made;
                 }
                 if (m_tablesUsed + kSamplers > m_samplerTables.size)
                 {
@@ -3218,8 +3435,7 @@ namespace nx::gpu
                 else
                 {
                     m_state.raster = RasterNone;
-                    m_srv[1] = { m_srvHeap.cpu(m_shadowSrv), &m_shadowMap, false };
-                    m_srvDirty = true;
+                    bindView(1, m_srvHeap.cpu(m_shadowSrv), &m_shadowMap, false);
                     m_sampler[1] = m_shadowSampler;
                     m_samplerDirty = true;
                 }
@@ -3264,57 +3480,15 @@ namespace nx::gpu
                 m_samplerDirty = true;
             }
 
+            // Whether what has been drawn can be read back now: see canReadBack.
+            bool readable() const { return canReadBack(m_inFrame, m_screen.active, m_smoothing != nullptr, m_shadowing); }
+
             void setValues(const float* values, float time, const Scissor& area)
             {
-                shaders::EffectUniforms u = {};
-                if (values)
-                {
-                    memcpy(u.values, values, sizeof(u.values));
-                }
-                const float w = static_cast<float>(m_width), h = static_cast<float>(m_height);
-                u.area[2] = u.area[3] = 1;
-                memcpy(u.scene, m_scene, sizeof(u.scene) + sizeof(u.up) + sizeof(u.sun));
-                if (!m_viewDrawn)
-                {
-                    u.scene[0] = 0;
-                    u.up[3] = 1e6f;
-                }
-                u.info[0] = w;
-                u.info[1] = h;
-                u.info[2] = time;
-                if (area.enabled)
-                {
-                    u.area[0] = static_cast<float>(area.x) / w;
-                    u.area[1] = static_cast<float>(area.y) / h;
-                    u.area[2] = static_cast<float>(area.width) / w;
-                    u.area[3] = static_cast<float>(area.height) / h;
-                    u.info[0] = static_cast<float>(area.width);
-                    u.info[1] = static_cast<float>(area.height);
-                }
+                shaders::EffectUniforms u;
+                fillEffect(u, values, time, area, m_width, m_height, m_scene, m_viewDrawn);
                 m_effectCb = constants(&u, sizeof(u));
                 m_cbDirty = true;
-            }
-
-            // What effects are told of a view: see EffectUniforms.
-            static void sceneOf(const View& view, float (&out)[12])
-            {
-                const Mat4& p = view.projection;
-                out[0] = p.m[0];
-                out[1] = p.m[5];
-                out[2] = p.m[10];
-                out[3] = p.m[14];
-                // Up and the sun, as the camera sees them: right, up and away.
-                const Vec3 up = view.view.transformDirection({ 0, 1, 0 });
-                out[4] = up.x;
-                out[5] = up.y;
-                out[6] = -up.z;
-                out[7] = p.m[10] + 1 != 0 ? p.m[14] / (1 + p.m[10]) : 1e6f;
-                const Vec3 sun = view.view.transformDirection(view.sunDirection);
-                const float ahead = -sun.z;
-                out[8] = ahead > 1e-4f ? 0.5f + 0.5f * sun.x * p.m[0] / ahead : 0.5f;
-                out[9] = ahead > 1e-4f ? 0.5f - 0.5f * sun.y * p.m[5] / ahead : 0.5f;
-                out[10] = ahead > 1e-4f ? 1.0f : 0.0f;
-                out[11] = 0;
             }
 
             Out outOf(Target& t)
@@ -3378,8 +3552,7 @@ namespace nx::gpu
                 m_state.depth = DepthNone;
                 m_state.blend = static_cast<u8>(blend != Blend::None ? blend : adds ? Blend::Additive : Blend::None);
                 setShaders(shaders12::screenVs, sizeof(shaders12::screenVs), shader, size);
-                m_srv[0] = { m_srvHeap.cpu(from.srv), &from.image, false };
-                m_srvDirty = true;
+                bindView(0, m_srvHeap.cpu(from.srv), &from.image, false);
                 m_sampler[0] = m_linear;
                 m_samplerDirty = true;
                 if (prepare())
@@ -3434,7 +3607,7 @@ namespace nx::gpu
             {
                 if (m_viewDrawn)
                 {
-                    m_srv[2] = { m_srvHeap.cpu(m_depthSrv), &m_depth, true };
+                    bindView(2, m_srvHeap.cpu(m_depthSrv), &m_depth, true);
                 }
                 else
                 {
@@ -3448,7 +3621,6 @@ namespace nx::gpu
                 {
                     unbind(3);
                 }
-                m_srvDirty = true;
                 m_sampler[1] = m_nearest;
                 m_samplerDirty = true;
             }
@@ -3500,27 +3672,9 @@ namespace nx::gpu
 
             void swarmValues(const SwarmSlot& s, const SwarmLook& look, float seconds, float time)
             {
-                SwarmUniforms u = {};
-                memcpy(u.viewProjection, m_swarmViewProjection.m, sizeof(u.viewProjection));
-                const auto put3 = [](float (&to)[4], const Vec3& v, float w) { to[0] = v.x; to[1] = v.y; to[2] = v.z; to[3] = w; };
-                const auto putColor = [](float (&to)[4], const Color& c) { to[0] = c.r; to[1] = c.g; to[2] = c.b; to[3] = c.a; };
-                put3(u.right, m_swarmRight, 0);
-                put3(u.up, m_swarmUp, 0);
-                putColor(u.colorStart, look.colorStart);
-                putColor(u.colorEnd, look.colorEnd);
-                putColor(u.light, look.light);
                 const TextureSlot* picture = look.texture ? m_textures.get(look.texture) : nullptr;
-                u.sizes[0] = look.sizeStart;
-                u.sizes[1] = look.sizeEnd;
-                u.sizes[2] = look.fadeIn;
-                u.sizes[3] = picture && picture->srv != kNone ? 1.0f : 0.0f;
-                put3(u.move, look.gravity, look.drag);
-                u.more[0] = look.turbulence;
-                u.more[1] = seconds;
-                u.more[2] = time;
-                u.more[3] = static_cast<float>(s.side);
-                u.fresh[0] = static_cast<float>(s.next);
-                u.fresh[1] = static_cast<float>(s.side * s.side);
+                SwarmUniforms u;
+                fillSwarm(u, m_swarmViewProjection, m_swarmRight, m_swarmUp, look, picture && picture->srv != kNone, seconds, time, s.side, s.next);
                 m_swarmCb = constants(&u, sizeof(u));
                 m_cbDirty = true;
             }
@@ -3541,6 +3695,8 @@ namespace nx::gpu
             ID3D12GraphicsCommandList* m_onceList = nullptr;
             Frame m_frames[kFrames];
             u32 m_frame = 0;
+            RetireQueue<IUnknown*, kFrames> m_garbage;
+            u64 m_frameNumber = 1;   // counted as frames end: between frames, the one to come
             bool m_warp = false;
 
             Heap m_srvHeap, m_rtvHeap, m_dsvHeap, m_samplerHeap;   // where each view is made, for the CPU
@@ -3635,6 +3791,24 @@ namespace nx::gpu
             ID3D12Resource* m_scratch = nullptr;
             UINT64 m_scratchSize = 0;
             bool m_inFrame = false;
+            bool m_lost = false;   // removed or reset, and said so
+
+            // Pictures given between frames, copied in when the next begins. Kept for reuse once copied (texture none).
+            struct Waiting
+            {
+                Texture texture;
+                std::vector<u8> rgba;
+            };
+            std::vector<Waiting> m_waiting;
+
+            // Buffers made between frames for what doesn't change, and what they are filled from by the next frame.
+            struct Filling
+            {
+                ID3D12Resource* buffer;
+                ID3D12Resource* staging;
+                size_t bytes;
+            };
+            std::vector<Filling> m_filling;
         };
     }
 

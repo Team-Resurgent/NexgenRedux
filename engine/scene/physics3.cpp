@@ -1,5 +1,7 @@
 #include "scene/space.h"
+#include "base/math.h"
 #include "scene/hulls.h"
+#include "scene/solver_common.h"
 #include "scene/world.h"
 
 #include <algorithm>
@@ -20,11 +22,6 @@ namespace nx
         constexpr float kStillSpeed = 0.12f;
         constexpr float kStillTime = 0.6f;
 
-        float clampFloat(float v, float low, float high)
-        {
-            return v < low ? low : v > high ? high : v;
-        }
-
         float axis(const Vec3& v, u32 i)
         {
             return i == 0 ? v.x : i == 1 ? v.y : v.z;
@@ -38,6 +35,12 @@ namespace nx
         Vec3 times(const Vec3& a, const Vec3& b)
         {
             return { a.x * b.x, a.y * b.y, a.z * b.z };
+        }
+
+        // One over something, or nothing for nothing: a body of no size doesn't turn, rather than turning infinitely.
+        float oneOver(float v)
+        {
+            return v > 1e-12f ? 1 / v : 0;
         }
 
         Vec3 alongSegment(const Vec3& a, const Vec3& b, const Vec3& p)
@@ -94,6 +97,8 @@ namespace nx
             half = times((c.hulls->high - c.hulls->low) * 0.5f, size);
             from = (c.hulls->low + c.hulls->high) * 0.5f;
         }
+        // Never quite nothing, even shrunk to nothing: what has no size can't be touched or turned.
+        half = Vec3(fmaxf(half.x, 1e-4f), fmaxf(half.y, 1e-4f), fmaxf(half.z, 1e-4f));
         middle = m_spatials[m_world.m_entities[c.owner].parts3[0]].world.transformPoint(from);
     }
 
@@ -134,7 +139,18 @@ namespace nx
         Collider3& c = const_cast<Collider3&>(collider);
         const u32 version = m_spatials[m_world.m_entities[c.owner].parts3[0]].version;
         const ModelData* model = c.shape == Shape3::Shell ? shellModel(c.owner) : nullptr;
-        const HullSet* hulls = c.shape != Shape3::Hull ? nullptr : c.hulls ? c.hulls : hullsFor(c.owner, c.hullPoints, c.hullPieces);
+        const HullSet* hulls = nullptr;
+        if (c.shape == Shape3::Hull)
+        {
+            // Made again when what it looks like changes: another model, mesh or shape, or its mesh made again (or, if
+            // they follow it, its vertices moved: each step they do, which costs).
+            const void* source = nullptr;
+            u32 edition = 0;
+            hullSource(c.owner, c.hullFollows, source, edition);
+            hulls = c.hulls && c.hullSource == source && c.hullEdition == edition ? c.hulls : hullsFor(c.owner, c.hullPoints, c.hullPieces, c.hullFollows);
+            c.hullSource = source;
+            c.hullEdition = edition;
+        }
         if (c.version == version && c.model == model && c.hulls == hulls)
         {
             return;
@@ -215,13 +231,13 @@ namespace nx
                 if (r.shape == Shape3::Sphere)
                 {
                     square = square * r.half.x;
-                    r.inverseInertia = Vec3(1, 1, 1) * (1 / (0.4f * b.mass * square.x));
+                    r.inverseInertia = Vec3(1, 1, 1) * oneOver(0.4f * b.mass * square.x);
                 }
                 else
                 {
                     square = r.shape == Shape3::Box || r.shape == Shape3::Hull ? times(r.half, r.half) : Vec3(r.half.x * r.half.x * 0.8f, r.half.y * r.half.y * 0.8f, r.half.x * r.half.x * 0.8f);
                     const float third = b.mass / 3;
-                    r.inverseInertia = { 1 / (third * (square.y + square.z)), 1 / (third * (square.x + square.z)), 1 / (third * (square.x + square.y)) };
+                    r.inverseInertia = { oneOver(third * (square.y + square.z)), oneOver(third * (square.x + square.z)), oneOver(third * (square.x + square.y)) };
                 }
             }
         }
@@ -609,7 +625,7 @@ namespace nx
         {
             const float height = heightAt(at.x, at.z);
             // With holes there is somewhere under the land, and it is no thicker than this.
-            if (height < -9e5f || at.y - radius * 1.5f > height + 1 || (m_anyHoles && at.y < height - radius - 0.8f))
+            if (height < -9e5f || at.y - radius * 1.5f > height + 1 || (m_landEdits.anyHoles() && at.y < height - radius - 0.8f))
             {
                 return;
             }
@@ -623,20 +639,7 @@ namespace nx
             c.place = at - n * (radius - depth * 0.5f);
             c.normal = -n;
             c.depth = depth;
-            if (count < 4)
-            {
-                contacts[count++] = c;
-                return;
-            }
-            u32 least = 0;
-            for (u32 i = 1; i < 4; i++)
-            {
-                least = contacts[i].depth < contacts[least].depth ? i : least;
-            }
-            if (contacts[least].depth < depth)
-            {
-                contacts[least] = c;
-            }
+            solver::keepDeepest(contacts, count, c);
         };
         if (a.low.y > (hasLand() ? 1e5f : m_ground + 0.1f))
         {
@@ -966,6 +969,7 @@ namespace nx
     void Space::walk(float dt)
     {
         m_rigid.clear();
+        pruneHulls();
         bool moves = false;
         for (const Body3& b : m_bodies)
         {
@@ -1055,6 +1059,13 @@ namespace nx
                 continue;
             }
             Body3& b = m_bodies[r.body];
+            // Nothing that can't be recovered from, as in 2D: whatever it was given, it is kept where it was, at rest.
+            if (!solver::keepable(r.place, r.turn))
+            {
+                b.velocity = b.spin = {};
+                b.still = 0;
+                continue;
+            }
             b.velocity = r.velocity;
             b.spin = r.spin;
             b.onGround = r.onGround;
@@ -1316,6 +1327,12 @@ namespace nx
                 }
                 continue;
             }
+            // Nothing that can't be recovered from: what can't be worked out stops it where it is, rather than spreading
+            // to all it touches.
+            if (!solver::sane(r.velocity, solver::kFastest) || !solver::sane(r.spin, solver::kFastest))
+            {
+                r.velocity = r.spin = {};
+            }
             const float spin = r.spin.length();
             if (spin > 40)
             {
@@ -1437,10 +1454,10 @@ namespace nx
         // The land, a little at a time.
         if ((hasLand() || m_hasGround) && (groups & 1))
         {
-            const float length = way.length(), step = hasLand() ? m_landSpacing * 0.5f : 1;
+            const float length = way.length(), step = hasLand() ? m_shape.spacing * 0.5f : 1;
             const u32 count = static_cast<u32>(clampFloat(length / step, 0, 2000)) + 1;
             // From under it, nothing is met until the line has come out.
-            bool above = !m_anyHoles || from.y >= heightAt(from.x, from.z);
+            bool above = !m_landEdits.anyHoles() || from.y >= heightAt(from.x, from.z);
             for (u32 i = 1; i <= count; i++)
             {
                 float t = static_cast<float>(i) / static_cast<float>(count);

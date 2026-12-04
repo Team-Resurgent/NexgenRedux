@@ -4,7 +4,6 @@
 #include "base/memory.h"
 #include "gpu/gpu.h"
 #include "platform/machines.h"
-#include "platform/xbox360/natives.h"
 #include "third_party/pl_mpeg/pl_mpeg.h"
 
 #include <string.h>
@@ -35,17 +34,22 @@ namespace nx
         void toBgra(const u8* ys, const u8* cbs, const u8* crs, int yw, int cbw, int crw, u32 width, u32 height, u8* dest, u32 pitch)
         {
             static const Clamp clamp;
-            const int cols = static_cast<int>(width >> 1), rows = static_cast<int>(height >> 1);
+            // Rounded up, so an odd width or height still has its last column and row. The planes are whole macroblocks,
+            // so there is always a pixel to read there; only the writes past the picture are left out.
+            const int cols = static_cast<int>((width + 1) >> 1), rows = static_cast<int>((height + 1) >> 1);
+            const bool oddWidth = (width & 1) != 0, oddHeight = (height & 1) != 0;
             for (int row = 0; row < rows; row++)
             {
                 const u8* y0 = ys + row * 2 * yw;
                 const u8* y1 = y0 + yw;
                 const u8* cb = cbs + row * cbw;
                 const u8* cr = crs + row * crw;
+                const bool lastRow = oddHeight && row == rows - 1;
                 u32* out0 = reinterpret_cast<u32*>(dest + static_cast<size_t>(row) * 2 * pitch);
                 u32* out1 = reinterpret_cast<u32*>(reinterpret_cast<u8*>(out0) + pitch);
                 for (int col = 0; col < cols; col++)
                 {
+                    const bool lastCol = oddWidth && col == cols - 1;
                     const int u = cb[col] - 128, v = cr[col] - 128;
                     const int r = (v * 104597) >> 16, g = (u * 25674 + v * 53278) >> 16, b = (u * 132201) >> 16;
                     const auto pixel = [&](int luma)
@@ -54,9 +58,18 @@ namespace nx
                         return 0xFF000000u | clamp(y + r) << 16 | clamp(y - g) << 8 | clamp(y + b);
                     };
                     out0[col * 2] = pixel(y0[col * 2]);
-                    out0[col * 2 + 1] = pixel(y0[col * 2 + 1]);
-                    out1[col * 2] = pixel(y1[col * 2]);
-                    out1[col * 2 + 1] = pixel(y1[col * 2 + 1]);
+                    if (!lastCol)
+                    {
+                        out0[col * 2 + 1] = pixel(y0[col * 2 + 1]);
+                    }
+                    if (!lastRow)
+                    {
+                        out1[col * 2] = pixel(y1[col * 2]);
+                        if (!lastCol)
+                        {
+                            out1[col * 2 + 1] = pixel(y1[col * 2 + 1]);
+                        }
+                    }
                 }
             }
         }
@@ -217,7 +230,7 @@ namespace nx
         }
         m_width = w;
         m_height = h;
-        xbox360::g_drawBefore = drawFilms;
+        xbox360::setDrawFilms(drawFilms);
         return true;
     }
 

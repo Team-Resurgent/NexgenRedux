@@ -1,5 +1,5 @@
 #include "platform/posix/platform_posix.h"
-#include "gpu/gl/gl_window.h"
+#include "platform/gl_window.h"
 #include "base/log.h"
 
 #include <emscripten.h>
@@ -15,9 +15,18 @@
 // loop runs as it does elsewhere, handing the browser back its turn each frame (Asyncify), so nothing in it changes. The
 // media is packed with it in /media; the saves are kept in the browser's IndexedDB, in /saves.
 
-// Waits for the browser's next frame: it draws the canvas, and its events come in, meanwhile.
+// Waits for the browser's next frame: it draws the canvas, and its events come in, meanwhile. Or for the page to be
+// hidden, after which there are no frames until it is seen again: the game is told it is going to sleep first.
 EM_ASYNC_JS(void, nxNextFrame, (), {
-    await new Promise(function(done) { requestAnimationFrame(function() { done(); }); });
+    await new Promise(function(done) {
+        function hidden() { if (document.hidden) finish(); }
+        function finish() {
+            document.removeEventListener('visibilitychange', hidden);
+            done();
+        }
+        document.addEventListener('visibilitychange', hidden);
+        requestAnimationFrame(finish);
+    });
 });
 
 // The saves' folder, kept in IndexedDB: read in before anything starts.
@@ -44,6 +53,54 @@ EM_JS(void, nxStoreSaves, (), {
         };
     }
     Module.nxStore();
+});
+
+// The browser may take WebGL away (a phone short of memory, the GPU reset). Asked for back; when it comes, the page is
+// loaded again, once the saves are copied, as nothing drawn with the old one is kept: the engine can't make it all again.
+EM_JS(void, nxWatchContext, (), {
+    var canvas = Module['canvas'];
+    canvas.addEventListener('webglcontextlost', function(e) {
+        e.preventDefault();
+        Module.nxContextLost = 1;
+    });
+    canvas.addEventListener('webglcontextrestored', function() {
+        function again() {
+            if (Module.nxStoring) { setTimeout(again, 100); return; }
+            location.reload();
+        }
+        again();
+    });
+});
+
+EM_JS(int, nxContextLost, (), {
+    var lost = Module.nxContextLost || 0;
+    Module.nxContextLost = 0;
+    return lost;
+});
+
+// A page opened in a new tab. The browser may refuse (a pop-up not from a click): 0 then.
+EM_JS(int, nxOpenOutside, (const char* what), {
+    var opened = window.open(UTF8ToString(what), '_blank');
+    if (!opened) return 0;
+    opened.opener = null;
+    return 1;
+});
+
+// The battery, where the browser tells it (not all do): asked once, then kept as it changes. -1 until known; the level
+// in 0..100, plus 1000 while charging.
+EM_JS(int, nxBattery, (), {
+    if (Module.nxBattery === undefined) {
+        Module.nxBattery = -1;
+        if (navigator.getBattery) {
+            navigator.getBattery().then(function(b) {
+                function keep() { Module.nxBattery = Math.round(b.level * 100) + (b.charging ? 1000 : 0); }
+                keep();
+                b.addEventListener('levelchange', keep);
+                b.addEventListener('chargingchange', keep);
+            }).catch(function() {});
+        }
+    }
+    return Module.nxBattery;
 });
 
 EM_JS(void, nxSetCursor, (const char* shape), {
@@ -215,7 +272,10 @@ EM_JS(void, nxSoftKeyboard, (int on), {
                 i += code > 0xFFFF ? 2 : 1;
             }
         });
+        // The system's keyboard's own Backspace and Enter. A real keyboard's go on to the window, which types those
+        // itself by their code: not twice.
         input.addEventListener('keydown', function(e) {
+            if (e.code === 'Backspace' || e.code === 'Enter' || e.code === 'NumpadEnter') return;
             if (e.key === 'Backspace') Module._nxTyped(8);
             if (e.key === 'Enter') Module._nxTyped(13);
         });
@@ -315,6 +375,7 @@ namespace nx
                 setTitle(desc.title);
                 fitCanvas();
                 listen();
+                nxWatchContext();
                 m_native.user = this;
                 m_native.load = [](const char* function) -> void*
                 {
@@ -341,42 +402,37 @@ namespace nx
 
             void* nativeWindow() override { return m_context > 0 ? &m_native : nullptr; }
 
+            bool openOutside(const char* what) override { return what && nxOpenOutside(what) != 0; }
+            int battery(bool& charging) override
+            {
+                const int got = nxBattery();
+                charging = got >= 1000;
+                return got < 0 ? -1 : got % 1000;
+            }
+
             bool pumpEvents() override
             {
+                // WebGL taken away: said, and the game told it is going to sleep, so that it saves, as when hidden.
+                if (nxContextLost())
+                {
+                    NX_ERROR("web: the browser took WebGL away; the page loads again when it gives it back");
+                    if (m_sleep)
+                    {
+                        m_sleep(m_sleepUser, true);
+                    }
+                    nxStoreSaves();
+                }
                 // What was let go in the frame it was pressed in has now been seen held, once.
-                for (size_t k = 0; k < static_cast<size_t>(Key::Count); k++)
-                {
-                    m_input.keys[k] = m_input.keys[k] && !m_keyLetGo[k];
-                }
-                for (u32 b = 0; b < InputState::kMouseButtons; b++)
-                {
-                    m_input.mouseButtons[b] = m_input.mouseButtons[b] && !m_buttonLetGo[b];
-                }
-                for (u32 i = 0; i < m_liftedCount; i++)
-                {
-                    m_input.touch(m_lifted[i], 0, 0, false);
-                }
+                m_input.settle();
                 if (g_back)
                 {
                     // Held for the one frame, as a key tapped quicker than a frame is.
                     g_back = false;
-                    m_input.keys[static_cast<size_t>(Key::Escape)] = true;
-                    m_keyLetGo[static_cast<size_t>(Key::Escape)] = true;
-                    memset(m_keyFresh, 0, sizeof(m_keyFresh));
-                    m_keyFresh[static_cast<size_t>(Key::Escape)] = true;
+                    m_input.press(Key::Escape, true);
+                    m_input.press(Key::Escape, false);
                 }
-                else
-                {
-                    memset(m_keyFresh, 0, sizeof(m_keyFresh));
-                }
-                if (!m_keyFresh[static_cast<size_t>(Key::Escape)])
-                {
-                    memset(m_keyLetGo, 0, sizeof(m_keyLetGo));
-                }
-                memset(m_buttonFresh, 0, sizeof(m_buttonFresh));
-                memset(m_buttonLetGo, 0, sizeof(m_buttonLetGo));
-                m_freshCount = m_liftedCount = 0;
                 nxNextFrame();
+                noticeSleep();
                 for (const std::string& path : g_dropped)
                 {
                     keepOwn(path.c_str());
@@ -390,6 +446,12 @@ namespace nx
 
             const InputState& input() const override { return m_input; }
             const char* name() const override { return "Web"; }
+
+            void onSleep(SleepHandler handler, void* user) override
+            {
+                m_sleep = handler;
+                m_sleepUser = user;
+            }
 
             bool writeSave(const char* name, const void* data, size_t size) override
             {
@@ -548,6 +610,27 @@ namespace nx
 
             std::string m_chosen;   // where a file is saved: its name, downloaded
 
+            // A hidden page may be closed by the browser without a word, as a phone's are: what must be kept is
+            // written as it is hidden, and copied to IndexedDB then.
+            void noticeSleep()
+            {
+                EmscriptenVisibilityChangeEvent state = {};
+                const bool hidden = emscripten_get_visibility_status(&state) == EMSCRIPTEN_RESULT_SUCCESS && state.hidden;
+                if (hidden == m_asleep)
+                {
+                    return;
+                }
+                m_asleep = hidden;
+                if (m_sleep)
+                {
+                    m_sleep(m_sleepUser, hidden);
+                }
+                if (hidden)
+                {
+                    nxStoreSaves();
+                }
+            }
+
             // The canvas's pixels as the page lays it out, on the screen's own pixels.
             void fitCanvas()
             {
@@ -591,24 +674,7 @@ namespace nx
                 PlatformWeb& p = *static_cast<PlatformWeb*>(user);
                 const bool down = type == EMSCRIPTEN_EVENT_KEYDOWN;
                 const Key k = keyOf(e->code);
-                if (k != Key::None)
-                {
-                    const size_t i = static_cast<size_t>(k);
-                    if (down)
-                    {
-                        p.m_keyFresh[i] = !p.m_input.keys[i] || p.m_keyFresh[i];
-                        p.m_keyLetGo[i] = false;
-                        p.m_input.keys[i] = true;
-                    }
-                    else if (p.m_keyFresh[i])
-                    {
-                        p.m_keyLetGo[i] = true;   // held for the one frame
-                    }
-                    else
-                    {
-                        p.m_input.keys[i] = false;
-                    }
-                }
+                p.m_input.press(k, down);
                 if (down)
                 {
                     if (k == Key::Backspace)
@@ -648,21 +714,7 @@ namespace nx
                 static const u32 order[] = { 0, 2, 1, 3, 4 };
                 if (e->button >= 0 && e->button < 5)
                 {
-                    const u32 b = order[e->button];
-                    if (type == EMSCRIPTEN_EVENT_MOUSEDOWN)
-                    {
-                        p.m_buttonFresh[b] = true;
-                        p.m_buttonLetGo[b] = false;
-                        p.m_input.mouseButtons[b] = true;
-                    }
-                    else if (p.m_buttonFresh[b])
-                    {
-                        p.m_buttonLetGo[b] = true;
-                    }
-                    else
-                    {
-                        p.m_input.mouseButtons[b] = false;
-                    }
+                    p.m_input.pressButton(order[e->button], type == EMSCRIPTEN_EVENT_MOUSEDOWN);
                 }
                 p.m_input.mouseX = static_cast<float>(e->targetX) * p.m_ratio;
                 p.m_input.mouseY = static_cast<float>(e->targetY) * p.m_ratio;
@@ -690,25 +742,8 @@ namespace nx
                     {
                         continue;
                     }
+                    // A tap quicker than a frame is kept down until the frame has seen it (InputState::touch).
                     const u32 id = static_cast<u32>(t.identifier);
-                    bool fresh = false;
-                    for (u32 f = 0; f < p.m_freshCount; f++)
-                    {
-                        fresh = fresh || p.m_fresh[f] == id;
-                    }
-                    if (type == EMSCRIPTEN_EVENT_TOUCHSTART && p.m_freshCount < InputState::kTouches)
-                    {
-                        p.m_fresh[p.m_freshCount++] = id;
-                    }
-                    if (!down && fresh)
-                    {
-                        // A tap quicker than a frame: kept down until the frame has seen it.
-                        if (p.m_liftedCount < InputState::kTouches)
-                        {
-                            p.m_lifted[p.m_liftedCount++] = id;
-                        }
-                        continue;
-                    }
                     p.m_input.touch(id, static_cast<float>(t.targetX) * p.m_ratio, static_cast<float>(t.targetY) * p.m_ratio, down);
                 }
                 return true;
@@ -721,8 +756,7 @@ namespace nx
                 if (!p.m_focused)
                 {
                     // Key-ups go elsewhere from here on, so nothing may stay held.
-                    memset(p.m_input.keys, 0, sizeof(p.m_input.keys));
-                    memset(p.m_input.mouseButtons, 0, sizeof(p.m_input.mouseButtons));
+                    p.m_input.releaseAll();
                 }
                 return false;
             }
@@ -786,11 +820,10 @@ namespace nx
             bool m_focused = true;
             bool m_visible = true;
             bool m_touchFirst = false;
+            SleepHandler m_sleep = nullptr;
+            void* m_sleepUser = nullptr;
+            bool m_asleep = false;
             // Pressed since the last frame began, and let go before it was seen: held for one frame, then let go.
-            bool m_keyFresh[static_cast<size_t>(Key::Count)] = {}, m_keyLetGo[static_cast<size_t>(Key::Count)] = {};
-            bool m_buttonFresh[InputState::kMouseButtons] = {}, m_buttonLetGo[InputState::kMouseButtons] = {};
-            u32 m_fresh[InputState::kTouches] = {}, m_freshCount = 0;
-            u32 m_lifted[InputState::kTouches] = {}, m_liftedCount = 0;
         };
     }
 

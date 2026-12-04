@@ -1,12 +1,25 @@
 #include "net/net.h"
 #include "base/log.h"
 #include "net/secure.h"
+#include "net/stream.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-// Asking a web server for something, and reading its answer. On a worker thread, which may wait.
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#include <emscripten/fetch.h>
+
+// Whether the page's own address can't be told from a url (0), or is plain (1) or secure (2).
+EM_JS(int, nxPageReach, (const char* url), {
+    try { new URL(UTF8ToString(url)); } catch (e) { return 0; }
+    return location.protocol === 'https:' ? 2 : 1;
+});
+#endif
+
+// Asking a web server for something, and reading its answer. On a worker thread, which may wait; in a browser, the
+// browser asks, and its answer comes between frames.
 namespace nx
 {
     namespace
@@ -26,127 +39,19 @@ namespace nx
             return true;
         }
 
-        struct Place
-        {
-            bool secure;
-            std::string host, path;
-            u16 port;
-        };
-
-        bool parse(const std::string& url, Place& out)
-        {
-            const bool plain = url.compare(0, 7, "http://") == 0;
-            out.secure = url.compare(0, 8, "https://") == 0;
-            // Nothing that could end a line early and add one of its own.
-            for (const char c : url)
-            {
-                if (static_cast<u8>(c) <= 32 || c == 127)
-                {
-                    return false;
-                }
-            }
-            if (!plain && !out.secure)
-            {
-                return false;
-            }
-            const size_t start = out.secure ? 8 : 7;
-            const size_t end = url.find_first_of("/?#", start);
-            std::string host = url.substr(start, end == std::string::npos ? std::string::npos : end - start);
-            if (host.find('@') != std::string::npos)
-            {
-                return false;
-            }
-            out.port = out.secure ? 443 : 80;
-            const size_t colon = host.find(':');
-            if (colon != std::string::npos)
-            {
-                const long port = strtol(host.c_str() + colon + 1, nullptr, 10);
-                if (port < 1 || port > 65535)
-                {
-                    return false;
-                }
-                out.port = static_cast<u16>(port);
-                host.resize(colon);
-            }
-            if (host.empty() || host.size() > 200)
-            {
-                return false;
-            }
-            out.host = host;
-            out.path = end == std::string::npos ? "/" : url.substr(end, url.find('#', end) - end);
-            if (out.path.empty() || out.path[0] != '/')
-            {
-                out.path = "/" + out.path;
-            }
-            return true;
-        }
-
         // Either kind of stream.
         class Stream : NonCopyable
         {
         public:
             explicit Stream(Fetch& fetch) : m_fetch(fetch) {}
 
-            bool open(const Place& place)
+            bool open(const UrlPlace& place)
             {
                 m_secure = place.secure;
-                u32 ip = 0;
-                if (!netResolve(place.host.c_str(), ip))
-                {
-                    m_fetch.error = "there is nothing of that name";
-                    return false;
-                }
-                if (!m_socket.connect({ ip, place.port }))
-                {
-                    m_fetch.error = "it could not be reached";
-                    return false;
-                }
-                for (double waited = 0; m_socket.update() == TcpState::Connecting; waited += 0.004)
-                {
-                    if (waited > kPatience || m_fetch.cancelled.load())
-                    {
-                        m_fetch.error = "it took too long";
-                        return false;
-                    }
-                    sleepMilliseconds(4);
-                }
-                if (m_socket.state() != TcpState::Open)
-                {
-                    m_fetch.error = "it could not be reached";
-                    return false;
-                }
-                if (m_secure && !m_tls.start(m_socket, place.host.c_str(), m_fetch.cancelled, kPatience))
-                {
-                    m_fetch.error = m_tls.error();
-                    return false;
-                }
-                return true;
+                return openStream(place, m_socket, m_tls, m_fetch.cancelled, kPatience, m_fetch.error);
             }
 
-            bool send(const std::string& text)
-            {
-                if (m_secure)
-                {
-                    return m_tls.send(text.data(), text.size());
-                }
-                size_t at = 0;
-                double waited = 0;
-                while (at < text.size())
-                {
-                    const size_t sent = m_socket.send(text.data() + at, text.size() - at);
-                    at += sent;
-                    if (sent == 0)
-                    {
-                        if (m_socket.state() != TcpState::Open || waited > kPatience || m_fetch.cancelled.load())
-                        {
-                            return false;
-                        }
-                        sleepMilliseconds(4);
-                        waited += 0.004;
-                    }
-                }
-                return true;
-            }
+            bool send(const std::string& text) { return sendAll(m_socket, m_tls, m_secure, text.data(), text.size(), m_fetch.cancelled, kPatience); }
 
             // 0 at the end.
             size_t receive(char* data, size_t size)
@@ -214,33 +119,38 @@ namespace nx
             }
         }
 
-        // Pieces, each after its length. False if any of it is missing.
-        bool unchunk(const std::string& in, size_t at, std::string& out)
+        // The pieces that have come whole, from at on, each after its length: added to out, and at moved past them.
+        // Over once the last, empty, piece and the blank line after it have come. False if it isn't pieces at all.
+        bool unchunk(const std::string& in, size_t& at, std::string& out, bool& over)
         {
-            for (;;)
+            while (!over)
             {
                 const size_t end = in.find("\r\n", at);
                 if (end == std::string::npos)
                 {
+                    return true;   // its length hasn't all come yet
+                }
+                char* after = nullptr;
+                const unsigned long size = strtoul(in.c_str() + at, &after, 16);
+                if (after == in.c_str() + at)
+                {
                     return false;
                 }
-                const unsigned long size = strtoul(in.c_str() + at, nullptr, 16);
-                at = end + 2;
                 if (size == 0)
                 {
+                    // Any lines after it (trailers) end with a blank one.
+                    over = in.find("\r\n\r\n", end) != std::string::npos;
                     return true;
                 }
-                if (size > in.size() - at)
+                const size_t from = end + 2;
+                if (size > in.size() - from || in.size() - from - size < 2)
                 {
-                    return false;
+                    return true;   // not all of it yet, or not the line's end after it
                 }
-                out.append(in, at, size);
-                at += size + 2;
-                if (at > in.size())
-                {
-                    return false;
-                }
+                out.append(in, from, size);
+                at = from + size + 2;
             }
+            return true;
         }
     }
 
@@ -249,8 +159,8 @@ namespace nx
         std::string url = fetch.url;
         for (u32 moves = 0; moves < 6; moves++)
         {
-            Place place;
-            if (!parse(url, place))
+            UrlPlace place;
+            if (!parseUrl(url, "http://", "https://", place))
             {
                 fetch.error = "not a web address";
                 return false;
@@ -280,6 +190,10 @@ namespace nx
             std::string in;
             Headers headers;
             size_t body = 0;
+            // A chunked answer is read into pieces as it comes: whole once its last has.
+            std::string pieces;
+            size_t piecesAt = 0;
+            bool piecesOver = false;
             char buffer[4096];
             for (;;)
             {
@@ -315,12 +229,17 @@ namespace nx
                     const size_t space = in.find(' ');
                     fetch.status = space < end ? atoi(in.c_str() + space + 1) : 0;
                     readHeaders(in, end, headers);
+                    piecesAt = body;
                     fetch.expected.store(headers.length > 0 ? static_cast<u32>(headers.length) : 0, std::memory_order_relaxed);
                 }
                 fetch.received.store(static_cast<u32>(in.size() - body), std::memory_order_relaxed);
                 const bool whole = !headers.chunked && headers.length >= 0 && in.size() >= body + static_cast<size_t>(headers.length);
-                const bool last = headers.chunked && in.size() >= body + 5 && in.compare(in.size() - 5, 5, "0\r\n\r\n") == 0;
-                if (whole || last)
+                if (headers.chunked && !unchunk(in, piecesAt, pieces, piecesOver))
+                {
+                    fetch.error = "the answer was garbled";
+                    return false;
+                }
+                if (whole || piecesOver)
                 {
                     break;
                 }
@@ -354,11 +273,12 @@ namespace nx
             }
             if (headers.chunked)
             {
-                if (!unchunk(in, body, fetch.text))
+                if (!piecesOver)
                 {
                     fetch.error = "the answer was cut short";
                     return false;
                 }
+                fetch.text.swap(pieces);
             }
             else
             {
@@ -376,6 +296,144 @@ namespace nx
         return false;
     }
 
+#if defined(__EMSCRIPTEN__)
+    int webReach(const std::string& url, const char* plain, const char* secure)
+    {
+        UrlPlace place;
+        const int page = parseUrl(url, plain, secure, place) ? nxPageReach(url.c_str()) : 0;
+        const bool here = place.host == "localhost" || place.host == "127.0.0.1" || (place.host.size() > 10 && place.host.compare(place.host.size() - 10, 10, ".localhost") == 0);
+        return page == 0 ? 1 : page == 2 && !place.secure && !here ? 2 : 0;
+    }
+
+    Request::Request(Net& net, const char* url, const char* method, const std::string& body, const char* type)
+    {
+        if (!net.start())
+        {
+            return;
+        }
+        m_fetch = create<Fetch>(MemTag::General);
+        if (m_fetch == nullptr)
+        {
+            return;
+        }
+        m_fetch->url = url;
+        m_fetch->method = method;
+        m_fetch->sent = body;
+        m_fetch->type = type;
+        const int reach = webReach(m_fetch->url, "http://", "https://");
+        // The browser takes only a type of plain letters, and would stop the page for anything else.
+        bool plain = true;
+        for (const char c : m_fetch->type)
+        {
+            plain = plain && static_cast<u8>(c) >= 32 && static_cast<u8>(c) < 127;
+        }
+        if (reach != 0 || !plain)
+        {
+            m_fetch->error = !plain ? "that isn't a content type" : reach == 1 ? "not a web address" : "a page that is secure can't ask anything of http://";
+            m_fetch->state.store(2, std::memory_order_release);
+            return;
+        }
+        emscripten_fetch_attr_t attributes;
+        emscripten_fetch_attr_init(&attributes);
+        strncpy(attributes.requestMethod, method, sizeof(attributes.requestMethod) - 1);
+        // Into memory, and never from or to the browser's own store.
+        attributes.attributes = EMSCRIPTEN_FETCH_LOAD_TO_MEMORY | EMSCRIPTEN_FETCH_REPLACE;
+        attributes.userData = m_fetch;
+        const char* headers[] = { "Content-Type", m_fetch->type.c_str(), nullptr };
+        if (!m_fetch->sent.empty())
+        {
+            attributes.requestHeaders = headers;
+            attributes.requestData = m_fetch->sent.data();
+            attributes.requestDataSize = m_fetch->sent.size();
+        }
+        // An answer, whatever its status; or none, which the browser doesn't say why of (nothing there, refused, or
+        // not let through by the server for another site's page). None either once called off, unheard.
+        const auto answered = [](emscripten_fetch_t* job)
+        {
+            Fetch* fetch = static_cast<Fetch*>(job->userData);
+            if (fetch == nullptr)
+            {
+                return;
+            }
+            fetch->job = nullptr;
+            fetch->status = job->status;
+            if (job->status == 0)
+            {
+                fetch->error = "it could not be reached, or doesn't let pages from elsewhere ask";
+            }
+            else if (job->numBytes > fetch->most)
+            {
+                fetch->error = "the answer is too long";
+            }
+            else
+            {
+                fetch->text.assign(job->data, static_cast<size_t>(job->numBytes));
+                fetch->received.store(static_cast<u32>(job->numBytes), std::memory_order_relaxed);
+            }
+            fetch->state.store(job->status != 0 && fetch->error[0] == 0 ? 1 : 2, std::memory_order_release);
+            emscripten_fetch_close(job);
+            letGo(fetch);
+        };
+        attributes.onsuccess = answered;
+        attributes.onerror = answered;
+        attributes.onprogress = [](emscripten_fetch_t* job)
+        {
+            Fetch* fetch = static_cast<Fetch*>(job->userData);
+            if (fetch == nullptr)
+            {
+                return;
+            }
+            const u64 got = job->dataOffset + job->numBytes;
+            fetch->received.store(static_cast<u32>(got), std::memory_order_relaxed);
+            fetch->expected.store(static_cast<u32>(job->totalBytes), std::memory_order_relaxed);
+            if (got > fetch->most || job->totalBytes > fetch->most)
+            {
+                job->userData = nullptr;
+                fetch->job = nullptr;
+                fetch->error = "the answer is too long";
+                fetch->state.store(2, std::memory_order_release);
+                emscripten_fetch_close(job);
+                letGo(fetch);
+            }
+        };
+        m_fetch->users.store(2);
+        m_fetch->job = emscripten_fetch(&attributes, url);
+        if (m_fetch->job == nullptr)
+        {
+            m_fetch->users.store(1);
+            m_fetch->error = "the browser wouldn't ask";
+            m_fetch->state.store(2, std::memory_order_release);
+        }
+    }
+
+    Request::~Request()
+    {
+        if (m_fetch == nullptr)
+        {
+            return;
+        }
+        m_fetch->cancelled.store(true);
+        if (emscripten_fetch_t* job = static_cast<emscripten_fetch_t*>(m_fetch->job))
+        {
+            // Called off: what the browser says of it, as it stops, goes unheard.
+            job->userData = nullptr;
+            m_fetch->job = nullptr;
+            emscripten_fetch_close(job);
+            letGo(m_fetch);
+        }
+        letGo(m_fetch);
+    }
+
+    // A page can't wait for the web in the middle of a frame: what a script wants from it, it asks for with Net::get.
+    void webStop() {}
+
+    bool webRead(const char* url, FileData& out)
+    {
+        (void)out;
+        NX_WARN("%s: a browser can't wait for the web while loading; Net::get can ask for it", url);
+        return false;
+    }
+#else
     namespace
     {
         Mutex g_webLock;
@@ -429,7 +487,7 @@ namespace nx
             NX_WARN("%s: %s", url, fetch.error[0] ? fetch.error : "the server refused");
             return false;
         }
-        u8* data = static_cast<u8*>(memAlloc(fetch.text.size() + 1, MemTag::Texture));
+        u8* data = static_cast<u8*>(memAlloc(fetch.text.size() + 1, MemTag::General));
         if (data == nullptr)
         {
             return false;
@@ -438,4 +496,5 @@ namespace nx
         out.take(data, fetch.text.size());
         return true;
     }
+#endif
 }

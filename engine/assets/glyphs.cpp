@@ -2,6 +2,7 @@
 // are made the first time a text has them, onto a second texture of the font's that grows as it fills. So a font of
 // thousands of characters costs only what is drawn, and nothing more where no text goes beyond Latin-1.
 #include "assets/assets.h"
+#include "base/utf8.h"
 #include "assets/decode.h"
 #include "assets/third_party.h"
 #include "base/log.h"
@@ -113,26 +114,6 @@ namespace nx
                 font.extras = create<FontExtras>(MemTag::UI);
             }
             return font.extras;
-        }
-
-        u32 nextCode(const char*& p, const char* end)
-        {
-            const u8 first = static_cast<u8>(*p++);
-            if (first < 0x80)
-            {
-                return first;
-            }
-            const u32 extra = first >= 0xF0 ? 3 : first >= 0xE0 ? 2 : first >= 0xC0 ? 1 : 0;
-            u32 code = first & (0x3F >> extra);
-            for (u32 i = 0; i < extra; i++)
-            {
-                if (p >= end || (static_cast<u8>(*p) & 0xC0) != 0x80)
-                {
-                    return '?';
-                }
-                code = (code << 6) | (static_cast<u8>(*p++) & 0x3F);
-            }
-            return extra ? code : '?';
         }
 
         u32 powerOfTwo(u32 v)
@@ -265,7 +246,7 @@ namespace nx
                 p++;
                 continue;
             }
-            const u32 code = nextCode(p, end);
+            const u32 code = utf8Next(p, end);
             if (code <= kLastGlyph || (font->extras && findEntry(*font->extras, code)))
             {
                 continue;

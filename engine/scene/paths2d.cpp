@@ -233,20 +233,21 @@ namespace nx
             }
             return true;
         };
+        // It looks at most kAhead cells on from each corner, furthest first, and stops at the first clear line, so a
+        // long winding path costs in proportion to its length rather than its square. A long straight run gets a corner
+        // every kAhead cells, all on one line.
+        constexpr u32 kAhead = 64;
         Vec2 at = from;
         u32 i = m_pathCells.count() - 1;   // the start
         while (i > 0)
         {
             u32 reach = i - 1;
-            for (u32 k = i - 1;; k--)
+            for (u32 k = i - 1 > kAhead ? i - 1 - kAhead : 0; k < i - 1; k++)
             {
                 const Vec2 there = k == 0 ? to : middleOf(m_pathCells[k]);
                 if (clear(at, there))
                 {
                     reach = k;
-                }
-                if (k == 0)
-                {
                     break;
                 }
             }

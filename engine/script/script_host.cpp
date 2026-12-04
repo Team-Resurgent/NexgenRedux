@@ -233,7 +233,8 @@ namespace nx
             asIScriptFunction* f = type->GetFactoryByIndex(i);
             factory = f->GetParamCount() == 0 ? f : factory;
         }
-        if (!prepare(factory) || !run())
+        Nest nest(*this);
+        if (!prepare(nest, factory) || !run())
         {
             return nullptr;
         }
@@ -255,24 +256,27 @@ namespace nx
         }
     }
 
-    bool ScriptHost::prepareMethod(asIScriptObject* object, asIScriptFunction* method)
+    bool ScriptHost::prepareMethod(Nest& nest, asIScriptObject* object, asIScriptFunction* method)
     {
-        return prepare(method) && m_context->SetObject(object) >= 0;
+        return prepare(nest, method) && m_context->SetObject(object) >= 0;
     }
 
     bool ScriptHost::callMethod(asIScriptObject* object, asIScriptFunction* method)
     {
-        return prepareMethod(object, method) && run();
+        Nest nest(*this);
+        return prepareMethod(nest, object, method) && run();
     }
 
     bool ScriptHost::callMethod(asIScriptObject* object, asIScriptFunction* method, float argument)
     {
-        return prepareMethod(object, method) && m_context->SetArgFloat(0, argument) >= 0 && run();
+        Nest nest(*this);
+        return prepareMethod(nest, object, method) && m_context->SetArgFloat(0, argument) >= 0 && run();
     }
 
     bool ScriptHost::callMethod(asIScriptObject* object, asIScriptFunction* method, void* argument)
     {
-        return prepareMethod(object, method) && m_context->SetArgObject(0, argument) >= 0 && run();
+        Nest nest(*this);
+        return prepareMethod(nest, object, method) && m_context->SetArgObject(0, argument) >= 0 && run();
     }
 
     bool ScriptHost::callEvent(asIScriptFunction* function, void* first, void* second, const int* number, void** returned)
@@ -281,14 +285,8 @@ namespace nx
         {
             *returned = nullptr;
         }
-        const bool within = m_context->GetState() == asEXECUTION_ACTIVE;
-        const u32 statements = m_statements;
-        if (within && m_context->PushState() < 0)
-        {
-            snprintf(m_error, sizeof(m_error), "too many calls inside one another");
-            return false;
-        }
-        bool ok = prepare(function);
+        Nest nest(*this);
+        bool ok = prepare(nest, function);
         asUINT at = 0;
         for (void* object : { first, second })
         {
@@ -305,17 +303,13 @@ namespace nx
                 m_engine->AddRefScriptObject(*returned, m_engine->GetTypeInfoById(function->GetReturnTypeId()));
             }
         }
-        if (within)
-        {
-            m_context->PopState();
-            m_statements = statements;
-        }
         return ok;
     }
 
     bool ScriptHost::callWith(asIScriptFunction* function, const Argument* arguments, u32 count, int* answer)
     {
-        if (!prepare(function) || !setArguments(arguments, count) || !run())
+        Nest nest(*this);
+        if (!prepare(nest, function) || !setArguments(arguments, count) || !run())
         {
             return false;
         }
@@ -328,7 +322,8 @@ namespace nx
 
     bool ScriptHost::callMethodWith(asIScriptObject* object, asIScriptFunction* method, const Argument* arguments, u32 count, bool* answer)
     {
-        if (!prepareMethod(object, method) || !setArguments(arguments, count) || !run())
+        Nest nest(*this);
+        if (!prepareMethod(nest, object, method) || !setArguments(arguments, count) || !run())
         {
             return false;
         }
@@ -419,8 +414,33 @@ namespace nx
         return section ? section : "";
     }
 
-    bool ScriptHost::prepare(asIScriptFunction* function)
+    ScriptHost::Nest::Nest(ScriptHost& host) : m_host(&host)
     {
+        if (host.m_context->GetState() == asEXECUTION_ACTIVE)
+        {
+            m_statements = host.m_statements;
+            m_pushed = host.m_context->PushState() >= 0;
+            m_refused = !m_pushed;
+        }
+    }
+
+    ScriptHost::Nest::~Nest()
+    {
+        if (m_pushed)
+        {
+            m_host->m_context->PopState();
+            m_host->m_statements = m_statements;
+        }
+    }
+
+    bool ScriptHost::prepare(Nest& nest, asIScriptFunction* function)
+    {
+        if (nest.m_refused)
+        {
+            // The one running keeps its count of statements.
+            snprintf(m_error, sizeof(m_error), "too many calls inside one another");
+            return false;
+        }
         m_runs++;
         m_statements = 0;
         m_error[0] = 0;
@@ -429,7 +449,13 @@ namespace nx
             snprintf(m_error, sizeof(m_error), "function not found");
             return false;
         }
-        return m_context->Prepare(function) >= 0;
+        const int result = m_context->Prepare(function);
+        if (result < 0)
+        {
+            snprintf(m_error, sizeof(m_error), "cannot start %s (%d)", function->GetName(), result);
+            return false;
+        }
+        return true;
     }
 
     bool ScriptHost::run()
@@ -491,17 +517,20 @@ namespace nx
 
     bool ScriptHost::call(asIScriptFunction* function)
     {
-        return prepare(function) && run();
+        Nest nest(*this);
+        return prepare(nest, function) && run();
     }
 
     bool ScriptHost::call(asIScriptFunction* function, float argument)
     {
-        return prepare(function) && m_context->SetArgFloat(0, argument) >= 0 && run();
+        Nest nest(*this);
+        return prepare(nest, function) && m_context->SetArgFloat(0, argument) >= 0 && run();
     }
 
     bool ScriptHost::callInt(asIScriptFunction* function, int& result)
     {
-        if (!prepare(function) || !run())
+        Nest nest(*this);
+        if (!prepare(nest, function) || !run())
         {
             return false;
         }

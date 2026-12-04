@@ -1,4 +1,5 @@
 #include "input/pad_mapping.h"
+#include "base/memory.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,9 +24,10 @@ namespace nx
             "lefttrigger:a3,leftx:a0,lefty:a1,rightshoulder:b5,rightstick:b11,righttrigger:a4,rightx:a2,righty:a5,start:b9,x:b0,y:b3,platform:Windows",
         };
 
-        std::vector<PadMapping>& mappings()
+        // Each on its own, never freed: a pad keeps a pointer to its mapping (findPadMapping), which adding more mustn't move.
+        std::vector<PadMapping*>& mappings()
         {
-            static std::vector<PadMapping> all;
+            static std::vector<PadMapping*> all;
             static bool filled = false;
             if (!filled)
             {
@@ -33,9 +35,10 @@ namespace nx
                 for (const char* line : kOwn)
                 {
                     PadMapping m;
-                    if (parsePadMapping(line, m))
+                    PadMapping* kept = parsePadMapping(line, m) ? create<PadMapping>(MemTag::General, m) : nullptr;
+                    if (kept)
                     {
-                        all.push_back(m);
+                        all.push_back(kept);
                     }
                 }
             }
@@ -243,7 +246,7 @@ namespace nx
 
     u32 addPadMappings(const char* text)
     {
-        std::vector<PadMapping>& all = mappings();
+        std::vector<PadMapping*>& all = mappings();
         u32 taken = 0;
         for (const char* line = text; line && *line;)
         {
@@ -251,19 +254,20 @@ namespace nx
             if (parsePadMapping(line, m))
             {
                 bool replaced = false;
-                for (PadMapping& old : all)
+                for (PadMapping* old : all)
                 {
-                    if (!strcmp(old.guid, m.guid))
+                    if (!strcmp(old->guid, m.guid))
                     {
-                        old = m;
+                        *old = m;
                         replaced = true;
                     }
                 }
-                if (!replaced)
+                PadMapping* kept = replaced ? nullptr : create<PadMapping>(MemTag::General, m);
+                if (kept)
                 {
-                    all.push_back(m);
+                    all.push_back(kept);
                 }
-                taken++;
+                taken += replaced || kept ? 1 : 0;
             }
             line = strchr(line, '\n');
             line = line ? line + 1 : nullptr;
@@ -273,20 +277,20 @@ namespace nx
 
     const PadMapping* findPadMapping(const char* guid)
     {
-        const std::vector<PadMapping>& all = mappings();
-        for (const PadMapping& m : all)
+        const std::vector<PadMapping*>& all = mappings();
+        for (const PadMapping* m : all)
         {
-            if (!strcmp(m.guid, guid))
+            if (!strcmp(m->guid, guid))
             {
-                return &m;
+                return m;
             }
         }
         // The same pad, whatever its version: the last four bytes left out.
-        for (const PadMapping& m : all)
+        for (const PadMapping* m : all)
         {
-            if (!strncmp(m.guid, guid, 24))
+            if (!strncmp(m->guid, guid, 24))
             {
-                return &m;
+                return m;
             }
         }
         return nullptr;

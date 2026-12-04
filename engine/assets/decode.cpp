@@ -1,4 +1,5 @@
 #include "assets/decode.h"
+#include "base/utf8.h"
 #include "assets/third_party.h"
 #include "base/endian.h"
 #include "base/log.h"
@@ -132,28 +133,7 @@ namespace nx
     {
         // As UTF-8.
         char text[5] = {};
-        if (code < 0x80)
-        {
-            text[0] = static_cast<char>(code);
-        }
-        else if (code < 0x800)
-        {
-            text[0] = static_cast<char>(0xC0 | (code >> 6));
-            text[1] = static_cast<char>(0x80 | (code & 0x3F));
-        }
-        else if (code < 0x10000)
-        {
-            text[0] = static_cast<char>(0xE0 | (code >> 12));
-            text[1] = static_cast<char>(0x80 | ((code >> 6) & 0x3F));
-            text[2] = static_cast<char>(0x80 | (code & 0x3F));
-        }
-        else
-        {
-            text[0] = static_cast<char>(0xF0 | (code >> 18));
-            text[1] = static_cast<char>(0x80 | ((code >> 12) & 0x3F));
-            text[2] = static_cast<char>(0x80 | ((code >> 6) & 0x3F));
-            text[3] = static_cast<char>(0x80 | (code & 0x3F));
-        }
+        utf8Put(text, code);
         memset(scratch, 0, static_cast<size_t>(cell) * cell * 4);
         cut = GlyphCut();
         cut.penX = static_cast<int>(cell / 4);
@@ -337,6 +317,13 @@ namespace nx
         }
         memFree(scratch);
         nx_font_close(source);
-        return ok && image.pixels != nullptr && font.lineHeight > 0;
+        if (!ok || image.pixels == nullptr || font.lineHeight <= 0)
+        {
+            // Nothing inked below 0x80 (a font of only CJK or symbols, say): the atlas isn't handed on.
+            memFree(image.pixels);
+            image.pixels = nullptr;
+            return false;
+        }
+        return true;
     }
 }

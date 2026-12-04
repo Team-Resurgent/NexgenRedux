@@ -120,13 +120,20 @@ def box(w, h, d, bevel=0.0):
     return p, q, t
 
 
-def smooth(p, tris):
+def smooth(p, tris, weld=False):
     n = np.zeros((len(p), 3))
     q = np.array(p, float)
-    for a, b, c in tris:
-        f = np.cross(q[b] - q[a], q[c] - q[a])
-        for i in (a, b, c):
-            n[i] += f
+    t = np.array(tris, int).reshape(-1, 3)
+    f = np.cross(q[t[:, 1]] - q[t[:, 0]], q[t[:, 2]] - q[t[:, 0]])
+    for k in range(3):
+        np.add.at(n, t[:, k], f)
+    if weld:
+        # Vertices at the same place (a lathe's seam, its poles) share one direction, so no line shows.
+        _, group = np.unique(np.round(q, 6), axis=0, return_inverse=True)
+        group = group.reshape(-1)
+        summed = np.zeros((group.max() + 1, 3))
+        np.add.at(summed, group, n)
+        n = summed[group]
     return n.tolist()
 
 
@@ -163,6 +170,27 @@ class Writer:
             acc['min'], acc['max'] = array.min(0).tolist() if array.ndim > 1 else [float(array.min())], array.max(0).tolist() if array.ndim > 1 else [float(array.max())]
         self.accessors.append(acc)
         return len(self.accessors) - 1
+
+
+def _sparse(self, array, limits=False):
+    """Zeros but where a row isn't: only those rows are kept, as a sparse accessor over nothing."""
+    rows = np.nonzero(np.abs(array).max(1) > 0)[0].astype(np.uint32)
+    acc = {'componentType': 5126, 'count': len(array), 'type': 'VEC3'}
+    if limits:
+        acc['min'], acc['max'] = array.min(0).tolist(), array.max(0).tolist()
+    if len(rows):
+        views = []
+        for raw in (rows.tobytes(), np.ascontiguousarray(array[rows], np.float32).tobytes()):
+            self.data += b'\0' * (-len(self.data) % 4)
+            self.views.append({'buffer': 0, 'byteOffset': len(self.data), 'byteLength': len(raw)})
+            self.data += raw
+            views.append(len(self.views) - 1)
+        acc['sparse'] = {'count': int(len(rows)), 'indices': {'bufferView': views[0], 'componentType': 5125}, 'values': {'bufferView': views[1]}}
+    self.accessors.append(acc)
+    return len(self.accessors) - 1
+
+
+Writer.sparse = _sparse
 
 
 def save(name, parts, bones=None, animations=None):
@@ -560,6 +588,339 @@ def robot():
         'idle': rest(2.6), 'walk': gait(0.86, 32, 50, 28, 16, 3, 0.05, 7), 'run': gait(0.56, 50, 82, 52, 42, 12, 0.08, 10), 'jump': air, 'wave': wave, 'dance': dance, 'stride': stride})
 
 
+# --- Morph targets: shapes a mesh's vertices are moved toward by weights ---
+
+def save_shapes(name, prims, shapes, animations=None):
+    """prims: (places, normals, colours, triangles, material). shapes: name -> list, for each prim, of moved places
+    (or None: it doesn't move). animations: name -> list of (time, {shape: weight}). One node, its mesh's weights."""
+    w = Writer()
+    names = list(shapes)
+    rest_normals = [(lambda q: q / np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9))(np.array(n, np.float32)) for _, n, _, _, _ in prims]
+    primitives, materials = [], []
+    for k, (pl, nr, co, tr, material) in enumerate(prims):
+        rest = np.array(pl, np.float32)
+        attributes = {
+            'POSITION': w.put(rest, 'VEC3', 5126, 34962, True),
+            'NORMAL': w.put(rest_normals[k], 'VEC3', 5126, 34962),
+            'COLOR_0': w.put((np.clip(np.array(co), 0, 1) * 255 + 0.5).astype(np.uint8), 'VEC4', 5121, 34962, 'unit'),
+        }
+        targets = []
+        for shape in names:
+            moved = shapes[shape][k]
+            if moved is None:
+                dp = np.zeros_like(rest)
+                dn = np.zeros_like(rest)
+            else:
+                moved = np.array(moved, np.float32)
+                dp = moved - rest
+                n = np.array(smooth(moved.tolist(), tr, True), np.float32)
+                n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+                dn = (n - rest_normals[k]).astype(np.float32)
+            dp[np.abs(dp).max(1) < 3e-5] = 0
+            dn[np.abs(dn).max(1) < 4e-3] = 0
+            targets.append({'POSITION': w.sparse(dp, True), 'NORMAL': w.sparse(dn)})
+        index = w.put(np.array(tr, np.uint16).reshape(-1), 'SCALAR', 5123, 34963)
+        primitives.append({'attributes': attributes, 'indices': index, 'material': len(materials), 'targets': targets})
+        materials.append(material)
+    doc = {'asset': {'version': '2.0', 'generator': 'Nexgen make_models.py'}, 'scene': 0, 'scenes': [{'nodes': [0]}],
+           'meshes': [{'name': name, 'primitives': primitives, 'weights': [0.0] * len(names), 'extras': {'targetNames': names}}],
+           'materials': materials, 'nodes': [{'name': name, 'mesh': 0}]}
+    if animations:
+        doc['animations'] = []
+        for title, keys in animations.items():
+            times = w.put(np.array([t for t, _ in keys], np.float32), 'SCALAR', 5126, None, True)
+            values = w.put(np.array([[v.get(n, 0.0) for n in names] for _, v in keys], np.float32).reshape(-1), 'SCALAR', 5126)
+            doc['animations'].append({'name': title, 'samplers': [{'input': times, 'output': values, 'interpolation': 'LINEAR'}],
+                                      'channels': [{'sampler': 0, 'target': {'node': 0, 'path': 'weights'}}]})
+    w.data += b'\0' * (-len(w.data) % 4)
+    doc['buffers'] = [{'byteLength': len(w.data)}]
+    doc['bufferViews'], doc['accessors'] = w.views, w.accessors
+    text = json.dumps(doc, separators=(',', ':')).encode()
+    text += b' ' * (-len(text) % 4)
+    path = os.path.join(MEDIA, name + '.glb')
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<III', 0x46546C67, 2, 28 + len(text) + len(w.data)))
+        f.write(struct.pack('<II', len(text), 0x4E4F534A) + text)
+        f.write(struct.pack('<II', len(w.data), 0x004E4942) + w.data)
+    print(name, sum(len(q[0]) for q in prims), 'vertices', len(names), 'shapes', os.path.getsize(path), 'bytes')
+
+
+def blob():
+    """A soft ball and the shapes the Morphs screen mixes."""
+    p, _, t = ball(1, 64)
+    q = np.array(p, float)
+    n = q / np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
+    y = q[:, 1]
+    colours = [(0.35 + 0.3 * (v + 1) / 2, 0.75, 0.85 - 0.25 * (v + 1) / 2, 1) for v in y]
+    squash = q * np.array([1.35, 0.55, 1.35])
+    stretch = q * np.array([0.75, 1.6, 0.75])
+    a = y * 1.2
+    twist = np.stack([q[:, 0] * np.cos(a) - q[:, 2] * np.sin(a), y, q[:, 0] * np.sin(a) + q[:, 2] * np.cos(a)], 1)
+    spikes = q + n * (0.35 * np.maximum(np.sin(np.arctan2(q[:, 2], q[:, 0]) * 6) * np.sin(np.arccos(np.clip(n[:, 1], -1, 1)) * 5), 0) ** 3)[:, None]
+    dent = q - n * (0.45 * np.exp(-((n[:, 2] - 1) ** 2) / 0.08))[:, None]
+    lean = q + np.stack([0.5 * (y + 1) ** 2 / 4, np.zeros_like(y), np.zeros_like(y)], 1)
+    shapes = {name: [m.tolist()] for name, m in (('squash', squash), ('stretch', stretch), ('twist', twist), ('spikes', spikes), ('dent', dent), ('lean', lean))}
+    n_rest = smooth(p, t, True)
+    save_shapes('blob', [(p, n_rest, colours, t, {'pbrMetallicRoughness': {'baseColorFactor': [1, 1, 1, 1], 'metallicFactor': 0, 'roughnessFactor': 0.35}})], shapes, {
+        'wobble': [(0, {}), (0.25, {'squash': 0.8}), (0.55, {'stretch': 0.7}), (0.8, {'squash': 0.25}), (1.0, {})]})
+
+
+def head():
+    """A stylised head with the face shapes capture apps name (ARKit's), as weights on one mesh: the eyes, their
+    lids, the mouth and brows all move by shapes, so nothing needs bones. Metres; it faces +z, its left is +x."""
+    around, rows = 128, 96
+    profile = []
+    for i in range(rows + 1):
+        a = -math.pi / 2 + math.pi * i / rows
+        profile.append((max(math.cos(a), 1e-4), math.sin(a)))
+    d, _, tris = lathe(profile, around)
+    d = np.array(d, float)
+    g = lambda x, y, cx, cy, sx, sy: np.exp(-((x - cx) / sx) ** 2 / 2 - ((y - cy) / sy) ** 2 / 2)
+    sm = lambda e0, e1, x: np.clip((x - e0) / (e1 - e0), 0, 1) ** 2 * (3 - 2 * np.clip((x - e0) / (e1 - e0), 0, 1))
+    P = d * np.array([0.08, 0.105, 0.092])
+    x, y = P[:, 0], P[:, 1]
+    front = np.clip(d[:, 2] * 2, 0, 1)
+    # The jaw narrows; the chin comes forward.
+    low = np.clip(-d[:, 1], 0, 1)
+    P[:, 0] *= 1 - 0.28 * low ** 1.5
+    P[:, 2] += front * (0.01 * g(x, y, 0, -0.085, 0.03, 0.02) - 0.012 * low ** 2)
+    x, y = P[:, 0], P[:, 1]
+    # Nose, brow, sockets, cheeks, ears, lips.
+    nose = 0.024 * g(x, y, 0, -0.005, 0.0095, 0.02) * (1 + 0.6 * sm(0.01, -0.025, y))
+    brow = 0.007 * g(x, y, 0, 0.036, 0.05, 0.008)
+    socket = -0.015 * (g(x, y, 0.032, 0.018, 0.012, 0.010) + g(x, y, -0.032, 0.018, 0.012, 0.010))
+    cheek = 0.006 * (g(x, y, 0.045, -0.018, 0.015, 0.015) + g(x, y, -0.045, -0.018, 0.015, 0.015))
+    my = -0.048
+    lips = 0.003 * g(x, y, 0, my, 0.024, 0.007)
+    P[:, 2] += front * (nose + brow + socket + cheek + lips)
+    ears = 0.014 * np.exp(-(d[:, 1] / 0.18) ** 2 - (d[:, 2] / 0.15) ** 2) * np.abs(d[:, 0]) ** 8
+    P[:, 0] += np.sign(d[:, 0]) * ears
+    x, y, z = P[:, 0], P[:, 1], P[:, 2]
+
+    # The mouth: a lens of surface that at rest is squeezed shut. Opening lets it out, pushed in, dark inside.
+    mw, mh = 0.031, 0.013
+    lens = mh * np.sqrt(np.clip(1 - (x / mw) ** 2, 0, 1))
+    inside = (np.abs(y - my) < lens) & (d[:, 2] > 0.3)
+    open_y = y.copy()
+    rest = P.copy()
+    rest[inside, 1] = my + (y[inside] - my) * 0.06
+    edge = np.where(inside, 1 - np.abs(y - my) / np.maximum(lens, 1e-6), 0)
+
+    skin = np.array([0.93, 0.74, 0.62])
+    colours = np.tile(skin, (len(P), 1))
+    colours = colours * (1 - 0.25 * (cheek / 0.006)[:, None] * front[:, None]) + np.array([0.95, 0.55, 0.5]) * (0.25 * (cheek / 0.006) * front)[:, None]
+    lipband = (np.abs(y - my) < lens + 0.0032) & (np.abs(x) < mw + 0.002) & (d[:, 2] > 0.3)
+    colours[lipband] = [0.78, 0.5, 0.48]
+    colours[inside] = [0.28, 0.06, 0.08]
+    arch = lambda xx: 0.04 + 0.006 * np.cos((np.abs(xx) - 0.031) / 0.02)
+    brows = (np.abs(y - arch(x)) < 0.0035) & (np.abs(x) > 0.011) & (np.abs(x) < 0.05) & (d[:, 2] > 0.3)
+    colours[brows] = [0.32, 0.2, 0.13]
+
+    # Eyes: balls, and lids over them, in sockets.
+    eyes, lids = [], []
+    for side in (1, -1):
+        cx, cy = side * 0.032, 0.018
+        i = np.argmin((x - cx) ** 2 + (y - cy) ** 2 + (d[:, 2] < 0) * 1)
+        eyes.append(np.array([cx, cy, z[i] - 0.0065]))
+    r_eye, r_lid = 0.0125, 0.0143
+
+    def sphere(radius, around2, rows2, keep):
+        pp, tt, idx = [], [], {}
+        for j in range(rows2 + 1):
+            for k in range(around2 + 1):
+                th, ph = math.pi * j / rows2, 2 * math.pi * k / around2
+                v = (math.sin(th) * math.sin(ph), math.cos(th), math.sin(th) * math.cos(ph))
+                if keep(v):
+                    idx[(j, k)] = len(pp)
+                    pp.append(v)
+        for j in range(rows2):
+            for k in range(around2):
+                a, b, c, e = (j, k), (j, k + 1), (j + 1, k + 1), (j + 1, k)
+                if all(q in idx for q in (a, b, c, e)):
+                    tt += [[idx[a], idx[c], idx[b]], [idx[a], idx[e], idx[c]]]
+        return np.array(pp) * radius, tt
+
+    def rot(v, axis, angle):
+        c, s_ = math.cos(angle), math.sin(angle)
+        if axis == 'x':
+            return np.stack([v[:, 0], v[:, 1] * c - v[:, 2] * s_, v[:, 1] * s_ + v[:, 2] * c], 1)
+        return np.stack([v[:, 0] * c + v[:, 2] * s_, v[:, 1], -v[:, 0] * s_ + v[:, 2] * c], 1)
+
+    ball_p, ball_t = sphere(r_eye, 40, 24, lambda v: True)
+    upper_p, upper_t = sphere(r_lid, 40, 24, lambda v: v[1] > math.cos(math.radians(68)) and v[2] > -0.6)
+    lower_p, lower_t = sphere(r_lid, 40, 24, lambda v: v[1] < -math.cos(math.radians(58)) and v[2] > -0.6)
+    # Lids open up and down: about x, forward-down is positive.
+    eye_parts = []
+    for e in eyes:
+        eye_parts.append((ball_p, upper_p, lower_p, e))
+    def eye_colour(v):
+        f = v[2] / r_eye
+        if f > 0.975:
+            return [0.03, 0.03, 0.04]
+        if f > 0.9:
+            return [0.25, 0.5, 0.55]
+        return [0.96, 0.95, 0.93]
+
+    # All of the face in one primitive (skin, lids), the balls in another (glossy), the hair in a third.
+    def face_of(Pm, lid_turns):
+        """The head's places, then each eye's lids turned (upper, lower angles in degrees for each eye)."""
+        out = [Pm]
+        for k, (_, up, lo, e) in enumerate(eye_parts):
+            a_up, a_lo = lid_turns[k]
+            out.append(rot(up, 'x', math.radians(a_up)) + e)
+            out.append(rot(lo, 'x', -math.radians(a_lo)) + e)
+        return np.concatenate(out)
+
+    face_tris = list(tris)
+    base = len(P)
+    lid_colours = []
+    for _, up, lo, e in eye_parts:
+        face_tris += [[base + a for a in tr] for tr in upper_t]
+        base += len(up)
+        face_tris += [[base + a for a in tr] for tr in lower_t]
+        base += len(lo)
+        lid_colours += [skin * 0.97] * (len(up) + len(lo))
+    face_colours = np.concatenate([colours, np.array(lid_colours)])
+    none = [(0, 0), (0, 0)]
+
+    def balls_of(turns):
+        out = []
+        for k, (b, _, _, e) in enumerate(eye_parts):
+            ay, ax = turns[k]
+            out.append(rot(rot(b, 'x', math.radians(ax)), 'y', math.radians(ay)) + e)
+        return np.concatenate(out)
+
+    ball_tris = []
+    for k in range(2):
+        ball_tris += [[k * len(ball_p) + a for a in tr] for tr in ball_t]
+    ball_colours = [eye_colour(v) for v in ball_p] * 2
+
+    # Hair: a cap over the top and back, a little out from the head.
+    line = 0.62 - 0.6 * np.clip(-d[:, 2], 0, 1) - 0.3 * np.abs(d[:, 0]) ** 2
+    grows = np.maximum(sm(line - 0.04, line + 0.04, d[:, 1]), sm(-0.05, -0.3, d[:, 2]) * sm(-0.45, -0.3, d[:, 1]))
+    keep = (grows > 0) | (d[:, 1] > -0.2)
+    hair_index = -np.ones(len(P), int)
+    hair_index[keep] = np.arange(keep.sum())
+    hair_tris = [[hair_index[a] for a in tr] for tr in tris if all(keep[a] for a in tr)]
+    nn = np.array(smooth(P.tolist(), tris, True))
+    nn /= np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-9)
+    hair_p = (P + nn * (0.0075 * grows - 0.004 * (1 - grows))[:, None])[keep]
+    hair_colours = [[0.3, 0.19, 0.11]] * len(hair_p)
+
+    # Neck, which stays.
+    neck_p, neck_n, neck_t = lathe([(0.05, -0.2), (0.046, -0.12), (0.042, -0.06)], 48)
+    neck_p = [(a, b, c - 0.012) for a, b, c in neck_p]
+
+    rest_face = face_of(rest, [(0, 0), (0, 0)])
+    rest_balls = balls_of([(0, 0), (0, 0)])
+
+    def head_shape(fn=None, lids=None, balls=None):
+        moved = rest.copy()
+        if fn is not None:
+            moved = fn(moved)
+        return [face_of(moved, lids or none).tolist(), None if balls is None else balls_of(balls).tolist(), None, None]
+
+    # Weighted regions, on the rest head.
+    X, Y = P[:, 0], P[:, 1]
+    fr = front[:, None]
+
+    def jaw(open_amount=1.0, side=0.0, forward=0.0):
+        def f(m):
+            out = m.copy()
+            # The band opens: its upper half to where it was made, the lower with the jaw.
+            band = inside
+            out[band, 1] = open_y[band]
+            out[band, 2] -= 0.012 * edge[band] * open_amount
+            below = sm(my + 0.002, my - 0.03, open_y) * (1 - sm(0.06, 0.085, np.abs(X)))
+            below = np.where(band & (open_y > my), 0, below)
+            angle = math.radians(18) * open_amount
+            pivot = np.array([0, my + 0.03, -0.03])
+            v = out - pivot
+            turned = np.stack([v[:, 0], v[:, 1] * math.cos(angle) + v[:, 2] * math.sin(angle), -v[:, 1] * math.sin(angle) + v[:, 2] * math.cos(angle)], 1) + pivot
+            out = out + (turned - out) * below[:, None]
+            out[:, 0] += side * 0.01 * below
+            out[:, 2] += forward * 0.008 * below
+            # The band's lower half stays with the lower lip.
+            out = np.where(band[:, None] & (open_y[:, None] <= my), out, out)
+            return np.where(inside[:, None] & (open_amount == 0), m, out)
+        return f
+
+    def moved_by(weight, delta):
+        return lambda m: m + weight[:, None] * np.array(delta)
+
+    def corner(side, dx, dy, dz):
+        return moved_by(g(X, Y, side * 0.031, my, 0.012, 0.010) * front, (side * dx, dy, dz))
+
+    lip_region = g(X, Y, 0, my, 0.024, 0.012) * front
+    shapes = {}
+    shapes['jawOpen'] = head_shape(jaw(1))
+    shapes['jawLeft'] = head_shape(jaw(0.15, side=1))
+    shapes['jawRight'] = head_shape(jaw(0.15, side=-1))
+    shapes['jawForward'] = head_shape(jaw(0.1, forward=1))
+    def close(m):
+        # The lower lip up to meet the upper: what jawOpen does to the lips, undone.
+        opened = jaw(1)(m)
+        lip = sm(my - 0.02, my - 0.002, open_y) * (open_y <= my) * front
+        return m - (opened - m) * lip[:, None]
+    shapes['mouthClose'] = head_shape(close)
+    def funnel(m):
+        out = m.copy()
+        out[:, 2] += 0.008 * lip_region
+        out[inside, 1] = my + (open_y[inside] - my) * 0.5
+        out[inside, 2] -= 0.008 * edge[inside]
+        out[:, 0] -= X * 0.25 * lip_region
+        return out
+    shapes['mouthFunnel'] = head_shape(funnel)
+    shapes['mouthPucker'] = head_shape(lambda m: m + np.stack([-X * 0.35 * lip_region, np.zeros_like(X), 0.011 * lip_region], 1))
+    shapes['mouthLeft'] = head_shape(moved_by(lip_region, (0.01, 0, 0)))
+    shapes['mouthRight'] = head_shape(moved_by(lip_region, (-0.01, 0, 0)))
+    for tag, side in (('L', 1), ('R', -1)):
+        shapes['mouthSmile_' + tag] = head_shape(corner(side, 0.004, 0.008, -0.003))
+        shapes['mouthFrown_' + tag] = head_shape(corner(side, 0.001, -0.007, 0))
+        shapes['mouthStretch_' + tag] = head_shape(corner(side, 0.008, -0.002, -0.002))
+        shapes['mouthDimple_' + tag] = head_shape(corner(side, 0.002, 0, -0.004))
+        shapes['cheekSquint_' + tag] = head_shape(moved_by(g(X, Y, side * 0.04, -0.012, 0.013, 0.01) * front, (0, 0.004, 0.001)))
+        shapes['noseSneer_' + tag] = head_shape(moved_by(g(X, Y, side * 0.011, -0.002, 0.006, 0.01) * front, (0, 0.004, 0.001)))
+        shapes['browDown_' + tag] = head_shape(moved_by(g(X, Y, side * 0.03, 0.042, 0.017, 0.009) * front, (-side * 0.002, -0.006, 0)))
+        shapes['browOuterUp_' + tag] = head_shape(moved_by(g(X, Y, side * 0.042, 0.042, 0.012, 0.009) * front, (0, 0.007, 0)))
+    shapes['browInnerUp'] = head_shape(moved_by((g(X, Y, 0.016, 0.042, 0.011, 0.009) + g(X, Y, -0.016, 0.042, 0.011, 0.009)) * front, (0, 0.008, 0)))
+    shapes['cheekPuff'] = head_shape(lambda m: m + nn * (0.012 * (g(X, Y, 0.042, -0.035, 0.016, 0.016) + g(X, Y, -0.042, -0.035, 0.016, 0.016)) * front)[:, None])
+    # Lids, by eye: left is +x, the first eye.
+    for k, tag in ((0, 'L'), (1, 'R')):
+        def lids(up, lo, k=k):
+            t = [(0, 0), (0, 0)]
+            t[k] = (up, lo)
+            return t
+        def look(ay, ax, k=k):
+            t = [(0, 0), (0, 0)]
+            t[k] = (ay, ax)
+            return t
+        side = 1 if k == 0 else -1
+        shapes['eyeBlink_' + tag] = head_shape(lids=lids(52, 4))
+        shapes['eyeWide_' + tag] = head_shape(lids=lids(-16, -6))
+        shapes['eyeSquint_' + tag] = head_shape(moved_by(g(X, Y, side * 0.034, 0.0, 0.014, 0.008) * front, (0, 0.003, 0)), lids=lids(6, 16))
+        shapes['eyeLookUp_' + tag] = head_shape(lids=lids(-8, -6), balls=look(0, -22))
+        shapes['eyeLookDown_' + tag] = head_shape(lids=lids(18, -4), balls=look(0, 22))
+        shapes['eyeLookIn_' + tag] = head_shape(balls=look(-side * 26, 0))
+        shapes['eyeLookOut_' + tag] = head_shape(balls=look(side * 26, 0))
+
+    material = lambda rough: {'pbrMetallicRoughness': {'baseColorFactor': [1, 1, 1, 1], 'metallicFactor': 0, 'roughnessFactor': rough}}
+    face_n = smooth(rest_face.tolist(), face_tris, True)
+    prims = [(rest_face.tolist(), face_n, [list(c) + [1] for c in face_colours], face_tris, material(0.55)),
+             (rest_balls.tolist(), smooth(rest_balls.tolist(), ball_tris, True), [c + [1] for c in ball_colours], ball_tris, material(0.08)),
+             (hair_p.tolist(), smooth(hair_p.tolist(), hair_tris, True), [c + [1] for c in hair_colours], hair_tris, material(0.8)),
+             (neck_p, neck_n, [list(skin) + [1]] * len(neck_p), neck_t, material(0.55))]
+    E = lambda **kw: {k.replace('__', '_'): v for k, v in kw.items()}
+    smile = {'mouthSmile_L': 0.9, 'mouthSmile_R': 0.9, 'cheekSquint_L': 0.5, 'cheekSquint_R': 0.5, 'eyeSquint_L': 0.3, 'eyeSquint_R': 0.3}
+    surprise = {'jawOpen': 0.55, 'browInnerUp': 1, 'browOuterUp_L': 1, 'browOuterUp_R': 1, 'eyeWide_L': 1, 'eyeWide_R': 1, 'mouthFunnel': 0.3}
+    angry = {'browDown_L': 1, 'browDown_R': 1, 'noseSneer_L': 0.6, 'noseSneer_R': 0.6, 'mouthFrown_L': 0.5, 'mouthFrown_R': 0.5, 'eyeSquint_L': 0.5, 'eyeSquint_R': 0.5, 'jawForward': 0.4}
+    sad = {'browInnerUp': 0.9, 'mouthFrown_L': 0.8, 'mouthFrown_R': 0.8, 'eyeLookDown_L': 0.4, 'eyeLookDown_R': 0.4}
+    kiss = {'mouthPucker': 1, 'eyeBlink_L': 0.7, 'eyeBlink_R': 0.7, 'browInnerUp': 0.3}
+    wink = dict(smile, eyeBlink_R=1.0, mouthSmile_R=1.0)
+    keys = [(0, {}), (0.8, smile), (1.6, smile), (2.2, surprise), (3.0, surprise), (3.6, angry), (4.4, angry), (5.0, sad), (5.8, sad), (6.4, kiss), (7.0, kiss), (7.5, wink), (8.1, wink), (8.8, {})]
+    save_shapes('head', prims, shapes, {'expressions': keys})
+
+
 def main():
     rng = np.random.default_rng(7)
     for name, make in (('pine', pine), ('oak', oak), ('bush', bush), ('rock', rock), ('mushroom', mushroom)):
@@ -573,6 +934,8 @@ def main():
     save('campfire', [(campfire(), matter())])
     robot()
     save('grass', [(grass(np.random.default_rng(11)), matter(two_sided=True))])
+    blob()
+    head()
 
 
 if __name__ == '__main__':

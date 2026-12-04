@@ -276,6 +276,10 @@ namespace nx
         float reachAmount[kReaches], reachWanted[kReaches];
         // The highest moving bone's travel moves the whole thing instead.
         bool root;
+        // Morph weights held by script over what the animations say, one for each of the model's morphs: NaN where
+        // none is held. Owned; made the first time one is held.
+        float* shapes;
+        u32 shapeCount;
         struct Ragdoll* ragdoll;   // owned; made the first time it goes limp
     };
 
@@ -431,6 +435,15 @@ namespace nx
         bool attachToBone(u32 id, u32 parent, const char* bone);
         u32 boneCount(u32 id);
         const char* boneName(u32 id, u32 index);
+        // Its model's morph targets, by name: each name once, though a mesh of several materials has it for each.
+        u32 morphCount(u32 id);
+        const char* morphName(u32 id, u32 index);
+        // Holds every morph of that name at a weight, over what the animations say. False if there is none.
+        bool holdMorph(u32 id, const char* name, float weight);
+        // Lets one go back to the animations, or every one for nullptr.
+        void releaseMorph(u32 id, const char* name);
+        // Its weight now; 0 if it isn't there.
+        float morphWeight(u32 id, const char* name);
         void removed(u32 index);
         void transform(u32 index);
         bool bonePose(u32 owner, Spatial& s, Mat4& out);
@@ -874,6 +887,9 @@ namespace nx
         // Every bone of its model now, ready for the vertices.
         void poseOf(const Appearance& a, Mat4* out) const;
         void posed(const Appearance& a, BonePose* out) const;
+        // Each morph's weight now, from the animations and what script holds: room for the model's morphs.
+        void shapesOf(const Appearance& a, float* out) const;
+        void sampleTrackShapes(const Appearance& a, int animation, float time, float* out, bool* touched) const;
         void ragdollPose(const Appearance& a, BonePose* bones) const;
         void reachWith(const Appearance& a, BonePose* bones, u32 lower, const Vec3& place, float amount) const;
         void followRagdoll(Appearance& a);

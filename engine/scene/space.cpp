@@ -443,6 +443,10 @@ float4 effect(float2 uv, float4 color)
             dropRagdoll(a);
             memFree(a.moves->ragdoll);
         }
+        if (a.moves)
+        {
+            memFree(a.moves->shapes);
+        }
         memFree(a.moves);
         a.moves = nullptr;
         destroy(a.copies);
@@ -744,6 +748,120 @@ float4 effect(float2 uv, float4 color)
         return index < boneCount(id) ? getAppearance(id)->model->model->bones[index].name : "";
     }
 
+    u32 Space::morphCount(u32 id)
+    {
+        const Appearance* a = getAppearance(id);
+        if (a == nullptr || a->model == nullptr || !a->model->ready || a->model->model == nullptr)
+        {
+            return 0;
+        }
+        const ModelData& model = *a->model->model;
+        u32 count = 0;
+        for (u32 i = 0; i < model.morphs.count(); i++)
+        {
+            count += model.findMorph(model.morphs[i].name) == static_cast<int>(i) ? 1 : 0;
+        }
+        return count;
+    }
+
+    const char* Space::morphName(u32 id, u32 index)
+    {
+        if (index >= morphCount(id))
+        {
+            return "";
+        }
+        const ModelData& model = *getAppearance(id)->model->model;
+        for (u32 i = 0; i < model.morphs.count(); i++)
+        {
+            if (model.findMorph(model.morphs[i].name) == static_cast<int>(i) && index-- == 0)
+            {
+                return model.morphs[i].name;
+            }
+        }
+        return "";
+    }
+
+    bool Space::holdMorph(u32 id, const char* name, float weight)
+    {
+        Appearance* a = getAppearance(id);
+        if (a == nullptr || a->model == nullptr || !a->model->ready || a->model->model == nullptr || a->model->model->findMorph(name) < 0 || weight != weight)
+        {
+            return false;
+        }
+        const ModelData& model = *a->model->model;
+        Moves* m = moves(id);
+        if (m == nullptr)
+        {
+            return false;
+        }
+        if (m->shapes == nullptr || m->shapeCount != model.morphs.count())
+        {
+            memFree(m->shapes);
+            m->shapeCount = 0;
+            m->shapes = static_cast<float*>(memAlloc(model.morphs.count() * sizeof(float), MemTag::General));
+            if (m->shapes == nullptr)
+            {
+                return false;
+            }
+            m->shapeCount = model.morphs.count();
+            for (u32 i = 0; i < m->shapeCount; i++)
+            {
+                m->shapes[i] = NAN;
+            }
+        }
+        for (u32 i = 0; i < model.morphs.count(); i++)
+        {
+            if (strcmp(model.morphs[i].name, name) == 0 && !(m->shapes[i] == weight))
+            {
+                m->shapes[i] = weight;
+                a->bentReady = false;
+            }
+        }
+        return true;
+    }
+
+    void Space::releaseMorph(u32 id, const char* name)
+    {
+        Appearance* a = getAppearance(id);
+        if (a == nullptr || a->moves == nullptr || a->moves->shapes == nullptr || a->model == nullptr || a->model->model == nullptr)
+        {
+            return;
+        }
+        const ModelData& model = *a->model->model;
+        for (u32 i = 0; i < a->moves->shapeCount && i < model.morphs.count(); i++)
+        {
+            if (name == nullptr || strcmp(model.morphs[i].name, name) == 0)
+            {
+                a->moves->shapes[i] = NAN;
+            }
+        }
+        a->bentReady = false;
+    }
+
+    float Space::morphWeight(u32 id, const char* name)
+    {
+        Appearance* a = getAppearance(id);
+        if (a == nullptr || a->model == nullptr || !a->model->ready || a->model->model == nullptr)
+        {
+            return 0;
+        }
+        const ModelData& model = *a->model->model;
+        const int found = model.findMorph(name);
+        if (found < 0)
+        {
+            return 0;
+        }
+        float* shapes = static_cast<float*>(memAlloc(model.morphs.count() * sizeof(float), MemTag::Frame));
+        if (shapes == nullptr)
+        {
+            return 0;
+        }
+        shapesOf(*a, shapes);
+        const float weight = shapes[found];
+        memFree(shapes);
+        return weight;
+    }
+
     Vec3 Space::worldPlace(u32 id) const
     {
         const World::Entity* e = m_world.find(id);
@@ -1017,6 +1135,85 @@ float4 effect(float2 uv, float4 color)
             by = rest[parent].transformDirection(by);
         }
         return { by.x, 0, by.z };
+    }
+
+    void Space::sampleTrackShapes(const Appearance& a, int animation, float time, float* out, bool* touched) const
+    {
+        const ModelData& model = *a.model->model;
+        if (animation != kBlended)
+        {
+            model.sampleShapes(animation, time, out, touched);
+            return;
+        }
+        if (a.moves == nullptr || a.moves->blendCount == 0)
+        {
+            model.sampleShapes(-1, 0, out, touched);
+            return;
+        }
+        u32 low, high;
+        float part;
+        between(*a.moves, low, high, part);
+        const int x = a.moves->blend[low], y = a.moves->blend[high];
+        model.sampleShapes(x, time * model.animations[static_cast<u32>(x)].length, out, touched);
+        if (high != low && part > 0)
+        {
+            const u32 count = model.morphs.count();
+            float* other = static_cast<float*>(memAlloc(count * sizeof(float), MemTag::Frame));
+            if (other)
+            {
+                model.sampleShapes(y, time * model.animations[static_cast<u32>(y)].length, other);
+                for (u32 i = 0; i < count; i++)
+                {
+                    out[i] += (other[i] - out[i]) * part;
+                }
+                memFree(other);
+            }
+        }
+    }
+
+    void Space::shapesOf(const Appearance& a, float* out) const
+    {
+        const ModelData& model = *a.model->model;
+        const u32 count = model.morphs.count();
+        sampleTrackShapes(a, a.animation, a.time, out, nullptr);
+        const Moves* m = a.moves;
+        const bool changing = a.change > 0 && a.changeFor > 0;
+        const bool layered = m && m->layer >= 0 && m->layerWeight > 0;
+        if (changing || layered)
+        {
+            float* other = static_cast<float*>(memAlloc(count * sizeof(float) + count * sizeof(bool), MemTag::Frame));
+            if (other)
+            {
+                bool* touched = reinterpret_cast<bool*>(other + count);
+                if (changing)
+                {
+                    // From what it was playing into what it plays.
+                    sampleTrackShapes(a, a.before, a.beforeTime, other, nullptr);
+                    const float part = 1 - a.change / a.changeFor;
+                    for (u32 i = 0; i < count; i++)
+                    {
+                        out[i] = other[i] + (out[i] - other[i]) * part;
+                    }
+                }
+                if (layered)
+                {
+                    // A layer sets only the morphs its animation moves: a face over a walk.
+                    model.sampleShapes(m->layer, m->layerTime, other, touched);
+                    for (u32 i = 0; i < count; i++)
+                    {
+                        out[i] += touched[i] ? (other[i] - out[i]) * m->layerWeight : 0;
+                    }
+                }
+                memFree(other);
+            }
+        }
+        if (m && m->shapes && m->shapeCount == count)
+        {
+            for (u32 i = 0; i < count; i++)
+            {
+                out[i] = m->shapes[i] == m->shapes[i] ? m->shapes[i] : out[i];
+            }
+        }
     }
 
     void Space::poseOf(const Appearance& a, Mat4* out) const
@@ -1778,7 +1975,13 @@ float4 effect(float2 uv, float4 color)
         }
         Mat4 bones[kModelBones];
         poseOf(a, bones);
-        model.bend(bones, moved);
+        float* shapes = model.morphs.count() ? static_cast<float*>(memAlloc(model.morphs.count() * sizeof(float), MemTag::Frame)) : nullptr;
+        if (shapes)
+        {
+            shapesOf(a, shapes);
+        }
+        model.bend(bones, moved, shapes);
+        memFree(shapes);
         if (a.bent)
         {
             device.updateMesh(a.bent, moved, count);

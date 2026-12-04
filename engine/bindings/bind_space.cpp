@@ -474,6 +474,24 @@ namespace nx
         }
         u32 entityBones(EntityRef* e) { return e->world ? e->world->space().boneCount(e->id) : 0; }
         std::string entityBone(u32 index, EntityRef* e) { return e->world ? e->world->space().boneName(e->id, index) : ""; }
+        u32 entityMorphs(EntityRef* e) { return e->world ? e->world->space().morphCount(e->id) : 0; }
+        std::string entityMorphName(u32 index, EntityRef* e) { return e->world ? e->world->space().morphName(e->id, index) : ""; }
+        bool entityMorph(const std::string& name, float weight, EntityRef* e) { return e->world && e->world->space().holdMorph(e->id, name.c_str(), weight); }
+        float entityMorphWeight(const std::string& name, EntityRef* e) { return e->world ? e->world->space().morphWeight(e->id, name.c_str()) : 0; }
+        void entityUnmorph(const std::string& name, EntityRef* e)
+        {
+            if (e->world)
+            {
+                e->world->space().releaseMorph(e->id, name.c_str());
+            }
+        }
+        void entityUnmorphAll(EntityRef* e)
+        {
+            if (e->world)
+            {
+                e->world->space().releaseMorph(e->id, nullptr);
+            }
+        }
         bool getAnimated(const EntityRef* e) { return e->world == nullptr || e->world->space().played(e->id); }
         bool entityBlend(CScriptArray* names, CScriptArray* at, float change, EntityRef* e)
         {
@@ -1181,6 +1199,12 @@ namespace nx
         b.method("bool attach(Entity@+ parent, const string &in bone)", NX_OBJ_LAST(entityAttachBone), "Moves with one of the parent's model's bones, by name, as a hand holds a sword or a head wears a hat: its place, turn and size are then from that bone, and it follows every animation. False if either isn't in space.");
         b.method("uint get_bones() const property", NX_OBJ_LAST(entityBones), "How many bones its model has, once it has come.");
         b.method("string bone(uint index) const", NX_OBJ_LAST(entityBone), "The name of one.");
+        b.method("uint get_morphs() const property", NX_OBJ_LAST(entityMorphs), "How many morph targets (blend shapes) its model has, by name, once it has come.");
+        b.method("string morphName(uint index) const", NX_OBJ_LAST(entityMorphName), "The name of one, such as \"jawOpen\".");
+        b.method("bool morph(const string &in name, float weight)", NX_OBJ_LAST(entityMorph), "Holds a morph target at a weight, 0 its rest and 1 all of the shape (more or less is allowed), over whatever its animations do to it, until `unmorph`. False if it isn't there, or the model hasn't arrived.");
+        b.method("float morph(const string &in name) const", NX_OBJ_LAST(entityMorphWeight), "A morph target's weight now, from its animations or as held; 0 if it isn't there.");
+        b.method("void unmorph(const string &in name)", NX_OBJ_LAST(entityUnmorph), "Lets a held morph target go back to what its animations do.");
+        b.method("void unmorph()", NX_OBJ_LAST(entityUnmorphAll), "Lets every held morph target go.");
         b.method("bool animate(const string &in name, bool loop = true, float change = 0.25)", NX_OBJ_LAST(entityAnimate), "Plays one of its model's animations, changing to it over some seconds. Asking again for what is playing does nothing. False if it isn't there, or hasn't arrived.");
         b.method("bool get_animated() const property", NX_OBJ_LAST(getAnimated), "Whether an animation that doesn't loop has finished.");
         b.method("float get_animationSpeed() const property", NX_OBJ_LAST(getAnimationSpeed), "How fast its animation plays.");

@@ -233,3 +233,58 @@ NX_TEST(fbxModels)
     }
     damage("a.fbx", fbx, {});
 }
+
+NX_TEST(gltfMorphTargets)
+{
+    // A triangle with two targets: "smile" lifts the second corner, "blink" pushes the third out. Half a smile at
+    // rest, and an animation from neither to all of one and half the other.
+    std::string bin;
+    for (const float v : { 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,     // corners
+                           0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,     // smile
+                           0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,     // blink
+                           0.0f, 1.0f,                                               // times
+                           0.0f, 0.0f, 1.0f, 0.5f })                                 // weights, two a time
+    {
+        bin += bytes(v);
+    }
+    const std::string gltf = "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":132,\"uri\":\"m.bin\"}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":72,\"byteLength\":36},"
+        "{\"buffer\":0,\"byteOffset\":108,\"byteLength\":8},{\"buffer\":0,\"byteOffset\":116,\"byteLength\":16}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},"
+        "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[0,1,0]},"
+        "{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[0,0,1]},"
+        "{\"bufferView\":3,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[0],\"max\":[1]},"
+        "{\"bufferView\":4,\"componentType\":5126,\"count\":4,\"type\":\"SCALAR\"}],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"targets\":[{\"POSITION\":1},{\"POSITION\":2}]}],\"weights\":[0.5,0],\"extras\":{\"targetNames\":[\"smile\",\"blink\"]}}],"
+        "\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}],"
+        "\"animations\":[{\"name\":\"talk\",\"samplers\":[{\"input\":3,\"output\":4}],\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"weights\"}}]}]}";
+    Loaded a("m.gltf", gltf, { { "m.bin", bin } });
+    NX_EXPECT(a.model && a.model->morphs.count() == 2);
+    if (!a.model || a.model->morphs.count() != 2)
+    {
+        return;
+    }
+    const ModelData& m = *a.model;
+    NX_EXPECT(strcmp(m.morphs[0].name, "smile") == 0 && strcmp(m.morphs[1].name, "blink") == 0 && m.findMorph("blink") == 1 && m.findMorph("frown") < 0);
+    NX_EXPECT(m.morphs[0].rest == 0.5f && m.morphs[1].rest == 0 && m.morphs[0].count == 1 && m.morphs[1].count == 1);   // only what moves
+    NX_EXPECT(m.weights.count() == 3);   // it bends, so it is drawn from a copy
+
+    float shapes[2];
+    m.sampleShapes(-1, 0, shapes);
+    NX_EXPECT(shapes[0] == 0.5f && shapes[1] == 0);
+    bool touched[2];
+    m.sampleShapes(m.findAnimation("talk"), 0.5f, shapes, touched);
+    NX_EXPECT(fabsf(shapes[0] - 0.5f) < 1e-5f && fabsf(shapes[1] - 0.25f) < 1e-5f && touched[0] && touched[1]);
+
+    Mat4 bones[kModelBones];
+    m.pose(-1, 0, bones);
+    gpu::MeshVertex out[3];
+    const float both[2] = { 1, 1 };
+    m.bend(bones, out, both);
+    NX_EXPECT(out[1].x == 1 && out[1].y == 1 && out[2].y == 1 && out[2].z == 1 && out[0].x == 0 && out[0].y == 0);
+    m.bend(bones, out);
+    NX_EXPECT(out[1].y == 0 && out[2].z == 0);   // without weights, as it was made
+    // At rest, as the file says: half a smile, which is where its box is.
+    NX_EXPECT(m.high.y >= 1 && fabsf(m.low.z) < 1e-5f);
+    damage("m.gltf", gltf, { { "m.bin", bin } });
+}

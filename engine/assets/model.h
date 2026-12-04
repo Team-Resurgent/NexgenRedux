@@ -35,17 +35,35 @@ namespace nx
         char name[24];
     };
 
-    enum class ModelPath : u8 { Place, Turn, Size };
+    enum class ModelPath : u8 { Place, Turn, Size, Shapes };
+
+    // One of a mesh's morph targets: a shape its vertices are moved toward by a weight, as a smile or a blink.
+    struct ModelMorph
+    {
+        char name[32];
+        u32 node;           // whose mesh it is: a channel of weights names the node
+        u32 target;         // which of that mesh's
+        float rest;         // its weight when nothing sets it
+        u32 first, count;   // its deltas
+    };
+
+    // How far one vertex moves at weight 1.
+    struct ModelMorphDelta
+    {
+        u32 vertex;
+        float place[3], normal[3];
+    };
 
     // How one bone changes over time.
     struct ModelChannel
     {
-        u32 bone;
+        u32 bone;           // for Shapes, the node whose mesh's weights it sets
         ModelPath path;
         bool stepped;
         u32 count;
         float* times;
-        float* values;      // 3 or 4 for each time
+        float* values;      // 3 or 4 for each time, or for Shapes one for each target of the mesh
+        u32 width;          // values for each time
     };
 
     struct ModelAnimation
@@ -89,6 +107,8 @@ namespace nx
         GrowArray<ModelChannel, MemTag::General> channels;
         GrowArray<ModelAnimation, MemTag::General> animations;
         GrowArray<ModelWeight, MemTag::General> weights;  // empty: it doesn't bend
+        GrowArray<ModelMorph, MemTag::General> morphs;
+        GrowArray<ModelMorphDelta, MemTag::General> morphDeltas;
         GrowArray<ModelTexture, MemTag::General> textures;
         Vec3 middle;
         float radius = 0;
@@ -118,8 +138,13 @@ namespace nx
         void place(const BonePose* bones, Mat4* out) const;
         // From those, what the vertices are given.
         void finish(const BonePose* bones, Mat4* out) const;
-        // Every vertex of the first level, moved by the bones.
-        void bend(const Mat4* bones, gpu::MeshVertex* out) const;
+        // The weight of each morph at a time of an animation, or at rest for -1: room for morphs.count(). Where
+        // `touched` isn't null, it marks those the animation sets.
+        void sampleShapes(int animation, float time, float* out, bool* touched = nullptr) const;
+        // The first morph of that name, or -1.
+        int findMorph(const char* name) const;
+        // Every vertex of the first level, moved toward its morphs by their weights (if not null), then by the bones.
+        void bend(const Mat4* bones, gpu::MeshVertex* out, const float* shapes = nullptr) const;
     };
 
     // A .glb, or another kind that import.h turns into one, with the files it names read by `read`. nullptr,

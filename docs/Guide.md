@@ -707,6 +707,27 @@ moves.update(dt);
 moves.travel(jumping ? "leap" : speed > 0.1f ? "walk" : "idle");
 ```
 
+### Morph targets
+
+A glTF model can carry shapes of itself, morph targets or blend shapes: a smile, a blink, a squash. Each vertex is
+pulled toward each shape by its weight, before the bones move it, so a face can talk while its head is carried by an
+animation. Its animations can set the weights over time, as they move bones, and they are mixed as bones are: changes,
+blends and layers (a layer sets only the shapes its animation moves).
+
+```cpp
+for (uint i = 0; i < head.morphs; i++)
+    print(head.morphName(i));                   // "jawOpen", "eyeBlink_L", ...
+head.morph("jawOpen", 0.6f);                   // held there, over whatever its animations do
+float open = head.morph("jawOpen");            // what it is now
+head.unmorph("jawOpen");                       // back to the animations; unmorph() lets all go
+```
+
+Only the vertices a shape moves are kept, whether the file has every vertex or only those (sparse). It works on every
+GPU, the original Xbox too, as bending does: on the CPU, for each model near enough to see. Shapes named as capture
+apps name them (ARKit's 52) drive any face the same way. The **Morphs** screen mixes a blob's shapes by hand and plays
+its own animation of weights; the **Face** screen has a head of 41 such shapes that blinks, glances, follows the
+pointer, plays expressions from its file, wears a mood you mix and talks with what the microphone hears.
+
 ### Ragdolls
 
 `ragdoll(true)` makes a model go limp. It gets a body for each bone that moves some of its skin, sized from that skin and pinned

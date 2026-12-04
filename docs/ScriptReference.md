@@ -1172,6 +1172,12 @@ Entities that move, collide and are drawn by the engine. Each screen has its own
 | `bool attach(Entity@+ parent, const string &in bone)` | Moves with one of the parent's model's bones, by name, as a hand holds a sword or a head wears a hat: its place, turn and size are then from that bone, and it follows every animation. False if either isn't in space. |
 | `uint get_bones() const property` | How many bones its model has, once it has come. |
 | `string bone(uint index) const` | The name of one. |
+| `uint get_morphs() const property` | How many morph targets (blend shapes) its model has, by name, once it has come. |
+| `string morphName(uint index) const` | The name of one, such as "jawOpen". |
+| `bool morph(const string &in name, float weight)` | Holds a morph target at a weight, 0 its rest and 1 all of the shape (more or less is allowed), over whatever its animations do to it, until `unmorph`. False if it isn't there, or the model hasn't arrived. |
+| `float morph(const string &in name) const` | A morph target's weight now, from its animations or as held; 0 if it isn't there. |
+| `void unmorph(const string &in name)` | Lets a held morph target go back to what its animations do. |
+| `void unmorph()` | Lets every held morph target go. |
 | `bool animate(const string &in name, bool loop = true, float change = 0.25)` | Plays one of its model's animations, changing to it over some seconds. Asking again for what is playing does nothing. False if it isn't there, or hasn't arrived. |
 | `bool get_animated() const property` | Whether an animation that doesn't loop has finished. |
 | `float get_animationSpeed() const property` | How fast its animation plays. |

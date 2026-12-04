@@ -683,6 +683,14 @@ namespace nx
         void spaceAmbient(const Color& sky, const Color& ground) { space().setAmbient(sky, ground); }
         void spaceSky(const Color& top, const Color& horizon) { space().setSky(top, horizon); }
         void spaceFog(const Color& color, float start, float end) { space().setFog(color, start, end); }
+        void spaceHaze(float thickness, const Color& color, float height, float thinning) { space().setHaze(thickness, color, height, thinning); }
+        bool spaceHazes() { return space().hazes(); }
+        float spaceHazeAhead() { return space().hazeAhead(); }
+        void spaceSetHazeAhead(float v) { space().setHazeAhead(v); }
+        u32 spaceHazeSteps() { return space().hazeSteps(); }
+        void spaceSetHazeSteps(u32 v) { space().setHazeSteps(v); }
+        float spaceHazeReach() { return space().hazeReach(); }
+        void spaceSetHazeReach(float v) { space().setHazeReach(v); }
         Vec3 spaceWind() { return space().wind(); }
         void spaceGrass(const ModelRef* tuft, float perSquareMetre, float distance) { space().setGrass(tuft ? tuft->asset : nullptr, perSquareMetre, distance); }
         float spaceImpostors() { return space().impostors(); }
@@ -1356,6 +1364,14 @@ namespace nx
         b.function("bool get_tessellates() property", NX_FN(spaceTessellates), "Whether this GPU cuts triangles into more as it draws them, for Entity.tessellate: Direct3D 11 and 12, Vulkan where the GPU has tessellationShader, OpenGL 4, Metal and the Xbox 360 (a whole draw cut evenly, up to 15).");
         b.function("bool get_depthEffects() property", NX_FN(spaceSeesDepth), "Whether this GPU can do occlusion, reflections, focus and autoExposure, and depthAt in picture effects: everywhere but the original Xbox.");
         b.function("void fog(const Color &in color, float start, float end)", NX_FN(spaceFog), "Hides what is far away.");
+        b.function("void haze(float thickness, const Color &in color = White, float height = 0, float thinning = 0)", NX_FN(spaceHaze), "Air that light shows in: the sun's in shafts where shadows fall across it, and each light's, a spotlight's as a cone. How thick it is, how much of the light a metre of it scatters (0.01 a haze, 0.1 a thick smoke; 0 for none); the colour it scatters; and above a height, how fast it thins, a metre (0: not at all). Where the GPU can't (hazes), fog of its colour, if there is no other fog. Gone when the screen changes.");
+        b.function("bool get_hazes() property", NX_FN(spaceHazes), "Whether this GPU draws haze as it is, light in it: everywhere but the original Xbox and the Xbox 360, where it is fog.");
+        b.function("float get_hazeAhead() property", NX_FN(spaceHazeAhead), "How much more of the light haze sends on ahead than back, 0 (as much every way) to 0.95; 0.6 at first, so it shines most looking toward the light.");
+        b.function("void set_hazeAhead(float) property", NX_FN(spaceSetHazeAhead), "Sets it.");
+        b.function("uint get_hazeSteps() property", NX_FN(spaceHazeSteps), "How many steps haze is worked out in along the way to each pixel, 4 to 64: 24 at first; fewer is faster and grainier.");
+        b.function("void set_hazeSteps(uint) property", NX_FN(spaceSetHazeSteps), "Sets them.");
+        b.function("float get_hazeReach() property", NX_FN(spaceHazeReach), "How far, in metres, haze is worked out over the sky: 120 at first.");
+        b.function("void set_hazeReach(float) property", NX_FN(spaceSetHazeReach), "Sets it.");
         b.function("void grass(Model@+ tuft, float perSquareMetre = 3, float distance = 30)", NX_FN(spaceGrass), "Grows tufts of a model over the land near the camera, where it is green, flat enough and dry, coloured as the land is there; they bend in the wind. null for none.");
         b.function("bool navigate(const Vec3 &in middle, float size, float cell = 1, float climb = 0.6f, uint groups = 0xFFFD)", NX_FN(spaceNavigate), "Works out where things can walk, in squares over a part of the world as it is now: what is under each square, of the groups given (all but group 1, those that walk, unless told otherwise), not too steep and not under water; a step from one to the next no higher than a climb. Up to 256 squares a side. Again if the world changes.");
         b.function("bool path(const Vec3 &in from, const Vec3 &in to, array<Vec3>@+ way)", NX_FN(spacePath), "The way from one place to another, round what is in the way, made as straight as it can be: the places to go through, the first where it starts. False if the end can't be reached, and then the way as near to it as can be got.");

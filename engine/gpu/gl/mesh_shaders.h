@@ -30,6 +30,9 @@ layout(std140) uniform View
     mat4 pointShadow[6];
     vec4 rayInfo;   // traced by rays; with reflections; rays to each light; as far as rays go (NX_RAYS)
     vec4 rayMore;   // how wide the sun is (its radius at a distance of 1); a light's radius; how far occlusion reaches, 0 none
+    vec4 haze;      // how thick, a metre, at its height and below (0: none); that height; how fast it thins above; how much goes on ahead
+    vec4 hazeColor; // its colour; steps
+    vec4 hazeMore;  // how far it is marched over the sky
 };
 layout(std140) uniform Object
 {
@@ -513,6 +516,135 @@ vec3 sky(vec3 direction)
     return color;
 }
 
+// --- Haze: air with light in it (see mesh.hlsl) ---
+
+float hazeAhead(float cosine)
+{
+    float g = haze.w;
+    float d = max(1.0 + g * g - 2.0 * g * cosine, 0.0001);
+    return (1.0 - g * g) / (d * sqrt(d));
+}
+
+float hazeThickness(vec3 p)
+{
+    return haze.x * exp(-max(p.y - haze.y, 0.0) * haze.z);
+}
+
+float hazeSun(vec3 p)
+{
+    if (sunDirection.w <= 0.0)
+    {
+        return 1.0;
+    }
+#ifdef NX_RAYS
+    if (rayInfo.x > 0.5)
+    {
+        return mix(1.0 - sunDirection.w, 1.0, rayClear(p, p + sunDirection.xyz * rayInfo.w));
+    }
+#endif
+    float layer = 0.0;
+    vec3 at = (shadowMatrix * vec4(p, 1.0)).xyz;
+    if (shadowMore.x > 0.5)
+    {
+        vec3 near = (shadowNear * vec4(p, 1.0)).xyz;
+        vec2 inside = abs(near.xy * 2.0 - 1.0);
+        if (max(inside.x, inside.y) < 0.95 && near.z > 0.0 && near.z < 1.0)
+        {
+            at = near;
+            layer = 1.0;
+        }
+    }
+    if (any(lessThan(at, vec3(0.0))) || any(greaterThan(at, vec3(1.0))))
+    {
+        return 1.0;
+    }
+    return mix(1.0 - sunDirection.w, 1.0, texture(shadowMap, vec4(at.xy, layer, at.z - 0.001)));
+}
+
+float hazeLightShadow(int index, vec3 p)
+{
+#ifdef NX_RAYS
+    if (rayInfo.x > 0.5)
+    {
+        return rayClear(p, lightPlace[index].xyz - normalize(lightPlace[index].xyz - p) * 0.05);
+    }
+#endif
+    return index == int(shadowMore.y) ? spotShadowAt(p) : index == int(shadowMore.z) ? pointShadowAt(p) : 1.0;
+}
+
+vec3 hazeOver(vec3 color, vec3 place, vec2 pixel)
+{
+    if (haze.x <= 0.0)
+    {
+        return color;
+    }
+    vec3 ray = place - eye.xyz;
+    float far = length(ray);
+    vec3 way = ray / max(far, 0.0001);
+    int steps = int(hazeColor.w);
+    float stride = far / float(steps);
+    float start = fract(52.9829189 * fract(dot(floor(pixel), vec2(0.06711056, 0.00583715))));
+    vec3 around = (ambientSky.rgb + ambientGround.rgb) * 0.5;
+    float sunAhead = hazeAhead(dot(way, sunDirection.xyz));
+    vec3 sent = vec3(0.0);
+    float through = 1.0;
+    for (int i = 0; i < steps; i++)
+    {
+        vec3 p = eye.xyz + way * ((float(i) + start) * stride);
+        float thick = hazeThickness(p) * stride;
+        vec3 light = around + sunColor.rgb * (sunAhead * hazeSun(p));
+        sent += light * (thick * through);
+        through *= exp(-thick);
+    }
+    for (int k = 0; k < 16; k++)
+    {
+        vec4 at = lightPlace[k];
+        vec3 c = lightColor[k].rgb;
+        if (dot(c, c) <= 0.0)
+        {
+            continue;
+        }
+        float range = 1.0 / at.w;
+        float along = dot(at.xyz - eye.xyz, way);
+        vec3 nearest = eye.xyz + way * along - at.xyz;
+        float across = range * range - dot(nearest, nearest);
+        if (across <= 0.0)
+        {
+            continue;
+        }
+        float inside = sqrt(across);
+        float from = max(along - inside, 0.0), to = min(along + inside, far);
+        if (to <= from)
+        {
+            continue;
+        }
+        int lightSteps = max(int(hazeColor.w * 0.5), 4);
+        float bit = (to - from) / float(lightSteps);
+        vec3 got = vec3(0.0);
+        for (int j = 0; j < lightSteps; j++)
+        {
+            float t = from + (float(j) + start) * bit;
+            vec3 p = eye.xyz + way * t;
+            vec3 toLight = at.xyz - p;
+            float d = length(toLight);
+            vec3 w = toLight / max(d, 0.0001);
+            float reach = clamp(1.0 - d * at.w, 0.0, 1.0);
+            reach *= reach;
+            vec4 aim = lightAim[k];
+            if (aim.w > -1.5)
+            {
+                reach *= smoothstep(aim.w, lightColor[k].w, dot(-w, aim.xyz));
+            }
+            if (reach > 0.0001)
+            {
+                got += vec3(reach * hazeAhead(dot(way, w)) * hazeThickness(p) * exp(-haze.x * t) * hazeLightShadow(k, p));
+            }
+        }
+        sent += c * (got * bit);
+    }
+    return color * through + sent * hazeColor.rgb;
+}
+
 vec3 rayOf(vec2 at)
 {
     return normalize(cameraForward.xyz + cameraRight.xyz * at.x + cameraUp.xyz * at.y);
@@ -765,6 +897,7 @@ vec4 finish(vec4 base, float glow)
     {
         float fog = clamp((distance(eye.xyz, vertexPlace) - fogRange.x) * fogRange.y, 0.0, 1.0);
         color = mix(color, fogColor.rgb, fog);
+        color = hazeOver(color, vertexPlace, gl_FragCoord.xy);
     }
     return vec4(color, base.a);
 }
@@ -1075,7 +1208,8 @@ void main()
 in vec2 at;
 void main()
 {
-    result = vec4(sky(rayOf(at)), 1.0);
+    vec3 way = rayOf(at);
+    result = vec4(hazeOver(sky(way), eye.xyz + way * hazeMore.x, gl_FragCoord.xy), 1.0);
 }
 )";
 
@@ -1334,7 +1468,7 @@ void main()
         color = mix(color, seen, fieldInfo2.y * (0.25 + 0.75 * edge));
     }
     float fog = clamp((t - fogRange.x) * fogRange.y, 0.0, 1.0);
-    result = vec4(mix(color, fogColor.rgb, fog), 1.0);
+    result = vec4(hazeOver(mix(color, fogColor.rgb, fog), place, gl_FragCoord.xy), 1.0);
     vec4 clip = viewProjection * vec4(place, 1.0);
     gl_FragDepth = clamp(clip.z / clip.w, 0.0, 1.0);
 }

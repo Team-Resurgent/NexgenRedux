@@ -23,6 +23,10 @@ namespace nx::gpu
         Mat4 pointShadow[6];
         float rayInfo[4];   // traced by rays; with reflections; rays to each light; as far as rays go
         float rayMore[4];   // how wide the sun is (its radius at a distance of 1); a light's radius; how far occlusion reaches
+        float haze[4];      // how thick, a metre, at its height and below (0: none); that height; how fast it thins above;
+                            // how much goes on ahead
+        float hazeColor[4]; // its colour; steps
+        float hazeMore[4];  // how far it is marched over the sky
     };
 
     struct ObjectUniforms
@@ -109,6 +113,15 @@ namespace nx::gpu
         u.rayMore[0] = tanf(v.raySunSize * 0.5f * 3.14159265f / 180);
         u.rayMore[1] = v.rayLightSize * 0.5f;
         u.rayMore[2] = v.rayOcclusion;
+        if (v.haze > 0)
+        {
+            u.haze[0] = v.haze;
+            u.haze[1] = v.hazeHeight;
+            u.haze[2] = v.hazeThinning;
+            u.haze[3] = v.hazeAhead < 0 ? 0 : v.hazeAhead > 0.95f ? 0.95f : v.hazeAhead;
+            put(u.hazeColor, v.hazeColor, static_cast<float>(v.hazeSteps < 4 ? 4 : v.hazeSteps > 64 ? 64 : v.hazeSteps));
+            u.hazeMore[0] = v.hazeReach;
+        }
     }
 
     // What effects are told of a view (see EffectUniforms): the projection's scales across and up, and what turns depth

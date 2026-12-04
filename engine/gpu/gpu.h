@@ -223,6 +223,13 @@ namespace nx::gpu
         // all round, in metres, 0 for not at all.
         u32 raySamples = 4;
         float raySunSize = 1.5f, rayLightSize = 0.15f, rayOcclusion = 0.8f;
+        // Haze, where the GPU has it (Device::hazes): air that the sun's and each light's light shows in, in shafts where
+        // shadows fall across it. How thick it is, a metre, at hazeHeight and below, 0 for none; how fast it thins above
+        // that, a metre; how much more of the light goes on ahead than back, 0 to 0.95; the colour it scatters; steps
+        // along each pixel's way; and how far over the sky.
+        float haze = 0, hazeHeight = 0, hazeThinning = 0, hazeAhead = 0.6f, hazeReach = 120;
+        Color hazeColor = { 1, 1, 1, 1 };
+        u32 hazeSteps = 24;
     };
 
     // One thing rays can hit: some of a mesh's triangles (count 0: all from first), where it is, and what it looks like
@@ -456,6 +463,8 @@ namespace nx::gpu
         virtual u32 lightsPerMesh() const { return 4; }
         // Whether drawCopies draws them at once.
         virtual bool copiesAtOnce() const { return false; }
+        // Whether what it draws is seen through View::haze.
+        virtual bool hazes() const { return false; }
         // Whether it cuts triangles into more as it draws them (MeshDraw::tessellate): hull and domain shaders.
         virtual bool tessellates() const { return false; }
         virtual void drawCopies(const MeshDraw& draw, const MeshCopy* copies, u32 count)

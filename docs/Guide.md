@@ -1070,6 +1070,28 @@ and grey over a fire it is smoke; small, orange and swift it is the fire's glow.
 platform has, the original Xbox included; there, where there is less to fill the screen with, with fewer slices. The
 **Mist** showcase is a valley at dawn.
 
+### Haze
+
+`Space::haze(thickness, color, height, thinning)` fills the air with something light shows in: dust in a barn, smoke
+on a stage, the haze of a summer's day. The sun comes through it in shafts where shadows fall across it, through the
+gaps in a wall or the leaves of a wood, and each light glows in it, a spotlight as a cone, with the shadows of what is
+in the way if it casts them. thickness is how much of the light a metre of it scatters (0.01 is a light haze, 0.1 thick
+smoke; 0 for none), color the colour it scatters, and above height it thins, by thinning a metre, so that it can lie in
+a valley. It is gone when the screen changes.
+
+```cpp
+Space::shadows(1, 24);                          // the shafts are where the sun's shadows are not
+Space::haze(0.05f, Color(1, 0.88f, 0.7f));      // dust
+Space::hazeAhead = 0.25f;                       // smoke on a stage, seen as well from the side
+```
+
+`Space::hazeAhead` is how much more of the light goes on ahead than back, 0 to 0.95: 0.6 at first, so it shines most
+looking toward the light. `Space::hazeSteps` is how many steps it is worked out in on the way to each pixel, 24 at
+first (fewer are faster and grainier, for a game's settings), and `Space::hazeReach` how far over the sky, 120 metres.
+It is worked out as each thing is drawn, on Windows, Linux, macOS, Android and the Xbox One; `Space::hazes` says so. On
+the original Xbox and the Xbox 360 it is fog of its colour, as the light lights it, unless the scene has fog of its own.
+The **Haze** showcase is a dusty barn by day and a stage in smoke at night.
+
 ### Blocks
 
 `Space::voxels(corner, across, high, deep, size)` makes a world of blocks, up to 1024 across, 256 high and 1024 deep, each

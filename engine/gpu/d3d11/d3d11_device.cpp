@@ -954,6 +954,7 @@ namespace nx::gpu
             }
 
             bool copiesAtOnce() const override { return m_meshCopiesVs != nullptr && m_copiesLayout != nullptr; }
+            bool hazes() const override { return true; }
             u32 lightsPerMesh() const override { return 8; }
 
             // Room in the copies' buffer for so many, made larger if it must be.

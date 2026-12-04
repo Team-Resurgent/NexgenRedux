@@ -37,6 +37,10 @@ cbuffer View : register(b0)
     float4x4 pointShadow[6];     // world to each face of a cube around it: +x, -x, +y, -y, +z, -z
     float4 rayInfo;              // rays: see gl/mesh_shaders.h
     float4 rayMore;              // the sun's width, a light's radius, how far occlusion reaches
+    float4 haze;                 // how thick, a metre, at its height and below (0: none); that height; how fast it
+                                 // thins above, a metre; how much more of the light goes on ahead than back
+    float4 hazeColor;            // its colour; steps
+    float4 hazeMore;             // how far it is marched over the sky
 };
 
 cbuffer Object : register(b1)
@@ -330,7 +334,8 @@ float pointShadowAt(float3 place)
     }
     float3 d = place - lightPlace[int(shadowMore.z)].xyz;
     float3 a = abs(d);
-    uint face = a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0u : 1u) : a.y >= a.z ? (d.y > 0.0 ? 2u : 3u) : (d.z > 0.0 ? 4u : 5u);
+)"
+        R"(    uint face = a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0u : 1u) : a.y >= a.z ? (d.y > 0.0 ? 2u : 3u) : (d.z > 0.0 ? 4u : 5u);
     float4 seen = mul(pointShadow[face], float4(place, 1.0));
     float3 at = seen.xyz / max(seen.w, 0.0001);
     if (seen.w <= 0.0 || at.z < 0.0 || at.z > 1.0)
@@ -338,8 +343,7 @@ float pointShadowAt(float3 place)
         return 1.0;
     }
     float tile = float(face & 3u);
-)"
-        R"(    at.xy = clamp(at.xy, 2.0 / 1024.0, 1.0 - 2.0 / 1024.0) * 0.5 + float2(fmod(tile, 2.0), floor(tile / 2.0)) * 0.5;
+    at.xy = clamp(at.xy, 2.0 / 1024.0, 1.0 - 2.0 / 1024.0) * 0.5 + float2(fmod(tile, 2.0), floor(tile / 2.0)) * 0.5;
     return shadowIn(at, 3.0 + float(face >> 2u), 0.00012);
 }
 
@@ -410,6 +414,145 @@ float3 sky(float3 direction)
     float sun = saturate(dot(direction, sunDirection.xyz));
     color += sunColor.rgb * (pow(sun, 900.0) * 2.0 + pow(sun, 24.0) * 0.18);
     return color;
+}
+
+// --- Haze: air with light in it ---
+// Between the eye and a place, each step hides some of what is behind and sends some light on toward the eye: of the
+// light all round, of the sun's where its shadows don't fall, and of each light that reaches there, inside a
+// spotlight's cone. More of it goes on ahead than back, as haze.w says. Each pixel starts its steps a little further
+// on than its neighbours, so that they don't show as bands.
+
+// How much of the light goes from one way into another, the cosine between them: 1 on average.
+float hazeAhead(float cosine)
+{
+    float g = haze.w;
+    float d = max(1.0 + g * g - 2.0 * g * cosine, 0.0001);
+    return (1.0 - g * g) / (d * sqrt(d));
+}
+
+float hazeThickness(float3 p)
+{
+    return haze.x * exp(-max(p.y - haze.y, 0.0) * haze.z);
+}
+
+// Whether the sun reaches a place in the haze: one look at a map, the near one where it covers the place.
+float hazeSun(float3 p)
+{
+    if (sunDirection.w <= 0.0)
+    {
+        return 1.0;
+    }
+#ifdef NX_RAYS
+    if (rayInfo.x > 0.5)
+    {
+        return lerp(1.0 - sunDirection.w, 1.0, rayClear(p, p + sunDirection.xyz * rayInfo.w));
+    }
+#endif
+    float layer = 0.0;
+    float3 at = mul(shadowMatrix, float4(p, 1.0)).xyz;
+    if (shadowMore.x > 0.5)
+    {
+        float3 near = mul(shadowNear, float4(p, 1.0)).xyz;
+        float2 inside = abs(near.xy * 2.0 - 1.0);
+        if (max(inside.x, inside.y) < 0.95 && near.z > 0.0 && near.z < 1.0)
+        {
+            at = near;
+            layer = 1.0;
+        }
+    }
+    if (any(at < 0.0) || any(at > 1.0))
+    {
+        return 1.0;
+    }
+    float depth = shadowMap.SampleLevel(shadowSampler, float3(at.xy, layer), 0.0).r;
+    return at.z - 0.001 <= depth ? 1.0 : 1.0 - sunDirection.w;
+}
+
+// Whether a light reaches a place in the haze, for the one whose shadows are drawn.
+float hazeLightShadow(int index, float3 p)
+{
+#ifdef NX_RAYS
+    if (rayInfo.x > 0.5)
+    {
+        return rayClear(p, lightPlace[index].xyz - normalize(lightPlace[index].xyz - p) * 0.05);
+    }
+#endif
+    return index == int(shadowMore.y) ? spotShadowAt(p) : index == int(shadowMore.z) ? pointShadowAt(p) : 1.0;
+}
+
+float3 hazeOver(float3 color, float3 place, float2 pixel)
+{
+    float3 result = color;
+    [branch] if (haze.x > 0.0)
+    {
+        float3 ray = place - eye.xyz;
+        float far = length(ray);
+        float3 way = ray / max(far, 0.0001);
+        int steps = int(hazeColor.w);
+        float stride = far / float(steps);
+        float start = frac(52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715))));
+        float3 around = (ambientSky.rgb + ambientGround.rgb) * 0.5;
+        float sunAhead = hazeAhead(dot(way, sunDirection.xyz));
+        float3 sent = 0.0;
+        float through = 1.0;
+        [loop] for (int i = 0; i < steps; i++)
+        {
+            float3 p = eye.xyz + way * ((float(i) + start) * stride);
+            float thick = hazeThickness(p) * stride;
+            float3 light = around + sunColor.rgb * (sunAhead * hazeSun(p));
+            sent += light * (thick * through);
+            through *= exp(-thick);
+        }
+        // Each light, only along the part of the way within its reach.
+        [loop] for (int k = 0; k < kLights; k++)
+        {
+            float4 at = lightPlace[k];
+            float3 c = lightColor[k].rgb;
+            if (dot(c, c) <= 0.0)
+            {
+                continue;
+            }
+            float range = 1.0 / at.w;
+            float along = dot(at.xyz - eye.xyz, way);
+            float3 nearest = eye.xyz + way * along - at.xyz;
+            float across = range * range - dot(nearest, nearest);
+            if (across <= 0.0)
+            {
+                continue;
+            }
+            float inside = sqrt(across);
+            float from = max(along - inside, 0.0), to = min(along + inside, far);
+            if (to <= from)
+            {
+                continue;
+            }
+            int lightSteps = max(int(hazeColor.w * 0.5), 4);
+            float bit = (to - from) / float(lightSteps);
+            float3 got = 0.0;
+            [loop] for (int j = 0; j < lightSteps; j++)
+            {
+                float t = from + (float(j) + start) * bit;
+                float3 p = eye.xyz + way * t;
+                float3 toLight = at.xyz - p;
+                float d = length(toLight);
+                float3 w = toLight / max(d, 0.0001);
+                float reach = saturate(1.0 - d * at.w);
+                reach *= reach;
+                float4 aim = lightAim[k];
+                if (aim.w > -1.5)
+                {
+                    reach *= smoothstep(aim.w, lightColor[k].w, dot(-w, aim.xyz));
+                }
+                [branch] if (reach > 0.0001)
+                {
+                    got += reach * hazeAhead(dot(way, w)) * hazeThickness(p) * exp(-haze.x * t) * hazeLightShadow(k, p);
+                }
+            }
+            sent += c * (got * bit);
+        }
+        result = color * through + sent * hazeColor.rgb;
+    }
+    return result;
 }
 
 Texture2D normalMap : register(t3);
@@ -499,7 +642,8 @@ float3 litBy(float3 albedo, float3 f0, float metal, float a2, float k, float3 no
     float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
     float3 specular = fresnel * (spread * seen / max(4.0 * nv * nl, 0.0001));
     // Skin: light goes in and comes out further round, red furthest, so its edge between lit and not is soft and warm.
-    float3 diffuse = float3(nl, nl, nl);
+)"
+        R"(    float3 diffuse = float3(nl, nl, nl);
     if (material.w > 1.5)
     {
         float3 wrap = float3(0.5, 0.22, 0.12);
@@ -633,8 +777,7 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
     // What is really there, where it is smooth enough to show it: the rougher, the more only the sky.
     if (rayInfo.y > 0.5 && rough < 0.7)
     {
-)"
-        R"(        mirrored = lerp(rayColor(place + normal * 0.03, reflect(-toEye, normal), rough), mirrored, smoothstep(0.25, 0.7, rough));
+        mirrored = lerp(rayColor(place + normal * 0.03, reflect(-toEye, normal), rough), mirrored, smoothstep(0.25, 0.7, rough));
     }
 #endif
     color += (albedo * (1.0 - metal) * around + mirrored * shown(f0, rough, nv)) * occluded;
@@ -679,6 +822,7 @@ float4 finish(MeshOut input, float4 base, float glow)
     {
         float fog = saturate((distance(eye.xyz, input.place) - fogRange.x) * fogRange.y);
         color = lerp(color, fogColor.rgb, fog);
+        color = hazeOver(color, input.place, input.position.xy);
     }
     return float4(color, base.a);
 }

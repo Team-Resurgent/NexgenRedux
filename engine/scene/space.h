@@ -439,6 +439,7 @@ namespace nx
         gpu::SpaceLook& look() { return m_look; }
         void setExposureSpeed(float speed) { m_exposureSpeed = speed > 0 ? speed : 0.01f; }
         bool seesDepth() const { return m_solids && m_solids->device() && m_solids->device()->seesDepth(); }
+        bool hazes() const { return m_solids && m_solids->device() && m_solids->device()->hazes(); }
         bool copiesAtOnce() const { return m_solids && m_solids->device() && m_solids->device()->copiesAtOnce(); }
         void setDecalLimit(u32 limit) { m_decalLimit = limit; }
         Moves* moves(u32 id);   // made if it isn't there
@@ -529,6 +530,24 @@ namespace nx
         void setAmbient(const gpu::Color& sky, const gpu::Color& ground) { m_ambientSky = sky; m_ambientGround = ground; }
         void setSky(const gpu::Color& top, const gpu::Color& horizon) { m_skyTop = top; m_skyHorizon = horizon; m_hasSky = true; }
         void setFog(const gpu::Color& color, float start, float end) { m_fog = color; m_fogStart = start; m_fogEnd = end; }
+        // Air that light shows in: how thick, a metre, at a height and below (0: none), how fast it thins above it, a
+        // metre, and the colour it scatters. Where the GPU can't, fog of its colour, if there is no fog of the scene's own.
+        void setHaze(float thickness, const gpu::Color& color, float height, float thinning)
+        {
+            m_haze = thickness > 0 ? thickness : 0;
+            m_hazeColor = color;
+            m_hazeHeight = height;
+            m_hazeThinning = thinning > 0 ? thinning : 0;
+        }
+        float haze() const { return m_haze; }
+        // How much more of the light goes on ahead than back, 0 to 0.95; steps along each pixel's way, 4 to 64; how far
+        // over the sky, in metres.
+        void setHazeAhead(float ahead) { m_hazeAhead = ahead < 0 ? 0 : ahead > 0.95f ? 0.95f : ahead; }
+        float hazeAhead() const { return m_hazeAhead; }
+        void setHazeSteps(u32 steps) { m_hazeSteps = steps < 4 ? 4 : steps > 64 ? 64 : steps; }
+        u32 hazeSteps() const { return m_hazeSteps; }
+        void setHazeReach(float metres) { m_hazeReach = metres > 1 ? metres : 1; }
+        float hazeReach() const { return m_hazeReach; }
         // Only edges, to see how things are made.
         // Tufts of a model over the land near the camera, where it is green: so many to a square metre, out to a
         // distance. None without a model.
@@ -1147,6 +1166,9 @@ namespace nx
         gpu::Color m_skyTop = { 0.25f, 0.5f, 0.9f, 1 }, m_skyHorizon = { 0.75f, 0.85f, 0.95f, 1 };
         gpu::Color m_fog = { 0.75f, 0.85f, 0.95f, 1 };
         float m_fogStart = 1e6f, m_fogEnd = 2e6f;
+        float m_haze = 0, m_hazeHeight = 0, m_hazeThinning = 0, m_hazeAhead = 0.6f, m_hazeReach = 120;
+        gpu::Color m_hazeColor = { 1, 1, 1, 1 };
+        u32 m_hazeSteps = 24;
         float m_shadowStrength = 0.75f, m_shadowDistance = 40;
         bool m_lines = false, m_edges = false, m_hasSky = false, m_hasGround = false;
         float m_ground = 0;

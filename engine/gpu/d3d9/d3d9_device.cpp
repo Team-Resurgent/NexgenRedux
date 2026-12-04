@@ -128,7 +128,7 @@ namespace nx::gpu
             float tessellation[4], tessMore[4];   // c78 and c79: how it is cut, where the tessellator cuts it
         };
         // The view is c0 to c51; its lights' aims and its sky go with each object's, from c73.
-        static_assert(sizeof(ViewUniforms) == 104 * 16, "the view is c0 to c51, then what only other GPUs read");
+        static_assert(sizeof(ViewUniforms) == 107 * 16, "the view is c0 to c51, then what only other GPUs read");
 
         class D3D9Device final : public Device
         {

@@ -543,6 +543,7 @@ float4 effect(float2 uv, float4 color)
         letGoOfSource();
         m_landOn = false;
         m_fields.clear(device);
+        m_haze = 0;
     }
 
     void Space::setModel(u32 id, Asset* model)
@@ -2358,6 +2359,27 @@ float4 effect(float2 uv, float4 color)
         view.fogColor = m_fog;
         view.fogStart = m_fogStart;
         view.fogEnd = m_fogEnd;
+        if (m_haze > 0 && m_solids && m_solids->device()->hazes())
+        {
+            view.haze = m_haze;
+            view.hazeHeight = m_hazeHeight;
+            view.hazeThinning = m_hazeThinning;
+            view.hazeAhead = m_hazeAhead;
+            view.hazeColor = m_hazeColor;
+            view.hazeSteps = m_hazeSteps;
+            view.hazeReach = m_hazeReach;
+        }
+        else if (m_haze > 0 && m_fogEnd >= 1e6f)
+        {
+            // Fog of its colour as the light lights it, nearly all hidden where it has hidden nearly all.
+            const gpu::Color& c = m_hazeColor;
+            const float r = (m_ambientSky.r + m_ambientGround.r) * 0.5f + m_sunColor.r * 0.5f;
+            const float g = (m_ambientSky.g + m_ambientGround.g) * 0.5f + m_sunColor.g * 0.5f;
+            const float b = (m_ambientSky.b + m_ambientGround.b) * 0.5f + m_sunColor.b * 0.5f;
+            view.fogColor = { fminf(c.r * r, 1.0f), fminf(c.g * g, 1.0f), fminf(c.b * b, 1.0f), 1 };
+            view.fogStart = 0;
+            view.fogEnd = 3 / m_haze;
+        }
         view.skyTop = m_skyTop;
         view.skyHorizon = m_skyHorizon;
         view.skyDrawn = m_hasSky;

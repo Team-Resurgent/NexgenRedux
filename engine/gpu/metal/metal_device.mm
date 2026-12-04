@@ -1676,6 +1676,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             }
 
             bool copiesAtOnce() const override { return true; }
+            bool hazes() const override { return true; }
             u32 lightsPerMesh() const override { return 8; }
 
             bool drawSky() override

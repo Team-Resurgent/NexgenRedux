@@ -1105,6 +1105,7 @@ void main()
             }
 
             bool copiesAtOnce() const override { return m_programs[kMeshCopies] != 0; }
+            bool hazes() const override { return true; }
             bool tessellates() const override { return m_tessProgram != 0; }
             u32 lightsPerMesh() const override { return 8; }
 

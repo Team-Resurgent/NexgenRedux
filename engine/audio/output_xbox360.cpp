@@ -78,6 +78,10 @@ namespace nx
                 }
                 if (m_audio)
                 {
+                    if (xbox360::g_xaudio2 == m_audio)
+                    {
+                        xbox360::g_xaudio2 = nullptr;   // not left for films and chat to use once it is gone
+                    }
                     m_audio->Release();
                     m_audio = nullptr;
                 }

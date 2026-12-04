@@ -104,7 +104,7 @@ namespace nx::gpu::spirv
         }
     }
 
-    bool compile(const char* vertexSource, const char* fragmentSource, std::vector<u32>& vertex, std::vector<u32>& fragment, char* error, size_t errorSize)
+    bool compile(const char* vertexSource, const char* fragmentSource, std::vector<u32>& vertex, std::vector<u32>& fragment, char* error, size_t errorSize, bool old)
     {
         glslang::TShader vs(EShLangVertex), fs(EShLangFragment);
         glslang::TShader* both[2] = { &vs, &fs };
@@ -115,8 +115,8 @@ namespace nx::gpu::spirv
             const EShLanguage stage = i ? EShLangFragment : EShLangVertex;
             both[i]->setStrings(&sources[i], 1);
             both[i]->setEnvInput(glslang::EShSourceGlsl, stage, glslang::EShClientVulkan, 100);
-            both[i]->setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_3);
-            both[i]->setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_6);
+            both[i]->setEnvClient(glslang::EShClientVulkan, old ? glslang::EShTargetVulkan_1_1 : glslang::EShTargetVulkan_1_3);
+            both[i]->setEnvTarget(glslang::EShTargetSpv, old ? glslang::EShTargetSpv_1_3 : glslang::EShTargetSpv_1_6);
             both[i]->setAutoMapLocations(true);
             if (!both[i]->parse(GetDefaultResources(), 450, false, EShMsgDefault))
             {

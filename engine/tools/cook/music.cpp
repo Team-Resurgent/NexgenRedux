@@ -3,6 +3,7 @@
 #include "audio/audio.h"
 #include "audio/tracker.h"
 #include "tools/cook/third_party.h"
+#include "tools/cook/wav.h"
 #include "tools/cook/sf2.h"
 #include "tools/cook/xm.h"
 
@@ -114,29 +115,9 @@ namespace
         return out.empty() || static_cast<bool>(in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size())));
     }
 
-    void put(std::string& b, u32 v, int bytes)
-    {
-        for (int k = 0; k < bytes; k++)
-        {
-            b += static_cast<char>((v >> (8 * k)) & 0xff);
-        }
-    }
-
     bool writeWav(const std::string& path, const std::vector<i16>& stereo)
     {
-        std::string b = "RIFF";
-        const u32 data = static_cast<u32>(stereo.size() * 2);
-        put(b, 36 + data, 4);
-        b += "WAVEfmt ";
-        put(b, 16, 4);
-        put(b, 1, 2);
-        put(b, 2, 2);
-        put(b, nx::kMixRate, 4);
-        put(b, nx::kMixRate * 4, 4);
-        put(b, 4, 2);
-        put(b, 16, 2);
-        b += "data";
-        put(b, data, 4);
+        std::string b = wavHeader(2, nx::kMixRate, stereo.size() / 2);
         b.append(reinterpret_cast<const char*>(stereo.data()), stereo.size() * 2);
         std::ofstream out(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary);
         return out.write(b.data(), static_cast<std::streamsize>(b.size())) && out.flush();

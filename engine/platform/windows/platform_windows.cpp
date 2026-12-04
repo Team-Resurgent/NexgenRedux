@@ -1,11 +1,16 @@
 #include "platform/windows/platform_windows.h"
 #include "base/log.h"
+#include "base/thread.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
 #include <string.h>
 #include <wchar.h>
+
+#include <algorithm>
+#include <string>
+#include <vector>
 
 // Only calls that UWP has too.
 namespace nx
@@ -63,19 +68,46 @@ namespace nx
         }
     }
 
-    // Written beside the old one and then swapped in, so a crash never leaves half a file.
-    static bool swapIn(const wchar_t* full, const wchar_t* fresh, const char* name, const void* data, size_t size)
+    // Written whole and on the disk before it returns, so that what is moved over another is never half a file.
+    static bool writeFlushed(const wchar_t* path, const char* name, const void* data, size_t size)
     {
-        const HANDLE file = CreateFile2(fresh, GENERIC_WRITE, 0, CREATE_ALWAYS, nullptr);
+        const HANDLE file = CreateFile2(path, GENERIC_WRITE, 0, CREATE_ALWAYS, nullptr);
         if (file == INVALID_HANDLE_VALUE)
         {
             NX_ERROR("cannot write %s (%lu)", name, GetLastError());
             return false;
         }
         DWORD written = 0;
-        const bool ok = WriteFile(file, data, static_cast<DWORD>(size), &written, nullptr) && written == size;
+        const bool ok = WriteFile(file, data, static_cast<DWORD>(size), &written, nullptr) && written == size && FlushFileBuffers(file);
         CloseHandle(file);
-        return ok && MoveFileExW(fresh, full, MOVEFILE_REPLACE_EXISTING);
+        return ok;
+    }
+
+    static bool moveOver(const wchar_t* fresh, const wchar_t* full)
+    {
+        return MoveFileExW(fresh, full, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    }
+
+    // Written beside the old one and then swapped in, so a crash never leaves half a file.
+    static bool swapIn(const wchar_t* full, const wchar_t* fresh, const char* name, const void* data, size_t size)
+    {
+        return writeFlushed(fresh, name, data, size) && moveOver(fresh, full);
+    }
+
+    // Each folder of a path that isn't there yet.
+    static void makeFolders(const wchar_t* path)
+    {
+        wchar_t part[1024];
+        const size_t length = wcslen(path);
+        for (size_t i = 1; i <= length && length < sizeof(part) / sizeof(part[0]); i++)
+        {
+            if (path[i] == L'\\' || path[i] == L'/' || path[i] == 0)
+            {
+                wmemcpy(part, path, i);
+                part[i] = 0;
+                CreateDirectoryW(part, nullptr);   // "C:" and folders already there fail, as they may
+            }
+        }
     }
 
     bool PlatformWindows::setFolders(const wchar_t* base, const wchar_t* saves)
@@ -100,6 +132,59 @@ namespace nx
         Sleep(static_cast<DWORD>(seconds * 1000.0));
     }
 
+    namespace
+    {
+        // Windows finds a file whatever the case of its name, and Linux, Android and the web only by its exact name: a
+        // name the media has in another case is said once, so that it is put right before it fails there.
+        void checkCase(const wchar_t* full, size_t mediaLength, const char* path)
+        {
+#if !defined(WINAPI_FAMILY) || WINAPI_FAMILY == WINAPI_FAMILY_DESKTOP_APP
+            constexpr int kMaxPath = 1024;   // as PlatformWindows has it
+            wchar_t part[kMaxPath];
+            const size_t length = wcslen(full);
+            for (size_t end = mediaLength + 1; end <= length; end++)
+            {
+                if (end < length && full[end] != L'/' && full[end] != L'\\')
+                {
+                    continue;
+                }
+                wmemcpy(part, full, end);
+                part[end] = 0;
+                const wchar_t* name = part + end;
+                while (name > part + mediaLength && name[-1] != L'/' && name[-1] != L'\\')
+                {
+                    name--;
+                }
+                WIN32_FIND_DATAW found;
+                const HANDLE find = *name ? FindFirstFileW(part, &found) : INVALID_HANDLE_VALUE;
+                if (find == INVALID_HANDLE_VALUE)
+                {
+                    continue;
+                }
+                FindClose(find);
+                if (wcscmp(found.cFileName, name) != 0)
+                {
+                    static Mutex lock;
+                    static std::vector<std::string> said;
+                    const Lock hold(lock);
+                    if (std::find(said.begin(), said.end(), path) == said.end())
+                    {
+                        said.push_back(path);
+                        char real[kMaxPath];
+                        WideCharToMultiByte(CP_UTF8, 0, found.cFileName, -1, real, kMaxPath, nullptr, nullptr);
+                        NX_WARN("%s: the media has it as %s; Linux, Android and the web find a file only by its exact name", path, real);
+                    }
+                    return;
+                }
+            }
+#else
+            (void)full;
+            (void)mediaLength;
+            (void)path;
+#endif
+        }
+    }
+
     bool PlatformWindows::readFile(const char* path, FileData& out, MemTag tag)
     {
         wchar_t full[kMaxPath];
@@ -107,6 +192,10 @@ namespace nx
         {
             NX_ERROR("cannot read %s (%lu)", path, GetLastError());
             return false;
+        }
+        if (strncmp(path, "own", 3) != 0 || (path[3] != '/' && path[3] != 0))
+        {
+            checkCase(full, wcslen(m_base) + 6, path);   // after "<base>/media"
         }
         return true;
     }
@@ -122,27 +211,50 @@ namespace nx
         return (static_cast<u64>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
     }
 
-    bool PlatformWindows::loadSave(const char* name, FileData& out)
+    bool PlatformWindows::loadSave(const char* name, FileData& out) { return loadSafely(name, out); }
+
+    bool PlatformWindows::writeSave(const char* name, const void* data, size_t size) { return writeSafely(name, data, size); }
+
+    bool PlatformWindows::readCopy(const char* name, Copy copy, FileData& out)
     {
         wchar_t full[kMaxPath];
-        return savePath(name, L"", full) && readWhole(full, out, MemTag::General);
+        return savePath(name, copy == Copy::Fresh ? L".new" : L"", full) && readWhole(full, out, MemTag::General);
     }
 
-    bool PlatformWindows::writeSave(const char* name, const void* data, size_t size)
+    bool PlatformWindows::hasData(const char* name, Copy copy)
     {
         wchar_t full[kMaxPath];
+        WIN32_FILE_ATTRIBUTE_DATA data;
+        return savePath(name, copy == Copy::Fresh ? L".new" : L"", full) && GetFileAttributesExW(full, GetFileExInfoStandard, &data) &&
+               (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 && (data.nFileSizeHigh != 0 || data.nFileSizeLow != 0);
+    }
+
+    bool PlatformWindows::writeFresh(const char* name, const void* data, size_t size)
+    {
         wchar_t fresh[kMaxPath];
-        if (!savePath(name, L"", full) || !savePath(name, L".new", fresh))
+        if (!savePath(name, L".new", fresh))
         {
             return false;
         }
-        CreateDirectoryW(m_saves, nullptr);
-        return swapIn(full, fresh, name, data, size);
+        makeFolders(m_saves);
+        return writeFlushed(fresh, name, data, size);
+    }
+
+    bool PlatformWindows::putInPlace(const char* name)
+    {
+        wchar_t full[kMaxPath];
+        wchar_t fresh[kMaxPath];
+        return savePath(name, L"", full) && savePath(name, L".new", fresh) && moveOver(fresh, full);
     }
 
     void PlatformWindows::removeSave(const char* name)
     {
+        // The fresh copy first, so that it is never read in place of one that is gone.
         wchar_t full[kMaxPath];
+        if (savePath(name, L".new", full))
+        {
+            DeleteFileW(full);
+        }
         if (savePath(name, L"", full))
         {
             DeleteFileW(full);
@@ -248,8 +360,7 @@ namespace nx
         {
             return {};
         }
-        CreateDirectoryW(m_saves, nullptr);
-        CreateDirectoryW(folder, nullptr);
+        makeFolders(folder);
         COPYFILE2_EXTENDED_PARAMETERS how = {};
         how.dwSize = sizeof(how);
         if (FAILED(CopyFile2(from, full, &how)))

@@ -38,6 +38,7 @@ namespace nx
         char folder[96] = {};  // of the screen whose script is running
         double time = 0;
         float fps = 0;
+        bool keepAwake = false;        // the game's wish (System::keepAwake); a film playing keeps it awake too
         u32 draws = 0;
         u32 reloads = 0;
         bool development = false;      // reloading what changes, and writing to the media: --dev, a dev folder, or a script

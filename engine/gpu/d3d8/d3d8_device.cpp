@@ -1,4 +1,5 @@
 #include "gpu/gpu.h"
+#include "gpu/common.h"
 
 #include <xtl.h>
 #include <xgraphics.h>
@@ -934,7 +935,7 @@ namespace nx::gpu
                 const Texture textureHandle = draw.texture ? draw.texture : m_white;
                 TextureSlot* texture = m_textures.get(textureHandle);
                 const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || draw.first > available || draw.count > available - draw.first)
+                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !drawFits(draw, available))
                 {
                     m_current.rejected++;
                     return;
@@ -1064,12 +1065,8 @@ namespace nx::gpu
 
             bool applyEffect(Effect effect, const float (&values)[16], float time, const Scissor& area) override
             {
-                if (m_drawing)
-                {
-                    return false;   // for the screen only
-                }
                 const EffectSlot* e = m_effects.get(effect);
-                if (!m_inFrame || e == nullptr || !makeCopy())
+                if (!readable() || e == nullptr || !makeCopy())
                 {
                     return false;
                 }
@@ -1288,8 +1285,8 @@ namespace nx::gpu
                 const MeshSlot* m = m_meshes.get(draw.mesh);
                 const Texture handle = draw.texture ? draw.texture : m_white;
                 const TextureSlot* texture = m_textures.get(handle);
-                const u32 count = m && draw.count == 0 && draw.first <= m->indexCount ? m->indexCount - draw.first : draw.count;
-                if (m == nullptr || texture == nullptr || draw.first > m->indexCount || count > m->indexCount - draw.first || draw.lightCount > kMeshLights)
+                u32 count = 0;
+                if (m == nullptr || texture == nullptr || !meshDrawCount(draw, m->indexCount, count))
                 {
                     m_current.rejected++;
                     return;
@@ -1439,11 +1436,7 @@ namespace nx::gpu
             // What is bright, smaller; spread, with four looks at a time; and added.
             bool bloom(const Bloom& b, const Scissor& area) override
             {
-                if (m_drawing)
-                {
-                    return false;   // for the screen only
-                }
-                if (!m_inFrame || !makeBloom())
+                if (!readable() || !makeBloom())
                 {
                     return false;
                 }
@@ -1541,11 +1534,7 @@ namespace nx::gpu
             // Smaller, four looks at a time, spread along and down as far as it is to be blurred, and back over it.
             bool blur(float pixels, const Scissor& area) override
             {
-                if (m_drawing)
-                {
-                    return false;   // for the screen only
-                }
-                if (!m_inFrame || pixels <= 0 || !makeBloom())
+                if (!readable() || pixels <= 0 || !makeBloom())
                 {
                     return false;
                 }
@@ -1619,12 +1608,8 @@ namespace nx::gpu
             // texture stages, and looked up there.
             bool grade(Texture table, float strength, const Scissor& area) override
             {
-                if (m_drawing)
-                {
-                    return false;   // for the screen only
-                }
                 const TextureSlot* t = m_textures.get(table);
-                if (!m_inFrame || t == nullptr || t->volume == nullptr || !makeCopy() || !makeGradeShader())
+                if (!readable() || t == nullptr || t->volume == nullptr || !makeCopy() || !makeGradeShader())
                 {
                     return false;
                 }
@@ -1854,6 +1839,9 @@ namespace nx::gpu
             }
 
         private:
+            // Whether what has been drawn can be read back now: see canReadBack. Nothing is smoothed here.
+            bool readable() const { return canReadBack(m_inFrame, static_cast<bool>(m_drawing), false, m_inShadows); }
+
             // False when nothing would be visible: the hardware has no empty scissor rectangle.
             bool setScissor(const Scissor& s)
             {
@@ -1862,15 +1850,12 @@ namespace nx::gpu
                     m_device->SetScissors(0, FALSE, nullptr);
                     return true;
                 }
-                D3DRECT rect = { s.x, s.y, s.x + s.width, s.y + s.height };
-                rect.x1 = rect.x1 < 0 ? 0 : rect.x1;
-                rect.y1 = rect.y1 < 0 ? 0 : rect.y1;
-                rect.x2 = rect.x2 > static_cast<LONG>(m_width) ? static_cast<LONG>(m_width) : rect.x2;
-                rect.y2 = rect.y2 > static_cast<LONG>(m_height) ? static_cast<LONG>(m_height) : rect.y2;
-                if (rect.x2 <= rect.x1 || rect.y2 <= rect.y1)
+                const ClipRect c = clampScissor(s, m_width, m_height);
+                if (c.width == 0 || c.height == 0)
                 {
                     return false;
                 }
+                D3DRECT rect = { c.x, c.y, c.x + c.width, c.y + c.height };
                 m_device->SetScissors(1, FALSE, &rect);
                 return true;
             }

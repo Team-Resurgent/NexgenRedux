@@ -6,6 +6,10 @@
 
 namespace nx
 {
+    // How deep JSON may go, for every reader and writer of it here: the top is 0, what is in it 1, and so on. Deeper
+    // is refused as an error, never cut off.
+    constexpr u32 kJsonMaxDepth = 32;
+
     // A whole JSON document, for files with things inside things. Comments (//) are allowed, as people
     // write these by hand.
     class JsonTree : NonCopyable
@@ -62,14 +66,15 @@ namespace nx
 
         ~JsonTree() { memFree(m_text); }
 
-        // Copies the text. False with the line and what was wrong if it isn't JSON.
+        // Copies the text. False with the line and what was wrong if it isn't JSON; what was read whole before then
+        // is still there from root(), for files that may have been cut short.
         bool parse(const char* text, size_t size);
         Value root() const { return m_nodes.count() ? Value(this, 0) : Value(); }
         u32 errorLine() const { return m_line; }
         const char* error() const { return m_error; }
 
     private:
-        static constexpr u32 kMaxDepth = 24;
+        static constexpr u32 kMaxDepth = kJsonMaxDepth;
 
         void space();
         bool fail(const char* what);

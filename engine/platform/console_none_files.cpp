@@ -16,4 +16,13 @@ namespace nx
     bool consoleMakeFolder(const char*) { return false; }
     bool consoleRename(const char*, const char*) { return false; }
     bool consoleInfo(const char*, u64&, bool&) { return false; }
+    bool consoleAttributes(const char*, u32&, u64 (&)[3]) { return false; }
+    bool consoleSetAttributes(const char*, u32) { return false; }
+    bool consoleSetTimes(const char*, const u64 (&)[3]) { return false; }
+    bool consoleFlush(void*) { return false; }
+    void* consoleOpenDisk(u32, bool) { return nullptr; }
+    bool consoleDiskSize(void*, u64&, u32&) { return false; }
+    bool consoleReadSectors(void*, u64, u32, u32, void*) { return false; }
+    bool consoleWriteSectors(void*, u64, u32, u32, const void*) { return false; }
+    void consoleCloseDisk(void*) {}
 }

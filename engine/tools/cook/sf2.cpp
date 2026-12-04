@@ -1,6 +1,7 @@
 // SoundFont 2 read: its RIFF chunks (the samples, then the presets' and instruments' bags of generators and the sample
 // headers), each preset's zones worked out as a key finds them, and made into XM instruments.
 #include "sf2.h"
+#include "base/endian.h"
 
 #include <math.h>
 #include <string.h>
@@ -9,14 +10,14 @@
 #include <filesystem>
 #include <fstream>
 
+using nx::readU16;
+using nx::readU32;
+
 namespace sf2
 {
     namespace
     {
         using Bytes = std::vector<unsigned char>;
-
-        unsigned le16(const unsigned char* p) { return p[0] | p[1] << 8; }
-        unsigned le32(const unsigned char* p) { return p[0] | p[1] << 8 | p[2] << 16 | static_cast<unsigned>(p[3]) << 24; }
 
         std::string text(const unsigned char* p, size_t size)
         {
@@ -40,7 +41,7 @@ namespace sf2
             while (k + 8 <= size)
             {
                 const std::string id(reinterpret_cast<const char*>(at + k), 4);
-                const size_t length = le32(at + k + 4);
+                const size_t length = readU32(at + k + 4);
                 if (k + 8 + length > size) break;
                 if (id == "LIST" && length >= 4) chunks(at + k + 12, length - 4, out);
                 else out.push_back({ id, { at + k + 8, length } });
@@ -60,11 +61,11 @@ namespace sf2
         {
             std::vector<Gen> out;
             if ((bag + 1) * 4 + 4 > bags.size) return out;
-            const unsigned from = le16(bags.at + bag * 4), to = le16(bags.at + (bag + 1) * 4);
+            const unsigned from = readU16(bags.at + bag * 4), to = readU16(bags.at + (bag + 1) * 4);
             for (unsigned k = from; k < to && (k + 1) * 4 <= g.size; k++)
             {
                 const unsigned char* p = g.at + k * 4;
-                out.push_back({ le16(p), static_cast<short>(le16(p + 2)), p[2], p[3] });
+                out.push_back({ readU16(p), static_cast<short>(readU16(p + 2)), p[2], p[3] });
             }
             return out;
         }
@@ -197,17 +198,17 @@ namespace sf2
             return false;
         }
         font.data.resize(smpl.size / 2);
-        for (size_t k = 0; k < font.data.size(); k++) font.data[k] = static_cast<short>(le16(smpl.at + k * 2));
+        for (size_t k = 0; k < font.data.size(); k++) font.data[k] = static_cast<short>(readU16(smpl.at + k * 2));
         for (size_t k = 0; k + 1 < shdr.size / 46; k++)   // the last, "EOS", isn't one
         {
             const unsigned char* p = shdr.at + k * 46;
             SampleHeader h;
             h.name = text(p, 20);
-            h.start = le32(p + 20);
-            h.end = le32(p + 24);
-            h.loopStart = le32(p + 28);
-            h.loopEnd = le32(p + 32);
-            h.rate = le32(p + 36);
+            h.start = readU32(p + 20);
+            h.end = readU32(p + 24);
+            h.loopStart = readU32(p + 28);
+            h.loopEnd = readU32(p + 32);
+            h.rate = readU32(p + 36);
             h.originalPitch = p[40] > 127 ? 60 : p[40];
             h.correction = static_cast<signed char>(p[41]);
             font.samples.push_back(h);
@@ -217,7 +218,7 @@ namespace sf2
         const size_t instCount = inst.size / 22;
         for (size_t i = 0; i + 1 < instCount; i++)
         {
-            const unsigned from = le16(inst.at + i * 22 + 20), to = le16(inst.at + (i + 1) * 22 + 20);
+            const unsigned from = readU16(inst.at + i * 22 + 20), to = readU16(inst.at + (i + 1) * 22 + 20);
             std::vector<Zone> zones;
             Zone global;
             for (unsigned bag = from; bag < to; bag++)
@@ -242,9 +243,9 @@ namespace sf2
             const unsigned char* p = phdr.at + i * 38;
             Preset preset;
             preset.name = text(p, 20);
-            preset.program = static_cast<int>(le16(p + 20));
-            preset.bank = static_cast<int>(le16(p + 22));
-            const unsigned from = le16(p + 24), to = le16(phdr.at + (i + 1) * 38 + 24);
+            preset.program = static_cast<int>(readU16(p + 20));
+            preset.bank = static_cast<int>(readU16(p + 22));
+            const unsigned from = readU16(p + 24), to = readU16(phdr.at + (i + 1) * 38 + 24);
             std::vector<Gen> global;
             for (unsigned bag = from; bag < to; bag++)
             {

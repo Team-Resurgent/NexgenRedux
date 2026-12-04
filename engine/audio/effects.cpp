@@ -1,4 +1,5 @@
 #include "audio/effects.h"
+#include "base/math.h"
 #include "audio/audio.h"
 #include "base/memory.h"
 
@@ -16,11 +17,6 @@ namespace nx
         constexpr u32 kAllPassLength[kAllPasses] = { 605, 480 };
         constexpr u32 kSpread = 25;
         constexpr u32 kEchoFrames = static_cast<u32>(kMostEcho * kMixRate);
-
-        float clampFloat(float v, float low, float high)
-        {
-            return !(v >= low) ? low : v > high ? high : v;
-        }
 
         // Very small numbers that a fading tail leaves are slow to work with on some machines: they are nothing.
         float flush(float v)

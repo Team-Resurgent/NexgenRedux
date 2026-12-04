@@ -96,6 +96,14 @@ namespace
         return out;
     }
 
+    // On one line, for a comment.
+    std::string oneLine(const std::string& text)
+    {
+        std::string out;
+        for (const char c : text) out += static_cast<unsigned char>(c) < 32 ? ' ' : c;
+        return out;
+    }
+
     bool writeFile(const fs::path& path, const std::string& text)
     {
         std::error_code e;
@@ -207,8 +215,12 @@ int cookNew(int argc, char** argv)
         }
         else if (strncmp(f.path, prefix.c_str(), prefix.size()) == 0)
         {
+            // Inside quotes (JSON, and AngelScript's strings, which escape the same way) a " or \ is escaped;
+            // what is left, the scripts' first-line comments, has the title as it is, on one line.
+            const std::string inside = jsonInside(title);
             const bool json = pathOf(f.path).extension() == ".json";
-            text = replaced(text, "{{TITLE}}", json ? jsonInside(title) : title);
+            text = replaced(text, "\"{{TITLE}}\"", "\"" + inside + "\"");
+            text = replaced(text, "{{TITLE}}", json ? inside : oneLine(title));
             where = media / folder / pathOf(f.path + prefix.size());
             count++;
         }

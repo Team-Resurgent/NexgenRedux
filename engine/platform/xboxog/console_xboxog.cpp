@@ -575,6 +575,56 @@ namespace nx
         return true;
     }
 
+    bool consoleAttributes(const char* path, u32& attributes, u64 (&times)[3])
+    {
+        char here[280];
+        WIN32_FILE_ATTRIBUTE_DATA data;
+        if (!local(path, here) || !GetFileAttributesExA(here, GetFileExInfoStandard, &data))
+        {
+            return false;
+        }
+        attributes = data.dwFileAttributes;
+        const FILETIME* const each[3] = { &data.ftCreationTime, &data.ftLastWriteTime, &data.ftLastAccessTime };
+        for (int i = 0; i < 3; i++)
+        {
+            times[i] = static_cast<u64>(each[i]->dwHighDateTime) << 32 | each[i]->dwLowDateTime;
+        }
+        return true;
+    }
+
+    bool consoleSetAttributes(const char* path, u32 attributes)
+    {
+        char here[280];
+        return local(path, here) && SetFileAttributesA(here, attributes) != FALSE;
+    }
+
+    bool consoleSetTimes(const char* path, const u64 (&times)[3])
+    {
+        char here[280];
+        if (!local(path, here))
+        {
+            return false;
+        }
+        // A folder opens only with backup semantics.
+        const HANDLE file = CreateFileA(here, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                        FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            return false;
+        }
+        FILETIME each[3];
+        for (int i = 0; i < 3; i++)
+        {
+            each[i].dwLowDateTime = static_cast<DWORD>(times[i]);
+            each[i].dwHighDateTime = static_cast<DWORD>(times[i] >> 32);
+        }
+        const BOOL done = SetFileTime(file, times[0] ? &each[0] : nullptr, times[2] ? &each[2] : nullptr, times[1] ? &each[1] : nullptr);
+        CloseHandle(file);
+        return done != FALSE;
+    }
+
+    bool consoleFlush(void* file) { return FlushFileBuffers(file) != FALSE; }
+
     // --- Drives ---
 
     bool consoleMount(char letter, const char* where)
@@ -627,8 +677,19 @@ namespace nx
         return true;
     }
 
+    namespace
+    {
+        std::string linked(char letter);
+    }
+
     std::string consoleMounted(char letter)
     {
+        // What the kernel really links it to, whoever mounted it; then what this title set.
+        const std::string link = linked(upper(letter));
+        if (!link.empty())
+        {
+            return link;
+        }
         const char* where = device(letter);
         return where ? where : "";
     }
@@ -829,6 +890,73 @@ namespace nx
         if (bytes == 1) *at = static_cast<u8>(value);
         else if (bytes == 2) *reinterpret_cast<volatile u16*>(at) = static_cast<u16>(value);
         else *reinterpret_cast<volatile u32*>(at) = value;
+    }
+
+    // Page by page, as the kernel has them mapped. Its own large pages (memory at 0x80000000, the chips above
+    // 0xFD000000, the flash) are answered as the small ones are.
+    bool consoleReadable(u32 address, u32 bytes)
+    {
+        if (bytes == 0 || address + (bytes - 1) < address)
+        {
+            return false;
+        }
+        const u32 last = (address + bytes - 1) & ~0xFFFu;
+        for (u32 page = address & ~0xFFFu;; page += 0x1000)
+        {
+            if (!MmIsAddressValid(reinterpret_cast<void*>(static_cast<uintptr_t>(page))))
+            {
+                return false;
+            }
+            if (page == last)
+            {
+                return true;
+            }
+        }
+    }
+
+    bool consoleWritable(u32 address, u32 bytes)
+    {
+        if (!consoleReadable(address, bytes))
+        {
+            return false;
+        }
+        const u32 last = (address + bytes - 1) & ~0xFFFu;
+        for (u32 page = address & ~0xFFFu;; page += 0x1000)
+        {
+            const ULONG protect = MmQueryAddressProtect(reinterpret_cast<void*>(static_cast<uintptr_t>(page))) & 0xFF;
+            if (!(protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+            {
+                return false;
+            }
+            if (page == last)
+            {
+                return true;
+            }
+        }
+    }
+
+    u32 consoleMapPhysical(u32 physical, u32 bytes)
+    {
+        if (bytes == 0 || physical + (bytes - 1) < physical)
+        {
+            return 0;
+        }
+        void* at = MmMapIoSpace(physical, bytes, PAGE_READWRITE | PAGE_NOCACHE);
+        return static_cast<u32>(reinterpret_cast<uintptr_t>(at));
+    }
+
+    void consoleUnmapPhysical(u32 address, u32 bytes)
+    {
+        if (address != 0 && bytes != 0)
+        {
+            MmUnmapIoSpace(reinterpret_cast<void*>(static_cast<uintptr_t>(address)), bytes);
+        }
+    }
+
+    u32 consolePhysicalOf(u32 address)
+    {
+        void* at = reinterpret_cast<void*>(static_cast<uintptr_t>(address));
+        return MmIsAddressValid(at) ? static_cast<u32>(MmGetPhysicalAddress(at)) : 0;
     }
 
     bool consolePortSteps(const u32* steps, u32 count, std::vector<u32>& read, const u16* words, u32 wordCount)
@@ -1108,4 +1236,170 @@ namespace nx
         XNetGetConfigStatus(status);
         return std::string(reinterpret_cast<const char*>(status), 28);
     }
+
+    // --- What the kernel has, and keeps ---
+
+    namespace
+    {
+        // The names in one of the kernel's folders of objects, as "\Device" or "\??".
+        void objects(const char* folder, std::vector<std::string>& out)
+        {
+            OBJECT_STRING name;
+            RtlInitAnsiString(reinterpret_cast<PANSI_STRING>(&name), folder);
+            OBJECT_ATTRIBUTES attributes;
+            InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, nullptr);
+            HANDLE directory = nullptr;
+            if (!NT_SUCCESS(NtOpenDirectoryObject(&directory, &attributes)))
+            {
+                return;
+            }
+            alignas(8) u8 buffer[512];
+            ULONG context = 0;
+            for (bool first = true; out.size() < 256; first = false)
+            {
+                ULONG returned = 0;
+                const ULONG before = context;
+                if (!NT_SUCCESS(NtQueryDirectoryObject(directory, buffer, sizeof(buffer), first ? TRUE : FALSE, &context, &returned)) || returned == 0 ||
+                    (!first && context == before))
+                {
+                    break;
+                }
+                const OBJECT_DIRECTORY_INFORMATION* entry = reinterpret_cast<const OBJECT_DIRECTORY_INFORMATION*>(buffer);
+                if (entry->Name.Buffer && entry->Name.Length)
+                {
+                    out.emplace_back(entry->Name.Buffer, entry->Name.Length);
+                }
+            }
+            NtClose(directory);
+        }
+
+        // Where the kernel links a drive letter, or empty.
+        std::string linked(char letter)
+        {
+            char path[8] = "\\??\\X:";
+            path[4] = letter;
+            OBJECT_STRING name;
+            RtlInitAnsiString(reinterpret_cast<PANSI_STRING>(&name), path);
+            OBJECT_ATTRIBUTES attributes;
+            InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, nullptr);
+            HANDLE link = nullptr;
+            if (!NT_SUCCESS(NtOpenSymbolicLinkObject(&link, &attributes)))
+            {
+                return {};
+            }
+            char target[260];
+            OBJECT_STRING to;
+            to.Length = 0;
+            to.MaximumLength = sizeof(target);
+            to.Buffer = target;
+            const bool got = NT_SUCCESS(NtQuerySymbolicLinkObject(link, &to, nullptr));
+            NtClose(link);
+            return got ? std::string(target, to.Length) : std::string();
+        }
+    }
+
+    void consoleDevices(std::vector<std::string>& out) { objects("\\Device", out); }
+
+    void consoleDriveLetters(std::vector<std::string>& out)
+    {
+        std::vector<std::string> all;
+        objects("\\??", all);
+        for (const std::string& name : all)
+        {
+            if (name.size() == 2 && name[1] == ':')
+            {
+                out.push_back(name.substr(0, 1));
+            }
+        }
+    }
+
+    bool consoleVolume(char letter, std::string& label, u32& serial, std::string& system)
+    {
+        label.clear();
+        system.clear();
+        serial = 0;
+        char root[4] = "X:\\";
+        root[0] = upper(letter);
+        char labelText[64] = "", systemText[32] = "";
+        DWORD number = 0, longest = 0, flags = 0;
+        if (!GetVolumeInformationA(root, labelText, sizeof(labelText), &number, &longest, &flags, systemText, sizeof(systemText)))
+        {
+            return false;
+        }
+        label = labelText;
+        system = systemText;
+        serial = number;
+        return true;
+    }
+
+    bool consoleMemoryStats(u64 (&bytes)[8])
+    {
+        for (u64& b : bytes)
+        {
+            b = 0;
+        }
+        MM_STATISTICS s;
+        memset(&s, 0, sizeof(s));
+        s.Length = sizeof(s);
+        if (!NT_SUCCESS(MmQueryStatistics(&s)))
+        {
+            return false;
+        }
+        const u64 page = 4096;
+        const u64 values[8] = { s.TotalPhysicalPages * page, s.AvailablePages * page, s.VirtualMemoryBytesCommitted, s.VirtualMemoryBytesReserved,
+                                s.PoolPagesCommitted * page, s.StackPagesCommitted * page, s.ImagePagesCommitted * page, s.CachePagesCommitted * page };
+        for (int i = 0; i < 8; i++)
+        {
+            bytes[i] = values[i];
+        }
+        return true;
+    }
+
+    u64 consoleUptime() { return KeTickCount; }
+
+    bool consoleProcessStats(u32& threads, u32& handles)
+    {
+        PS_STATISTICS s;
+        memset(&s, 0, sizeof(s));
+        s.Length = sizeof(s);
+        threads = handles = 0;
+        if (!NT_SUCCESS(PsQueryStatistics(&s)))
+        {
+            return false;
+        }
+        threads = s.ThreadCount;
+        handles = s.HandleCount;
+        return true;
+    }
+
+    bool consoleSetScratch(u32 bits) { return NT_SUCCESS(HalWriteSMCScratchRegister(bits)); }
+    void consoleSecureTrayEject() { HalEnableSecureTrayEject(); }
+
+    u32 consoleKeepMemory(u32 bytes)
+    {
+        if (bytes == 0 || bytes > 32 * 1024 * 1024)
+        {
+            return 0;
+        }
+        void* kept = MmAllocateContiguousMemoryEx(bytes, 0, 0xFFFFFFFF, 4096, PAGE_READWRITE);
+        if (kept == nullptr)
+        {
+            return 0;
+        }
+        MmPersistContiguousMemory(kept, bytes, TRUE);
+        return static_cast<u32>(reinterpret_cast<uintptr_t>(kept));
+    }
+
+    void consoleReleaseMemory(u32 address)
+    {
+        void* kept = reinterpret_cast<void*>(static_cast<uintptr_t>(address));
+        if (kept && MmIsAddressValid(kept))
+        {
+            MmPersistContiguousMemory(kept, MmQueryAllocationSize(kept), FALSE);
+            MmFreeContiguousMemory(kept);
+        }
+    }
+
+    u32 consoleFileCache() { return FscGetCacheSize(); }
+    bool consoleSetFileCache(u32 pages) { return pages > 0 && pages <= 8192 && NT_SUCCESS(FscSetCacheSize(pages)); }
 }

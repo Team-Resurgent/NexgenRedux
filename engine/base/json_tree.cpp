@@ -1,33 +1,11 @@
 #include "base/json_tree.h"
+#include "base/utf8.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 namespace nx
 {
-    namespace
-    {
-        char* putUtf8(char* out, u32 code)
-        {
-            if (code < 0x80)
-            {
-                *out++ = static_cast<char>(code);
-            }
-            else if (code < 0x800)
-            {
-                *out++ = static_cast<char>(0xC0 | (code >> 6));
-                *out++ = static_cast<char>(0x80 | (code & 0x3F));
-            }
-            else
-            {
-                *out++ = static_cast<char>(0xE0 | (code >> 12));
-                *out++ = static_cast<char>(0x80 | ((code >> 6) & 0x3F));
-                *out++ = static_cast<char>(0x80 | (code & 0x3F));
-            }
-            return out;
-        }
-    }
-
     JsonTree::Value JsonTree::Value::operator[](const char* key) const
     {
         if (isObject())
@@ -158,7 +136,7 @@ namespace nx
                     code = code * 16 + digit;
                 }
                 m_at += 4;
-                out = putUtf8(out, code ? code : '?');
+                out += utf8Put(out, code ? code : '?');
                 break;
             }
             default: return fail("a bad \\ in a string");
@@ -242,13 +220,18 @@ namespace nx
             m_at++;
             return true;
         }
+        // A string or number has its type only once it has been read whole, so one cut short is null. A part of an
+        // object or array is joined to it only once whole, so one cut short keeps the parts before.
         if (c == '"')
         {
-            m_nodes[index].type = Type::String;
             u32 text = 0;
-            const bool ok = string(text);
+            if (!string(text))
+            {
+                return false;
+            }
+            m_nodes[index].type = Type::String;
             m_nodes[index].text = text;
-            return ok;
+            return true;
         }
         if (strncmp(m_at, "true", 4) == 0 || strncmp(m_at, "false", 5) == 0)
         {
@@ -265,12 +248,13 @@ namespace nx
         if (c == '-' || (c >= '0' && c <= '9'))
         {
             char* end = nullptr;
-            m_nodes[index].type = Type::Number;
-            m_nodes[index].number = strtod(m_at, &end);
+            const double number = strtod(m_at, &end);
             if (end == m_at)
             {
                 return fail("a bad number");
             }
+            m_nodes[index].type = Type::Number;
+            m_nodes[index].number = number;
             m_at = end;
             return true;
         }

@@ -21,11 +21,6 @@ namespace nx
         bool x360OpenTray() { return xbox360::moveTray(true); }
         bool x360CloseTray() { return xbox360::moveTray(false); }
         void x360Lights(u32 pattern) { xbox360::setLights(static_cast<u8>(pattern)); }
-        std::string x360Kernel() { return xbox360::text(xbox360::Text::Kernel); }
-        std::string x360Region() { return xbox360::text(xbox360::Text::Region); }
-        std::string x360Language() { return xbox360::text(xbox360::Text::Language); }
-        std::string x360Video() { return xbox360::text(xbox360::Text::Video); }
-        std::string x360Player() { return xbox360::text(xbox360::Text::Player); }
         bool x360Launch(const std::string& path) { return xbox360::launch(path.c_str()); }
         void x360Dashboard() { xbox360::toDashboard(); }
         void x360Restart() { xbox360::restart(); }
@@ -110,6 +105,23 @@ namespace nx
             }
             return out;
         }
+        Pixels* x360CameraFrame()
+        {
+            std::string rgba;
+            u32 width = 0, height = 0;
+            return xbox360::cameraFrame(rgba, width, height) ? pixelsFromRgba(reinterpret_cast<const u8*>(rgba.data()), width, height) : nullptr;
+        }
+        Pixels* x360CameraSnapshot(u32 width, u32 height)
+        {
+            std::string rgba;
+            return xbox360::cameraSnapshot(width, height, rgba) ? pixelsFromRgba(reinterpret_cast<const u8*>(rgba.data()), width, height) : nullptr;
+        }
+        int x360CameraSetting(u32 id)
+        {
+            int value = 0;
+            return xbox360::cameraSetting(id, value) ? value : -1;
+        }
+        void x360ScreenSaver(bool on) { xbox360::screenSaver(on); }
         std::string x360Smc(CScriptArray* request)
         {
             u8 sent[16] = {}, answer[16] = {};
@@ -355,10 +367,18 @@ namespace nx
             }
             return windows::available() ? windows::open(what.c_str()) : mac::available() ? mac::open(what.c_str()) : linux_::available() ? linux_::open(what.c_str())
                                                                                      : xboxone::available() ? xboxone::openUri(what.c_str())
-                                                                                                             : false;
+                                                                                                             : platform().openOutside(what.c_str());
         }
-        int systemBattery() { return windows::available() ? windows::battery() : mac::available() ? mac::battery() : linux_::available() ? linux_::battery() : -1; }
-        bool systemCharging() { return windows::available() ? windows::charging() : mac::available() ? mac::charging() : linux_::available() ? linux_::charging() : false; }
+        int systemBattery()
+        {
+            bool charging = false;
+            return windows::available() ? windows::battery() : mac::available() ? mac::battery() : linux_::available() ? linux_::battery() : platform().battery(charging);
+        }
+        bool systemCharging()
+        {
+            bool charging = false;
+            return windows::available() ? windows::charging() : mac::available() ? mac::charging() : linux_::available() ? linux_::charging() : platform().battery(charging) >= 0 && charging;
+        }
     }
 
     bool windowWaits() { return windowVsync(); }
@@ -393,12 +413,17 @@ namespace nx
             return out;
         }
         bool systemNotify(const std::string& title, const std::string& text) { return services().platform->notify(title.c_str(), text.c_str()); }
-        bool g_awake = false;
-        bool systemAwake() { return g_awake; }
-        void systemSetAwake(bool on)
+        bool systemAwake() { return services().keepAwake; }
+        void systemSetAwake(bool on) { services().keepAwake = on; }   // given to the system by the app, each frame
+        int g_orientation = 1;   // as the Android package starts: on its side
+        int systemOrientation() { return g_orientation; }
+        void systemSetOrientation(int way)
         {
-            g_awake = on;
-            services().platform->keepAwake(on);
+            if (way >= 0 && way <= 2)
+            {
+                g_orientation = way;
+                services().platform->setOrientation(way);
+            }
         }
         bool systemSay(const std::string& text) { return services().platform->say(text.c_str()); }
         void systemStopSaying() { services().platform->stopSaying(); }
@@ -423,6 +448,11 @@ namespace nx
         b.enumValue("AntialiasFxaa", 1, "By a pass over each view once it is drawn: cheap, on every GPU with effects, and with every look. A little softer.");
         b.enumValue("AntialiasMsaa", 2, "With four samples to a pixel, on Windows, Linux and macOS: the cleanest. Where a view's look reads its depth (occlusion, reflections, focus, exposure), or the GPU can't, that view is smoothed as by AntialiasFxaa instead. A screen effect after it that asks depthAt sees the sky.");
 
+        b.enumType("Orientation", "Which way round a phone or tablet is held for the game.");
+        b.enumValue("OrientationAny", 0, "Either, turning as the player turns it, where their phone lets it turn.");
+        b.enumValue("OrientationLandscape", 1, "On its side, either way up: as it starts.");
+        b.enumValue("OrientationPortrait", 2, "Upright, either way up.");
+
         b.section("Window", "The window, on a computer: full-screen or not, its size, title and pointer, and messages. On a console there is only the screen: `available` is false, and changing it does nothing.");
         b.names("Window");
         b.function("bool get_available() property", NX_FN(windowAvailable), "Whether there is a window to change: on Windows, Linux and macOS.");
@@ -438,7 +468,7 @@ namespace nx
         b.function("bool smallest(uint width, uint height)", NX_FN(windowMinimumSize), "The smallest the player may make its inside, in pixels: 0 for no less than the system's own. False where it can't be.");
         b.function("bool get_maximised() property", NX_FN(windowMaximised), "Whether it fills the desktop, its frame still round it.");
         b.function("void set_maximised(bool) property", NX_FN(windowSetMaximised), "Fills the desktop, or goes back to its size.");
-        b.function("float get_refreshRate() property", NX_FN(windowRefreshRate), "How many times a second the display it is on is drawn: 60, 144... 0 where it can't be said, as on Linux.");
+        b.function("float get_refreshRate() property", NX_FN(windowRefreshRate), "How many times a second the display it is on is drawn: 60, 144... 0 where it can't be said, as on Linux without XRandR.");
         b.function("bool get_vsync() property", NX_FN(windowVsync), "Whether each frame waits for the screen's refresh: true to begin with.");
         b.function("void set_vsync(bool) property", NX_FN(windowSetVsync), "Waits for the refresh, smooth and without tearing, or doesn't, for as many frames as it can make. Consoles always wait.");
         b.function("Antialias get_antialias() property", NX_FN(windowAntialias), "How the edges of things in space are smoothed. Off at first: a game that lets the player choose keeps the choice itself.");
@@ -460,10 +490,12 @@ namespace nx
         b.function("string chooseFile(const string &in title, const string &in kinds = \"\", bool save = false, const string &in suggested = \"\")", NX_FN(systemChooseFile), "The system's own dialog for a file, waited for; kinds are its endings, as \"png;jpg\". To open, the file is brought in as the player's own and its name given back, as \"own:level.json\", for Assets and the rest to read. To save, its name is given back and writeChosen writes it. Empty if nothing was chosen. On Windows, Linux (with zenity or kdialog) and macOS.");
         b.function("array<string>@ chooseFolder(const string &in title)", NX_FN(systemChooseFolder), "The system's own dialog for a folder, waited for: each file directly in it is brought in as the player's own, as chooseFile brings one, and their names given back, as \"own:level1.json\". None if nothing was chosen. On Windows, Linux (with zenity or kdialog) and macOS.");
         b.function("bool writeChosen(const string &in bytes)", NX_FN(systemWriteChosen), "Writes the whole of the file where the player last chose to save one: there, and nowhere else.");
-        b.function("bool notify(const string &in title, const string &in text)", NX_FN(systemNotify), "A notice from the system, outside the window, as when something long has finished. On Linux it needs notify-send.");
+        b.function("bool notify(const string &in title, const string &in text)", NX_FN(systemNotify), "A notice from the system, outside the window, as when something long has finished. On Linux it needs notify-send. Android 13 and later ask the player the first time: false until they have let it.");
         b.function("bool get_keepAwake() property", NX_FN(systemAwake), "Whether the screen is kept on.");
         b.function("void set_keepAwake(bool) property", NX_FN(systemSetAwake), "Keeps the screen on and the machine awake meanwhile, for a film or a long wait.");
-        b.function("bool say(const string &in text)", NX_FN(systemSay), "Says words aloud in the system's own voice, over any it was saying. On Linux it needs spd-say or espeak-ng.");
+        b.function("Orientation get_orientation() property", NX_FN(systemOrientation), "Which way round the screen is held for the game, on Android: OrientationLandscape until changed.");
+        b.function("void set_orientation(Orientation) property", NX_FN(systemSetOrientation), "Turns it so, and keeps it so; elsewhere nothing happens. The window's width and height follow once it has turned.");
+        b.function("bool say(const string &in text)", NX_FN(systemSay), "Says words aloud in the system's own voice, over any it was saying. On Linux it needs spd-say or espeak-ng. On Android the voice may take a moment to be ready the first time.");
         b.function("void stopSaying()", NX_FN(systemStopSaying), "Stops it.");
         b.function("string get_clipboard() property", NX_FN(systemClipboard), "The text that was copied. Where the system has no clipboard, as on a console, the game keeps its own.");
         b.function("void set_clipboard(const string &in) property", NX_FN(systemSetClipboard), "Copies text, to paste elsewhere or here. On Linux it needs wl-copy, xclip or xsel.");
@@ -474,7 +506,7 @@ namespace nx
         b.function("int get_second() property", NX_FN(systemSecond), "The second, 0 to 59.");
         b.function("string clock(bool twelveHour = false)", NX_FN(systemClock), "The time as a clock shows it: \"16:55\", or \"4:55 pm\". Empty if it can't be told.");
         b.function("uint get_processors() property", NX_FN(systemProcessors), "Threads it can run at once: 1 on the original Xbox, 6 on the 360.");
-        b.function("bool open(const string &in address)", NX_FN(systemOpen), "A web page, file or folder, in what the system opens it with. False where it can't: the consoles but the Xbox One.");
+        b.function("bool open(const string &in address)", NX_FN(systemOpen), "A web page, file or folder, in what the system opens it with. False where it can't: the consoles but the Xbox One. In a browser, a new tab, which it may refuse unless the player has just clicked or pressed something.");
         b.function("int get_battery() property", NX_FN(systemBattery), "How full the battery is, 0 to 100, or -1 without one.");
         b.function("bool get_charging() property", NX_FN(systemCharging), "Whether it is plugged in.");
         b.names("");
@@ -490,11 +522,6 @@ namespace nx
         b.function("bool openTray()", NX_FN(x360OpenTray), "Opens it.");
         b.function("bool closeTray()", NX_FN(x360CloseTray), "Closes it.");
         b.function("void set_lights(uint) property", NX_FN(x360Lights), "The ring of light round the power button: a bit for each quarter, green in the low four and red in the high, so 0x0F is all green, 0xF0 all red and 0xFF orange. 0 lets the console decide again.");
-        b.function("string get_kernel() property", NX_FN(x360Kernel), "The kernel's version, such as \"2.0.17559.0\".");
-        b.function("string get_region() property", NX_FN(x360Region), "Where it is from: North America, Asia, Europe, the rest of the world, or a development kit.");
-        b.function("string get_language() property", NX_FN(x360Language), "The language it is set to.");
-        b.function("string get_video() property", NX_FN(x360Video), "What it sends to the screen, such as \"1280x720p, 60 Hz, widescreen\".");
-        b.function("string get_player() property", NX_FN(x360Player), "The first player's gamertag, or empty if no one is signed in.");
         b.function("bool launch(const string &in path)", NX_FN(x360Launch), "Runs another title, such as \"game:\\\\Other\\\\default.xex\". False if it isn't there; otherwise this one ends.");
         b.function("void toDashboard()", NX_FN(x360Dashboard), "Leaves for the dashboard.");
         b.function("void restart()", NX_FN(x360Restart), "Restarts the console.");
@@ -520,6 +547,18 @@ namespace nx
         b.function("string playerId(uint player)", NX_FN(xbox360::playerId), "A number the system knows them by, in hex: to tell their saves apart, kept on the console.");
         b.function("Pixels@ playerPicture(uint player, bool small = false)", NX_FN(x360Picture), "Their gamer picture, 64 a side (32 small), or null.");
         b.function("int padKind(uint pad)", NX_FN(xbox360::padKind), "What a pad is: 1 a controller, 2 a wheel, 3 an arcade stick, 4 a flight stick, 5 a dance pad, 6 a guitar, 8 drums. -1 if none is there.");
+        b.function("int padFlags(uint pad)", NX_FN(xbox360::padFlags), "A pad's flags as the system gives them (XINPUT_CAPS_...), raw: 0x1 force feedback, 0x2 wireless, 0x4 a headset port, 0x8 a port for an add-on such as a chatpad, 0x10 no navigation buttons. -1 if none is there.");
+        b.function("uint get_keyLocks() property", NX_FN(xbox360::keyLocks), "The lock keys on a chatpad or keyboard, as the last key typed had them: 1 caps lock, 2 num lock.");
+        b.function("void set_screenSaver(bool) property", NX_FN(x360ScreenSaver), "The system's screen saver, which dims the picture after a while with nothing pressed: on unless turned off, as for a film or a dance game.");
+        b.function("uint get_speakers() property", NX_FN(xbox360::speakerConfig), "How the speakers are set up, as the system has it (XAUDIOSPEAKERCONFIG): the low 16 bits analogue, 1 surround, 2 mono, 3 stereo; the high ones digital, 0x10000 Dolby Digital, 0x20000 WMA Pro. 0 if not known.");
+        b.function("int get_cameraState() property", NX_FN(xbox360::cameraState), "The Xbox Live Vision camera: -1 if its library won't start (and elsewhere), 0 not there, 1 plugged in, 2 ready, 3 failed, 4 on a port too slow for it.");
+        b.function("bool startCamera(uint width = 320, uint height = 240, uint rate = 0)", NX_FN(xbox360::startCamera), "Starts it sending frames, at 160x120, 176x144, 320x240, 352x288 or 640x480, so many a second (5 to 60, or 0 as fast as it can).");
+        b.function("void stopCamera()", NX_FN(xbox360::stopCamera), "Stops it.");
+        b.function("Pixels@ cameraFrame()", NX_FN(x360CameraFrame), "The newest frame since this was last asked, or null if none has come: ask each update.");
+        b.function("Pixels@ cameraSnapshot(uint width = 640, uint height = 480)", NX_FN(x360CameraSnapshot), "One still, up to 1280x960, waited for (up to five seconds). Null if it couldn't be taken.");
+        b.function("int cameraSetting(uint id)", NX_FN(x360CameraSetting), "One of its settings by the SDK's id (XCAMCONFIGID_...: 102 brightness, 103 contrast, 104 gain, 107 saturation, 110 white balance...), raw. -1 if it can't be read.");
+        b.function("bool setCameraSetting(uint id, int value)", NX_FN(xbox360::setCameraSetting), "Sets one, raw.");
+        b.function("bool cameraView(uint zoom, int x = 0, int y = 0)", NX_FN(xbox360::cameraView), "Zooms in 1, 2 or 4 times, looking so far from the middle (up to 480 across and 360 down at 4 times).");
         b.function("bool get_playerMusic() property", NX_FN(xbox360::playerMusic), "Whether the player's own music is playing, from the guide: the game's own music would go under it.");
         b.function("string smc(const array<uint> &in request)", NX_FN(x360Smc), "Sixteen bytes to the system controller, and the sixteen it answers. Nothing is checked.");
         b.function("string profileSetting(uint player, uint id, uint &out kind)", NX_FN(x360Profile), "A player's profile setting by the SDK's own id (XPROFILE_...), raw: its bytes, numbers low byte first and text as UTF-8, and its kind: 1 a 32-bit number, 2 a 64-bit one, 3 a double, 4 text, 5 a float, 6 bytes. Empty if there is none.");

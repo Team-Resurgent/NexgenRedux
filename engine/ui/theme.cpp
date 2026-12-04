@@ -15,8 +15,8 @@ namespace nx
         const char kOwn[] = R"({
   "font": "engine:freesans.sfn",
   "colors": {
-    "accent": "#4590f5", "strong": "#ffffff", "text": "#e4eaf6", "dim": "#8f9db8",
-    "panel": "#1a2032", "control": "#27304a", "raised": "#33405f", "track": "#39445f", "shade": "#000000b0", "warning": "#f0605a"
+    "accent": "#5296ff", "onAccent": "#0b1424", "strong": "#ffffff", "text": "#e4eaf6", "dim": "#8f9db8",
+    "panel": "#1a2032", "control": "#27304a", "raised": "#33405f", "track": "#39445f", "shade": "#000000b0", "warning": "#ffaa9a"
   },
   "styles": {
     "plain": { "text": "$text", "size": 24 },
@@ -32,7 +32,7 @@ namespace nx
       "pressed": { "scale": 0.97 },
       "disabled": { "text": "#8f9db870", "back": "#27304a70" }
     },
-    "button": { "base": "control", "align": "center", "focused": { "back": "$accent", "lineWidth": 0, "scale": 1.03, "shadow": 0.35 } },
+    "button": { "base": "control", "align": "center", "focused": { "back": "$accent", "text": "$onAccent", "lineWidth": 0, "scale": 1.03, "shadow": 0.35 } },
     "quiet": { "base": "control", "back": "#00000000", "align": "center", "track": "$track" },
     "toggle": { "base": "control" },
     "slider": { "base": "control", "minWidth": 260 },
@@ -65,24 +65,8 @@ namespace nx
 
     bool Theme::path(const char* folder, const char* name, char* out, size_t size)
     {
-        int length = -1;
-        if (strncmp(name, "engine:", 7) == 0)
-        {
-            length = snprintf(out, size, "engine/%s", name + 7);
-        }
-        else if (strncmp(name, "shared:", 7) == 0 && strstr(name, "..") == nullptr)
-        {
-            length = snprintf(out, size, "%.*s/shared/%s", static_cast<int>(strcspn(folder, "/")), folder, name + 7);
-        }
-        else if (strncmp(name, "asset:", 6) == 0)
-        {
-            length = snprintf(out, size, "%s/asset/%s", folder, name + 6);
-        }
-        else if (strncmp(name, "https://", 8) == 0 || strncmp(name, "http://", 7) == 0)
-        {
-            length = snprintf(out, size, "%s", name);
-        }
-        return length > 0 && static_cast<size_t>(length) < size;
+        // A theme's pictures and fonts are the game's, not the player's.
+        return strncmp(name, "own:", 4) != 0 && resolveAssetName(folder, name, out, size);
     }
 
     void Theme::clear()

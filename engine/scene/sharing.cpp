@@ -1,4 +1,5 @@
 #include "scene/sharing.h"
+#include "base/math.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -36,8 +37,6 @@ namespace nx
         }
 
         void freeSharing(void* sharing) { destroy(static_cast<Sharing*>(sharing)); }
-
-        float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 
         // The shorter way round from one angle to another, in degrees.
         float towards(float from, float to)
@@ -99,6 +98,21 @@ namespace nx
             if (copy.ref == entity)
             {
                 return false;
+            }
+        }
+        // Ids go round after 65,535; pass over any still in use, so a new one never takes a live entity's id.
+        // There are at most kMost of them, so a free one is always near.
+        for (bool taken = true; taken;)
+        {
+            taken = false;
+            for (const Mine& other : m_mine)
+            {
+                if (other.id == m_next)
+                {
+                    taken = true;
+                    m_next = static_cast<u16>(m_next == 0xFFFF ? 1 : m_next + 1);
+                    break;
+                }
             }
         }
         Mine mine = {};
@@ -170,7 +184,7 @@ namespace nx
 
     void Sharing::sync(Room& room, double now, Maker maker, void* user)
     {
-        const float dt = clampf(static_cast<float>(now - m_last), 0, 0.1f);
+        const float dt = clampFloat(static_cast<float>(now - m_last), 0, 0.1f);
         m_last = m_now = now;
 
         if (room.state() != RoomState::In)
@@ -314,7 +328,7 @@ namespace nx
                 m.writeFloat(b ? b->velocity.x : 0);
                 m.writeFloat(b ? b->velocity.y : 0);
                 put16(m, v ? v->frame : 0);
-                put8(m, v ? static_cast<u32>(clampf(v->color.a, 0, 1) * 255 + 0.5f) : 255);
+                put8(m, v ? static_cast<u32>(clampFloat(v->color.a, 0, 1) * 255 + 0.5f) : 255);
             }
             entries++;
         }
@@ -466,7 +480,7 @@ namespace nx
         }
         State& t = copy.target;
         const bool going = m_now - copy.heardAt < 0.25;
-        const float follow = snap ? 1 : clampf(dt * 12, 0, 1);
+        const float follow = snap ? 1 : clampFloat(dt * 12, 0, 1);
         e->visible = t.visible;
         if (t.space)
         {

@@ -1,10 +1,11 @@
 #include "base/log.h"
-#include "gpu/gl/gl_window.h"
+#include "platform/gl_window.h"
 #include "input/pad_mapping.h"
 #include "platform/linux/icon.h"
 #include "platform/posix/platform_posix.h"
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -514,6 +515,7 @@ namespace nx
                     m_lastAwake = seconds();
                     XResetScreenSaver(m_display);
                 }
+                m_input.settle();
                 while (m_display && XPending(m_display))
                 {
                     XEvent event;
@@ -536,6 +538,35 @@ namespace nx
                 width = static_cast<u32>(DisplayWidth(m_display, DefaultScreen(m_display)));
                 height = static_cast<u32>(DisplayHeight(m_display, DefaultScreen(m_display)));
                 return true;
+            }
+
+            // How often the screen is drawn, from XRandR, opened as it runs so that the engine doesn't need it: its first
+            // calls, which give the screen's rate as a whole number. 0 without it.
+            float refreshRate() override
+            {
+                if (m_display == nullptr)
+                {
+                    return 0;
+                }
+                using GetInfo = void* (*)(Display*, Window);
+                using CurrentRate = short (*)(void*);
+                using FreeInfo = void (*)(void*);
+                static void* const library = dlopen("libXrandr.so.2", RTLD_LAZY | RTLD_LOCAL);
+                if (library == nullptr)
+                {
+                    return 0;
+                }
+                const auto getInfo = reinterpret_cast<GetInfo>(dlsym(library, "XRRGetScreenInfo"));
+                const auto currentRate = reinterpret_cast<CurrentRate>(dlsym(library, "XRRConfigCurrentRate"));
+                const auto freeInfo = reinterpret_cast<FreeInfo>(dlsym(library, "XRRFreeScreenConfigInfo"));
+                void* info = getInfo && currentRate && freeInfo ? getInfo(m_display, DefaultRootWindow(m_display)) : nullptr;
+                if (info == nullptr)
+                {
+                    return 0;
+                }
+                const short rate = currentRate(info);
+                freeInfo(info);
+                return rate > 0 ? static_cast<float>(rate) : 0;
             }
 
             float dpiScale() override
@@ -637,8 +668,7 @@ namespace nx
                 case FocusOut:
                     // Key-ups go elsewhere from here on, so nothing may stay held.
                     m_focused = false;
-                    memset(m_input.keys, 0, sizeof(m_input.keys));
-                    memset(m_input.mouseButtons, 0, sizeof(m_input.mouseButtons));
+                    m_input.releaseAll();
                     break;
                 case KeyRelease:
                     // A held key repeats as a release and a press at the same moment: that isn't a release.
@@ -654,8 +684,7 @@ namespace nx
                     [[fallthrough]];
                 case KeyPress:
                     // Unshifted, so a letter is the same key with Shift held.
-                    m_input.keys[static_cast<size_t>(translateKey(XLookupKeysym(&event.xkey, 0)))] = event.type == KeyPress;
-                    m_input.keys[static_cast<size_t>(Key::None)] = false;
+                    m_input.press(translateKey(XLookupKeysym(&event.xkey, 0)), event.type == KeyPress);
                     if (event.type == KeyPress)
                     {
                         // Latin-1, as it comes without an input method.
@@ -700,15 +729,15 @@ namespace nx
                     const bool down = event.type == ButtonPress;
                     switch (event.xbutton.button)
                     {
-                    case Button1: m_input.mouseButtons[0] = down; break;
-                    case Button3: m_input.mouseButtons[1] = down; break;
-                    case Button2: m_input.mouseButtons[2] = down; break;
+                    case Button1: m_input.pressButton(0, down); break;
+                    case Button3: m_input.pressButton(1, down); break;
+                    case Button2: m_input.pressButton(2, down); break;
                     case Button4: m_input.wheel += down ? 1.0f : 0.0f; break;
                     case Button5: m_input.wheel -= down ? 1.0f : 0.0f; break;
                     case 6: m_input.wheelX -= down ? 1.0f : 0.0f; break;   // tilted left
                     case 7: m_input.wheelX += down ? 1.0f : 0.0f; break;
-                    case 8: m_input.mouseButtons[3] = down; break;   // back
-                    case 9: m_input.mouseButtons[4] = down; break;   // forward
+                    case 8: m_input.pressButton(3, down); break;   // back
+                    case 9: m_input.pressButton(4, down); break;   // forward
                     default: break;
                     }
                     break;
@@ -1053,27 +1082,62 @@ namespace nx
                 {
                     return false;
                 }
-                const bool wayland = getenv("WAYLAND_DISPLAY") != nullptr;
-                for (const char* command : { wayland ? "wl-copy 2>/dev/null" : "", "xclip -selection clipboard -i 2>/dev/null", "xsel --clipboard --input 2>/dev/null" })
+                // The tool reads the text from a file, not a pipe: writing to a pipe whose reader is missing or has
+                // gone would end the engine with SIGPIPE. The file has no name once open, so nothing is left behind.
+                char path[] = "/tmp/nexgen-clipboard-XXXXXX";
+                const int file = mkstemp(path);
+                if (file < 0)
                 {
-                    FILE* pipe = command[0] ? popen(command, "w") : nullptr;
-                    if (pipe == nullptr)
+                    return false;
+                }
+                unlink(path);
+                const size_t size = strlen(text);
+                size_t done = 0;
+                while (done < size)
+                {
+                    const ssize_t wrote = write(file, text + done, size - done);
+                    if (wrote < 0 && errno == EINTR)
                     {
                         continue;
                     }
-                    fwrite(text, 1, strlen(text), pipe);
-                    if (pclose(pipe) == 0)
+                    if (wrote <= 0)
                     {
-                        return true;
+                        close(file);
+                        return false;
+                    }
+                    done += static_cast<size_t>(wrote);
+                }
+                static const char* const wlCopy[] = { "wl-copy", nullptr };
+                static const char* const xclip[] = { "xclip", "-selection", "clipboard", "-i", nullptr };
+                static const char* const xsel[] = { "xsel", "--clipboard", "--input", nullptr };
+                const bool wayland = getenv("WAYLAND_DISPLAY") != nullptr;
+                bool copied = false;
+                for (const char* const* command : { wayland ? wlCopy : nullptr, xclip, xsel })
+                {
+                    if (command && lseek(file, 0, SEEK_SET) == 0 && runAndWait(command, file) == 0)
+                    {
+                        copied = true;
+                        break;
                     }
                 }
-                return false;
+                close(file);
+                return copied;
             }
 
-            static int runAndWait(const char* const* command)
+            // Its exit code, or -1. Given a file, the command reads it as its input and its errors are thrown away.
+            static int runAndWait(const char* const* command, int input = -1)
             {
                 pid_t child = 0;
-                if (posix_spawnp(&child, command[0], nullptr, nullptr, const_cast<char* const*>(command), environ) != 0)
+                posix_spawn_file_actions_t actions;
+                posix_spawn_file_actions_init(&actions);
+                if (input >= 0)
+                {
+                    posix_spawn_file_actions_adddup2(&actions, input, 0);
+                    posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+                }
+                const int spawned = posix_spawnp(&child, command[0], &actions, nullptr, const_cast<char* const*>(command), environ);
+                posix_spawn_file_actions_destroy(&actions);
+                if (spawned != 0)
                 {
                     return -1;
                 }
@@ -1154,6 +1218,46 @@ namespace nx
                     m_input.pads[i] = pad;
                     m_input.namePad(i, m_pads[i].file < 0 ? "" : m_pads[i].mapping ? m_pads[i].mapping->name : m_pads[i].name);
                 }
+            }
+
+            // A wireless pad's battery, as the kernel tells it: a power supply under its input device.
+            int padBattery(u32 pad) const override
+            {
+                if (pad >= kMaxPads || m_pads[pad].file < 0 || strncmp(m_pads[pad].path, "/dev/input/", 11) != 0)
+                {
+                    return -1;
+                }
+                char folder[320];
+                snprintf(folder, sizeof(folder), "/sys/class/input/%s/device/device/power_supply", m_pads[pad].path + 11);
+                DIR* supplies = opendir(folder);
+                if (supplies == nullptr)
+                {
+                    return -1;
+                }
+                int level = -1;
+                while (const dirent* entry = readdir(supplies))
+                {
+                    if (entry->d_name[0] == '.')
+                    {
+                        continue;
+                    }
+                    char path[600];
+                    snprintf(path, sizeof(path), "%s/%s/capacity", folder, entry->d_name);
+                    if (FILE* f = fopen(path, "r"))
+                    {
+                        if (fscanf(f, "%d", &level) != 1 || level < 0 || level > 100)
+                        {
+                            level = -1;
+                        }
+                        fclose(f);
+                    }
+                    if (level >= 0)
+                    {
+                        break;
+                    }
+                }
+                closedir(supplies);
+                return level;
             }
 
             void findPads()

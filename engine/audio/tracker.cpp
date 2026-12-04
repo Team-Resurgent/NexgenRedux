@@ -1,4 +1,5 @@
 #include "audio/tracker.h"
+#include "base/endian.h"
 #include "audio/audio.h"
 #include "base/memory.h"
 
@@ -121,13 +122,16 @@ namespace nx
 
     namespace
     {
-        u16 le16(const u8* p) { return static_cast<u16>(p[0] | p[1] << 8); }
-        u32 le32(const u8* p) { return p[0] | p[1] << 8 | p[2] << 16 | static_cast<u32>(p[3]) << 24; }
         u16 be16(const u8* p) { return static_cast<u16>(p[0] << 8 | p[1]); }
 
         template <typename T>
         T* fresh(size_t count)
         {
+            // So many that their size wouldn't fit a size_t (on a 32-bit target, a few GB) is refused, not wrapped.
+            if (count > (static_cast<size_t>(-1) - 1) / sizeof(T))
+            {
+                return nullptr;
+            }
             T* items = static_cast<T*>(memAlloc(count * sizeof(T) + 1, MemTag::Audio));
             if (items)
             {
@@ -274,15 +278,15 @@ namespace nx
         {
             memcpy(s.name, file + 17, 20);
             s.ours = !memcmp(file + 38, "Nexgen", 6);
-            const u32 header = le32(file + 60);
-            s.orderCount = le16(file + 64);
-            s.restart = le16(file + 66);
-            s.channels = le16(file + 68);
-            s.patternCount = le16(file + 70);
-            s.instrumentCount = le16(file + 72);
-            s.linear = le16(file + 74) & 1;
-            s.startSpeed = le16(file + 76);
-            s.startTempo = le16(file + 78);
+            const u32 header = readU32(file + 60);
+            s.orderCount = readU16(file + 64);
+            s.restart = readU16(file + 66);
+            s.channels = readU16(file + 68);
+            s.patternCount = readU16(file + 70);
+            s.instrumentCount = readU16(file + 72);
+            s.linear = readU16(file + 74) & 1;
+            s.startSpeed = readU16(file + 76);
+            s.startTempo = readU16(file + 78);
             if (s.channels == 0 || s.channels > kMaxChannels || s.orderCount == 0 || s.orderCount > 256 || s.patternCount > 256 || s.instrumentCount > 128)
             {
                 return false;
@@ -298,6 +302,12 @@ namespace nx
             {
                 return false;
             }
+            // Every length read from the file is checked against what is left of it (size - at), never added to at
+            // first: on a 32-bit target at + a length can wrap round and pass. at never goes past size.
+            if (header > size - 60)
+            {
+                return false;
+            }
             size_t at = 60 + static_cast<size_t>(header);
             for (u32 p = 0; p <= s.patternCount; p++)
             {
@@ -305,13 +315,19 @@ namespace nx
                 u32 packed = 0;
                 if (p < s.patternCount)
                 {
-                    if (at + 9 > size)
+                    if (size - at < 9)
                     {
                         return false;
                     }
-                    pattern.rows = le16(file + at + 5);
-                    packed = le16(file + at + 7);
-                    at += le32(file + at);
+                    pattern.rows = readU16(file + at + 5);
+                    packed = readU16(file + at + 7);
+                    // A pattern's header is 9 bytes; one shorter would have the next read from the same bytes.
+                    const u32 patternHeader = readU32(file + at);
+                    if (patternHeader < 9)
+                    {
+                        return false;
+                    }
+                    at += patternHeader < size - at ? patternHeader : size - at;
                 }
                 if (pattern.rows == 0 || pattern.rows > 256)
                 {
@@ -322,7 +338,7 @@ namespace nx
                 {
                     return false;
                 }
-                const size_t end = at + packed < size ? at + packed : size;
+                const size_t end = packed < size - at ? at + packed : size;
                 for (u32 i = 0; i < pattern.rows * s.channels && at < end; i++)
                 {
                     Cell& cell = pattern.cells[i];
@@ -349,29 +365,41 @@ namespace nx
             }
             for (u32 i = 0; i < s.instrumentCount; i++)
             {
-                if (at + 29 > size)
+                if (size - at < 29)
                 {
                     return false;
                 }
                 Instrument& instrument = s.instruments[i];
                 const u8* h = file + at;
-                const u32 length = le32(h);
-                const u32 count = le16(h + 27);
+                const u32 length = readU32(h);
+                const u32 count = readU16(h + 27);
                 u32 sampleHeader = 40;
+                // An instrument's header is at least the 29 bytes read, or 243 with samples; a sample's header is
+                // 40. Shorter, and the same few bytes could serve as every instrument and sample, each asking for
+                // memory. Each sample's header takes 40 bytes of the file, so a count the file can't hold is refused
+                // too, and so are more than the 256 read here.
+                if (length < (count > 0 ? 243u : 29u) || count > 256)
+                {
+                    return false;
+                }
                 if (count > 0)
                 {
-                    if (at + 243 > size)
+                    if (size - at < 243)
                     {
                         return false;
                     }
-                    sampleHeader = le32(h + 29);
+                    sampleHeader = readU32(h + 29);
+                    if (sampleHeader < 40 || length > size - at || count > (size - at - length) / sampleHeader)
+                    {
+                        return false;
+                    }
                     memcpy(instrument.map, h + 33, 96);
                     for (int k = 0; k < 12; k++)
                     {
-                        instrument.volume.x[k] = le16(h + 129 + k * 4);
-                        instrument.volume.y[k] = le16(h + 131 + k * 4);
-                        instrument.pan.x[k] = le16(h + 177 + k * 4);
-                        instrument.pan.y[k] = le16(h + 179 + k * 4);
+                        instrument.volume.x[k] = readU16(h + 129 + k * 4);
+                        instrument.volume.y[k] = readU16(h + 131 + k * 4);
+                        instrument.pan.x[k] = readU16(h + 177 + k * 4);
+                        instrument.pan.y[k] = readU16(h + 179 + k * 4);
                     }
                     instrument.volume.points = h[225] > 12 ? 12 : h[225];
                     instrument.pan.points = h[226] > 12 ? 12 : h[226];
@@ -383,13 +411,13 @@ namespace nx
                     instrument.pan.loopEnd = h[232];
                     instrument.volume.flags = h[233];
                     instrument.pan.flags = h[234];
-                    instrument.fadeout = le16(h + 239);
+                    instrument.fadeout = readU16(h + 239);
                     instrument.vibratoType = h[235];
                     instrument.vibratoSweep = h[236];
                     instrument.vibratoDepth = h[237];
                     instrument.vibratoRate = h[238];
                 }
-                at += length;
+                at += length < size - at ? length : size - at;
                 instrument.sampleCount = count;
                 instrument.samples = count ? fresh<Sample>(count) : nullptr;
                 if (count && !instrument.samples)
@@ -400,18 +428,18 @@ namespace nx
                 bool wide[256] = {};
                 for (u32 k = 0; k < count && k < 256; k++)
                 {
-                    if (at + 40 > size)
+                    if (size - at < 40)
                     {
                         return false;
                     }
                     const u8* sh = file + at;
                     Sample& sample = instrument.samples[k];
-                    bytes[k] = le32(sh);
+                    bytes[k] = readU32(sh);
                     wide[k] = sh[14] & 0x10;
                     const u32 unit = wide[k] ? 2 : 1;
                     sample.length = bytes[k] / unit;
-                    sample.loopStart = le32(sh + 4) / unit;
-                    sample.loopLength = le32(sh + 8) / unit;
+                    sample.loopStart = readU32(sh + 4) / unit;
+                    sample.loopLength = readU32(sh + 8) / unit;
                     sample.volume = sh[12] > 64 ? 64 : sh[12];
                     sample.finetune = static_cast<signed char>(sh[13]);
                     sample.loop = sh[14] & 3;
@@ -425,17 +453,17 @@ namespace nx
                     {
                         sample.loop = 0;
                     }
-                    else if (sample.loopStart + sample.loopLength > sample.length)
+                    else if (sample.loopLength > sample.length - sample.loopStart)
                     {
                         sample.loopLength = sample.length - sample.loopStart;
                     }
-                    at += sampleHeader;
+                    at += sampleHeader < size - at ? sampleHeader : size - at;
                 }
                 // The samples, each a difference from the one before.
                 for (u32 k = 0; k < count && k < 256; k++)
                 {
                     Sample& sample = instrument.samples[k];
-                    if (at + bytes[k] > size)
+                    if (bytes[k] > size - at)
                     {
                         sample.length = sample.loop = 0;
                         at = size;
@@ -451,7 +479,7 @@ namespace nx
                     {
                         if (wide[k])
                         {
-                            v = static_cast<i16>(v + static_cast<i16>(le16(file + at + n * 2)));
+                            v = static_cast<i16>(v + static_cast<i16>(readU16(file + at + n * 2)));
                         }
                         else
                         {
@@ -611,6 +639,16 @@ namespace nx
             c.position = 0;
             c.backwards = false;
             c.playing = c.sample != nullptr;
+        }
+
+        // R: the note started again, its volume changed first as the effect's high nibble says.
+        void retrigger(Channel& c)
+        {
+            static const int kAdd[16] = { 0, -1, -2, -4, -8, -16, 0, 0, 0, 1, 2, 4, 8, 16, 0, 0 };
+            const int how = c.retrig >> 4;
+            c.volume = how == 6 ? c.volume * 2 / 3 : how == 7 ? c.volume / 2 : how == 14 ? c.volume * 3 / 2 : how == 15 ? c.volume * 2 : c.volume + kAdd[how];
+            clampVolume(c.volume);
+            again(c);
         }
 
         void trigger(TrackerSong& s, Channel& c, int note)
@@ -845,11 +883,7 @@ namespace nx
                 else if ((c.retrig & 15) && ++c.retrigCount >= (c.retrig & 15))
                 {
                     c.retrigCount = 0;
-                    static const int kAdd[16] = { 0, -1, -2, -4, -8, -16, 0, 0, 0, 1, 2, 4, 8, 16, 0, 0 };
-                    const int how = c.retrig >> 4;
-                    c.volume = how == 6 ? c.volume * 2 / 3 : how == 7 ? c.volume / 2 : how == 14 ? c.volume * 3 / 2 : how == 15 ? c.volume * 2 : c.volume + kAdd[how];
-                    clampVolume(c.volume);
-                    again(c);
+                    retrigger(c);
                 }
                 break;
             case 29: if (p) c.tremor = p; break;          // T
@@ -898,10 +932,7 @@ namespace nx
             case 0xE:
                 if (x == 0x9 && y && tick % y == 0)
                 {
-                    cut(c);
-                    c.position = 0;
-                    c.backwards = false;
-                    c.playing = c.sample != nullptr;
+                    again(c);
                 }
                 if (x == 0xC && tick == y)
                 {
@@ -942,14 +973,7 @@ namespace nx
                 if (every && ++c.retrigCount >= every)
                 {
                     c.retrigCount = 0;
-                    static const int kAdd[16] = { 0, -1, -2, -4, -8, -16, 0, 0, 0, 1, 2, 4, 8, 16, 0, 0 };
-                    const int how = c.retrig >> 4;
-                    c.volume = how == 6 ? c.volume * 2 / 3 : how == 7 ? c.volume / 2 : how == 14 ? c.volume * 3 / 2 : how == 15 ? c.volume * 2 : c.volume + kAdd[how];
-                    clampVolume(c.volume);
-                    cut(c);
-                    c.position = 0;
-                    c.backwards = false;
-                    c.playing = c.sample != nullptr;
+                    retrigger(c);
                 }
                 break;
             }

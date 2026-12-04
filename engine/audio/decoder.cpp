@@ -1,9 +1,9 @@
 #include "audio/decoder.h"
-#include "assets/formats.h"
 #include "audio/third_party.h"
 #include "audio/tracker.h"
 #include "base/log.h"
 #include "base/memory.h"
+#include "formats/adpcm.h"
 
 #include <string.h>
 
@@ -295,28 +295,39 @@ namespace nx
         }
     }
 
-    i16* decodeAll(const SoundData& sound, u32& frames)
+    i16* decodeAll(const SoundData& sound, u32& frames, u32 most)
     {
-        SoundDecoder* d = openDecoder(sound);
         frames = 0;
+        // A sound that says how long it is, and is longer than most, isn't decoded at all; one that doesn't say is
+        // given up as soon as it passes most, so a long one never takes more than most's worth of memory.
+        if (sound.frames > most)
+        {
+            return nullptr;
+        }
+        SoundDecoder* d = openDecoder(sound);
         if (d == nullptr)
         {
             return nullptr;
         }
-        size_t room = sound.rate;
+        // The most frames, and one more piece to see past them (not wrapping round where a size_t is 32 bits).
+        const size_t biggest = static_cast<size_t>(-1);
+        const size_t enough = static_cast<size_t>(most) < biggest - 4096 ? static_cast<size_t>(most) + 4096 : biggest;
+        size_t room = sound.frames ? static_cast<size_t>(sound.frames) + 4096 : sound.rate;
+        room = room < enough ? room : enough;
         i16* samples = static_cast<i16*>(memAlloc(room * sound.channels * sizeof(i16), MemTag::Audio));
         while (samples)
         {
-            if (frames + 4096 > room)
+            if (static_cast<size_t>(frames) + 4096 > room)
             {
-                i16* bigger = static_cast<i16*>(memAlloc(room * 2 * sound.channels * sizeof(i16), MemTag::Audio));
+                const size_t more = room * 2 < enough ? room * 2 : enough;
+                i16* bigger = static_cast<i16*>(memAlloc(more * sound.channels * sizeof(i16), MemTag::Audio));
                 if (bigger)
                 {
                     memcpy(bigger, samples, static_cast<size_t>(frames) * sound.channels * sizeof(i16));
                 }
                 memFree(samples);
                 samples = bigger;
-                room *= 2;
+                room = more;
                 continue;
             }
             const u32 got = decode(*d, samples + static_cast<size_t>(frames) * sound.channels, 4096);
@@ -325,6 +336,12 @@ namespace nx
                 break;
             }
             frames += got;
+            if (frames > most)
+            {
+                memFree(samples);
+                samples = nullptr;
+                frames = 0;
+            }
         }
         closeDecoder(d);
         return samples;

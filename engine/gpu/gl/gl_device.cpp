@@ -1,4 +1,5 @@
-#include "gpu/gl/gl_window.h"
+#include "platform/gl_window.h"
+#include "gpu/common.h"
 #include "gpu/effect_source.h"
 #include "gpu/gl/mesh_shaders.h"
 #include "gpu/gl/space_shaders.h"
@@ -162,8 +163,40 @@ namespace nx::gpu
                 }
                 NX_GL_FUNCTIONS(NX_GL_LOAD)
 #undef NX_GL_LOAD
+#ifdef __EMSCRIPTEN__
+                realShaderSource() = ShaderSource;
+                ShaderSource = esShaderSource;
+#endif
                 return ok;
             }
+
+#ifdef __EMSCRIPTEN__
+            // WebGL 2 is OpenGL ES 3.0: the same GLSL, but its own version line, and how precise each kind is said first.
+            using ShaderSourceFunction = void (*)(GLuint, GLsizei, const char* const*, const GLint*);
+            static ShaderSourceFunction& realShaderSource()
+            {
+                static ShaderSourceFunction real = nullptr;
+                return real;
+            }
+
+            static void esShaderSource(GLuint shader, GLsizei count, const char* const* source, const GLint* lengths)
+            {
+                static const char kDesktop[] = "#version 330 core";
+                static const char kEs[] = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
+                    "precision highp sampler3D;\nprecision highp sampler2DArray;\nprecision highp sampler2DShadow;\nprecision highp sampler2DArrayShadow;\n";
+                if (count < 1 || lengths != nullptr || strncmp(source[0], kDesktop, sizeof(kDesktop) - 1) != 0 || count > 15)
+                {
+                    realShaderSource()(shader, count, source, lengths);
+                    return;
+                }
+                const char* parts[16] = { kEs, source[0] + sizeof(kDesktop) - 1 };
+                for (GLsizei i = 1; i < count; i++)
+                {
+                    parts[i + 1] = source[i];
+                }
+                realShaderSource()(shader, count + 1, parts, nullptr);
+            }
+#endif
         };
 
         // Depth runs from 0 to 1 in our clip space, and from -1 to 1 in OpenGL's.
@@ -231,8 +264,7 @@ void main()
 }
 )";
 
-        // Half the size each time.
-        constexpr u32 kBlurs = 5;
+        // Half the size each time (kBlurs of them).
         struct Blur
         {
             GLuint texture, target;
@@ -253,13 +285,6 @@ void main()
             GLuint target[2];
             u32 side, current, next;
             bool used;
-        };
-
-        // What the Swarm block holds: see kSwarmCommon.
-        struct SwarmUniforms
-        {
-            float viewProjection[16];
-            float right[4], up[4], colorStart[4], colorEnd[4], light[4], sizes[4], move[4], more[4], fresh[4];
         };
 
         constexpr u32 kSwarms = 16;
@@ -761,7 +786,7 @@ void main()
                 const Texture handle = draw.texture ? draw.texture : m_white;
                 TextureSlot* texture = m_textures.get(handle);
                 const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || draw.first > available || draw.count > available - draw.first)
+                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !drawFits(draw, available))
                 {
                     m_current.rejected++;
                     return;
@@ -885,6 +910,7 @@ void main()
                 if (m && m->dynamic && count <= m->vertexCount)
                 {
                     gl.BindBuffer(GL_ARRAY_BUFFER, m->vertices);
+                    // A new store, so as not to wait for what still draws from the old.
                     gl.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(m->vertexCount * sizeof(MeshVertex)), nullptr, GL_STREAM_DRAW);
                     gl.BufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(count * sizeof(MeshVertex)), vertices);
                 }
@@ -922,7 +948,7 @@ void main()
                 }
                 upload(0, &u, sizeof(u));
                 m_viewTime = view.time;
-                sceneOf(view, m_scene);
+                fillScene(view, m_scene);
                 m_viewDrawn = m_viewDrawn || m_screenTarget == 0;
                 gl.Disable(GL_SCISSOR_TEST);
                 gl.DepthMask(1);
@@ -937,8 +963,8 @@ void main()
                 const MeshSlot* m = m_meshes.get(draw.mesh);
                 const Texture handle = draw.texture ? draw.texture : m_white;
                 const TextureSlot* texture = m_textures.get(handle);
-                const u32 count = m && draw.count == 0 && draw.first <= m->indexCount ? m->indexCount - draw.first : draw.count;
-                if (m == nullptr || texture == nullptr || draw.first > m->indexCount || count > m->indexCount - draw.first || draw.lightCount > kMeshLights)
+                u32 count = 0;
+                if (m == nullptr || texture == nullptr || !meshDrawCount(draw, m->indexCount, count))
                 {
                     m_current.rejected++;
                     return;
@@ -1113,7 +1139,10 @@ void main()
                 m_shadowing = false;
                 m_mode = Mode::None;
                 gl.Disable(GL_POLYGON_OFFSET_FILL);
-                gl.Disable(GL_DEPTH_CLAMP);
+                if (kDepthClamp)
+                {
+                    gl.Disable(GL_DEPTH_CLAMP);
+                }
                 gl.BindFramebuffer(GL_FRAMEBUFFER, m_target);
             }
 
@@ -1198,9 +1227,8 @@ void main()
                 {
                     return m_samplers[kind];
                 }
-                const Wrap wrap = t.wrap != Wrap::Usual ? t.wrap : repeat ? Wrap::Repeat : Wrap::Clamp;
-                const u32 slant = t.anisotropy ? t.anisotropy : 1;
-                const u32 level = kind == static_cast<u32>(Filter::Nearest) ? 0 : slant >= 16 ? 4 : slant >= 8 ? 3 : slant >= 4 ? 2 : slant >= 2 ? 1 : 0;
+                const Wrap wrap = wrapOf(t.wrap, repeat);
+                const u32 level = kind == static_cast<u32>(Filter::Nearest) ? 0 : slantLevel(t.anisotropy ? t.anisotropy : 1);
                 GLuint& made = m_sampling[kind][static_cast<u32>(wrap) - 1][level];
                 if (made == 0)
                 {
@@ -1232,12 +1260,8 @@ void main()
 
             bool applyEffect(Effect handle, const float (&values)[16], float time, const Scissor& area) override
             {
-                if (m_screenTarget)
-                {
-                    return false;   // for the screen only
-                }
                 const EffectSlot* slot = m_effects.get(handle);
-                if (!m_inFrame || slot == nullptr || slot->kind != EffectKind::Picture || !copyTargets())
+                if (!readable() || slot == nullptr || slot->kind != EffectKind::Picture || !copyTargets())
                 {
                     return false;
                 }
@@ -1251,21 +1275,13 @@ void main()
 
             bool blur(float pixels, const Scissor& area) override
             {
-                if (m_screenTarget)
-                {
-                    return false;   // for the screen only
-                }
-                if (!m_inFrame || pixels <= 0 || !copyTargets())
+                if (!readable() || pixels <= 0 || !copyTargets())
                 {
                     return false;
                 }
                 copyPicture();
                 // Halved until a pixel there is about as wide as the blur, then back.
-                u32 levels = 1;
-                while (levels < kBlurs && static_cast<float>(1u << levels) < pixels * static_cast<float>(m_height) / 720.0f)
-                {
-                    levels++;
-                }
+                const u32 levels = blurLevels(pixels, m_height);
                 const Scissor all;
                 const auto step = [&](float what, u32 width, u32 height)
                 {
@@ -1291,7 +1307,7 @@ void main()
 
             bool spaceLook(const SpaceLook& look, const Scissor& area) override
             {
-                if (m_screenTarget || !m_inFrame || !m_viewDrawn || !copyTargets() || !workTargets())
+                if (!readable() || !m_viewDrawn || !copyTargets() || !workTargets())
                 {
                     return false;
                 }
@@ -1414,33 +1430,11 @@ void main()
                 m_boundTexture = {};
             }
 
-            // What effects are told of a view: see EffectUniforms.
-            static void sceneOf(const View& view, float (&out)[12])
-            {
-                const Mat4& p = view.projection;
-                out[0] = p.m[0];
-                out[1] = p.m[5];
-                out[2] = p.m[10];
-                out[3] = p.m[14];
-                // Up and the sun, as the camera sees them: right, up and away.
-                const Vec3 up = view.view.transformDirection({ 0, 1, 0 });
-                out[4] = up.x;
-                out[5] = up.y;
-                out[6] = -up.z;
-                out[7] = p.m[10] + 1 != 0 ? p.m[14] / (1 + p.m[10]) : 1e6f;
-                const Vec3 sun = view.view.transformDirection(view.sunDirection);
-                const float ahead = -sun.z;
-                out[8] = ahead > 1e-4f ? 0.5f + 0.5f * sun.x * p.m[0] / ahead : 0.5f;
-                out[9] = ahead > 1e-4f ? 0.5f - 0.5f * sun.y * p.m[5] / ahead : 0.5f;
-                out[10] = ahead > 1e-4f ? 1.0f : 0.0f;
-                out[11] = 0;
-            }
-
             bool floatPictures() const override { return true; }
 
             bool beginHdr() override
             {
-                if (m_screenTarget || !m_inFrame || m_hdrOn || m_smoothing || !copyTargets())
+                if (!readable() || m_hdrOn || !copyTargets())
                 {
                     return false;
                 }
@@ -1597,11 +1591,7 @@ void main()
                 }
                 SwarmSlot& s = m_swarmSlots[slot];
                 s = {};
-                s.side = 64;
-                while (s.side * s.side < most && s.side < 1024)
-                {
-                    s.side *= 2;
-                }
+                s.side = swarmSide(most);
                 bool fine = true;
                 const GLenum both[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
                 for (u32 i = 0; i < 2 && fine; i++)
@@ -1659,27 +1649,9 @@ void main()
 
             void swarmValues(const SwarmSlot& s, const SwarmLook& look, float seconds, float time)
             {
-                SwarmUniforms u = {};
-                memcpy(u.viewProjection, m_swarmViewProjection.m, sizeof(u.viewProjection));
-                const auto put3 = [](float (&to)[4], const Vec3& v, float w) { to[0] = v.x; to[1] = v.y; to[2] = v.z; to[3] = w; };
-                const auto putColor = [](float (&to)[4], const Color& c) { to[0] = c.r; to[1] = c.g; to[2] = c.b; to[3] = c.a; };
-                put3(u.right, m_swarmRight, 0);
-                put3(u.up, m_swarmUp, 0);
-                putColor(u.colorStart, look.colorStart);
-                putColor(u.colorEnd, look.colorEnd);
-                putColor(u.light, look.light);
                 const TextureSlot* picture = look.texture ? m_textures.get(look.texture) : nullptr;
-                u.sizes[0] = look.sizeStart;
-                u.sizes[1] = look.sizeEnd;
-                u.sizes[2] = look.fadeIn;
-                u.sizes[3] = picture ? 1.0f : 0.0f;
-                put3(u.move, look.gravity, look.drag);
-                u.more[0] = look.turbulence;
-                u.more[1] = seconds;
-                u.more[2] = time;
-                u.more[3] = static_cast<float>(s.side);
-                u.fresh[0] = static_cast<float>(s.next);
-                u.fresh[1] = static_cast<float>(s.side * s.side);
+                SwarmUniforms u;
+                fillSwarm(u, m_swarmViewProjection, m_swarmRight, m_swarmUp, look, picture != nullptr, seconds, time, s.side, s.next);
                 gl.BindBuffer(GL_UNIFORM_BUFFER, m_swarmBlock);
                 gl.BufferData(GL_UNIFORM_BUFFER, sizeof(u), &u, GL_DYNAMIC_DRAW);
                 gl.BindBufferBase(GL_UNIFORM_BUFFER, 4, m_swarmBlock);
@@ -1793,11 +1765,7 @@ void main()
 
             bool bloom(const Bloom& bloom, const Scissor& area) override
             {
-                if (m_screenTarget)
-                {
-                    return false;   // for the screen only
-                }
-                if (!m_inFrame || bloom.strength <= 0 || !copyTargets())
+                if (!readable() || bloom.strength <= 0 || !copyTargets())
                 {
                     return false;
                 }
@@ -1825,12 +1793,8 @@ void main()
 
             bool grade(Texture table, float strength, const Scissor& area) override
             {
-                if (m_screenTarget)
-                {
-                    return false;   // for the screen only
-                }
                 const TextureSlot* t = m_textures.get(table);
-                if (!m_inFrame || t == nullptr || !copyTargets())
+                if (!readable() || t == nullptr || !copyTargets())
                 {
                     return false;
                 }
@@ -2008,13 +1972,18 @@ void main()
             }
 
         private:
+            // Whether what was just done went well: every error waiting is taken, so that none is left for the next, and
+            // only the first hundred are written to the log.
             bool ok(const char* what)
             {
                 bool fine = true;
-                for (GLenum error = gl.GetError(); error && m_errors < 100; error = gl.GetError())
+                for (GLenum error = gl.GetError(); error; error = gl.GetError())
                 {
-                    NX_ERROR("opengl: %s failed (0x%04x)", what, error);
-                    m_errors++;
+                    if (m_errors < 100)
+                    {
+                        NX_ERROR("opengl: %s failed (0x%04x)", what, error);
+                        m_errors++;
+                    }
                     fine = false;
                 }
                 return fine;
@@ -2072,7 +2041,10 @@ void main()
                     // Pushed away a little, so that a surface doesn't shade itself.
                     gl.Enable(GL_POLYGON_OFFSET_FILL);
                     gl.PolygonOffset(2.0f, 4.0f);
-                    gl.Enable(GL_DEPTH_CLAMP);
+                    if (kDepthClamp)
+                    {
+                        gl.Enable(GL_DEPTH_CLAMP);
+                    }
                     return;
                 }
                 if (mode != Mode::Flat && m_area.enabled)
@@ -2193,33 +2165,13 @@ void main()
                 return program;
             }
 
+            // Whether what has been drawn can be read back now: see canReadBack.
+            bool readable() const { return canReadBack(m_inFrame, m_screenTarget != 0, m_smoothing != nullptr, m_shadowing); }
+
             void setValues(const float* values, float time, const Scissor& area)
             {
-                shaders::EffectUniforms u = {};
-                if (values)
-                {
-                    memcpy(u.values, values, sizeof(u.values));
-                }
-                const float w = static_cast<float>(m_width), h = static_cast<float>(m_height);
-                u.area[2] = u.area[3] = 1;
-                u.info[0] = w;
-                u.info[1] = h;
-                u.info[2] = time;
-                if (area.enabled)
-                {
-                    u.area[0] = static_cast<float>(area.x) / w;
-                    u.area[1] = static_cast<float>(area.y) / h;
-                    u.area[2] = static_cast<float>(area.width) / w;
-                    u.area[3] = static_cast<float>(area.height) / h;
-                    u.info[0] = static_cast<float>(area.width);
-                    u.info[1] = static_cast<float>(area.height);
-                }
-                memcpy(u.scene, m_scene, sizeof(u.scene) + sizeof(u.up) + sizeof(u.sun));
-                if (!m_viewDrawn)
-                {
-                    u.scene[0] = 0;
-                    u.up[3] = 1e6f;
-                }
+                shaders::EffectUniforms u;
+                fillEffect(u, values, time, area, m_width, m_height, m_scene, m_viewDrawn);
                 upload(3, &u, sizeof(u));
             }
 
@@ -2279,7 +2231,7 @@ void main()
                 gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
                 gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
                 gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                gl.TexImage2D(GL_TEXTURE_2D, 0, format, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0, type == GL_UNSIGNED_BYTE ? GL_RGBA : GL_RGB, type, nullptr);
+                gl.TexImage2D(GL_TEXTURE_2D, 0, format, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0, format == GL_R11F_G11F_B10F ? GL_RGB : GL_RGBA, type, nullptr);
                 gl.GenFramebuffers(1, &target);
                 gl.BindFramebuffer(GL_FRAMEBUFFER, target);
                 gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
@@ -2477,19 +2429,8 @@ void main()
 
             void setScissor(const Scissor& s)
             {
-                i32 left = 0, top = 0, right = static_cast<i32>(m_width), bottom = static_cast<i32>(m_height);
-                if (s.enabled)
-                {
-                    const i32 r = s.x + (s.width > 0 ? s.width : 0);
-                    const i32 b = s.y + (s.height > 0 ? s.height : 0);
-                    left = s.x > 0 ? s.x : 0;
-                    top = s.y > 0 ? s.y : 0;
-                    right = r < right ? r : right;
-                    bottom = b < bottom ? b : bottom;
-                }
-                const i32 width = right > left ? right - left : 0;
-                const i32 height = bottom > top ? bottom - top : 0;
-                gl.Scissor(left, static_cast<GLint>(m_height) - top - height, width, height);
+                const ClipRect c = clampScissor(s, m_width, m_height);
+                gl.Scissor(c.x, static_cast<GLint>(m_height) - c.y - c.height, c.width, c.height);
             }
 
             BufferSlot makeBuffer(const Vertex* vertices, u32 count, GLenum use)
@@ -2700,6 +2641,11 @@ void main()
             GLuint m_empty = 0;
             static constexpr u32 kShadowLayers = 5;   // the sun far, the sun near, a spotlight, a light all round in two
             int m_shadowTile = -1;                    // the quarter of a layer a face of the cube is drawn in, or -1
+#ifdef __EMSCRIPTEN__
+            static constexpr bool kDepthClamp = false;   // WebGL 2 has none: asking for it is an error every shadow pass
+#else
+            static constexpr bool kDepthClamp = true;    // casters nearer than the light's near plane still cast
+#endif
             GLuint m_shadowMap = 0, m_shadowTarget = 0;
             Scissor m_area;
             // The screen's, while a picture is drawn into.

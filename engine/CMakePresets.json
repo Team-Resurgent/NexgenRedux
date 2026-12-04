@@ -4,6 +4,8 @@
   "configurePresets": [
     { "name": "base", "hidden": true, "binaryDir": "${sourceDir}/build/${presetName}" },
     { "name": "windows", "inherits": "base", "displayName": "Windows" },
+    { "name": "linux", "inherits": "base", "displayName": "Linux", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
+    { "name": "macos", "inherits": "base", "displayName": "macOS", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
     {
       "name": "xboxog-base", "hidden": true, "inherits": "base", "generator": "Ninja",
       "cacheVariables": {
@@ -23,6 +25,22 @@
       }
     },
     {
+      "name": "android", "inherits": "base", "displayName": "Android (arm64)", "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "$env{ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake",
+        "ANDROID_ABI": "arm64-v8a",
+        "ANDROID_PLATFORM": "android-29",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "web", "inherits": "base", "displayName": "Web (WebAssembly, Emscripten 7.0.1)", "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
       "name": "uwp", "inherits": "base", "displayName": "UWP: Xbox One, Series and Windows",
       "architecture": "x64",
       "cacheVariables": { "CMAKE_SYSTEM_NAME": "WindowsStore", "CMAKE_SYSTEM_VERSION": "10.0" }
@@ -31,12 +49,18 @@
   "buildPresets": [
     { "name": "windows", "configurePreset": "windows", "configuration": "Release" },
     { "name": "windows-debug", "configurePreset": "windows", "configuration": "Debug" },
+    { "name": "linux", "configurePreset": "linux" },
+    { "name": "macos", "configurePreset": "macos" },
     { "name": "xboxog-release", "configurePreset": "xboxog-release" },
     { "name": "xboxog-debug", "configurePreset": "xboxog-debug" },
     { "name": "xbox360", "configurePreset": "xbox360" },
+    { "name": "android", "configurePreset": "android" },
+    { "name": "web", "configurePreset": "web" },
     { "name": "uwp", "configurePreset": "uwp", "configuration": "Release" }
   ],
   "testPresets": [
-    { "name": "windows", "configurePreset": "windows", "configuration": "Release", "output": { "outputOnFailure": true } }
+    { "name": "windows", "configurePreset": "windows", "configuration": "Release", "output": { "outputOnFailure": true } },
+    { "name": "linux", "configurePreset": "linux", "output": { "outputOnFailure": true } },
+    { "name": "macos", "configurePreset": "macos", "output": { "outputOnFailure": true } }
   ]
 }

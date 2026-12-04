@@ -25,6 +25,8 @@
 #include <string>
 #include <vector>
 
+#include "tools/cook/wav.h"
+
 namespace
 {
     const char kSoundHelp[] =
@@ -412,19 +414,7 @@ namespace
 
     bool writeWav(const std::filesystem::path& path, const std::vector<float>& samples)
     {
-        std::string b = "RIFF";
-        const unsigned data = static_cast<unsigned>(samples.size() * 2);
-        put(b, 36 + data, 4);
-        b += "WAVEfmt ";
-        put(b, 16, 4);
-        put(b, 1, 2);   // PCM
-        put(b, 1, 2);   // one channel
-        put(b, kRate, 4);
-        put(b, kRate * 2, 4);
-        put(b, 2, 2);
-        put(b, 16, 2);
-        b += "data";
-        put(b, data, 4);
+        std::string b = wavHeader(1, kRate, samples.size());
         for (float v : samples)
         {
             put(b, static_cast<unsigned>(static_cast<int>(lrintf(v * 32767)) & 0xffff), 2);

@@ -1,4 +1,5 @@
 #include "assets/bitmap_font.h"
+#include "base/utf8.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,33 +32,12 @@ namespace nx
             return static_cast<size_t>(end - line) > n && strncmp(line, word, n) == 0 && (line[n] == ' ' || line[n] == '\t');
         }
 
-        // Next character of UTF-8, as the canvas reads it.
-        u32 nextChar(const char*& p)
-        {
-            const u8 first = static_cast<u8>(*p++);
-            if (first < 0x80)
-            {
-                return first;
-            }
-            const u32 extra = first >= 0xF0 ? 3 : first >= 0xE0 ? 2 : first >= 0xC0 ? 1 : 0;
-            u32 code = first & (0x3F >> extra);
-            for (u32 i = 0; i < extra; i++)
-            {
-                if ((static_cast<u8>(*p) & 0xC0) != 0x80)
-                {
-                    return '?';
-                }
-                code = (code << 6) | (static_cast<u8>(*p++) & 0x3F);
-            }
-            return extra ? code : '?';
-        }
-
         void clearGlyphs(FontData& font)
         {
             memset(font.glyphs, 0, sizeof(font.glyphs));
         }
 
-        // What isn't in the font takes the room of a space, or of a '?' if it has one.
+        // A font without a space still gets one, as wide as fallbackAdvance. Other characters it hasn't got stay empty.
         void fillGaps(FontData& font, float fallbackAdvance)
         {
             Glyph& space = font.glyphs[' ' - kFirstGlyph];
@@ -68,7 +48,7 @@ namespace nx
         }
     }
 
-    bool parseBitmapFont(const char* text, size_t size, FontData& font, char* page, size_t pageSize, u32& width, u32& height)
+    bool parseBitmapFont(const char* text, size_t size, FontData& font, char* page, size_t pageSize, u32& width, u32& height, u32 pictureWidth, u32 pictureHeight)
     {
         clearGlyphs(font);
         page[0] = 0;
@@ -121,10 +101,12 @@ namespace nx
                     g.x = static_cast<float>(field(line, stop, "xoffset", 0));
                     g.y = static_cast<float>(field(line, stop, "yoffset", 0) - base);
                     g.advance = static_cast<float>(field(line, stop, "xadvance", 0));
-                    g.u0 = x / static_cast<float>(width);
-                    g.v0 = y / static_cast<float>(height);
-                    g.u1 = (x + g.width) / static_cast<float>(width);
-                    g.v1 = (y + g.height) / static_cast<float>(height);
+                    const float across = static_cast<float>(pictureWidth ? pictureWidth : width);
+                    const float down = static_cast<float>(pictureHeight ? pictureHeight : height);
+                    g.u0 = x / across;
+                    g.v0 = y / down;
+                    g.u1 = (x + g.width) / across;
+                    g.v1 = (y + g.height) / down;
                     widest = g.advance > widest ? g.advance : widest;
                     sawChar = true;
                     if (id > static_cast<int>(kLastGlyph))
@@ -188,7 +170,7 @@ namespace nx
         u32 found = 0;
         while (*p)
         {
-            const u32 code = nextChar(p);
+            const u32 code = utf8Next(p);
             while (x < width && column(x))
             {
                 x++;

@@ -1,4 +1,5 @@
 #include "bindings/bindings.h"
+#include "base/math.h"
 #include "audio/decoder.h"
 #include "base/version.h"
 #include "assets/decode.h"
@@ -37,33 +38,7 @@ namespace nx
 
     bool resolveAsset(const Services& services, const char* name, char* out, size_t size)
     {
-        int length;
-        if (strncmp(name, "engine:", 7) == 0)
-        {
-            length = snprintf(out, size, "engine/%s", name + 7);
-        }
-        else if (strncmp(name, "shared:", 7) == 0 && strstr(name, "..") == nullptr)
-        {
-            // The game's shared folder: beside its screens, in the folder the running screen is in.
-            length = snprintf(out, size, "%.*s/shared/%s", static_cast<int>(strcspn(services.folder, "/")), services.folder, name + 7);
-        }
-        else if (strncmp(name, "asset:", 6) == 0)
-        {
-            length = snprintf(out, size, "%s/asset/%s", services.folder, name + 6);
-        }
-        else if (strncmp(name, "own:", 4) == 0 && strstr(name, "..") == nullptr)
-        {
-            length = snprintf(out, size, "own/%s", name + 4);
-        }
-        else if (strncmp(name, "https://", 8) == 0 || strncmp(name, "http://", 7) == 0)
-        {
-            length = snprintf(out, size, "%s", name);
-        }
-        else
-        {
-            return false;
-        }
-        return length > 0 && static_cast<size_t>(length) < size;
+        return resolveAssetName(services.folder, name, out, size);
     }
 
     namespace
@@ -747,7 +722,7 @@ namespace nx
         void micSetDevice(const std::string& name) { chooseDevice(true, name); }
 
         // The microphone.
-        bool micListen() { return services().audio->listen(true); }
+        bool micListen() { return services().platform->mayListen() && services().audio->listen(true); }
         void micStop() { services().audio->listen(false); }
         bool micListening() { return services().audio->listening(); }
         float micLevel() { return services().audio->hearingLevel(); }
@@ -811,7 +786,8 @@ namespace nx
                 return nullptr;
             }
             u32 frames = 0;
-            i16* data = decodeAll(*sound, frames);
+            const size_t frameBytes = (sound->channels ? sound->channels : 1) * sizeof(i16);
+            i16* data = decodeAll(*sound, frames, static_cast<u32>(kMostSampleBytes / frameBytes));
             const u32 channels = sound->channels, rate = sound->rate;
             freeSound(sound);
             if (data == nullptr || frames == 0 || static_cast<size_t>(frames) * channels * sizeof(i16) > kMostSampleBytes)
@@ -1238,6 +1214,22 @@ namespace nx
         bool inputRepeated(const std::string& name) { Action a; return action(name, a) && services().input->repeated(a); }
         Vec2 inputMove() { return services().input->move(); }
         bool inputUsingPad() { return services().input->usingPad(); }
+        int inputTouchPad() { return static_cast<int>(services().input->touchPad().layout()); }
+        void inputSetTouchPad(int layout) { services().input->touchPad().setLayout(static_cast<TouchLayout>(layout)); }
+        bool inputTouchPadShown() { return services().input->touchPad().shown(); }
+        bool inputTouchMenuShown() { return services().input->touchPad().menuShown(); }
+        bool inputTouchDevice() { return services().input->touchPad().touchDevice(); }
+        void inputSetTouchDevice(bool on) { services().input->touchPad().setTouchDevice(on); }
+        bool inputTouchMenu() { return services().input->touchPad().menuButton(); }
+        void inputSetTouchMenu(bool on) { services().input->touchPad().setMenuButton(on); }
+        int inputTouchPadStart() { return static_cast<int>(services().input->touchPad().startLayout()); }
+        void inputSetTouchPadStart(int layout) { services().input->touchPad().setStartLayout(static_cast<TouchLayout>(layout)); }
+        float inputTouchPadSize() { return services().input->touchPad().size(); }
+        void inputSetTouchPadSize(float size) { services().input->touchPad().setSize(size); }
+        float inputTouchPadOpacity() { return services().input->touchPad().opacity(); }
+        void inputSetTouchPadOpacity(float opacity) { services().input->touchPad().setOpacity(opacity); }
+        bool inputTouchClicks() { return services().input->touchPad().clicks(); }
+        void inputSetTouchClicks(bool on) { services().input->touchPad().setClicks(on); }
         bool inputHasMouse() { return services().input->raw().hasMouse; }
         bool inputStickPointer() { return services().input->stickPointer(); }
         void inputRumble(float strength, float seconds, int pad) { services().input->rumble(pad, strength, strength, seconds); }
@@ -1401,6 +1393,7 @@ namespace nx
         std::string screensTitle(u32 i) { const ScreenInfo* s = screen(i); return s ? s->title : ""; }
         std::string screensDescription(u32 i) { const ScreenInfo* s = screen(i); return s ? s->description : ""; }
         std::string screensCategory(u32 i) { const ScreenInfo* s = screen(i); return s ? s->category : ""; }
+        std::string screensNeeds(u32 i) { const ScreenInfo* s = screen(i); return s ? s->needs : ""; }
 
         // --- App and maths ---
 
@@ -1457,18 +1450,39 @@ namespace nx
         {
             return high <= low ? low : low + static_cast<int>(randomUnit() * static_cast<float>(high - low + 1));
         }
+        // --- Maths written in AngelScript (review S13b) ---
+        // lerp, inverseLerp, remap and moveTowards are written in the prelude every module is given (kScriptMaths),
+        // and bindApp only describes them, so the reference is as it was. They are a line of plain arithmetic each,
+        // and shared, so that shared code may call them as it could the native ones. To have them native again, as
+        // they were, set NX_SCRIPT_MATHS to 0: that brings back these four functions and their registrations, and
+        // leaves the prelude as bind_scene's alone. tests/test_script.cpp's preludeMathsIsRightAndTimed times them.
+        // Left native: clamp, min and max (in hundreds of places, many every frame), wrap and deltaAngle (floor is a
+        // native call either way), smooth, bounce and ease (Tween uses them from C++), and hsv, fade, lerp of colours,
+        // toLinear and toGamma (a Color made in script is a native call, and pow is native).
+#ifndef NX_SCRIPT_MATHS
+#define NX_SCRIPT_MATHS 1
+#endif
+#if NX_SCRIPT_MATHS
+        const char kScriptMaths[] =
+            "shared float lerp(float a, float b, float t) { return a + (b - a) * t; }\n"
+            "shared float inverseLerp(float a, float b, float value) { return b == a ? 0.0f : (value - a) / (b - a); }\n"
+            "shared float remap(float value, float fromLow, float fromHigh, float toLow, float toHigh)\n"
+            "{ return toLow + (toHigh - toLow) * (fromHigh == fromLow ? 0.0f : (value - fromLow) / (fromHigh - fromLow)); }\n"
+            "shared float moveTowards(float from, float to, float most) { return to - from <= most && from - to <= most ? to : from + (to > from ? most : -most); }\n";
+#else
         float lerp(float a, float b, float t) { return a + (b - a) * t; }
         float inverseLerp(float a, float b, float v) { return b == a ? 0 : (v - a) / (b - a); }
         float remap(float v, float a1, float b1, float a2, float b2) { return a2 + (b2 - a2) * inverseLerp(a1, b1, v); }
+        float towards(float from, float to, float most) { return fabsf(to - from) <= most ? to : from + (to > from ? most : -most); }
+#endif
+        // --- End of the maths written in AngelScript ---
         float wrapValue(float v, float low, float high)
         {
             const float span = high - low;
             return span <= 0 ? low : v - span * floorf((v - low) / span);
         }
-        float towards(float from, float to, float most) { return fabsf(to - from) <= most ? to : from + (to > from ? most : -most); }
         float deltaAngle(float from, float to) { return wrapValue(to - from, -180, 180); }
         Quat scriptLookRotation(const Vec3& forward, const Vec3& up) { return lookRotation(forward, up); }
-        float clampFloat(float v, float low, float high) { return v < low ? low : v > high ? high : v; }
         float leastOf(float a, float b) { return a < b ? a : b; }
         float mostOf(float a, float b) { return a > b ? a : b; }
         float smooth(float t) { t = clampFloat(t, 0, 1); return t * t * (3 - 2 * t); }
@@ -1945,6 +1959,13 @@ namespace nx
 
         void bindInput(Binder& b)
         {
+            b.enumType("TouchPad", "The pad drawn on a touch device, where no other is connected, on a screen that turns it on: which controls it has. Back and Start are in all but TouchPadOff.");
+            b.enumValue("TouchPadOff", 0, "None: the game reads the touches itself.");
+            b.enumValue("TouchPadDpad", 1, "A d-pad, A and B.");
+            b.enumValue("TouchPadStick", 2, "The left stick, A, B, X and Y.");
+            b.enumValue("TouchPadTwinSticks", 3, "Both sticks, and the shoulders.");
+            b.enumValue("TouchPadFull", 4, "A d-pad, A, B, X, Y and the shoulders.");
+
             b.section("Input", "Actions are `up`, `down`, `left`, `right`, `accept`, `cancel`, `fire`, `alternate` and `menu`, from a keyboard, mouse or gamepad.");
             b.names("Input");
             b.function("bool held(const string &in action)", NX_FN(inputHeld), "Whether it is down now.");
@@ -1953,6 +1974,22 @@ namespace nx
             b.function("bool repeated(const string &in action)", NX_FN(inputRepeated), "pressed(), then again at intervals while held.");
             b.function("Vec2 get_move() property", NX_FN(inputMove), "Direction from keys, d-pad and left stick: x right, y down, never longer than 1.");
             b.function("bool get_usingPad() property", NX_FN(inputUsingPad), "Whether a gamepad was used last.");
+            b.function("bool get_touchDevice() property", NX_FN(inputTouchDevice), "Whether the game is played on a touch screen: true on a phone, false elsewhere, until changed. Only on one is the on-screen pad, or the menu button, drawn.");
+            b.function("void set_touchDevice(bool) property", NX_FN(inputSetTouchDevice), "Says so: a computer with a touch screen played by touch, or a phone played with keys.");
+            b.function("TouchPad get_touchPad() property", NX_FN(inputTouchPad), "Which pad this screen draws on a touch device, where no other is connected: TouchPadOff until the screen, or touchPadStart, chooses.");
+            b.function("void set_touchPad(TouchPad) property", NX_FN(inputSetTouchPad), "Chooses it for this screen: its touches become pad 0, as a real pad's presses would, and the game doesn't see them as touches. It shows once the screen is touched, and hides while a pad is connected or keys are used. A screen opened over this one starts with the pad as it starts; closing that brings this choice back.");
+            b.function("TouchPad get_touchPadStart() property", NX_FN(inputTouchPadStart), "Which pad each screen starts with: TouchPadOff until changed.");
+            b.function("void set_touchPadStart(TouchPad) property", NX_FN(inputSetTouchPadStart), "Chooses it for every screen opened from now on, once for the whole game; a screen may still choose its own with touchPad.");
+            b.function("bool get_touchMenuButton() property", NX_FN(inputTouchMenu), "Whether, on a touch device where a screen draws no pad, a button in its top right corner is drawn for the engine's menu: on until changed.");
+            b.function("void set_touchMenuButton(bool) property", NX_FN(inputSetTouchMenu), "Turns it off, for a game with a touch way out of its own, or on again. It is Escape: the engine's menu, from any screen.");
+            b.function("bool get_touchPadShown() property", NX_FN(inputTouchPadShown), "Whether it is drawn now: to keep what matters out from under it.");
+            b.function("float get_touchPadSize() property", NX_FN(inputTouchPadSize), "The player's choice: how big the pad is, 0.75 to 1.5 of how it starts. Kept with the settings.");
+            b.function("void set_touchPadSize(float) property", NX_FN(inputSetTouchPadSize), "The player's choice: how big the pad is, 0.75 to 1.5 of how it starts. Kept with the settings.");
+            b.function("float get_touchPadOpacity() property", NX_FN(inputTouchPadOpacity), "The player's choice: how much of the pad shows, 0.2 to 1. Kept with the settings.");
+            b.function("void set_touchPadOpacity(float) property", NX_FN(inputSetTouchPadOpacity), "The player's choice: how much of the pad shows, 0.2 to 1. Kept with the settings.");
+            b.function("bool get_touchClicks() property", NX_FN(inputTouchClicks), "The player's choice: whether a touch device clicks under the thumb as the pad's controls are pressed, or something on the screen is tapped. Kept with the settings.");
+            b.function("void set_touchClicks(bool) property", NX_FN(inputSetTouchClicks), "The player's choice: whether a touch device clicks under the thumb as the pad's controls are pressed, or something on the screen is tapped. Kept with the settings.");
+            b.function("bool get_touchMenuShown() property", NX_FN(inputTouchMenuShown), "Whether the menu button is drawn now, in the top right corner.");
             b.function("bool get_hasMouse() property", NX_FN(inputHasMouse), "Whether a mouse has moved, or the stick moves a pointer.");
             b.function("void rumble(float strength, float seconds = 0.2f, int pad = -1)", NX_FN(inputRumble), "Shakes a gamepad: strength 0 to 1, for so long. Pad -1 is every pad. Another rumble for the same pad replaces this one; the engine's menu, and leaving the screen, stop it.");
             b.function("void rumbleMotors(float heavy, float light, float seconds, int pad = -1)", NX_FN(inputRumbleMotors), "The same, with each motor its own strength: the heavy one is a slow thud, the light one a quick buzz.");
@@ -1997,7 +2034,7 @@ namespace nx
             b.function("bool key(const string &in name)", NX_FN(inputKey), "Whether a key is down, by its name: `A`, `1`, `Up`, `Space`, `Shift`, `Control`. Not while someone is typing. Actions are better for playing with, as they can be changed.");
             b.function("bool padConnected(uint pad)", NX_FN(padConnected), "Whether a gamepad (0 to 3) is plugged in.");
             b.function("string padName(uint pad)", NX_FN(padName), "What it is, as the system or the pad database says: Xbox controller, a PlayStation or Switch pad's own name. Empty if none is plugged in.");
-            b.function("int padBattery(uint pad)", NX_FN(padBattery), "How full a pad's battery is, 0 to 100, as the system says: in steps, from an Xbox pad on Windows or the Xbox One. -1 if it has none, as one on a cable, or it can't be told.");
+            b.function("int padBattery(uint pad)", NX_FN(padBattery), "How full a pad's battery is, 0 to 100, as the system says: in steps, from an Xbox pad on Windows or the Xbox One; also on Linux, macOS and Android 12 and later. -1 if it has none, as one on a cable, or it can't be told.");
             b.function("bool addPadMapping(const string &in line)", NX_FN(inputAddPadMapping), "Which of a gamepad's buttons and axes is which, as a line of SDL's gamecontrollerdb.txt, for pads plugged in after it: on Windows and Linux, for pads that aren't XInput's or the kernel's own gamepads. False if it isn't one, or is for another system. A gamecontrollerdb.txt in the game's shared folder is read as the engine starts.");
             b.function("Vec2 padLeft(uint pad)", NX_FN(padLeft), "Left stick, -1 to 1, y up.");
             b.function("Vec2 padRight(uint pad)", NX_FN(padRight), "Right stick, -1 to 1, y up.");
@@ -2072,7 +2109,7 @@ namespace nx
             b.method("Voice get_voice() const property", NX_OBJ_LAST(streamVoice), "What is playing it, to change its volume, pan or pitch.");
 
             b.names("Microphone");
-            b.function("bool listen()", NX_FN(micListen), "Listens from now: the system's own microphone on Windows, Linux and macOS, the Communicator headset on the original Xbox. False where there is none; on macOS the player is asked first.");
+            b.function("bool listen()", NX_FN(micListen), "Listens from now: the system's own microphone on Windows, Linux and macOS, the Communicator headset on the original Xbox. False where there is none; on macOS the player is asked first, and on Android too, false until they say yes: try again later.");
             b.function("void stop()", NX_FN(micStop), "Stops listening.");
             b.function("bool get_listening() property", NX_FN(micListening), "Whether it is.");
             b.function("float get_level() property", NX_FN(micLevel), "How loud what it hears is now, 0 to 1, falling away gently: to show someone talking, or for a game played by shouting.");
@@ -2190,6 +2227,7 @@ namespace nx
             b.function("string title(uint index)", NX_FN(screensTitle), "From its screen.json.");
             b.function("string description(uint index)", NX_FN(screensDescription), "From its screen.json.");
             b.function("string category(uint index)", NX_FN(screensCategory), "From its screen.json.");
+            b.function("string needs(uint index)", NX_FN(screensNeeds), "From its screen.json: what it is made to show off, which some machines lack, such as \"rays\". Empty if nothing.");
             b.function("void post(const string &in name, const string &in value = \"\")", NX_FN(screensPost), "An event of the script's own, for the screen on top's onEvent() before its next update. Up to 256 wait.");
             b.names("");
         }
@@ -2280,11 +2318,22 @@ namespace nx
             b.function("float random()", NX_FN(randomUnit), "From 0 up to 1.");
             b.function("float random(float low, float high)", NX_FN(randomRange), "Between two numbers.");
             b.function("int randomInt(int low, int high)", NX_FN(randomInt), "A whole number from low to high, including both.");
+#if NX_SCRIPT_MATHS
+            // Written in the prelude (kScriptMaths), so only described here.
+            b.callback("float lerp(float a, float b, float t)", "From a to b as t goes from 0 to 1.");
+            b.callback("float inverseLerp(float a, float b, float value)", "How far along from a to b a value is: 0 at a, 1 at b.");
+            b.callback("float remap(float value, float fromLow, float fromHigh, float toLow, float toHigh)", "A value in one range, as it would be in another.");
+#else
             b.function("float lerp(float a, float b, float t)", NX_FN(lerp), "From a to b as t goes from 0 to 1.");
             b.function("float inverseLerp(float a, float b, float value)", NX_FN(inverseLerp), "How far along from a to b a value is: 0 at a, 1 at b.");
             b.function("float remap(float value, float fromLow, float fromHigh, float toLow, float toHigh)", NX_FN(remap), "A value in one range, as it would be in another.");
+#endif
             b.function("float wrap(float value, float low, float high)", NX_FN(wrapValue), "Kept within low and high by going round: an angle, or a place on a world that wraps.");
+#if NX_SCRIPT_MATHS
+            b.callback("float moveTowards(float from, float to, float most)", "Nearer to by at most so far, and no further.");
+#else
             b.function("float moveTowards(float from, float to, float most)", NX_FN(towards), "Nearer to by at most so far, and no further.");
+#endif
             b.function("float deltaAngle(float from, float to)", NX_FN(deltaAngle), "The shortest turn from one angle to another, in degrees: -180 to 180.");
             b.function("Quat lookRotation(const Vec3 &in forward, const Vec3 &in up = Vec3(0, 1, 0))", NX_FN(scriptLookRotation), "The turn that faces along a direction, its top towards up.");
             b.function("float clamp(float value, float low, float high)", NX_FN(clampFloat), "Kept within limits.");
@@ -2340,6 +2389,9 @@ namespace nx
         s.audio->setMasterVolume(static_cast<float>(atof(s.save->get("volume", "1"))));
         s.input->setStickPointer(strcmp(s.save->get("stickPointer", "0"), "1") == 0);
         s.input->setRumbleOn(strcmp(s.save->get("rumble", "1"), "1") == 0);
+        s.input->touchPad().setSize(static_cast<float>(atof(s.save->get("touchPad.size", "1"))));
+        s.input->touchPad().setOpacity(static_cast<float>(atof(s.save->get("touchPad.opacity", "1"))));
+        s.input->touchPad().setClicks(strcmp(s.save->get("touchPad.clicks", "1"), "1") == 0);
         if (window && hasWindow(s))
         {
             // As it was left: its size and place while it was neither maximised nor full-screen, then those.
@@ -2401,6 +2453,9 @@ namespace nx
         put("bindings", s.input->saveBindings().c_str());
         put("stickPointer", s.input->stickPointer() ? "1" : "0");
         put("rumble", s.input->rumbleOn() ? "1" : "0");
+        volume("touchPad.size", s.input->touchPad().size());
+        volume("touchPad.opacity", s.input->touchPad().opacity());
+        put("touchPad.clicks", s.input->touchPad().clicks() ? "1" : "0");
         if (window && hasWindow(s))
         {
             const bool full = s.platform->fullscreen(), big = s.platform->maximised();
@@ -2458,7 +2513,12 @@ namespace nx
         bindMachines(binder);
         binder.reopen("Entity");
         binder.method("Voice sound(Sound@+ sound, float volume = 1, float range = 30, bool loop = true)", NX_OBJ_LAST(entitySound), "Plays a sound from it, wherever it goes, until it is destroyed.");
+#if NX_SCRIPT_MATHS
+        static const std::string prelude = std::string(behaviourPrelude()) + kScriptMaths;
+        s.host->setPrelude(prelude.c_str());
+#else
         s.host->setPrelude(behaviourPrelude());
+#endif
         s.entityArray = s.host->hold("array<Entity@>");
         s.host->hold("array<Widget@>");
         bindScreens(binder);

@@ -16,6 +16,9 @@ Make a new one called `hello` with two files.
 }
 ```
 
+`"needs": "rays"` says what a screen is made to show off that some machines lack; `Screens::needs(i)` gives it, so a menu
+can say so where it is missing (the showcase's does, with `Space::canTrace`). The screen still opens, drawn the way it can be.
+
 `main.as` is the screen:
 
 ```cpp
@@ -102,6 +105,10 @@ What the engine's menu does is the engine's: its items, moving between them and 
 | `void drawPause(Canvas@ c, const string &in title, const array<string> &in items, int chosen)` | The menu, over the paused screen |
 | `void drawLoading(Canvas@ c, const string &in title, float seconds)` | While a screen's assets arrive, every frame from the first |
 | `void drawError(Canvas@ c, const string &in title, const string &in error, const array<string> &in items, int chosen)` | When a screen's script stops, with what went wrong |
+
+Two more say which item is at a point, in the same 720-high layout, so a mouse can light an item and a click or a tap can
+choose one: `int pauseItemAt(float width, uint count, float x, float y)` and `errorItemAt`, the same for the error screen's.
+Each gives the item's number, or -1. Without them the menus still work, by keys and pad.
 
 It may `#include` other files, and it is loaded again when it changes. One that is missing, doesn't compile or stops while
 drawing never leaves anyone stuck: the engine draws its menus as plain words instead, and the log says why.
@@ -805,7 +812,7 @@ A region may come from a file, or be made up from its numbers so that it is the 
 | `sphere`, `cube`, `capsule`, `colliderAt`, `group`, `hits`, `wall` | Its collider |
 | `mass`, `friction`, `bounce`, `gravity`, `drag`, `walker` | How it moves |
 | `exact` | Every triangle of its model is its collider |
-| `convex` | `true`, or `[corners, pieces]`: hulls round what it looks like, as `convex` |
+| `convex` | `true`, or `[corners, pieces, follow]`: hulls round what it looks like, as `convex` |
 | `moves`, `seconds`, `pathTime` | It goes that far and back again, for ever, and takes walkers along |
 | `sound`, `reach`, `volume` | Something to hear from where it is, over and over |
 | `behaviour` | A class in the script |
@@ -1135,9 +1142,22 @@ A theme changes colours, or whole styles in each of their states:
 }
 ```
 
+The colours a theme may name are `accent` (what is chosen), `onAccent` (text on it), `strong` (titles, and text on what is
+focused), `text`, `dim`, `panel`, `control`, `raised` (a control focused, or under the pointer), `track` (what a slider has yet
+to fill), `shade` (over the game behind a dialog) and `warning`. The engine's own pass WCAG's contrast for text, 4.5 to 1,
+and stay apart for each kind of colour blindness: a bright accent with dark text on it, and a light warning.
+
 A style has `back`, `text`, `line`, `track`, `lineWidth`, `radius`, `scale` and `shadow`, all of which move smoothly between
 `hovered`, `checked`, `focused`, `pressed` and `disabled`; and `font`, `size`, `image` and `slice`, `padding`, `gap`, `minWidth`,
 `minHeight`, `align` and `seconds`.
+
+Nexgen Cook's "Theme…" changes a theme's colours while a page drawn in them is seen, and checks them: whether text can be
+read on what it is drawn on (contrast as WCAG 2 measures it), and whether what is chosen still stands out from what isn't,
+and from a warning, for eyes that see colour differently: without red, green or blue cones or with weak ones, without colour
+at all, blurred or cloudy. The page is shown as each sees it, drawn by the theme's styles over the engine's own, so a colour a
+style writes out (`"focused": { "text": "#ffffff" }`) is checked as well as those by name. A check a colour by name fails has a
+Fix button: that colour lighter or darker, its hue kept, by the least that passes. It writes only the colours into the file, so
+its comments and styles stay. `nexgen-cook --theme shared/theme.json` opens it at once.
 
 ## Shaders, bloom and grading
 
@@ -1485,7 +1505,8 @@ Microphone::stop();
 ```
 
 It hears 48,000 samples a second on a computer and 16,000 on the original Xbox, one channel, and keeps its last ten
-seconds for `heard()` to take. On macOS the player is asked first.
+seconds for `heard()` to take. On macOS the player is asked first. On a phone too: the first `listen()` asks them, and
+is false until they say yes, so a game tries again now and then, as the showcase does each second.
 
 On Windows, Linux and macOS, `Audio::devices()` and `Microphone::devices()` name what there is to play on and listen to,
 and `Audio::device = name` and `Microphone::device = name` choose one, empty for the system's own. The engine doesn't
@@ -1582,7 +1603,9 @@ that moves takes over.
 
 Pads rumble: `Input::rumble(0.6f, 0.2f)` shakes every pad for a fifth of a second, and `Input::rumbleMotors(heavy, light, seconds,
 pad)` sets the slow, heavy motor and the quick, light one each. It stops when the engine's menu opens and when the screen changes,
-and players can turn it off in Settings (`Input::rumbleOn`, kept with the other settings).
+and players can turn it off in Settings (`Input::rumbleOn`, kept with the other settings). On a phone the first player's is the
+phone's own vibration, with the on-screen pad or without, at the stronger motor's strength; a pad connected to it shakes
+itself, where Android can drive it. It stops while the game is behind another app.
 
 Gamepads: XInput's on Windows, the kernel's gamepads on Linux and Apple's on macOS work as they are. Others, as a
 PlayStation pad on Windows or a joystick on Linux, are read as they are and turned into the engine's buttons and sticks by a
@@ -1590,7 +1613,7 @@ line of SDL's gamecontrollerdb.txt. The engine knows PlayStation 4 and 5 pads it
 shared folder (the community's, or lines of your own) adds the rest as the engine starts, and `Input::addPadMapping(line)`
 one at a time. A pad nothing knows is taken as the common layout: buttons 0 to 3 the four on its face, its first axes the sticks.
 
-A touch screen's fingers, on Windows so far: `Input::touches` is how many are down, `Input::touch(i)` where each is in design
+A touch screen's fingers, on Windows and Android: `Input::touches` is how many are down, `Input::touch(i)` where each is in design
 units, in the order they came, `Input::touchId(i)` a number that stays with a finger while it is down, and
 `Input::touchStarted(i)` whether it has just come down. The first finger is a mouse too, so menus and buttons work by touch.
 
@@ -1863,6 +1886,61 @@ Window::icon(Assets::pixels("asset:icon.png"));   // on its title and in the tas
 float hz = Window::refreshRate;            // how often the display it is on refreshes: 60, 144; 0 where it can't be said
 ```
 
+On Android the game fills the screen, under the camera's cut-out too, with the system's bars hidden until a swipe from an
+edge shows them for a while. It is drawn with Vulkan: 1.3, or 1.1 with the extensions most phones have, where it draws with
+render passes. The Back button is Escape, and a pad connected to the phone is a pad as anywhere else. A `field` tapped
+brings up the phone's own keyboard, and what is typed on it is typed into the field, as on keys; the page moves up while
+the field would be under it. A keyboard connected to the phone types too. While another app is
+in front, the game waits, and `onSleep` and `onWake` are called. Its media are in its package and its saves in the app's
+own storage. It starts on its side, either way up; `System::orientation` turns it upright (`OrientationPortrait`), or lets
+it turn as the player turns it (`OrientationAny`), and the window's width and height follow once it has turned.
+
+```cpp
+System::orientation = OrientationPortrait;   // a game played upright; elsewhere nothing happens
+```
+
+In a browser, the game is a page: WebAssembly drawing with WebGL 2, one canvas filling the page, as sharp as the screen's
+pixels. Its media come with it, and its saves are kept in the browser's own storage for the site, so they stay between
+visits. Keys, the mouse, a pad (as the browser has it, with the standard layout) and fingers on a touch screen are as
+anywhere else. On a phone, a `field` tapped brings up the phone's keyboard. `Window::fullscreen` asks the browser, which allows it only
+just after the player has clicked or pressed something, so it happens at the next press if not at once.
+`System::keepAwake` keeps the screen on where the browser can, and a pad's motors rumble where it has them. The browser's
+Back is Escape, as a phone's is. Choosing a file or a folder opens the browser's own picker, and a file written where the
+player chose is downloaded; files dropped on the page, notices and the clipboard work as on a desktop. The speakers and
+microphones listed are the browser's, by their names once the player has let the page use the microphone. A page runs
+on one thread, so the script's threads take turns with the game, a few milliseconds each frame: a thread that loops or
+sleeps lets the game draw between its turns, and `join` waits as before.
+
+On the network, a page has only what the browser gives it. `Net::get`, `Net::post` and `WebSocket` work, the browser
+asking for them: what comes is there between frames, as elsewhere. A server must let pages from other sites ask (CORS), and
+a page served over https can't reach http:// or ws://, but for `localhost`. A WebSocket's messages are sent as text, or as
+bytes if they aren't UTF-8. Rooms, meeting places, `Connection`, `Datagrams` and FTP need sockets, which a page hasn't:
+they return false and say why in the log. A picture asked for by its web address isn't loaded either, as a page can't
+wait for it; `Net::get` can ask.
+
+A screen played with a pad can have one drawn on a touch device where none is connected: a d-pad on the left, A, B, X
+and Y on the right, the shoulders above them, and Back and Start low in the middle, faintly over the game. What is touched
+on it is pad 0, as a real pad would be, so a game played with a pad plays the same on a phone; those touches aren't
+touches to the game, nor clicks. A finger that comes down on a stick or the d-pad keeps it, wherever it slides, until it
+is lifted. A pad connected, or keys used, hides it until the screen is touched again. `Input::touchPad` turns it on for
+the screen, with the controls it wants, and a screen opened over it starts without one, unless `Input::touchPadStart` gives
+every screen one; closing that screen brings back the choice of the one under it. `Input::touchDevice` says whether the game
+is played on a touch screen: true on a phone, and set by code for a computer with one.
+
+On a touch device a screen with no pad has a button in its top right corner instead, which is Escape, for the engine's
+menu, so every screen can be left by touch; `Input::touchMenuButton = false` takes it away, for a game with its own, and
+`Input::touchMenuShown` says whether it is drawn now, to leave the corner free. The engine's menu is chosen by a tap.
+
+How the pad looks is the player's, kept with the other settings: `Input::touchPadSize` (0.75 to 1.5 of how it starts) and
+`Input::touchPadOpacity` (0.2 to 1, how much of it shows), and `Input::touchClicks`, a click felt under the thumb as one
+of its controls is pressed, a thing on the page is chosen by a tap, or the engine's menu is. The **Settings** showcase has them, on a touch device.
+
+```cpp
+Input::touchPadStart = TouchPadFull;    // every screen from now on, once for the whole game
+Input::touchPad = TouchPadTwinSticks;   // this screen: or TouchPadDpad, TouchPadStick, TouchPadFull, TouchPadOff
+if (Input::touchPadShown) hudBottom = 0.7f;   // keep what matters out from under it
+```
+
 `Window::antialias` smooths the edges of things in space, for every view; a game that lets the player choose keeps the choice itself, with `Save::set`: `AntialiasFxaa` by a
 pass over each view once it is drawn, cheap and on every GPU with effects; `AntialiasMsaa` with four samples to a pixel on
 Windows, Linux and macOS, the cleanest. A view whose look reads its depth (occlusion, reflections, focus, exposure) is smoothed
@@ -1965,8 +2043,9 @@ icon beside the clock, and the voice SAPI's; on macOS its panels, notices and vo
 notify-send, and spd-say or espeak-ng, if they are there. On UWP and the Xbox One they are its pickers, its toasts and
 its voice. Pad batteries are told for Xbox pads on Windows and on UWP, and the triggers' motors turn there only. UWP
 puts a game to sleep when it is left, and onSleep is the last chance to write: the engine writes its settings and saves
-straight after it. While something is typed into there without a pad, the system's own keyboard is shown. The
-**Desktop** showcase tries each, as its cards are pressed.
+straight after it. While something is typed into there without a pad, the system's own keyboard is shown, and the page
+moves up while what is typed into would be under it. `System::keepAwake` keeps the screen on, and so does a film playing,
+anywhere. The **Desktop** showcase tries each, as its cards are pressed.
 
 `System` is the same on every machine:
 
@@ -2029,14 +2108,21 @@ Only machines on the same network are answered. FTP hides nothing from them, so 
 Any drive's files, by the system's own handles:
 
 ```cpp
-XboxFile@ f = Xbox::open("E:\\UDATA\\notes.txt", true);   // to write: made if it isn't there
+Xbox::File@ f = Xbox::open("E:\\UDATA\\notes.txt", true);   // to write: made if it isn't there
 f.seek(f.size);
 f.write("another line\n");
 f.close();
 string all = Xbox::open("E:\\UDATA\\notes.txt").read(65536);
 Xbox::makeFolder("E:\\Backups");  Xbox::rename(from, to);  Xbox::remove(path);  Xbox::removeFolder(path);
 bool there = Xbox::exists(path);  uint64 bytes = Xbox::fileSize(path);
+f.flush();                                           // what was written goes to the disk now: before a save is "done"
+array<int>@ when = Xbox::fileTime(path);             // last written, universal time; 0 made, 2 last read
+Xbox::setFileTime(path, 1, 2026, 12, 2, 21, 0, 0);
+uint attributes = Xbox::attributes(path);            // 1 read-only, 2 hidden, 4 system, 16 a folder, 32 archive
+Xbox::setAttributes(path, attributes | 1);
 ```
+
+FATX keeps times from 2000 on, to two seconds; an earlier one isn't set.
 
 More drives: `Xbox::mount("H", "\\Device\\Harddisk0\\Partition8")` gives a partition, or a second disk, a letter, and it is
 then a drive like any other; `unmount` takes it away. Memory units are mounted by the system: `Xbox::memoryUnits` has a bit for
@@ -2046,18 +2132,18 @@ lets it go before it is taken out.
 A whole disk as sectors, through the system's disk driver, and what is on it, in script: `#include "engine:disk.as"`.
 
 ```cpp
-XboxDisk@ disk = Xbox::disk(0);                     // sectors of the size the disk says: 512 for a hard disk
+Xbox::Disk@ disk = Xbox::disk(0);                     // sectors of the size the disk says: 512 for a hard disk
 string first = disk.read(0);
 array<XboxPartition@>@ parts = xboxPartitions(disk);   // as the system has them
 FatxInfo@ fatx = fatxInfo(disk, parts[0]);          // null if it isn't FATX
-string model = Xbox::text(XboxDiskModel);           // and XboxDiskSerial, as the system read them
+string model = Xbox::text(Xbox::Text::DiskModel);   // and DiskSerial, as the system read them
 ```
 
 On the console's own disk, `xboxPartitions` asks the system where each partition is (`Xbox::partition`), as its firmware
 set them up: some firmware keeps a table at the start of the disk, and some, as Cerbios does, decides by its own settings,
 leaving none there. `xboxPartitionsOnDisk` reads only what the disk says: its table, or the usual seven.
 
-`XboxDisk(bytes, sectorSize)` is a picture of a disk in memory, on any machine: what the library reads on the console it reads
+`Xbox::Disk(bytes, sectorSize)` is a picture of a disk in memory, on any machine: what the library reads on the console it reads
 there too, for tools and for tests. `engine:ata.as` asks a drive itself, by its registers over the ports: `ataIdentify()` its
 model, size and whether it is locked, `ataHealth()` and `ataTemperature()` its SMART, `ataStandby()` and `ataPowerMode()`.
 
@@ -2067,10 +2153,16 @@ Ports and memory, as the console maps them:
 uint id = Xbox::portIn(0xEE);                       // ports of 1, 2 or 4 bytes; portOut to write
 uint word = Xbox::peek(0xFF000000);                 // memory: the flash from 0xFF000000; poke to write
 string flash = Xbox::peekBytes(0xFF000000, 1048576);
+if (Xbox::readable(address, 4)) ...                 // and writable: whether it is mapped, to read or to write
+uint at = Xbox::mapPhysical(0xFED00000, 4096);       // physical memory or a chip's registers, uncached, for peek and poke
+Xbox::unmapPhysical(at, 4096);
+uint physical = Xbox::physicalOf(at);
 ```
 
-None of these check anything: they do what they are asked, on drive C, the disk's first sectors, the flash, the settings
-and the SMBus alike. What could stop a console starting is the game's or tool's to ask about first, in its own words.
+An address that isn't mapped would stop the console, so `peek` gives 0 for it, `poke` writes nothing and says false, and
+`peekBytes` stops where the mapping does. That is all they check: they do what they are asked, on drive C, the disk's first
+sectors, the flash, the settings and the SMBus alike. What could stop a console starting is the game's or tool's to ask about
+first, in its own words.
 
 ### The original Xbox's settings, and what it is
 
@@ -2106,6 +2198,26 @@ setXboxVideoMode(xboxVideoModes()[1]);              // those the dashboard allow
 these are made of. Sound follows the dashboard's own speaker setting, as DirectSound does by itself. The **Console** showcase
 reads all of this and changes nothing.
 
+What the kernel itself has, as the 360 says it too:
+
+```cpp
+array<string>@ devices = Xbox::devices();           // "Harddisk0", "CdRom0", "MU_0"...
+array<string>@ letters = Xbox::drives();            // the letters the kernel links, whoever mounted them
+string where = Xbox::mounted("Z");                  // "\\Device\\Harddisk0\\Partition4"
+string label, system;
+uint serial;
+Xbox::volume("E", label, serial, system);           // "FATX"; "GDFX" for a game disc
+uint64 free = Xbox::memory(Xbox::Memory::Free);     // and Total, Committed, Reserved, Pool, Stacks, Images, Cache
+uint64 on = Xbox::uptime;                           // milliseconds; and Xbox::threads, Xbox::handles
+Xbox::setFileCache(1024);                           // kilobytes of files kept; Xbox::fileCache says
+uint kept = Xbox::keepMemory(65536);                // stays when another title is launched
+Xbox::launch("E:\\Games\\Next\\default.xbe", formatUInt(Xbox::physicalOf(kept)));   // which maps it with mapPhysical
+```
+
+`Xbox::setScratch(bits)` sets the system controller's scratch bits, raw, which the firmware reads when it starts again, and
+`Xbox::secureTrayEject()` makes opening the tray restart the console. These were tried in xemu; memory kept across a
+launch has been read back through its physical address there, though not yet from another title.
+
 `Xbox::portSteps` runs a list of port reads, writes and waits as one, with the disk's interrupt held off, so that the system's
 own driver doesn't come between them: `engine:ata.as` is made of them. Talking to a drive this way goes round the driver all the
 same, so a command can arrive while the driver has one under way, which it then has to give up and try again: the **Disks**
@@ -2115,18 +2227,49 @@ console.
 ### The Xbox 360
 
 `Xbox360` has the 360's own: its temperatures, tray and ring of light, as before, and now its drives, players, pads and
-the system's boxes. Drives are mounted by name, and then their files are those of `XboxFile`, as on the original:
+the system's boxes. Drives are mounted by name, and then their files are as on the original, in `Xbox360::File`, with the
+same flushing, times and attributes:
 
 ```cpp
 Xbox360::mount("hdd", "\\Device\\Harddisk0\\Partition1");     // "usb0" for "\\Device\\Mass0"
 uint free = Xbox360::driveFree("hdd");
 array<string>@ folders = Xbox360::folders("hdd:\\");
-XboxFile@ f = Xbox360::open("hdd:\\Notes\\a.txt", true);
+Xbox360::File@ f = Xbox360::open("hdd:\\Notes\\a.txt", true);
 if (Xbox360::guideOpen) pause();                    // the system's guide is over the game
 if (Xbox360::playerMusic) music.volume = 0;         // the player's own music, from the guide
 string name = Xbox360::playerName(1);               // and signedIn, playerId, playerPicture: players 0 to 3
 int kind = Xbox360::padKind(0);                     // 1 a controller, 2 a wheel, 6 a guitar, 8 drums
 ```
+
+The 360's FATX keeps only one attribute, hidden: read-only, system and archive are taken and then lost.
+
+Its memory is looked at as the original's is, with `Xbox360::peek`, `poke`, `peekBytes`, `readable`, `writable` and
+`physicalOf`, in what the 360 maps for a title. Physical memory can't be mapped there: the hypervisor keeps it.
+
+The console says what it is, what it is set to and what it has, as the original does:
+
+```cpp
+string cable = Xbox360::text(Xbox360::Text::Cable);   // and Kernel, Region, Language, Video, Player, Ethernet, Graphics, Hardware
+string language = Xbox360::setting(3, 9);           // a setting, raw, by the kernel's category and number
+array<int>@ now = Xbox360::universalTime();         // and setClock(year, month, day, hour, minute, second)
+uint64 free = Xbox360::memory(Xbox360::Memory::Free);   // and Total, Physical, Virtual, Pool, Stacks, Images, Cache
+uint64 on = Xbox360::uptime;                        // milliseconds since it was turned on
+Xbox360::launch("game:\\Other\\default.xex", data);   // the other title finds data in Xbox360::launchData
+array<string>@ devices = Xbox360::devices();        // "Harddisk0", "Mass0", "CdRom0"...: what mount takes
+array<string>@ drives = Xbox360::drives();          // the title's drives by name; mounted(name) says where each goes
+string label, system;
+uint serial;
+Xbox360::volume("game", label, serial, system);     // "FATX"; "STFS" for a save package
+Xbox360::Disk@ disk = Xbox360::disk(0);             // the hard disk as sectors; 1 to 3 USB storage
+```
+
+The settings that are secrets aren't given: the reset key, Live's credentials, the parental code and its hint, and the
+media centre's keys. The console's serial number is kept with its keys, so there is none. All of this has been read on a
+360 development kit, and launching with data tried there; setting the clock and USB disks haven't been yet.
+
+What only one console has is in its own namespace, types too (`Xbox::Disk`, `Xbox::PortStep`, `Xbox::Text`); what both have
+is in each (`Xbox::File` and `Xbox360::File`, `Xbox::Tray` and `Xbox360::Tray`). Values are written with their type, as
+`Xbox::Text::Kernel` or `Xbox360::Tray::Open`.
 
 The system's own boxes go on while the game does: one is started, and then `asked` says when it is done.
 
@@ -2152,11 +2295,32 @@ Xbox360::showAvatar(0, 40, 40, 200, 400);           // player 1's avatar, by the
 Xbox360::animateAvatar(0, 8);                       // waving, one of the system's own
 if (Xbox360::startVoice())                          // chat voice through headsets
     send(Xbox360::xuid(0), Xbox360::voiceData(0));  // what was said, to send; the other console calls hearVoice(xuid, data)
+bool wireless = (Xbox360::padFlags(0) & 0x2) != 0;  // and 0x4 a headset port, 0x8 a chatpad's
+bool caps = (Xbox360::keyLocks & 1) != 0;           // the chatpad's caps lock; 2 num lock
+Xbox360::screenSaver = false;                       // while a film plays, or a dance game is danced
+uint speakers = Xbox360::speakers;                  // 0x10001: surround, and Dolby Digital
 ```
 
+The Xbox Live Vision camera sends frames, takes stills, and is set up raw:
+
+```cpp
+if (Xbox360::cameraState == 2 && Xbox360::startCamera(320, 240))
+    ...
+Pixels@ frame = Xbox360::cameraFrame();             // each update: the newest, or null
+Pixels@ still = Xbox360::cameraSnapshot(1280, 960);
+Xbox360::setCameraSetting(102, 40);                 // by the SDK's id: 102 brightness, 103 contrast...
+Xbox360::cameraView(2, 100, 0);                     // twice as near, looking right of the middle
+```
+
+Pad flags and speakers have been read on a 360 development kit. Its camera library starts there, but no camera has been
+plugged in yet, nor a chatpad. A pad's battery, the voice-chat ducker and turning the picture off have no call in the
+SDK, only kernel entries no header describes, so they're left out.
+
 An XMV or WMV film is opened as any other, with `Assets::video`, and its own player draws each frame into the picture;
-its sound goes out by itself. Avatars, chat voice and those films are written to the SDK and its samples but haven't been
-seen working on a console: in Xenia, avatars and voice are left out, and a film stops after its first frames.
+its sound goes out by itself. Films play on a 360 development kit, 1280 by 720 at 24 a second, as does the system's
+keyboard; in Xenia a film stops after its first frames. A signed-in player's name, xuid, gamer pictures (64 by 64 and
+32 by 32) and avatar show on a 360 development kit; Xenia leaves them out. Chat voice also needs a headset, and Kinect
+its sensor, and neither has been tried on a console yet.
 
 `Xbox360::smc(request)` sends sixteen bytes to the system controller and gives back its sixteen, checking nothing. The
 network is the same as everywhere else's on the 360 too. The **Xbox 360** showcase reads all of this, and shows the keyboard

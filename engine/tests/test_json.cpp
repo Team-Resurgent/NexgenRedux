@@ -90,6 +90,28 @@ NX_TEST(jsonPartsAreCopiedAndKept)
     NX_EXPECT(!at->setCopy(*other.v));
 }
 
+NX_TEST(jsonTooDeepIsAnErrorNotCutOff)
+{
+    // As deep as may be (the innermost at kJsonMaxDepth) comes back whole; one more is refused.
+    const std::string deep = std::string(kJsonMaxDepth + 1, '[') + std::string(kJsonMaxDepth + 1, ']');
+    const std::string deeper = std::string(kJsonMaxDepth + 2, '[') + std::string(kJsonMaxDepth + 2, ']');
+    Held j;
+    NX_EXPECT(j.parse(deep.c_str()) && j->write(true) == deep);
+    std::string error;
+    NX_EXPECT(!j->parse(deeper.data(), deeper.size(), error) && error.find("nested too deeply") != std::string::npos && j->type() == JsonValue::Type::Null);
+    // Into a part, it may not go deeper than it could from the top: refused, not left out.
+    JsonValue* inside = j->put("x");
+    NX_EXPECT(!inside->parse(deep.data(), deep.size(), error) && inside->type() == JsonValue::Type::Null && !error.empty());
+    NX_EXPECT(inside->parse("[[1]]", 5, error) && j->write(true) == "{\"x\": [[1]]}");
+    // Written one way everywhere: what must be escaped is, and it reads back the same.
+    const std::string text("a\"\\\n\t\x01" "b", 7);
+    std::string quoted;
+    jsonQuote(quoted, text);
+    NX_EXPECT(quoted == "\"a\\\"\\\\\\n\\t\\u0001b\"");
+    Held back;
+    NX_EXPECT(back.parse(quoted.c_str()) && back->text() == text);
+}
+
 NX_TEST(scriptsHaveJson)
 {
     Rig r;
@@ -226,7 +248,7 @@ NX_TEST(scriptsReadXboxDisks)
             void onEnter()
             {
                 // A picture of a disk, its own table written, read back, and its copy in the last sector.
-                XboxDisk image(diskZeros(64 * 512));
+                Xbox::Disk image(diskZeros(64 * 512));
                 check(image.isImage && image.sectors == 64 && image.sectorSize == 512 && image.read(63).length() == 512 && image.read(64) == "" && image.read(60, 8) == "");
                 array<XboxPartition@> mine = { XboxPartition("XBOX DATA E", 1, 4, 20), XboxPartition("DRIVE F", 6, 30, 30) };
                 check(xboxPartitions(image).length() == 0);   // too small to be one, without a table
@@ -251,7 +273,7 @@ NX_TEST(scriptsReadXboxDisks)
                 check(fatxPutRightClusters(image, back[1], 65536) && fatxInfo(image, back[1]).sectorsPerCluster == 128 && !fatxPutRightClusters(image, back[1], 65536));
                 check(fatxInfo(image, back[0]) is null && image.image.length() == 64 * 512);
                 // A disc's sectors of 2 KB: read and written whole, but no Xbox partitions on it.
-                XboxDisk disc(diskZeros(8 * 2048), 2048);
+                Xbox::Disk disc(diskZeros(8 * 2048), 2048);
                 check(disc.sectorSize == 2048 && disc.sectors == 8 && disc.read(7).length() == 2048 && !disc.write(0, diskZeros(512)) && disc.write(1, diskZeros(4096)));
                 check(xboxPartitions(disc).length() == 0 && !writeXboxPartitions(disc, mine));
                 // Not an Xbox: nothing to open, no disk, and the drive commands answer nothing.

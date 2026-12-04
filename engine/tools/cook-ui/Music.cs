@@ -168,12 +168,14 @@ public sealed class Song
 
     static int Le16(byte[] f, int at) => at + 2 <= f.Length ? f[at] | f[at + 1] << 8 : 0;
     static int Le32(byte[] f, int at) => at + 4 <= f.Length ? f[at] | f[at + 1] << 8 | f[at + 2] << 16 | f[at + 3] << 24 : 0;
+    // A length or place: read unsigned, so never below 0, and no more than `most`, past which it would only run off the end.
+    static int Size32(byte[] f, int at, int most) => (int)Math.Min((uint)Le32(f, at), (uint)Math.Max(0, most));
 
     static Song ReadXm(byte[] f)
     {
         var s = new Song();
         Array.Copy(f, 17, s.TitleBytes, 0, 20);
-        int header = Le32(f, 60);
+        int header = Size32(f, 60, f.Length);
         s.SongLength = Math.Clamp(Le16(f, 64), 1, 256);
         s.Restart = Le16(f, 66);
         s.Channels = Le16(f, 68);
@@ -188,8 +190,8 @@ public sealed class Song
         for (int p = 0; p < patterns; p++)
         {
             if (at + 9 > f.Length) throw new InvalidDataException("Its patterns are cut short.");
-            int length = Le32(f, at), rows = Math.Clamp(Le16(f, at + 5), 1, MostRows), packed = Le16(f, at + 7);
-            at += length;
+            int length = Size32(f, at, f.Length), rows = Math.Clamp(Le16(f, at + 5), 1, MostRows), packed = Le16(f, at + 7);
+            at = Math.Min(f.Length, at + length);
             var cells = EmptyPattern(s.Channels, rows);
             int end = Math.Min(f.Length, at + packed);
             for (int i = 0; i < rows * s.Channels && at < end; i++)
@@ -215,24 +217,24 @@ public sealed class Song
         {
             if (at + 29 > f.Length) break;
             SongSample m = s.Samples[i];
-            int size = Le32(f, at), count = Le16(f, at + 27);
+            int size = Size32(f, at, f.Length), count = Le16(f, at + 27);
             Array.Copy(f, at + 4, m.Name, 0, 22);
             int sampleHeader = 40;
             if (count > 0)
             {
-                sampleHeader = Le32(f, at + 29);
-                m.Header = f[(at + 29)..Math.Min(f.Length, at + size)];
+                sampleHeader = Size32(f, at + 29, f.Length);
+                m.Header = f[(at + 29)..Math.Max(at + 29, Math.Min(f.Length, at + size))];
             }
-            at += size;
+            at = Math.Min(f.Length, at + size);
             var heads = new List<byte[]>();
-            for (int k = 0; k < count; k++, at += sampleHeader)
+            for (int k = 0; k < count; k++, at = Math.Min(f.Length, at + sampleHeader))
                 heads.Add(f[Math.Min(f.Length, at)..Math.Min(f.Length, at + sampleHeader)]);
             for (int k = 0; k < count; k++)
             {
                 byte[] h = heads[k];
-                int bytes = Le32(h, 0);
+                int bytes = Size32(h, 0, f.Length);
                 byte[] raw = f[Math.Min(f.Length, at)..Math.Min(f.Length, at + bytes)];
-                at += bytes;
+                at = Math.Min(f.Length, at + bytes);
                 if (k > 0)
                 {
                     m.More.Add((h, raw));
@@ -257,8 +259,8 @@ public sealed class Song
                 }
                 m.Data = data;
                 int type = h.Length > 14 ? h[14] & 3 : 0;
-                m.LoopStart = Math.Min(data.Length, Le32(h, 4) / unit);
-                m.LoopLength = type == 0 ? 0 : Math.Min(data.Length - m.LoopStart, Le32(h, 8) / unit);
+                m.LoopStart = Math.Min(data.Length, Size32(h, 4, int.MaxValue) / unit);
+                m.LoopLength = type == 0 ? 0 : Math.Min(data.Length - m.LoopStart, Size32(h, 8, int.MaxValue) / unit);
                 m.PingPong = type == 2;
                 m.Volume = h.Length > 12 ? Math.Min(64, (int)h[12]) : 64;
                 m.FineTune = h.Length > 13 ? (sbyte)h[13] : 0;

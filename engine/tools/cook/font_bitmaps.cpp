@@ -3,6 +3,8 @@
 // pixels, in line units like outlines, so they merge with outline fonts and are written as SSFN bitmaps, or as pixel
 // maps where they have colour.
 #include "tools/cook/font.h"
+#include "base/endian.h"
+#include "base/utf8.h"
 
 #include "assets/decode.h"
 
@@ -14,14 +16,15 @@
 
 namespace fs = std::filesystem;
 
+using nx::readU16;
+using nx::readU32;
+using nx::utf8Next;
+
 namespace cookfont
 {
     namespace
     {
         constexpr u32 kWhite = 0xFFFFFFFFu;
-
-        u16 le16(const u8* p) { return static_cast<u16>(p[0] | (p[1] << 8)); }
-        u32 le32(const u8* p) { return p[0] | (static_cast<u32>(p[1]) << 8) | (static_cast<u32>(p[2]) << 16) | (static_cast<u32>(p[3]) << 24); }
 
         bool hasExtension(const fs::path& path, const char* extension)
         {
@@ -98,16 +101,6 @@ namespace cookfont
         {
             const std::string v = field(line, key);
             return v.empty() ? otherwise : atoi(v.c_str());
-        }
-
-        u32 utf8Next(const char*& p)
-        {
-            const u8 c = static_cast<u8>(*p++);
-            if (c < 0x80) return c;
-            const u32 extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
-            u32 code = c & (0x3F >> extra);
-            for (u32 i = 0; i < extra && (static_cast<u8>(*p) & 0xC0) == 0x80; i++) code = (code << 6) | (static_cast<u8>(*p++) & 0x3F);
-            return code;
         }
 
         // A glyph for the font, if it is wanted and no font before has it.
@@ -236,12 +229,17 @@ namespace cookfont
             const bool two = file[0] == 0x72;
             if (two)
             {
-                start = le32(&file[8]);
-                table = (le32(&file[12]) & 1) != 0;
-                count = le32(&file[16]);
-                size = le32(&file[20]);
-                height = le32(&file[24]);
-                width = le32(&file[28]);
+                if (file.size() < 32)
+                {
+                    why = "a broken PSF font";
+                    return false;
+                }
+                start = readU32(&file[8]);
+                table = (readU32(&file[12]) & 1) != 0;
+                count = readU32(&file[16]);
+                size = readU32(&file[20]);
+                height = readU32(&file[24]);
+                width = readU32(&file[28]);
             }
             else
             {
@@ -251,7 +249,8 @@ namespace cookfont
                 size = height = file[3];
                 width = 8;
             }
-            const u32 pitch = (width + 7) / 8;
+            // In 64 bits: a width or height near 4 billion must not wrap round to something that looks small.
+            const u64 pitch = (static_cast<u64>(width) + 7) / 8;
             if (width == 0 || height == 0 || size < pitch * height || static_cast<u64>(start) + static_cast<u64>(count) * size > file.size())
             {
                 why = "a broken PSF font";
@@ -275,7 +274,11 @@ namespace cookfont
                     while (at < file.size() && file[at] != 0xFF)
                     {
                         if (file[at] == 0xFE) { sequence = true; at++; continue; }
-                        const char* p = reinterpret_cast<const char*>(&file[at]);
+                        // The last few bytes are read from a copy, so that a character cut short at the end reads no further.
+                        char tail[4] = {};
+                        const size_t left = file.size() - at;
+                        if (left < sizeof(tail)) memcpy(tail, &file[at], left);
+                        const char* p = left < sizeof(tail) ? tail : reinterpret_cast<const char*>(&file[at]);
                         const char* q = p;
                         const u32 c = utf8Next(q);
                         at += static_cast<size_t>(q - p);
@@ -285,9 +288,9 @@ namespace cookfont
                 }
                 else
                 {
-                    while (at + 1 < file.size() && le16(&file[at]) != 0xFFFF)
+                    while (at + 1 < file.size() && readU16(&file[at]) != 0xFFFF)
                     {
-                        const u16 c = le16(&file[at]);
+                        const u16 c = readU16(&file[at]);
                         at += 2;
                         if (c == 0xFFFE) sequence = true;
                         else if (!sequence) codes[i].push_back(c);
@@ -301,7 +304,7 @@ namespace cookfont
                 {
                     Glyph g;
                     g.advance = static_cast<float>(width) * unit;
-                    Bitmap b = bitsToBitmap(&file[start + static_cast<size_t>(i) * size], width, height, pitch, unit, 0, above * unit);
+                    Bitmap b = bitsToBitmap(&file[start + static_cast<size_t>(i) * size], width, height, static_cast<u32>(pitch), unit, 0, above * unit);
                     if (!empty(b)) g.bitmaps.push_back(std::move(b));
                     give(font, choice, code, std::move(g), added);
                 }
@@ -501,14 +504,14 @@ namespace cookfont
                 why = "a broken Windows font";
                 return false;
             }
-            const u16 version = le16(f);
-            if ((version != 0x200 && version != 0x300) || (le16(f + 66) & 1))
+            const u16 version = readU16(f);
+            if ((version != 0x200 && version != 0x300) || (readU16(f + 66) & 1))
             {
                 why = "a Windows font of vectors, or of a kind that isn't read";
                 return false;
             }
-            const u32 ascent = le16(f + 74), height = le16(f + 88), first = f[95], last = f[96], charset = f[85];
-            if (const u32 face = le32(f + 105); face && face < size && font.names[1].empty())
+            const u32 ascent = readU16(f + 74), height = readU16(f + 88), first = f[95], last = f[96], charset = f[85];
+            if (const u32 face = readU32(f + 105); face && face < size && font.names[1].empty())
             {
                 font.names[1] = font.names[0] = std::string(reinterpret_cast<const char*>(f + face), strnlen(reinterpret_cast<const char*>(f + face), size - face));
             }
@@ -519,7 +522,7 @@ namespace cookfont
             {
                 const size_t at = table + (c - first) * entry;
                 if (at + entry > size) break;
-                const u32 width = le16(f + at), offset = version == 0x300 ? le32(f + at + 2) : le16(f + at + 2);
+                const u32 width = readU16(f + at), offset = version == 0x300 ? readU32(f + at + 2) : readU16(f + at + 2);
                 const u32 columns = (width + 7) / 8;
                 if (offset + static_cast<size_t>(columns) * height > size) continue;
                 // Stored a column of eight pixels' width at a time, each row of it a byte.
@@ -544,20 +547,20 @@ namespace cookfont
         {
             std::vector<std::pair<size_t, size_t>> out;
             if (file.size() < 64 || file[0] != 'M' || file[1] != 'Z') return out;
-            const size_t ne = le32(&file[0x3C]);
+            const size_t ne = readU32(&file[0x3C]);
             if (ne + 0x40 > file.size() || file[ne] != 'N' || file[ne + 1] != 'E') return out;
-            size_t at = ne + le16(&file[ne + 0x24]);
+            size_t at = ne + readU16(&file[ne + 0x24]);
             if (at + 2 > file.size()) return out;
-            const u32 shift = le16(&file[at]);
+            const u32 shift = readU16(&file[at]);
             at += 2;
             while (at + 8 <= file.size())
             {
-                const u16 type = le16(&file[at]), count = le16(&file[at + 2]);
+                const u16 type = readU16(&file[at]), count = readU16(&file[at + 2]);
                 if (type == 0) break;
                 at += 8;
                 for (u32 i = 0; i < count && at + 12 <= file.size(); i++, at += 12)
                 {
-                    const size_t offset = static_cast<size_t>(le16(&file[at])) << shift, length = static_cast<size_t>(le16(&file[at + 2])) << shift;
+                    const size_t offset = static_cast<size_t>(readU16(&file[at])) << shift, length = static_cast<size_t>(readU16(&file[at + 2])) << shift;
                     if (type == 0x8008 && offset + length <= file.size()) out.push_back({ offset, length });
                 }
             }
@@ -566,7 +569,7 @@ namespace cookfont
 
         bool isWindowsFnt(const Bytes& file)
         {
-            return file.size() >= 118 && (le16(file.data()) == 0x200 || le16(file.data()) == 0x300) && le32(&file[2]) <= file.size() + 16;
+            return file.size() >= 118 && (readU16(file.data()) == 0x200 || readU16(file.data()) == 0x300) && readU32(&file[2]) <= file.size() + 16;
         }
     }
 

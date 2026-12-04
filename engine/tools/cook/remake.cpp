@@ -3,6 +3,7 @@
 // bits gone, its loop a whole number of its waves, and, if asked, harmonics above what its old rate could hold, falling
 // away as its own do. One that doesn't hold a note (a drum, a noise, speech) is only brought to the higher rate, smoothly.
 #include "audio/audio.h"
+#include "tools/cook/wav.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -129,20 +130,8 @@ namespace
 
     bool writeWav(const std::string& path, const std::vector<double>& x, int rate, double scale)
     {
-        std::string b = "RIFF";
+        std::string b = wavHeader(1, static_cast<unsigned>(rate), x.size());
         auto put = [&](unsigned v, int bytes) { for (int k = 0; k < bytes; k++) b += static_cast<char>((v >> (8 * k)) & 0xff); };
-        const unsigned data = static_cast<unsigned>(x.size() * 2);
-        put(36 + data, 4);
-        b += "WAVEfmt ";
-        put(16, 4);
-        put(1, 2);
-        put(1, 2);
-        put(static_cast<unsigned>(rate), 4);
-        put(static_cast<unsigned>(rate) * 2, 4);
-        put(2, 2);
-        put(16, 2);
-        b += "data";
-        put(data, 4);
         for (double v : x)
         {
             const double s = std::clamp(v * scale, -1.0, 1.0) * 32767.0;

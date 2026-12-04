@@ -6,36 +6,41 @@
 
 namespace nx
 {
+    void jsonQuote(std::string& out, const std::string& text)
+    {
+        static const char digits[] = "0123456789abcdef";
+        out += '"';
+        // What needs nothing done goes on in runs.
+        const char* run = text.data();
+        const char* const end = run + text.size();
+        for (const char* p = run; p != end; p++)
+        {
+            const u8 c = static_cast<u8>(*p);
+            if (c >= 0x20 && c != '"' && c != '\\')
+            {
+                continue;
+            }
+            out.append(run, p);
+            run = p + 1;
+            switch (c)
+            {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                out += "\\u00";
+                out += digits[c >> 4];
+                out += digits[c & 15];
+            }
+        }
+        out.append(run, end);
+        out += '"';
+    }
+
     namespace
     {
-        void quote(std::string& out, const std::string& text)
-        {
-            out += '"';
-            for (const char c : text)
-            {
-                switch (c)
-                {
-                case '"': out += "\\\""; break;
-                case '\\': out += "\\\\"; break;
-                case '\n': out += "\\n"; break;
-                case '\r': out += "\\r"; break;
-                case '\t': out += "\\t"; break;
-                default:
-                    if (static_cast<unsigned char>(c) < 0x20)
-                    {
-                        char code[8];
-                        snprintf(code, sizeof(code), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
-                        out += code;
-                    }
-                    else
-                    {
-                        out += c;
-                    }
-                }
-            }
-            out += '"';
-        }
-
         void putNumber(std::string& out, double number)
         {
             char text[40];
@@ -92,12 +97,16 @@ namespace nx
             error = "line " + std::to_string(tree.errorLine()) + ": " + tree.error();
             return false;
         }
+        if (!read(tree.root()))
+        {
+            error = "nested too deeply, or no memory";
+            return false;
+        }
         error.clear();
-        read(tree.root());
         return true;
     }
 
-    void JsonValue::read(JsonTree::Value from)
+    bool JsonValue::read(JsonTree::Value from)
     {
         clear();
         m_type = from.type();
@@ -112,15 +121,16 @@ namespace nx
             for (JsonTree::Value v = from.first(); v.exists(); v = v.next())
             {
                 JsonValue* child = append(v.key());
-                if (child == nullptr)
+                if (child == nullptr || !child->read(v))
                 {
-                    break;
+                    clear();
+                    return false;
                 }
-                child->read(v);
             }
             break;
         case Type::Null: break;
         }
+        return true;
     }
 
     JsonValue* JsonValue::append(const std::string& key)
@@ -304,7 +314,7 @@ namespace nx
         case Type::Null: out += "null"; return;
         case Type::Bool: out += m_number != 0 ? "true" : "false"; return;
         case Type::Number: putNumber(out, m_number); return;
-        case Type::String: quote(out, m_text); return;
+        case Type::String: jsonQuote(out, m_text); return;
         default: break;
         }
         const bool object = m_type == Type::Object;
@@ -323,7 +333,7 @@ namespace nx
             }
             if (object)
             {
-                quote(out, m_items[i].key);
+                jsonQuote(out, m_items[i].key);
                 out += ": ";
             }
             m_items[i].value->writeTo(out, indent + 1, oneLine);

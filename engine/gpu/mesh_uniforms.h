@@ -109,6 +109,30 @@ namespace nx::gpu
         u.rayMore[2] = v.rayOcclusion;
     }
 
+    // What effects are told of a view (see EffectUniforms): the projection's scales across and up, and what turns depth
+    // into distance; which way is up as the camera sees it, and how far it sees; where the sun is, 0 to 1 across the
+    // view, and 1 if it is in front of the camera.
+    inline void fillScene(const View& view, float (&out)[12])
+    {
+        const Mat4& p = view.projection;
+        out[0] = p.m[0];
+        out[1] = p.m[5];
+        out[2] = p.m[10];
+        out[3] = p.m[14];
+        // Up and the sun, as the camera sees them: right, up and away.
+        const Vec3 up = view.view.transformDirection({ 0, 1, 0 });
+        out[4] = up.x;
+        out[5] = up.y;
+        out[6] = -up.z;
+        out[7] = p.m[10] + 1 != 0 ? p.m[14] / (1 + p.m[10]) : 1e6f;
+        const Vec3 sun = view.view.transformDirection(view.sunDirection);
+        const float ahead = -sun.z;
+        out[8] = ahead > 1e-4f ? 0.5f + 0.5f * sun.x * p.m[0] / ahead : 0.5f;
+        out[9] = ahead > 1e-4f ? 0.5f - 0.5f * sun.y * p.m[5] / ahead : 0.5f;
+        out[10] = ahead > 1e-4f ? 1.0f : 0.0f;
+        out[11] = 0;
+    }
+
     // The mips of a sky picture so big, for how rough a reflection of it is.
     inline float mipsOf(u32 width, u32 height)
     {

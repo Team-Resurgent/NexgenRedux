@@ -1,4 +1,5 @@
 #include "gpu/gpu.h"
+#include "gpu/common.h"
 
 #include <string.h>
 
@@ -196,7 +197,7 @@ namespace nx::gpu
                 const NullBuffer* buffer = m_buffers.get(draw.vertices);
                 const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
                 if ((draw.vertices && buffer == nullptr) || m_pipelines.get(draw.pipeline) == nullptr ||
-                    (draw.texture && m_textures.get(draw.texture) == nullptr) || draw.first > available || draw.count > available - draw.first)
+                    (draw.texture && m_textures.get(draw.texture) == nullptr) || !drawFits(draw, available))
                 {
                     m_current.rejected++;
                     return;
@@ -247,8 +248,8 @@ namespace nx::gpu
             {
                 NX_ASSERT(m_inFrame && (m_viewing || m_shadows));
                 const NullMesh* m = m_meshes.get(draw.mesh);
-                const u32 count = m && draw.count == 0 && draw.first <= m->indices ? m->indices - draw.first : draw.count;
-                if (m == nullptr || draw.first > m->indices || count > m->indices - draw.first || draw.lightCount > kMeshLights || (draw.texture && m_textures.get(draw.texture) == nullptr))
+                u32 count = 0;
+                if (m == nullptr || !meshDrawCount(draw, m->indices, count) || (draw.texture && m_textures.get(draw.texture) == nullptr))
                 {
                     m_current.rejected++;
                     return;
@@ -304,12 +305,7 @@ namespace nx::gpu
                 {
                     if (m_swarmSides[i] == 0)
                     {
-                        u32 side = 64;
-                        while (side * side < most && side < 1024)
-                        {
-                            side *= 2;
-                        }
-                        m_swarmSides[i] = side;
+                        m_swarmSides[i] = swarmSide(most);
                         handle.value = i + 1;
                         break;
                     }

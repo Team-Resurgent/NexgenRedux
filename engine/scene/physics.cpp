@@ -1,4 +1,6 @@
 #include "scene/world.h"
+#include "base/math.h"
+#include "scene/solver_common.h"
 
 #include <algorithm>
 #include <math.h>
@@ -24,11 +26,6 @@ namespace nx
         Vec2 cross(float s, Vec2 a)
         {
             return { -s * a.y, s * a.x };
-        }
-
-        float clampFloat(float v, float low, float high)
-        {
-            return v < low ? low : v > high ? high : v;
         }
 
         // A corner of a box, with the edges that met there.
@@ -1576,7 +1573,7 @@ namespace nx
             e.position = e.position + r.velocity * dt;
             e.rotation += b.spin * dt;
             // Nothing that can't be recovered from, whatever it was given.
-            if (!(fabsf(e.position.x) < 1e7f && fabsf(e.position.y) < 1e7f && fabsf(e.rotation) < 1e7f))
+            if (!solver::keepable(e.position, e.rotation))
             {
                 markDying(r.entity);
                 e.position = {};

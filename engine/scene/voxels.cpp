@@ -1,3 +1,6 @@
+#include "scene/voxels.h"
+#include "base/math.h"
+#include "scene/solver_common.h"
 #include "scene/space.h"
 
 #include <math.h>
@@ -15,8 +18,6 @@ namespace nx
         constexpr int kPad = kSide + 2;
         constexpr u32 kMostChunks = 64 * 16 * 64;
         constexpr float kDarker[4] = { 0.52f, 0.7f, 0.85f, 1.0f };
-
-        float clampFloat(float v, float low, float high) { return v < low ? low : v > high ? high : v; }
 
         float hashed(int x, int z, u32 seed)
         {
@@ -57,7 +58,7 @@ namespace nx
         }
     }
 
-    struct Space::VoxelChunk
+    struct Voxels::Chunk
     {
         u8 cells[kSide * kSide * kSide];
         gpu::Mesh mesh;
@@ -66,7 +67,7 @@ namespace nx
         bool changed;
     };
 
-    void Space::defaultVoxelColors()
+    void Voxels::defaultColors()
     {
         const gpu::Color kinds[][2] = {
             { { 0, 0, 0, 0 }, { 0, 0, 0, 0 } },
@@ -86,72 +87,71 @@ namespace nx
         for (u32 i = 0; i < 256; i++)
         {
             const u32 k = i < sizeof(kinds) / sizeof(kinds[0]) ? i : 3;
-            m_voxelTop[i] = kinds[k][0];
-            m_voxelSide[i] = kinds[k][1];
+            m_top[i] = kinds[k][0];
+            m_side[i] = kinds[k][1];
         }
     }
 
-    bool Space::makeVoxels(const Vec3& origin, u32 sizeX, u32 sizeY, u32 sizeZ, float cell)
+    bool Voxels::make(const Vec3& origin, u32 sizeX, u32 sizeY, u32 sizeZ, float cell)
     {
-        clearVoxels();
         const u32 cx = (sizeX + kSide - 1) / kSide, cy = (sizeY + kSide - 1) / kSide, cz = (sizeZ + kSide - 1) / kSide;
-        if (sizeX == 0 || sizeY == 0 || sizeZ == 0 || cx * cy * cz > kMostChunks || cx > 64 || cz > 64 || cy > 16 || !m_voxelChunks.reserve(cx * cy * cz))
+        if (sizeX == 0 || sizeY == 0 || sizeZ == 0 || cx * cy * cz > kMostChunks || cx > 64 || cz > 64 || cy > 16 || !m_chunks.reserve(cx * cy * cz))
         {
             return false;
         }
-        m_voxelChunks.resize(cx * cy * cz);
-        for (VoxelChunk*& c : m_voxelChunks)
+        m_chunks.resize(cx * cy * cz);
+        for (Chunk*& c : m_chunks)
         {
             c = nullptr;
         }
-        m_voxelOrigin = origin;
-        m_voxelSize[0] = static_cast<int>(sizeX);
-        m_voxelSize[1] = static_cast<int>(sizeY);
-        m_voxelSize[2] = static_cast<int>(sizeZ);
-        m_voxelChunkSide[0] = cx;
-        m_voxelChunkSide[1] = cy;
-        m_voxelChunkSide[2] = cz;
-        m_voxelCell = cell < 0.05f ? 0.05f : cell;
-        if (!m_voxelColorsSet)
+        m_origin = origin;
+        m_size[0] = static_cast<int>(sizeX);
+        m_size[1] = static_cast<int>(sizeY);
+        m_size[2] = static_cast<int>(sizeZ);
+        m_chunkSide[0] = cx;
+        m_chunkSide[1] = cy;
+        m_chunkSide[2] = cz;
+        m_cell = cell < 0.05f ? 0.05f : cell;
+        if (!m_colorsSet)
         {
-            defaultVoxelColors();
-            m_voxelColorsSet = true;
+            defaultColors();
+            m_colorsSet = true;
         }
-        m_landChanges++;
         return true;
     }
 
-    void Space::clearVoxels()
+    void Voxels::clear(gpu::Device* device)
     {
-        for (VoxelChunk*& c : m_voxelChunks)
+        for (Chunk*& c : m_chunks)
         {
             if (c)
             {
-                if (m_solids)
+                if (device)
                 {
-                    m_solids->device()->destroyMesh(c->mesh);
+                    device->destroyMesh(c->mesh);
                 }
                 destroy(c);
                 c = nullptr;
             }
         }
-        m_voxelChunks.clear();
-        m_voxelSize[0] = m_voxelSize[1] = m_voxelSize[2] = 0;
-        m_landChanges++;
+        m_chunks.clear();
+        m_pad.free();
+        m_mask.free();
+        m_size[0] = m_size[1] = m_size[2] = 0;
     }
 
-    void Space::setVoxelColor(u32 type, const gpu::Color& top, const gpu::Color& side)
+    void Voxels::setColor(u32 type, const gpu::Color& top, const gpu::Color& side)
     {
-        if (!m_voxelColorsSet)
+        if (!m_colorsSet)
         {
-            defaultVoxelColors();
-            m_voxelColorsSet = true;
+            defaultColors();
+            m_colorsSet = true;
         }
         if (type > 0 && type < 256)
         {
-            m_voxelTop[type] = top;
-            m_voxelSide[type] = side;
-            for (VoxelChunk* c : m_voxelChunks)
+            m_top[type] = top;
+            m_side[type] = side;
+            for (Chunk* c : m_chunks)
             {
                 if (c)
                 {
@@ -161,30 +161,30 @@ namespace nx
         }
     }
 
-    u8 Space::voxel(int x, int y, int z) const
+    u8 Voxels::voxel(int x, int y, int z) const
     {
-        if (x < 0 || y < 0 || z < 0 || x >= m_voxelSize[0] || y >= m_voxelSize[1] || z >= m_voxelSize[2])
+        if (x < 0 || y < 0 || z < 0 || x >= m_size[0] || y >= m_size[1] || z >= m_size[2])
         {
             return 0;
         }
-        const VoxelChunk* c = m_voxelChunks[(static_cast<u32>(z / kSide) * m_voxelChunkSide[1] + static_cast<u32>(y / kSide)) * m_voxelChunkSide[0] + static_cast<u32>(x / kSide)];
+        const Chunk* c = m_chunks[(static_cast<u32>(z / kSide) * m_chunkSide[1] + static_cast<u32>(y / kSide)) * m_chunkSide[0] + static_cast<u32>(x / kSide)];
         return c ? c->cells[((z % kSide) * kSide + (y % kSide)) * kSide + (x % kSide)] : 0;
     }
 
-    bool Space::putVoxel(int x, int y, int z, u8 type)
+    bool Voxels::put(int x, int y, int z, u8 type)
     {
-        if (x < 0 || y < 0 || z < 0 || x >= m_voxelSize[0] || y >= m_voxelSize[1] || z >= m_voxelSize[2])
+        if (x < 0 || y < 0 || z < 0 || x >= m_size[0] || y >= m_size[1] || z >= m_size[2])
         {
             return false;
         }
-        VoxelChunk*& c = m_voxelChunks[(static_cast<u32>(z / kSide) * m_voxelChunkSide[1] + static_cast<u32>(y / kSide)) * m_voxelChunkSide[0] + static_cast<u32>(x / kSide)];
+        Chunk*& c = m_chunks[(static_cast<u32>(z / kSide) * m_chunkSide[1] + static_cast<u32>(y / kSide)) * m_chunkSide[0] + static_cast<u32>(x / kSide)];
         if (c == nullptr)
         {
             if (type == 0)
             {
                 return false;
             }
-            c = create<VoxelChunk>(MemTag::Scene);
+            c = create<Chunk>(MemTag::Scene);
             if (c == nullptr)
             {
                 return false;
@@ -202,11 +202,16 @@ namespace nx
         c->solids += (type != 0) - (cell != 0);
         cell = type;
         c->changed = true;
+        // Emptied and never drawn, so nothing to take down: given back now. One with a mesh goes when it's next made.
+        if (c->solids == 0 && !c->mesh)
+        {
+            destroy(c);
+            c = nullptr;
+        }
         return true;
     }
 
-    // A change at the side of a chunk changes what can be seen of the one beside it too.
-    void Space::voxelsChanged(int fromX, int fromY, int fromZ, int toX, int toY, int toZ)
+    void Voxels::markChanged(int fromX, int fromY, int fromZ, int toX, int toY, int toZ)
     {
         const int low[3] = { fromX - 1, fromY - 1, fromZ - 1 }, high[3] = { toX + 1, toY + 1, toZ + 1 };
         int lowChunk[3], highChunk[3];
@@ -214,7 +219,7 @@ namespace nx
         {
             lowChunk[a] = low[a] < 0 ? 0 : low[a] / kSide;
             highChunk[a] = high[a] / kSide;
-            const int most = static_cast<int>(m_voxelChunkSide[a]) - 1;
+            const int most = static_cast<int>(m_chunkSide[a]) - 1;
             highChunk[a] = highChunk[a] > most ? most : highChunk[a];
         }
         for (int z = lowChunk[2]; z <= highChunk[2]; z++)
@@ -223,27 +228,26 @@ namespace nx
             {
                 for (int x = lowChunk[0]; x <= highChunk[0]; x++)
                 {
-                    if (VoxelChunk* c = m_voxelChunks[(static_cast<u32>(z) * m_voxelChunkSide[1] + static_cast<u32>(y)) * m_voxelChunkSide[0] + static_cast<u32>(x)])
+                    if (Chunk* c = m_chunks[(static_cast<u32>(z) * m_chunkSide[1] + static_cast<u32>(y)) * m_chunkSide[0] + static_cast<u32>(x)])
                     {
                         c->changed = true;
                     }
                 }
             }
         }
-        m_landChanges++;
     }
 
-    bool Space::setVoxel(int x, int y, int z, u32 type)
+    bool Voxels::set(int x, int y, int z, u32 type)
     {
-        if (!putVoxel(x, y, z, static_cast<u8>(type > 255 ? 255 : type)))
+        if (!put(x, y, z, static_cast<u8>(type > 255 ? 255 : type)))
         {
             return false;
         }
-        voxelsChanged(x, y, z, x, y, z);
+        markChanged(x, y, z, x, y, z);
         return true;
     }
 
-    u32 Space::fillVoxels(int x0, int y0, int z0, int x1, int y1, int z1, u32 type)
+    u32 Voxels::fill(int x0, int y0, int z0, int x1, int y1, int z1, u32 type)
     {
         const auto order = [](int& a, int& b, int most)
         {
@@ -256,9 +260,9 @@ namespace nx
             a = a < 0 ? 0 : a;
             b = b >= most ? most - 1 : b;
         };
-        order(x0, x1, m_voxelSize[0]);
-        order(y0, y1, m_voxelSize[1]);
-        order(z0, z1, m_voxelSize[2]);
+        order(x0, x1, m_size[0]);
+        order(y0, y1, m_size[1]);
+        order(z0, z1, m_size[2]);
         u32 changed = 0;
         for (int z = z0; z <= z1; z++)
         {
@@ -266,27 +270,34 @@ namespace nx
             {
                 for (int x = x0; x <= x1; x++)
                 {
-                    changed += putVoxel(x, y, z, static_cast<u8>(type > 255 ? 255 : type));
+                    changed += put(x, y, z, static_cast<u8>(type > 255 ? 255 : type));
                 }
             }
         }
         if (changed)
         {
-            voxelsChanged(x0, y0, z0, x1, y1, z1);
+            markChanged(x0, y0, z0, x1, y1, z1);
         }
         return changed;
     }
 
-    u32 Space::voxelBall(const Vec3& middle, float radius, u32 type)
+    u32 Voxels::ball(const Vec3& middle, float radius, u32 type)
     {
-        if (!hasVoxels())
+        if (!has())
         {
             return 0;
         }
-        const Vec3 at = (middle - m_voxelOrigin) * (1 / m_voxelCell);
-        const float r = radius / m_voxelCell;
-        const int x0 = static_cast<int>(floorf(at.x - r)), y0 = static_cast<int>(floorf(at.y - r)), z0 = static_cast<int>(floorf(at.z - r));
-        const int x1 = static_cast<int>(floorf(at.x + r)), y1 = static_cast<int>(floorf(at.y + r)), z1 = static_cast<int>(floorf(at.z + r));
+        const Vec3 at = (middle - m_origin) * (1 / m_cell);
+        const float r = radius / m_cell;
+        // Only within the grid, however large the ball, and nothing for what isn't a number (NaN fails every comparison).
+        if (!(r >= 0 && r < 1e9f && fabsf(at.x) < 1e9f && fabsf(at.y) < 1e9f && fabsf(at.z) < 1e9f))
+        {
+            return 0;
+        }
+        const auto from = [](float v) { return static_cast<int>(fmaxf(floorf(v), 0)); };
+        const auto to = [](float v, int most) { return static_cast<int>(fminf(floorf(v), static_cast<float>(most - 1))); };
+        const int x0 = from(at.x - r), y0 = from(at.y - r), z0 = from(at.z - r);
+        const int x1 = to(at.x + r, m_size[0]), y1 = to(at.y + r, m_size[1]), z1 = to(at.z + r, m_size[2]);
         u32 changed = 0;
         for (int z = z0; z <= z1; z++)
         {
@@ -297,30 +308,30 @@ namespace nx
                     const Vec3 d = Vec3(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f, static_cast<float>(z) + 0.5f) - at;
                     if (d.dot(d) <= r * r)
                     {
-                        changed += putVoxel(x, y, z, static_cast<u8>(type > 255 ? 255 : type));
+                        changed += put(x, y, z, static_cast<u8>(type > 255 ? 255 : type));
                     }
                 }
             }
         }
         if (changed)
         {
-            voxelsChanged(x0, y0, z0, x1, y1, z1);
+            markChanged(x0, y0, z0, x1, y1, z1);
         }
         return changed;
     }
 
-    void Space::voxelHills(u32 seed, float height, float roughness, int sea, float caves)
+    void Voxels::hills(u32 seed, float height, float roughness, int sea, float caves)
     {
-        if (!hasVoxels())
+        if (!has())
         {
             return;
         }
-        const int sizeY = m_voxelSize[1];
+        const int sizeY = m_size[1];
         const float base = static_cast<float>(sizeY) * 0.3f;
         const float rough = clampFloat(roughness, 0, 1);
-        for (int z = 0; z < m_voxelSize[2]; z++)
+        for (int z = 0; z < m_size[2]; z++)
         {
-            for (int x = 0; x < m_voxelSize[0]; x++)
+            for (int x = 0; x < m_size[0]; x++)
             {
                 const float fx = static_cast<float>(x), fz = static_cast<float>(z);
                 float n = smooth2(fx / 48, fz / 48, seed) * 0.6f + smooth2(fx / 20, fz / 20, seed + 1) * 0.3f * (0.5f + rough) + smooth2(fx / 7, fz / 7, seed + 2) * 0.12f * rough * 2;
@@ -352,16 +363,16 @@ namespace nx
                             continue;
                         }
                     }
-                    putVoxel(x, y, z, kind);
+                    put(x, y, z, kind);
                 }
             }
         }
-        voxelsChanged(0, 0, 0, m_voxelSize[0] - 1, m_voxelSize[1] - 1, m_voxelSize[2] - 1);
+        markChanged(0, 0, 0, m_size[0] - 1, m_size[1] - 1, m_size[2] - 1);
     }
 
-    int Space::voxelTop(int x, int z) const
+    int Voxels::highest(int x, int z) const
     {
-        for (int y = m_voxelSize[1] - 1; y >= 0; y--)
+        for (int y = m_size[1] - 1; y >= 0; y--)
         {
             if (voxel(x, y, z))
             {
@@ -371,31 +382,31 @@ namespace nx
         return -1;
     }
 
-    Vec3 Space::voxelCell(const Vec3& at) const
+    Vec3 Voxels::cellOf(const Vec3& at) const
     {
-        const Vec3 g = (at - m_voxelOrigin) * (1 / m_voxelCell);
+        const Vec3 g = (at - m_origin) * (1 / m_cell);
         return { floorf(g.x), floorf(g.y), floorf(g.z) };
     }
 
-    Vec3 Space::voxelPlace(int x, int y, int z) const
+    Vec3 Voxels::place(int x, int y, int z) const
     {
-        return m_voxelOrigin + Vec3(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f, static_cast<float>(z) + 0.5f) * m_voxelCell;
+        return m_origin + Vec3(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f, static_cast<float>(z) + 0.5f) * m_cell;
     }
 
-    u32 Space::voxelChunks() const
+    u32 Voxels::chunks() const
     {
         u32 n = 0;
-        for (const VoxelChunk* c : m_voxelChunks)
+        for (const Chunk* c : m_chunks)
         {
             n += c && c->solids;
         }
         return n;
     }
 
-    u32 Space::voxelsWaiting() const
+    u32 Voxels::waiting() const
     {
         u32 n = 0;
-        for (const VoxelChunk* c : m_voxelChunks)
+        for (const Chunk* c : m_chunks)
         {
             n += c && c->changed && c->solids;
         }
@@ -404,22 +415,33 @@ namespace nx
 
     // --- Into triangles ---
 
-    void Space::buildVoxelChunk(u32 index)
+    void Voxels::build(u32 index, gpu::Device& device)
     {
-        VoxelChunk& chunk = *m_voxelChunks[index];
+        Chunk& chunk = *m_chunks[index];
         chunk.changed = false;
-        gpu::Device& device = *m_solids->device();
         device.destroyMesh(chunk.mesh);
         chunk.mesh = {};
         chunk.indices = 0;
         if (chunk.solids == 0)
         {
+            // Dug out: given back, as one never there; a block put in it later makes it again.
+            destroy(m_chunks[index]);
+            m_chunks[index] = nullptr;
             return;
         }
-        const u32 sx = m_voxelChunkSide[0], sy = m_voxelChunkSide[1];
+        const u32 sx = m_chunkSide[0], sy = m_chunkSide[1];
         const int bx = static_cast<int>(index % sx) * kSide, by = static_cast<int>(index / sx % sy) * kSide, bz = static_cast<int>(index / sx / sy) * kSide;
-        // This chunk and one more all round, so that neighbours are quick to ask about.
-        static u8 pad[kPad * kPad * kPad];
+        // This chunk and one more all round, so that neighbours are quick to ask about. Kept by these voxels, so two
+        // Spaces don't share it, and given back with them.
+        if (!m_pad.reserve(static_cast<u32>(kPad * kPad * kPad)) || !m_mask.reserve(static_cast<u32>(kSide * kSide)))
+        {
+            chunk.changed = true;   // tried again later
+            return;
+        }
+        m_pad.resize(static_cast<u32>(kPad * kPad * kPad));
+        m_mask.resize(static_cast<u32>(kSide * kSide));
+        u8* pad = m_pad.begin();
+        u32* mask = m_mask.begin();
         for (int z = 0; z < kPad; z++)
         {
             for (int y = 0; y < kPad; y++)
@@ -433,9 +455,8 @@ namespace nx
         }
         const auto at = [&](int x, int y, int z) { return pad[((z + 1) * kPad + (y + 1)) * kPad + (x + 1)]; };
         MeshData d;
-        static u32 mask[kSide * kSide];
-        const float cell = m_voxelCell;
-        const Vec3 corner = m_voxelOrigin + Vec3(static_cast<float>(bx), static_cast<float>(by), static_cast<float>(bz)) * cell;
+        const float cell = m_cell;
+        const Vec3 corner = m_origin + Vec3(static_cast<float>(bx), static_cast<float>(by), static_cast<float>(bz)) * cell;
         for (int face = 0; face < 6; face++)
         {
             const int axis = face / 2, ua = (axis + 1) % 3, va = (axis + 2) % 3;
@@ -514,7 +535,7 @@ namespace nx
                             }
                         }
                         const u8 kind = static_cast<u8>(key & 0xFF);
-                        const gpu::Color& color = axis == 1 && sign > 0 ? m_voxelTop[kind] : m_voxelSide[kind];
+                        const gpu::Color& color = axis == 1 && sign > 0 ? m_top[kind] : m_side[kind];
                         float p0[3];
                         p0[axis] = static_cast<float>(s + (sign > 0 ? 1 : 0));
                         p0[ua] = static_cast<float>(u);
@@ -569,8 +590,9 @@ namespace nx
         {
             return;
         }
-        const float side = static_cast<float>(kSide) * m_voxelCell, radius = side * 0.8661f;
-        const u32 sx = m_voxelChunkSide[0], sy = m_voxelChunkSide[1];
+        const float side = static_cast<float>(kSide) * m_voxels.m_cell, radius = side * 0.8661f;
+        const u32 sx = m_voxels.m_chunkSide[0], sy = m_voxels.m_chunkSide[1];
+        const GrowArray<Voxels::Chunk*>& chunks = m_voxels.m_chunks;
         // What has changed is made again: those that had been made already at once, as they were dug or built;
         // new ones a few a frame, nearest first.
         if (!shadow)
@@ -580,19 +602,19 @@ namespace nx
             {
                 u32 pick = kNone;
                 float nearest = 1e30f;
-                for (u32 i = 0; i < m_voxelChunks.count(); i++)
+                for (u32 i = 0; i < chunks.count(); i++)
                 {
-                    const VoxelChunk* c = m_voxelChunks[i];
+                    const Voxels::Chunk* c = chunks[i];
                     if (c == nullptr || !c->changed)
                     {
                         continue;
                     }
                     if (c->mesh || c->solids == 0)
                     {
-                        buildVoxelChunk(i);
+                        m_voxels.build(i, *m_solids->device());
                         continue;
                     }
-                    const Vec3 middle = m_voxelOrigin + Vec3(static_cast<float>(i % sx) + 0.5f, static_cast<float>(i / sx % sy) + 0.5f, static_cast<float>(i / sx / sy) + 0.5f) * side;
+                    const Vec3 middle = m_voxels.m_origin + Vec3(static_cast<float>(i % sx) + 0.5f, static_cast<float>(i / sx % sy) + 0.5f, static_cast<float>(i / sx / sy) + 0.5f) * side;
                     const Vec3 d = middle - view.eye;
                     const float far = d.dot(d) * (frustum.sees(middle, radius) ? 1 : 4);
                     if (far < nearest)
@@ -605,19 +627,19 @@ namespace nx
                 {
                     break;
                 }
-                buildVoxelChunk(pick);
+                m_voxels.build(pick, *m_solids->device());
                 made++;
             }
         }
         gpu::Device& device = *m_solids->device();
-        for (u32 i = 0; i < m_voxelChunks.count(); i++)
+        for (u32 i = 0; i < chunks.count(); i++)
         {
-            const VoxelChunk* c = m_voxelChunks[i];
+            const Voxels::Chunk* c = chunks[i];
             if (c == nullptr || !c->mesh)
             {
                 continue;
             }
-            const Vec3 middle = m_voxelOrigin + Vec3(static_cast<float>(i % sx) + 0.5f, static_cast<float>(i / sx % sy) + 0.5f, static_cast<float>(i / sx / sy) + 0.5f) * side;
+            const Vec3 middle = m_voxels.m_origin + Vec3(static_cast<float>(i % sx) + 0.5f, static_cast<float>(i / sx % sy) + 0.5f, static_cast<float>(i / sx / sy) + 0.5f) * side;
             const Vec3 d = middle - view.eye;
             const float far = fmaxf(0, sqrtf(d.dot(d)) - radius);
             if (shadow ? far > m_shadowDistance * 2 : (far > m_far || !frustum.sees(middle, radius)))
@@ -639,7 +661,7 @@ namespace nx
     // Voxels as rays see them: each part made.
     void Space::traceVoxels()
     {
-        for (const VoxelChunk* c : m_voxelChunks)
+        for (const Voxels::Chunk* c : m_voxels.m_chunks)
         {
             if (c && c->mesh && c->indices)
             {
@@ -659,34 +681,43 @@ namespace nx
         {
             return 0;
         }
-        const float inverse = 1 / m_voxelCell;
-        const Vec3 low = (a.low - m_voxelOrigin) * inverse, high = (a.high - m_voxelOrigin) * inverse;
-        int from[3] = { static_cast<int>(floorf(low.x)), static_cast<int>(floorf(low.y)), static_cast<int>(floorf(low.z)) };
-        int to[3] = { static_cast<int>(floorf(high.x)), static_cast<int>(floorf(high.y)), static_cast<int>(floorf(high.z)) };
+        const float inverse = 1 / m_voxels.m_cell;
+        const Vec3 low = (a.low - m_voxels.m_origin) * inverse, high = (a.high - m_voxels.m_origin) * inverse;
+        const float lows[3] = { low.x, low.y, low.z }, highs[3] = { high.x, high.y, high.z };
+        int from[3] = {}, to[3] = {};
         for (u32 k = 0; k < 3; k++)
         {
-            from[k] = from[k] < 0 ? 0 : from[k];
-            to[k] = to[k] >= m_voxelSize[k] ? m_voxelSize[k] - 1 : to[k];
-            if (from[k] > to[k] || (to[k] - from[k]) > 24)
+            // Only within the grid, and nothing for what isn't a number (NaN fails every comparison).
+            if (!(lows[k] < static_cast<float>(m_voxels.m_size[k]) && highs[k] >= 0))
+            {
+                return 0;
+            }
+            from[k] = static_cast<int>(fmaxf(floorf(lows[k]), 0));
+            to[k] = static_cast<int>(fminf(floorf(highs[k]), static_cast<float>(m_voxels.m_size[k] - 1)));
+            if (from[k] > to[k])
             {
                 return 0;
             }
         }
+        // A large body looks at no more than kMostCells blocks. It goes from the bottom up, as what a body rests on
+        // is most often below it, so a wide one still finds the ground rather than falling through.
+        constexpr u32 kMostCells = 16384;
+        u32 looked = 0;
         u32 count = 0;
         Rigid box = {};
         box.entity = kNone;
         box.body = kNone;
         box.shape = Shape3::Box;
-        box.half = Vec3(1, 1, 1) * (m_voxelCell * 0.5f);
+        box.half = Vec3(1, 1, 1) * (m_voxels.m_cell * 0.5f);
         box.axes[0] = { 1, 0, 0 };
         box.axes[1] = { 0, 1, 0 };
         box.axes[2] = { 0, 0, 1 };
         Contact found[4];
-        for (int z = from[2]; z <= to[2]; z++)
+        for (int y = from[1]; y <= to[1] && looked < kMostCells; y++)
         {
-            for (int y = from[1]; y <= to[1]; y++)
+            for (int z = from[2]; z <= to[2] && looked < kMostCells; z++)
             {
-                for (int x = from[0]; x <= to[0]; x++)
+                for (int x = from[0]; x <= to[0] && looked < kMostCells; x++, looked++)
                 {
                     // Only blocks with a side open: those inside can't be touched first.
                     if (!voxel(x, y, z) || (voxel(x - 1, y, z) && voxel(x + 1, y, z) && voxel(x, y - 1, z) && voxel(x, y + 1, z) && voxel(x, y, z - 1) && voxel(x, y, z + 1)))
@@ -706,20 +737,7 @@ namespace nx
                         {
                             continue;
                         }
-                        if (count < 4)
-                        {
-                            contacts[count++] = found[i];
-                            continue;
-                        }
-                        u32 least = 0;
-                        for (u32 k = 1; k < 4; k++)
-                        {
-                            least = contacts[k].depth < contacts[least].depth ? k : least;
-                        }
-                        if (contacts[least].depth < found[i].depth)
-                        {
-                            contacts[least] = found[i];
-                        }
+                        solver::keepDeepest(contacts, count, found[i]);
                     }
                 }
             }
@@ -738,40 +756,26 @@ namespace nx
         const u32 extra = touchVoxels(a, more);
         for (u32 i = 0; i < extra; i++)
         {
-            if (count < 4)
-            {
-                contacts[count++] = more[i];
-                continue;
-            }
-            u32 least = 0;
-            for (u32 k = 1; k < 4; k++)
-            {
-                least = contacts[k].depth < contacts[least].depth ? k : least;
-            }
-            if (contacts[least].depth < more[i].depth)
-            {
-                contacts[least] = more[i];
-            }
+            solver::keepDeepest(contacts, count, more[i]);
         }
         return count;
     }
 
-    // From cell to cell along the line, to the first face of a block it goes into. 2 if it meets none.
-    float Space::rayVoxels(const Vec3& from, const Vec3& way, int (&cell)[3], Vec3& normal) const
+    float Voxels::ray(const Vec3& from, const Vec3& way, int (&cell)[3], Vec3& normal) const
     {
-        if (!hasVoxels())
+        if (!has())
         {
             return 2;
         }
-        const float inverse = 1 / m_voxelCell;
-        const Vec3 start = (from - m_voxelOrigin) * inverse, along = way * inverse;
+        const float inverse = 1 / m_cell;
+        const Vec3 start = (from - m_origin) * inverse, along = way * inverse;
         const float s[3] = { start.x, start.y, start.z }, w[3] = { along.x, along.y, along.z };
         // Only within the blocks' box.
         float enter = 0, leave = 1;
         int enterAxis = -1;
         for (u32 k = 0; k < 3; k++)
         {
-            const float size = static_cast<float>(m_voxelSize[k]);
+            const float size = static_cast<float>(m_size[k]);
             if (fabsf(w[k]) < 1e-9f)
             {
                 if (s[k] < 0 || s[k] >= size)
@@ -804,7 +808,7 @@ namespace nx
         {
             const float p = s[k] + w[k] * (enter + 1e-5f);
             c[k] = static_cast<int>(floorf(p));
-            c[k] = c[k] < 0 ? 0 : c[k] >= m_voxelSize[k] ? m_voxelSize[k] - 1 : c[k];
+            c[k] = c[k] < 0 ? 0 : c[k] >= m_size[k] ? m_size[k] - 1 : c[k];
             step[k] = w[k] > 0 ? 1 : -1;
             delta[k] = fabsf(w[k]) > 1e-9f ? fabsf(1 / w[k]) : 1e30f;
             next[k] = fabsf(w[k]) > 1e-9f ? ((static_cast<float>(c[k]) + (w[k] > 0 ? 1 : 0)) - s[k]) / w[k] : 1e30f;
@@ -843,7 +847,7 @@ namespace nx
             c[k] += step[k];
             next[k] += delta[k];
             came = k;
-            if (c[k] < 0 || c[k] >= m_voxelSize[k])
+            if (c[k] < 0 || c[k] >= m_size[k])
             {
                 return 2;
             }
@@ -851,11 +855,11 @@ namespace nx
         return 2;
     }
 
-    bool Space::voxelRay(const Vec3& from, const Vec3& to, Vec3& cell, Vec3& face, Vec3& hit) const
+    bool Voxels::line(const Vec3& from, const Vec3& to, Vec3& cell, Vec3& face, Vec3& hit) const
     {
         int c[3];
         Vec3 normal;
-        const float t = rayVoxels(from, to - from, c, normal);
+        const float t = ray(from, to - from, c, normal);
         if (t > 1)
         {
             return false;

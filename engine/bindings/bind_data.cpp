@@ -1,4 +1,5 @@
 #include "assets/decode.h"
+#include "base/math.h"
 #include "bindings/script_refs.h"
 #include "net/digest.h"
 #include "platform/platform.h"
@@ -42,7 +43,6 @@ namespace nx
     {
         constexpr u32 kMostPixels = 2048;
 
-        float clampFloat(float v, float low, float high) { return v < low ? low : v > high ? high : v; }
         u8 toByte(float v) { return static_cast<u8>(v <= 0 ? 0 : v >= 1 ? 255 : v * 255.0f + 0.5f); }
 
         Pixels* adopt(u8* rgba, u32 width, u32 height)

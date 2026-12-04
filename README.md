@@ -133,6 +133,8 @@ a compiler and the platform's SDK, downloads nothing, and uses no SDL or GLFW.
 | macOS 11 and later | Builds and passes its tests in CI (Intel and Apple silicon); run on an M4 Pro | Metal, or OpenGL 3.3 | miniaudio |
 | Xbox 360 | Working in Xenia, built with RXDK-360's clang; not yet tried on a console | Direct3D 9 | XAudio2 |
 | UWP: Xbox One, Series and Windows | Working on Windows; not yet tried on a console | Direct3D 11 | miniaudio |
+| Android 10 and later (arm64) | Runs on a phone (Galaxy S22 Ultra) | Vulkan 1.3, or 1.1 with render passes | miniaudio |
+| Web (WebAssembly) | Runs in Chromium: every demo opens | WebGL 2 | Web Audio, through miniaudio |
 
 ## Download
 
@@ -146,6 +148,8 @@ The [latest release](https://github.com/Team-Resurgent/NexgenRedux/releases/late
 | `Nexgen-macos-arm64`, `-macos-x64` | Unzip and open the app. It isn't notarised: the first time, right-click it and choose Open |
 | `Nexgen-uwp-x64` | Xbox One, Xbox Series or Windows, in Developer Mode: install the `.cer` and then the package, or upload the package in the Xbox Device Portal |
 | `Nexgen-xbox-og` | Copy the folder to the console, or run the `.iso` in xemu or from an ODE |
+| `Nexgen-android-arm64.apk` | An arm64 phone or tablet with Vulkan 1.1 or later: allow installing unknown apps and open it, or `adb install` it |
+| `Nexgen-web` | A browser with WebGL 2: serve the folder from a web server (`python3 -m http.server` in it will do) and open `nexgen.html`; a browser won't run it from the file itself |
 | `Nexgen-vscode.vsix` | Debugs scripts in VS Code: `code --install-extension Nexgen-vscode.vsix` |
 
 To change a demo, edit its `main.as` in `media/showcase` (inside the app on macOS, under `Contents/Resources`). Started with

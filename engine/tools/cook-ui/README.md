@@ -74,6 +74,18 @@ each part a little. It plays as it changes. "Copy as script" gives `Sfx::sound("
 (`media/engine`), a `game.json` naming the game, and the game's screens and a `shared` folder for what they share. Given an
 engine download, it copies its program too, and the game runs at once.
 
+"Theme…" opens the Theme window, for a game's colours as its theme.json names them (accent, onAccent, strong, text, dim, panel, control,
+raised, track, shade, warning): each with a swatch to choose it from and its value, and those the file doesn't name shown as the
+engine's own. Beside them a page drawn in them, as its styles draw one (the file's over the engine's own, with "base" and each
+state's look as the engine puts them together, so a colour a style writes out itself is drawn and checked too), and the checks:
+the contrast of text on what it is drawn on, a focused button's, a chosen tab's, a key's, a dialog's and the rest, as WCAG 2 measures it (4.5 to 1 for text, 3 for titles and what isn't text), and, for each kind of colour
+blindness (protanopia, deuteranopia and tritanopia, after Machado and others, and their milder kinds), no colour at all, blurred
+and cloudy sight, whether what is chosen can still be told from what isn't and from a warning. "Seen with", or a click on one of
+them, shows the page as they see it. Save writes only the colours into the file, so its comments, its styles and its layout stay
+as they were; `nexgen-cook --theme [file]` opens the window as it starts. A check that fails because of a colour by name has
+a Fix button, which makes that colour lighter or darker, its hue kept, by the least that passes with the sight chosen; when the
+style writes both colours out itself, it says to change them there.
+
 "Make a font…" opens a window for making an SSFN font, as the scalable-font2 editor does: add TrueType, OpenType, WOFF, SSFN or
 bitmap fonts (BDF, PSF, .hex, BMFont, .fon), or a picture of letters (it asks which characters it has), or one of the fonts installed
 on this computer, found by its name and shown in itself (Installed font…),

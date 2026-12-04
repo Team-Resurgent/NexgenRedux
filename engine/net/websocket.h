@@ -10,7 +10,8 @@
 namespace nx
 {
     // A WebSocket: messages both ways with a web server, over ws:// or wss:// (TLS, its certificate checked), kept
-    // open. It connects, reads and writes on a thread of its own; what comes waits until it is asked for.
+    // open. It connects, reads and writes on a thread of its own, or in a browser the browser's own between frames;
+    // what comes waits until it is asked for.
     class WebSocket : NonCopyable
     {
     public:
@@ -45,17 +46,20 @@ namespace nx
             std::atomic<bool> closing{ false };
             Mutex lock;
             std::string error;
-            std::string outgoing;       // frames, ready to go
+            std::string outgoing;       // frames, ready to go; in a browser, messages until it opens, each after its length
             std::string incoming;       // messages, each after its length
             size_t read = 0;            // how far through incoming the game has read
+            int socket = 0;             // the browser's own, in a browser
         };
 
     private:
+        Shared* m_shared = nullptr;
+#if !defined(__EMSCRIPTEN__)
         static void run(void* shared);
 
-        Shared* m_shared = nullptr;
         ThreadHandle m_thread{};
         bool m_net = false;   // the network started for it
+#endif
         int m_refs = 1;
     };
 }

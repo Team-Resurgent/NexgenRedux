@@ -245,7 +245,7 @@ public static class Wav
         {
             b = File.ReadAllBytes(path);
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -253,32 +253,43 @@ public static class Wav
         {
             return null;
         }
-        int channels = 0, bits = 0, format = 0, at = 12;
+        int channels = 0, bits = 0, format = 0;
+        // Chunk sizes are read unsigned and in 64 bits, and each step goes on by at least the chunk's head, so a damaged
+        // size ends the walk instead of going back or round for ever.
+        long at = 12;
         while (at + 8 <= b.Length)
         {
-            int size = BitConverter.ToInt32(b, at + 4);
-            string id = System.Text.Encoding.ASCII.GetString(b, at, 4);
-            if (id == "fmt " && size >= 16)
+            int here = (int)at;
+            long size = BitConverter.ToUInt32(b, here + 4);
+            long body = Math.Min(size, b.Length - at - 8);   // a chunk cut short by the end of the file: what there is of it
+            string id = System.Text.Encoding.ASCII.GetString(b, here, 4);
+            if (id == "fmt " && body >= 16)
             {
-                format = BitConverter.ToUInt16(b, at + 8);
-                channels = BitConverter.ToUInt16(b, at + 10);
-                rate = BitConverter.ToInt32(b, at + 12);
-                bits = BitConverter.ToUInt16(b, at + 22);
-                if (format == 0xFFFE && size >= 26)
+                format = BitConverter.ToUInt16(b, here + 8);
+                channels = BitConverter.ToUInt16(b, here + 10);
+                rate = BitConverter.ToInt32(b, here + 12);
+                bits = BitConverter.ToUInt16(b, here + 22);
+                if (format == 0xFFFE && body >= 26)
                 {
-                    format = BitConverter.ToUInt16(b, at + 32);   // the sub-format's first two bytes
+                    format = BitConverter.ToUInt16(b, here + 32);   // the sub-format's first two bytes
                 }
             }
-            else if (id == "data" && channels > 0 && bits > 0)
+            else if (id == "data" && channels > 0)
             {
-                int bytes = bits / 8, frames = Math.Min(size, b.Length - at - 8) / (bytes * channels);
+                // 8, 16, 24 or 32-bit PCM, or 32-bit float. ADPCM and the rest aren't read.
+                bool pcm = (format == 1 || format == 0xFFFE) && bits is 8 or 16 or 24 or 32;
+                if (!(pcm || (format == 3 && bits == 32)) || rate <= 0)
+                {
+                    return null;
+                }
+                int bytes = bits / 8, frames = (int)(body / ((long)bytes * channels));
                 var mono = new float[frames];
                 for (int f = 0; f < frames; f++)
                 {
                     float sum = 0;
                     for (int c = 0; c < channels; c++)
                     {
-                        int p = at + 8 + (f * channels + c) * bytes;
+                        int p = here + 8 + (f * channels + c) * bytes;
                         sum += (format, bits) switch
                         {
                             (3, 32) => BitConverter.ToSingle(b, p),
@@ -291,7 +302,7 @@ public static class Wav
                     }
                     mono[f] = sum / channels;
                 }
-                return rate > 0 ? mono : null;
+                return mono;
             }
             at += 8 + size + (size & 1);
         }
@@ -301,17 +312,18 @@ public static class Wav
     public static float[] Read(string path)
     {
         byte[] b = File.ReadAllBytes(path);
-        int at = 12;
+        long at = 12;
         while (at + 8 <= b.Length)
         {
-            int size = BitConverter.ToInt32(b, at + 4);
-            if (b[at] == 'd' && b[at + 1] == 'a' && b[at + 2] == 't' && b[at + 3] == 'a')
+            int here = (int)at;
+            long size = BitConverter.ToUInt32(b, here + 4);
+            if (b[here] == 'd' && b[here + 1] == 'a' && b[here + 2] == 't' && b[here + 3] == 'a')
             {
-                int count = Math.Min(size, b.Length - at - 8) / 2;
+                int count = (int)(Math.Min(size, b.Length - at - 8) / 2);
                 float[] s = new float[count];
                 for (int i = 0; i < count; i++)
                 {
-                    s[i] = BitConverter.ToInt16(b, at + 8 + i * 2) / 32768f;
+                    s[i] = BitConverter.ToInt16(b, here + 8 + i * 2) / 32768f;
                 }
                 return s;
             }

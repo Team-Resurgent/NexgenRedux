@@ -400,8 +400,10 @@ namespace nx::gpu
         // New pixels for a dynamic texture, all of them, top row first. False for one that isn't.
         virtual bool updateTexture(Texture texture, const u8* rgba) { (void)texture; (void)rgba; return false; }
         // Where copying them in would cost too much: the memory a dynamic texture's next pixels are written straight into,
-        // b, g, r, a from the lowest byte, its rows `pitch` bytes apart, shown from unlockTexture on. nullptr where there is
-        // none, and updateTexture is the way.
+        // shown from unlockTexture on; nullptr where there is none, and updateTexture is the way. The layout is this
+        // interface's, the same on every GPU that gives one: four bytes a pixel, b, g, r, a from the lowest byte (not the
+        // r, g, b, a of every other call here), top row first, rows `pitch` bytes apart (at least four times the width; what
+        // is past that in a row is not shown). All of them are written each time: what was there before is not kept.
         virtual u8* lockTexture(Texture texture, u32& pitch) { (void)texture; (void)pitch; return nullptr; }
         virtual void unlockTexture(Texture texture) { (void)texture; }
         // A picture that can be drawn into, Rgba8 and see-through until something is drawn, then drawn like any other.
@@ -426,8 +428,12 @@ namespace nx::gpu
 
         // --- Three dimensions, between beginFrame and endFrame. The 2D draws can come before and after. ---
 
-        // Up to 65536 vertices. A dynamic one's vertices can be replaced, once a frame.
+        // Up to 65536 vertices. A dynamic one's vertices can be replaced, once a frame. More often, and what is drawn
+        // between differs by GPU: some draw the last given everywhere in the frame (D3D12, Vulkan, Metal), others what was
+        // given before each draw (D3D11, OpenGL, D3D9). A mesh that is drawn in more than one shape a frame needs one each.
         virtual Mesh createMesh(const MeshVertex* vertices, u32 vertexCount, const u16* indices, u32 indexCount, bool dynamic) = 0;
+        // The first vertexCount of a dynamic mesh's vertices; no more than it has, or nothing changes. Fewer: only those are
+        // written, and what is after them is not kept, on any GPU: draw only from those given (particles fill a few of many).
         virtual void updateMesh(Mesh mesh, const MeshVertex* vertices, u32 vertexCount) = 0;
         virtual void destroyMesh(Mesh mesh) = 0;
 

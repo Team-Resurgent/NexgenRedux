@@ -1,11 +1,11 @@
 #include "test.h"
 
-#include "assets/formats.h"
 #include "audio/audio.h"
 #include "audio/decoder.h"
 #include "audio/tracker.h"
 #include "base/memory.h"
 #include "base/thread.h"
+#include "formats/adpcm.h"
 
 #include <math.h>
 #include <algorithm>
@@ -815,4 +815,124 @@ NX_TEST(voicesSeekAndLoopBetweenPoints)
     {
         freeSound(sound);
     }
+}
+
+namespace
+{
+    void putLe(std::string& s, size_t at, u32 v, int bytes)
+    {
+        for (int i = 0; i < bytes; i++)
+        {
+            s[at + i] = static_cast<char>(v >> (8 * i));
+        }
+    }
+
+    // An XM of one empty pattern and so many instruments, each a 263-byte header saying it is instrumentLength long, of
+    // count samples with headers sampleHeader long; and after each, as many 40-byte sample headers as are written,
+    // each saying its sample is sampleBytes long.
+    std::string makeXm(u32 instruments, u32 instrumentLength, u32 count, u32 sampleHeader, u32 written, u32 sampleBytes = 0)
+    {
+        std::string x(336, '\0');
+        memcpy(&x[0], "Extended Module: ", 17);
+        x[37] = 0x1A;
+        putLe(x, 58, 0x104, 2);
+        putLe(x, 60, 276, 4);
+        putLe(x, 64, 1, 2);   // one order
+        putLe(x, 68, 2, 2);   // two channels
+        putLe(x, 70, 1, 2);   // one pattern
+        putLe(x, 72, instruments, 2);
+        putLe(x, 74, 1, 2);
+        putLe(x, 76, 6, 2);
+        putLe(x, 78, 125, 2);
+        std::string pattern(9, '\0');
+        putLe(pattern, 0, 9, 4);
+        putLe(pattern, 5, 64, 2);   // 64 rows, nothing packed: empty
+        x += pattern;
+        for (u32 i = 0; i < instruments; i++)
+        {
+            std::string h(263, '\0');
+            putLe(h, 0, instrumentLength, 4);
+            putLe(h, 27, count, 2);
+            putLe(h, 29, sampleHeader, 4);
+            x += h;
+            for (u32 k = 0; k < written; k++)
+            {
+                std::string s(40, '\0');
+                putLe(s, 0, sampleBytes, 4);
+                x += s;
+            }
+        }
+        return x;
+    }
+
+    bool opens(const std::string& file)
+    {
+        TrackerSong* song = openTracker(reinterpret_cast<const u8*>(file.data()), file.size());
+        closeTracker(song);
+        return song != nullptr;
+    }
+}
+
+NX_TEST(trackerRefusesXmsThatAskForTooMuch)
+{
+    // As FastTracker 2 writes them: one instrument of one sample, empty.
+    NX_EXPECT(opens(makeXm(1, 263, 1, 40, 1)));
+    // Headers of no length, so the same few bytes would be every instrument, each of 65535 samples.
+    NX_EXPECT(!opens(makeXm(128, 0, 65535, 0, 0)));
+    // More samples than the file has room for the headers of, or sample headers shorter than one.
+    NX_EXPECT(!opens(makeXm(1, 263, 65535, 40, 1)));
+    NX_EXPECT(!opens(makeXm(1, 263, 2, 0, 2)));
+    // Lengths that, added to where it is, would wrap round where a size_t is 32 bits.
+    NX_EXPECT(!opens(makeXm(1, 263, 1, 0x80000000u, 1)));
+    NX_EXPECT(!opens(makeXm(1, 0xFFFFFF00u, 1, 40, 1)));
+    // A sample longer than what is left: read as empty, not past the end.
+    NX_EXPECT(opens(makeXm(1, 263, 1, 40, 1, 0x80000000u)));
+    NX_EXPECT(opens(makeXm(1, 263, 1, 40, 1, 0xFFFFFFF0u)));
+}
+
+NX_TEST(decodingAllStopsAtTheMost)
+{
+    // A sound that says how long it is isn't decoded when that's too long; one that doesn't is given up part way.
+    SoundData* wav = load(makeWav(1000, 2, 22050, 300, 0.5f));
+    u32 frames = 7;
+    i16* all = wav ? decodeAll(*wav, frames, 999) : nullptr;
+    NX_EXPECT(wav && all == nullptr && frames == 0);
+    all = wav ? decodeAll(*wav, frames, 1000) : nullptr;
+    NX_EXPECT(all && frames == 1000);
+    memFree(all);
+    freeSound(wav);
+    const std::string file = makeMod();
+    SoundData* song = load(file);
+    all = song ? decodeAll(*song, frames, 10000) : nullptr;
+    NX_EXPECT(song && all == nullptr && frames == 0);
+    freeSound(song);
+}
+
+NX_TEST(commandsThatDontFitAreSentLater)
+{
+    // More than the mixer's queue holds before it next mixes: none of them lost, the Stop at the end included.
+    SoundData* tone = load(makeWav(4800, 1, 48000, 440, 0.5f));
+    NX_EXPECT(tone != nullptr);
+    if (tone == nullptr)
+    {
+        return;
+    }
+    {
+        Mixer m;
+        int owner = 0, l = 0, r = 0;
+        PlayOptions loop;
+        loop.loop = true;
+        const Voice v = m.audio.play(*tone, &owner, loop);
+        for (int i = 0; i < 400; i++)
+        {
+            m.audio.setPan(v, i % 2 ? -1.0f : 1.0f);
+        }
+        m.audio.stop(v, 0);
+        for (int i = 0; i < 4 && m.audio.playing(v); i++)
+        {
+            m.mix(480, l, r);
+        }
+        NX_EXPECT(v && !m.audio.playing(v) && m.finished == 1);
+    }
+    freeSound(tone);
 }

@@ -1,16 +1,19 @@
 #include "gpu/d3d11/uwp_window.h"
 #include "platform/windows/platform_windows.h"
 #include "base/log.h"
+#include "base/thread.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
 #include <winrt/Windows.ApplicationModel.Activation.h>
+#include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <winrt/Windows.ApplicationModel.Core.h>
 #include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Data.Xml.Dom.h>
+#include <winrt/Windows.Devices.Input.h>
 #include <winrt/Windows.Devices.Power.h>
 #include <winrt/Windows.Gaming.Input.h>
 #include <winrt/Windows.Media.Core.h>
@@ -67,6 +70,8 @@ namespace nx
                     m_window.PointerPressed(m_pointerPressed);
                     m_window.PointerReleased(m_pointerReleased);
                     m_window.PointerWheelChanged(m_wheel);
+                    winrt::Windows::Devices::Input::MouseDevice::GetForCurrentView().MouseMoved(m_mouseMoved);
+                    winrt::Windows::ApplicationModel::DataTransfer::Clipboard::ContentChanged(m_clipChanged);
                     m_window.Activated(m_activated);
                     m_window.Closed(m_closed);
                     m_window.VisibilityChanged(m_shown);
@@ -113,9 +118,7 @@ namespace nx
 
                 const auto key = [this](const KeyEventArgs& args, bool down)
                 {
-                    const Key k = translateKey(static_cast<u32>(args.VirtualKey()));
-                    m_input.keys[static_cast<size_t>(k)] = down;
-                    m_input.keys[static_cast<size_t>(Key::None)] = false;
+                    m_input.press(translateKey(static_cast<u32>(args.VirtualKey())), down);
                 };
                 m_keyDown = m_window.KeyDown([key](const CoreWindow&, const KeyEventArgs& args) { key(args, true); });
                 m_keyUp = m_window.KeyUp([key](const CoreWindow&, const KeyEventArgs& args) { key(args, false); });
@@ -127,20 +130,36 @@ namespace nx
                 {
                     const auto point = args.CurrentPoint();
                     const float scale = pixelScale();
+                    const float x = point.Position().X * scale, y = point.Position().Y * scale;
+                    // A finger is a touch, and the mouse too, as Windows makes one on the desktop.
+                    if (point.PointerDevice().PointerDeviceType() == winrt::Windows::Devices::Input::PointerDeviceType::Touch)
+                    {
+                        m_input.touch(point.PointerId(), x, y, point.IsInContact());
+                    }
                     m_input.hasMouse = true;
-                    m_input.mouseX = point.Position().X * scale;
-                    m_input.mouseY = point.Position().Y * scale;
+                    m_input.mouseX = x;
+                    m_input.mouseY = y;
                     const auto properties = point.Properties();
-                    m_input.mouseButtons[0] = properties.IsLeftButtonPressed();
-                    m_input.mouseButtons[1] = properties.IsRightButtonPressed();
-                    m_input.mouseButtons[2] = properties.IsMiddleButtonPressed();
+                    m_input.pressButton(0, properties.IsLeftButtonPressed());
+                    m_input.pressButton(1, properties.IsRightButtonPressed());
+                    m_input.pressButton(2, properties.IsMiddleButtonPressed());
+                    m_input.pressButton(3, properties.IsXButton1Pressed());
+                    m_input.pressButton(4, properties.IsXButton2Pressed());
                 };
                 m_pointerMoved = m_window.PointerMoved(pointer);
                 m_pointerPressed = m_window.PointerPressed(pointer);
                 m_pointerReleased = m_window.PointerReleased(pointer);
                 m_wheel = m_window.PointerWheelChanged([this](const CoreWindow&, const PointerEventArgs& args)
                 {
-                    m_input.wheel += static_cast<float>(args.CurrentPoint().Properties().MouseWheelDelta()) / 120.0f;
+                    const auto properties = args.CurrentPoint().Properties();
+                    (properties.IsHorizontalMouseWheel() ? m_input.wheelX : m_input.wheel) += static_cast<float>(properties.MouseWheelDelta()) / 120.0f;
+                });
+                // How far the mouse moves, even with the pointer hidden and held (lockMouse), for looking about.
+                m_mouseMoved = winrt::Windows::Devices::Input::MouseDevice::GetForCurrentView().MouseMoved(
+                    [this](const winrt::Windows::Devices::Input::MouseDevice&, const winrt::Windows::Devices::Input::MouseEventArgs& args)
+                {
+                    m_input.turnX += static_cast<float>(args.MouseDelta().X);
+                    m_input.turnY += static_cast<float>(args.MouseDelta().Y);
                 });
                 m_activated = m_window.Activated([this](const CoreWindow&, const WindowActivatedEventArgs& args)
                 {
@@ -148,10 +167,15 @@ namespace nx
                     if (!m_focused)
                     {
                         // Key-ups go elsewhere from here on, so nothing may stay held.
-                        memset(m_input.keys, 0, sizeof(m_input.keys));
-                        memset(m_input.mouseButtons, 0, sizeof(m_input.mouseButtons));
+                        m_input.releaseAll();
                     }
+                    else
+                    {
+                        readClipboard();   // it may have changed meanwhile, and can only be read now
+                    }
+                    showPointer();   // a held pointer is let go while the window is left
                 });
+                m_clipChanged = winrt::Windows::ApplicationModel::DataTransfer::Clipboard::ContentChanged([this](const IInspectable&, const IInspectable&) { readClipboard(); });
                 m_closed = m_window.Closed([this](const CoreWindow&, const CoreWindowEventArgs&) { m_quit = true; });
                 m_visible = m_window.Visible();
                 m_shown = m_window.VisibilityChanged([this](const CoreWindow&, const VisibilityChangedEventArgs& args) { m_visible = args.Visible(); });
@@ -167,9 +191,54 @@ namespace nx
             }
 
             void* nativeWindow() override { return m_window ? &m_native : nullptr; }
+            bool focused() const override { return m_focused; }
+            float dpiScale() override { return m_window ? pixelScale() : 1.0f; }
+
+            // The system's pointer: its shapes, hidden, or hidden and held for looking about (the mouse's movement still
+            // comes, as turnX and turnY). It can't be a picture: the engine draws that, with this one hidden.
+            void setPointer(PointerShape shape) override
+            {
+                m_shape = shape;
+                showPointer();
+            }
+            void hidePointer(bool hide) override
+            {
+                m_pointerHidden = hide;
+                showPointer();
+            }
+            void lockMouse(bool on) override
+            {
+                m_wantLocked = on;
+                showPointer();
+            }
+
+            // Read as it changes, as UWP gives it only by waiting, which its window's thread may not do.
+            bool clipboard(std::string& text) override
+            {
+                const Lock hold(m_clipLock);
+                text = m_clip;
+                return true;
+            }
+            bool setClipboard(const char* text) override
+            {
+                try
+                {
+                    winrt::Windows::ApplicationModel::DataTransfer::DataPackage package;
+                    package.SetText(winrt::to_hstring(text ? text : ""));
+                    winrt::Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
+                }
+                catch (const winrt::hresult_error&)
+                {
+                    return false;   // not while another app has focus
+                }
+                const Lock hold(m_clipLock);
+                m_clip = text ? text : "";
+                return true;
+            }
 
             bool pumpEvents() override
             {
+                m_input.settle();
                 if (m_window)
                 {
                     m_window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
@@ -249,6 +318,22 @@ namespace nx
                     pane.TryHide();
                     m_edit.NotifyFocusLeave();
                 }
+            }
+            // What it covers, from the bottom of the window, in pixels: the pane's own rectangle is in the view's units.
+            float keyboardCover() override
+            {
+                if (!m_window || !m_edit)
+                {
+                    return 0;
+                }
+                const auto covered = InputPane::GetForCurrentView().OccludedRect();
+                if (covered.Height <= 0)
+                {
+                    return 0;
+                }
+                const float bottom = m_window.Bounds().Height, top = covered.Y < bottom ? covered.Y : bottom;
+                const double scale = winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView().RawPixelsPerViewPixel();
+                return static_cast<float>((bottom - top) * scale);
             }
 
             // --- Sleep ---
@@ -509,6 +594,53 @@ namespace nx
                 }
             }
 
+            void showPointer()
+            {
+                if (!m_window)
+                {
+                    return;
+                }
+                if (m_pointerHidden || (m_wantLocked && m_focused))
+                {
+                    m_window.PointerCursor(nullptr);
+                    return;
+                }
+                static constexpr CoreCursorType kShapes[] = { CoreCursorType::Arrow, CoreCursorType::Hand, CoreCursorType::IBeam,
+                    CoreCursorType::Cross, CoreCursorType::Wait, CoreCursorType::SizeAll, CoreCursorType::SizeWestEast,
+                    CoreCursorType::SizeNorthSouth, CoreCursorType::UniversalNo };
+                static_assert(sizeof(kShapes) / sizeof(kShapes[0]) == static_cast<size_t>(PointerShape::Count));
+                const size_t i = static_cast<size_t>(m_shape);
+                m_window.PointerCursor(CoreCursor(kShapes[i < static_cast<size_t>(PointerShape::Count) ? i : 0], 0));
+            }
+
+            void readClipboard()
+            {
+                try
+                {
+                    using namespace winrt::Windows::ApplicationModel::DataTransfer;
+                    const DataPackageView content = Clipboard::GetContent();
+                    if (!content.Contains(StandardDataFormats::Text()))
+                    {
+                        const Lock hold(m_clipLock);
+                        m_clip.clear();
+                        return;
+                    }
+                    content.GetTextAsync().Completed([this](const IAsyncOperation<hstring>& reading, AsyncStatus status)
+                    {
+                        if (status == AsyncStatus::Completed)
+                        {
+                            const std::string text = winrt::to_string(reading.GetResults());
+                            const Lock hold(m_clipLock);
+                            m_clip = text;
+                        }
+                    });
+                }
+                catch (const winrt::hresult_error&)
+                {
+                    // not while another app has focus: read when the window has it again
+                }
+            }
+
             float pixelScale() const
             {
                 return static_cast<float>(DisplayInformation::GetForCurrentView().RawPixelsPerViewPixel());
@@ -569,6 +701,11 @@ namespace nx
             const bool m_xbox = winrt::Windows::System::Profile::AnalyticsInfo::VersionInfo().DeviceFamily() == L"Windows.Xbox";
             bool m_focused = true;
             bool m_quit = false;
+            event_token m_mouseMoved, m_clipChanged;
+            PointerShape m_shape = PointerShape::Arrow;
+            bool m_pointerHidden = false, m_wantLocked = false;
+            Mutex m_clipLock;
+            std::string m_clip;   // the system's clipboard, as last read
             winrt::Windows::System::Display::DisplayRequest m_display{ nullptr };
             bool m_awake = false;
             winrt::Windows::Media::SpeechSynthesis::SpeechSynthesizer m_voice{ nullptr };

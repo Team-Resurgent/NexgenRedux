@@ -12,6 +12,8 @@ namespace nx
     void secureSetPlatform(Platform* platform);
     // Frees them. Nothing secure may be going on.
     void secureShutdown();
+    // Bytes nobody could guess, from the system. False if it has none to give.
+    bool secureRandom(void* out, size_t size);
 
     // A stream over TLS. Waits, so not on the game's thread.
     class SecureStream : NonCopyable

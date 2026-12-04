@@ -120,4 +120,10 @@ namespace nx
         timespec time = { static_cast<time_t>(milliseconds / 1000), static_cast<long>(milliseconds % 1000) * 1000000 };
         nanosleep(&time, nullptr);
     }
+
+    // Real threads here: nothing takes turns.
+    ThreadHandle startTurns(ThreadFunction, void*, ThreadFunction) { return {}; }
+    void takeTurns(double) {}
+    bool turnDue() { return false; }
+    void yieldTurn() {}
 }

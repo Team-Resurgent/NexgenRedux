@@ -12,6 +12,9 @@
 #include <string>
 #include <vector>
 
+#include "audio/decoder.h"
+#include "base/memory.h"
+
 #include "sf2.h"
 #include "xm.h"
 
@@ -436,7 +439,8 @@ namespace
         }
     }
 
-    // A WAV's samples, its channels mixed, at the MOD's rate.
+    // A WAV's samples, its channels mixed, at the MOD's rate. Read by the engine's own reader, so any WAV it plays
+    // (8 to 32 bits, float, ADPCM) or an Ogg will do.
     bool readWav(const std::string& path, Instrument& out, std::string& why)
     {
         std::ifstream in(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary | std::ios::ate);
@@ -448,53 +452,32 @@ namespace
         Bytes b(static_cast<size_t>(in.tellg()));
         in.seekg(0);
         in.read(reinterpret_cast<char*>(b.data()), static_cast<std::streamsize>(b.size()));
-        const auto le = [&](size_t at, int n) {
-            unsigned long v = 0;
-            for (int k = n - 1; k >= 0; k--) v = v << 8 | b[at + static_cast<size_t>(k)];
-            return v;
-        };
-        if (b.size() < 44 || memcmp(b.data(), "RIFF", 4) != 0)
+        nx::SoundData* sound = b.empty() ? nullptr : nx::loadSound(b.data(), b.size());
+        nx::u32 frames = 0;
+        nx::i16* samples = sound != nullptr && sound->kind != nx::SoundKind::Tracker ? nx::decodeAll(*sound, frames) : nullptr;
+        const size_t channels = sound != nullptr ? sound->channels : 0;
+        const double rate = sound != nullptr ? sound->rate : 0;
+        nx::freeSound(sound);
+        if (samples == nullptr || frames == 0 || channels == 0)
         {
-            why = path + " isn't a WAV";
+            nx::memFree(samples);
+            why = path + " isn't a WAV or Ogg of one or two channels, at 4000 to 192000 a second";
             return false;
         }
-        unsigned long channels = 0, rate = 0, bits = 0, format = 0;
-        size_t at = 12;
-        while (at + 8 <= b.size())
+        std::vector<float> mono(frames);
+        for (size_t f = 0; f < frames; f++)
         {
-            const unsigned long size = le(at + 4, 4);
-            if (!memcmp(b.data() + at, "fmt ", 4) && size >= 16)
-            {
-                format = le(at + 8, 2);
-                channels = le(at + 10, 2);
-                rate = le(at + 12, 4);
-                bits = le(at + 22, 2);
-            }
-            else if (!memcmp(b.data() + at, "data", 4) && channels && rate && (bits == 8 || bits == 16) && format == 1)
-            {
-                const size_t bytes = bits / 8, frames = std::min<size_t>(size, b.size() - at - 8) / (bytes * channels);
-                std::vector<float> mono(frames);
-                for (size_t f = 0; f < frames; f++)
-                {
-                    float sum = 0;
-                    for (unsigned long c = 0; c < channels; c++)
-                    {
-                        const size_t p = at + 8 + (f * channels + c) * bytes;
-                        sum += bits == 8 ? (b[p] - 128) / 128.0f : static_cast<float>(static_cast<short>(le(p, 2))) / 32768.0f;
-                    }
-                    mono[f] = sum / static_cast<float>(channels);
-                }
-                const size_t n = std::min<size_t>(131070, static_cast<size_t>(frames * kRate / rate)) & ~static_cast<size_t>(1);
-                for (size_t k = 0; k < n; k++)
-                {
-                    out.data.push_back(clip8(mono[std::min(frames - 1, static_cast<size_t>(static_cast<double>(k) * rate / kRate))]));
-                }
-                return true;
-            }
-            at += 8 + size + (size & 1);
+            float sum = 0;
+            for (size_t c = 0; c < channels; c++) sum += samples[f * channels + c] / 32768.0f;
+            mono[f] = sum / static_cast<float>(channels);
         }
-        why = path + " isn't a WAV of 8 or 16-bit PCM";
-        return false;
+        nx::memFree(samples);
+        const size_t n = std::min<size_t>(131070, static_cast<size_t>(frames * kRate / rate)) & ~static_cast<size_t>(1);
+        for (size_t k = 0; k < n; k++)
+        {
+            out.data.push_back(clip8(mono[std::min<size_t>(frames - 1, static_cast<size_t>(static_cast<double>(k) * rate / kRate))]));
+        }
+        return true;
     }
 
     // Instrument n (1 to 128) of an XM: its first sample, made 8-bit, its volume, finetune (to a MOD's sixteenths),

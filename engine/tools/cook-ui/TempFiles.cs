@@ -33,6 +33,14 @@ public sealed class TempFiles(string what) : IDisposable
         return path;
     }
 
+    // A new file's path that the turning over above never takes away: for work that may run alongside many others
+    // (Re-make All runs one per two processors), its caller deleting it when done.
+    public string Own(string ending)
+    {
+        Directory.CreateDirectory(Folder);
+        return Path.Combine(Folder, $"own-{Guid.NewGuid():N}{ending}");
+    }
+
     public void Dispose()
     {
         try

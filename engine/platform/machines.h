@@ -4,6 +4,7 @@
 #include "platform/console.h"
 
 #include <string>
+#include <vector>
 
 // What one kind of machine can do that others can't, beside the original Xbox's in console.h. Every function is
 // there on every platform, so scripts that use them run anywhere: elsewhere available() is false, readings are -1
@@ -20,8 +21,27 @@ namespace nx
         // The ring of light: a bit for each quarter, green in the low four and red in the high; 0 lets the console
         // decide again.
         bool setLights(u8 pattern);
-        enum class Text : u8 { Kernel, Region, Language, Video, Player, Count };
+        enum class Text : u8 { Kernel, Region, Language, Video, Player, Ethernet, Cable, Graphics, Hardware, Count };
         std::string text(Text what);
+        // One of the console's settings, by the kernel's category and number, raw: false for the few that are secrets
+        // (the reset key, Live's credentials, the parental code and its hint, the media centre's keys).
+        bool setting(u32 category, u32 index, std::string& bytes);
+        // The clock, in 100 ns steps since 1601, universal time; and set.
+        u64 clock();
+        bool setClock(u64 when);
+        // Memory in bytes: all of it, free, then the title's own physical, virtual, pool, stack, image and cache.
+        bool memory(u64 (&bytes)[8]);
+        // Milliseconds since the console was turned on.
+        u64 uptime();
+        // What this title was given when it was started, and running another with something given to it.
+        std::string launchData();
+        bool launchWith(const char* path, const std::string& data);
+        // Devices the system has (\Device\...), the names it links to them (as "hdd", "game") and where each goes, and
+        // a mounted drive's label, serial number and file system.
+        void devices(std::vector<std::string>& out);
+        void links(std::vector<std::string>& out);
+        std::string linkTarget(const char* name);
+        bool volume(const char* name, std::string& label, u32& serial, std::string& system);
         // "game:\\Other\\default.xex". False if it isn't there; otherwise this one ends.
         bool launch(const char* path);
         void toDashboard();
@@ -60,6 +80,33 @@ namespace nx
         bool playerPicture(u32 player, bool small, std::string& rgba, u32& side);
         // What a pad is: 1 a controller, 2 a wheel, 3 an arcade stick, 4 a flight stick, 5 a dance pad, 6 a guitar...
         int padKind(u32 pad);
+        // A pad's flags as the system gives them (XINPUT_CAPS_...: 0x1 force feedback, 0x2 wireless, 0x4 a headset port,
+        // 0x8 a port for an add-on such as a chatpad, 0x10 no navigation buttons), raw; -1 if none is there.
+        int padFlags(u32 pad);
+        // The lock keys on a chatpad or keyboard, as the last key typed had them: 1 caps lock, 2 num lock. The
+        // platform's keyboard reading passes each stroke's flags on.
+        u32 keyLocks();
+        void noteKeystroke(u32 flags);
+        // The system's screen saver, which dims the picture after a while with no input; on by default.
+        void screenSaver(bool on);
+        // How the speakers are set up, as the system has it (XAUDIOSPEAKERCONFIG): the low 16 bits analogue (1
+        // surround, 2 mono, 3 stereo), the high ones digital (0x10000 Dolby Digital, 0x20000 WMA Pro). 0 if not known.
+        u32 speakerConfig();
+
+        // The Xbox Live Vision camera. Its state (-1 if the camera library won't start, 0 not there, 1 in, 2 ready, 3 failed, 4 on a full-speed port).
+        int cameraState();
+        // Frames at a size the camera has (160x120, 176x144, 320x240, 352x288, 640x480) and so many a second (0 as
+        // fast as it can); the newest as RGBA once one has come, false meanwhile.
+        bool startCamera(u32 width, u32 height, u32 rate);
+        void stopCamera();
+        bool cameraFrame(std::string& rgba, u32& width, u32& height);
+        // One still, waited for: up to 1280x960.
+        bool cameraSnapshot(u32 width, u32 height, std::string& rgba);
+        // Its settings by the SDK's id (XCAMCONFIGID_...: 102 brightness, 103 contrast...), raw; and its zoom (1, 2 or
+        // 4) and where it looks, from the middle.
+        bool cameraSetting(u32 id, int& value);
+        bool setCameraSetting(u32 id, int value);
+        bool cameraView(u32 zoom, int x, int y);
         // Whether the player's own music is playing, from the guide, over the game's.
         bool playerMusic();
         // Sixteen bytes to the system controller, and its sixteen back. Nothing is checked.
@@ -87,6 +134,10 @@ namespace nx
         bool drawXmv(void* film, u32 width, u32 height, float& next);
         bool xmvDone(void* film);
         float xmvDuration(void* film);
+        float xmvFramerate(void* film);   // frames a second, as the film says
+        // What draws the films that are open into their pictures: called at the start of each frame, before anything
+        // else is drawn. Set once, as the first film opens.
+        void setDrawFilms(void (*draw)());
 
         // A player's avatar, drawn by the system's own renderer over the whole picture this frame, in a rectangle of the
         // screen in pixels: its whole body (0), head (1), or head and shoulders (2). Asked for each frame it is to be

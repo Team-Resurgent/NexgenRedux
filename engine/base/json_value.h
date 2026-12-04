@@ -7,13 +7,16 @@
 
 namespace nx
 {
+    // Text as a JSON string, in quotes, onto the end of out: the one way JSON is written here.
+    void jsonQuote(std::string& out, const std::string& text);
+
     // JSON that can be changed and written out. Shared by count: what holds a part of one keeps that part.
     // Values are copied as they are put in, so nothing is ever inside itself.
     class JsonValue : NonCopyable
     {
     public:
         using Type = JsonTree::Type;
-        static constexpr u32 kMaxDepth = 20;
+        static constexpr u32 kMaxDepth = kJsonMaxDepth;
 
         JsonValue() = default;
         ~JsonValue();
@@ -21,9 +24,10 @@ namespace nx
         void addRef() { m_refs++; }
         void release();
 
-        // Replaces all of it. False, and empty, if it isn't JSON.
+        // Replaces all of it. False, and empty, if it isn't JSON or would go deeper than kMaxDepth from here.
         bool parse(const char* text, size_t size, std::string& error);
-        void read(JsonTree::Value from);
+        // False, and empty, if it would go too deep from here or there is no memory: nothing is ever left out.
+        bool read(JsonTree::Value from);
         // On several lines if it has things in it, unless it is to be on one.
         std::string write(bool oneLine) const;
 

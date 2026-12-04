@@ -290,6 +290,7 @@ namespace nx
         u32 m_watchedCount = 0;
 
         float m_x = 0, m_y = 0, m_w = 1280, m_h = 720;
+        float m_lift = 0;   // how far it is moved up, to keep what is typed into above the system's keyboard
         bool m_dirty = true;
         bool m_drawn = false;
         float m_time = 0;

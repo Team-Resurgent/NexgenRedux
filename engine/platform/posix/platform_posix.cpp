@@ -1,4 +1,5 @@
 #include "platform/posix/platform_posix.h"
+#include "platform/posix/spawn.h"
 #include "base/log.h"
 
 #include <dirent.h>
@@ -66,17 +67,23 @@ namespace nx
         }
     }
 
-    // Written beside the old one and then swapped in, so a crash never leaves half a file.
-    static bool swapIn(const char* full, const char* fresh, const char* name, const void* data, size_t size)
+    // Written whole and on the disk before it returns, so that what is renamed over another is never half a file.
+    static bool writeFlushed(const char* path, const char* name, const void* data, size_t size)
     {
-        FILE* file = fopen(fresh, "wb");
+        FILE* file = fopen(path, "wb");
         if (file == nullptr)
         {
             NX_ERROR("cannot write %s (%s)", name, strerror(errno));
             return false;
         }
-        const bool ok = fwrite(data, 1, size, file) == size;
-        return fclose(file) == 0 && ok && rename(fresh, full) == 0;
+        const bool ok = fwrite(data, 1, size, file) == size && fflush(file) == 0 && fsync(fileno(file)) == 0;
+        return fclose(file) == 0 && ok;
+    }
+
+    // Written beside the old one and then swapped in, so a crash never leaves half a file.
+    static bool swapIn(const char* full, const char* fresh, const char* name, const void* data, size_t size)
+    {
+        return writeFlushed(fresh, name, data, size) && rename(fresh, full) == 0;
     }
 
     bool PlatformPosix::setFolders(const char* media, const char* saves)
@@ -140,27 +147,49 @@ namespace nx
         return static_cast<u64>(time.tv_sec) * 1000000000u + static_cast<u64>(time.tv_nsec);
     }
 
-    bool PlatformPosix::loadSave(const char* name, FileData& out)
+    bool PlatformPosix::loadSave(const char* name, FileData& out) { return loadSafely(name, out); }
+
+    bool PlatformPosix::writeSave(const char* name, const void* data, size_t size) { return writeSafely(name, data, size); }
+
+    bool PlatformPosix::readCopy(const char* name, Copy copy, FileData& out)
     {
         char full[kMaxPath];
-        return savePath(name, "", full) && readWhole(full, out, MemTag::General);
+        return savePath(name, copy == Copy::Fresh ? ".new" : "", full) && readWhole(full, out, MemTag::General);
     }
 
-    bool PlatformPosix::writeSave(const char* name, const void* data, size_t size)
+    bool PlatformPosix::hasData(const char* name, Copy copy)
     {
         char full[kMaxPath];
+        struct stat info = {};
+        return savePath(name, copy == Copy::Fresh ? ".new" : "", full) && stat(full, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0;
+    }
+
+    bool PlatformPosix::writeFresh(const char* name, const void* data, size_t size)
+    {
         char fresh[kMaxPath];
-        if (!savePath(name, "", full) || !savePath(name, ".new", fresh))
+        if (!savePath(name, ".new", fresh))
         {
             return false;
         }
         makeFolders(m_saves);
-        return swapIn(full, fresh, name, data, size);
+        return writeFlushed(fresh, name, data, size);
+    }
+
+    bool PlatformPosix::putInPlace(const char* name)
+    {
+        char full[kMaxPath];
+        char fresh[kMaxPath];
+        return savePath(name, "", full) && savePath(name, ".new", fresh) && rename(fresh, full) == 0;
     }
 
     void PlatformPosix::removeSave(const char* name)
     {
+        // The fresh copy first, so that it is never read in place of one that is gone.
         char full[kMaxPath];
+        if (savePath(name, ".new", full))
+        {
+            unlink(full);
+        }
         if (savePath(name, "", full))
         {
             unlink(full);
@@ -257,36 +286,7 @@ namespace nx
         return name;
     }
 
-    bool PlatformPosix::runAway(const std::vector<std::string>& words)
-    {
-        if (words.empty())
-        {
-            return false;
-        }
-        // Twice over, so that the one that runs belongs to nobody, and nothing need wait for it.
-        const pid_t first = fork();
-        if (first < 0)
-        {
-            return false;
-        }
-        if (first == 0)
-        {
-            if (fork() == 0)
-            {
-                std::vector<char*> argv;
-                for (const std::string& w : words)
-                {
-                    argv.push_back(const_cast<char*>(w.c_str()));
-                }
-                argv.push_back(nullptr);
-                execvp(argv[0], argv.data());
-            }
-            _exit(0);
-        }
-        int status = 0;
-        waitpid(first, &status, 0);
-        return true;
-    }
+    bool PlatformPosix::runAway(const std::vector<std::string>& words) { return posix::runAway(words); }
 
     std::string PlatformPosix::runForText(const std::vector<std::string>& words)
     {

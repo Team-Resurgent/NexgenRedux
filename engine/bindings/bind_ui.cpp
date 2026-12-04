@@ -4,6 +4,8 @@
 
 #include <scriptarray/scriptarray.h>
 
+#include <type_traits>
+
 namespace nx
 {
     namespace
@@ -221,39 +223,39 @@ namespace nx
         Widget* onFocus(asIScriptFunction* f, Widget* w) { return held(with(w, UiEvent::Focus, f)); }
         Widget* onDone(asIScriptFunction* f, Widget* w) { return held(with(w, UiEvent::Done, f)); }
 
-        std::string getText(const Widget* w) { return w->text; }
+        // Most of a widget's properties are one of its fields, read or written as it is; some then lay the page out
+        // again. Numbers and flags are passed by value, strings and colours by reference, as the declarations say.
+        template <typename T>
+        struct MemberOf;
+        template <typename T>
+        struct MemberOf<T Widget::*>
+        {
+            using Type = T;
+        };
+        template <auto Field>
+        using FieldType = typename MemberOf<decltype(Field)>::Type;
+        template <auto Field>
+        using FieldParam = std::conditional_t<std::is_class_v<FieldType<Field>>, const FieldType<Field>&, FieldType<Field>>;
+
+        template <auto Field>
+        FieldType<Field> getField(const Widget* w) { return w->*Field; }
+        template <auto Field>
+        void setField(FieldParam<Field> v, Widget* w) { w->*Field = v; }
+        template <auto Field>
+        void setFieldChanged(FieldParam<Field> v, Widget* w)
+        {
+            w->*Field = v;
+            w->changed();
+        }
+
         void setText(const std::string& v, Widget* w) { w->setText(v.c_str()); }
-        std::string getId(const Widget* w) { return w->id; }
-        void setId(const std::string& v, Widget* w) { w->id = v; }
-        std::string getHint(const Widget* w) { return w->hint; }
-        void setHint(const std::string& v, Widget* w) { w->hint = v; }
         std::string getStyle(const Widget* w) { return w->styleName; }
         void setStyle(const std::string& v, Widget* w)
         {
             snprintf(w->styleName, sizeof(w->styleName), "%s", v.c_str());
             if (w->ui) w->ui->restyle(*w);
         }
-        bool getVisible(const Widget* w) { return w->visible; }
         void setVisible(bool v, Widget* w) { if (v != w->visible) { w->visible = v; w->changed(); } }
-        bool getEnabled(const Widget* w) { return w->enabled; }
-        void setEnabled(bool v, Widget* w) { w->enabled = v; }
-        bool getChecked(const Widget* w) { return w->checked; }
-        void setChecked(bool v, Widget* w) { w->checked = v; }
-        bool getSecret(const Widget* w) { return w->secret; }
-        void setSecret(bool v, Widget* w) { w->secret = v; }
-        bool getNumeric(const Widget* w) { return w->numeric; }
-        void setNumeric(bool v, Widget* w) { w->numeric = v; }
-        bool getWrap(const Widget* w) { return w->wrap; }
-        void setWrap(bool v, Widget* w) { w->wrap = v; w->changed(); }
-        float getValue(const Widget* w) { return w->value; }
-        void setValue(float v, Widget* w) { w->value = v; }
-        float getLow(const Widget* w) { return w->low; }
-        void setLow(float v, Widget* w) { w->low = v; }
-        float getHigh(const Widget* w) { return w->high; }
-        void setHigh(float v, Widget* w) { w->high = v; }
-        float getStep(const Widget* w) { return w->step; }
-        void setStep(float v, Widget* w) { w->step = v; }
-        int getChosen(const Widget* w) { return w->chosen; }
         void setChosen(int v, Widget* w)
         {
             if (w->ui && w->kind == WidgetKind::Tabs)
@@ -276,7 +278,6 @@ namespace nx
             w->chosen = static_cast<size_t>(w->chosen) < w->items.size() ? w->chosen : 0;
             w->changed();
         }
-        u32 getCount(const Widget* w) { return w->count; }
         void refresh(Widget* w)
         {
             for (Widget* child : w->children)
@@ -295,29 +296,9 @@ namespace nx
             w->chosen = w->chosen < static_cast<int>(v) ? w->chosen : v ? static_cast<int>(v) - 1 : 0;
             refresh(w);
         }
-        u32 getColumns(const Widget* w) { return w->columns; }
-        void setColumns(u32 v, Widget* w) { w->columns = v; w->changed(); }
-        u32 getLimit(const Widget* w) { return w->limit; }
-        void setLimit(u32 v, Widget* w) { w->limit = v; }
-        int getTag(const Widget* w) { return w->tag; }
-        void setTag(int v, Widget* w) { w->tag = v; }
-        int getIndex(const Widget* w) { return w->index; }
-        float getWidth(const Widget* w) { return w->width; }
-        void setWidth(float v, Widget* w) { w->width = v; w->changed(); }
-        float getHeight(const Widget* w) { return w->height; }
-        void setHeight(float v, Widget* w) { w->height = v; w->changed(); }
-        float getMinWidth(const Widget* w) { return w->minWidth; }
-        void setMinWidth(float v, Widget* w) { w->minWidth = v; w->changed(); }
-        float getMaxWidth(const Widget* w) { return w->maxWidth; }
-        void setMaxWidth(float v, Widget* w) { w->maxWidth = v; w->changed(); }
-        float getColumnWidth(const Widget* w) { return w->columnWidth; }
         void setColumnWidth(float v, Widget* w) { w->columnWidth = v; w->columns = 0; w->changed(); }
-        float getRowHeight(const Widget* w) { return w->rowHeight; }
         void setRowHeight(float v, Widget* w) { w->rowHeight = v > 4 ? v : 4; w->changed(); }
-        float getGrow(const Widget* w) { return w->grow; }
-        void setGrow(float v, Widget* w) { w->grow = v; w->changed(); }
         float getGap(const Widget* w) { return w->space(); }
-        void setGap(float v, Widget* w) { w->gap = v; w->changed(); }
         float getPadding(const Widget* w) { return w->pad(0); }
         void setPadding(float v, Widget* w)
         {
@@ -339,10 +320,6 @@ namespace nx
         void setJustify(UiPlace v, Widget* w) { if (v <= UiPlace::Inherit) { w->justify = v; w->changed(); } }
         int getSelf(const Widget* w) { return static_cast<int>(w->self); }
         void setSelf(UiPlace v, Widget* w) { if (v <= UiPlace::Inherit) { w->self = v; w->changed(); } }
-        Color getColor(const Widget* w) { return w->color; }
-        void setColor(const Color& v, Widget* w) { w->color = v; }
-        float getScroll(const Widget* w) { return w->scroll; }
-        void setScroll(float v, Widget* w) { w->scrollTo = v; w->changed(); }
         Vec2 getPlace(const Widget* w)
         {
             Vec2 out;
@@ -389,10 +366,31 @@ namespace nx
         void uiTheme(const std::string& name) { report(ui().loadTheme(name.c_str())); }
         void uiWords(const std::string& name) { report(ui().words(name.c_str())); }
         std::string uiWord(const std::string& key) { return ui().word(key.c_str()); }
+        // The screen whose methods a page's events call. While a screen is still being made, Screens has no object for
+        // it yet: then it is the nearest `this` on the script's calls that is a Screen, the one whose constructor runs.
+        asIScriptObject* pageScreen()
+        {
+            if (asIScriptObject* object = services().screens->object())
+            {
+                return object;
+            }
+            asIScriptContext* context = asGetActiveContext();
+            const asITypeInfo* screen = context ? context->GetEngine()->GetTypeInfoByName("Screen") : nullptr;
+            for (asUINT i = 0; screen && i < context->GetCallstackSize(); i++)
+            {
+                const asIScriptFunction* function = context->GetFunction(i);
+                const asITypeInfo* type = function ? function->GetObjectType() : nullptr;
+                if (type && type->Implements(screen))
+                {
+                    return static_cast<asIScriptObject*>(context->GetThisPointer(i));
+                }
+            }
+            return nullptr;
+        }
         void uiLoad(const std::string& name, Widget* into)
         {
             Widget& w = into ? *into : ui().root();
-            report(ui().load(name.c_str(), w, services().screens->object()));
+            report(ui().load(name.c_str(), w, pageScreen()));
         }
         Widget* uiFind(const std::string& id) { return held(ui().find(id.c_str())); }
         void uiClear() { ui().root().removeAll(); }
@@ -458,64 +456,64 @@ namespace nx
         b.method("Widget@ onChange(WidgetEvent@ event)", NX_OBJ_LAST(onChange), "When its value, choice or text has been changed by someone.");
         b.method("Widget@ onFocus(WidgetEvent@ event)", NX_OBJ_LAST(onFocus), "When it is come to.");
         b.method("Widget@ onDone(WidgetEvent@ event)", NX_OBJ_LAST(onDone), "When typing in a field is over.");
-        b.method("string get_text() const property", NX_OBJ_LAST(getText), "What it says, or what has been typed.");
+        b.method("string get_text() const property", NX_OBJ_LAST(getField<&Widget::text>), "What it says, or what has been typed.");
         b.method("void set_text(const string &in) property", NX_OBJ_LAST(setText), "Changes it.");
-        b.method("string get_id() const property", NX_OBJ_LAST(getId), "What Ui::find finds it by.");
-        b.method("void set_id(const string &in) property", NX_OBJ_LAST(setId), "Names it.");
-        b.method("string get_hint() const property", NX_OBJ_LAST(getHint), "What an empty field says.");
-        b.method("void set_hint(const string &in) property", NX_OBJ_LAST(setHint), "Changes it.");
+        b.method("string get_id() const property", NX_OBJ_LAST(getField<&Widget::id>), "What Ui::find finds it by.");
+        b.method("void set_id(const string &in) property", NX_OBJ_LAST(setField<&Widget::id>), "Names it.");
+        b.method("string get_hint() const property", NX_OBJ_LAST(getField<&Widget::hint>), "What an empty field says.");
+        b.method("void set_hint(const string &in) property", NX_OBJ_LAST(setField<&Widget::hint>), "Changes it.");
         b.method("string get_style() const property", NX_OBJ_LAST(getStyle), "Which of the theme's styles it has.");
         b.method("void set_style(const string &in) property", NX_OBJ_LAST(setStyle), "Gives it another.");
-        b.method("bool get_visible() const property", NX_OBJ_LAST(getVisible), "Whether it is there at all.");
+        b.method("bool get_visible() const property", NX_OBJ_LAST(getField<&Widget::visible>), "Whether it is there at all.");
         b.method("void set_visible(bool) property", NX_OBJ_LAST(setVisible), "Shows or hides it, and others close up.");
-        b.method("bool get_enabled() const property", NX_OBJ_LAST(getEnabled), "Whether it, and what is in it, can be used.");
-        b.method("void set_enabled(bool) property", NX_OBJ_LAST(setEnabled), "Lets it be, or not.");
-        b.method("bool get_checked() const property", NX_OBJ_LAST(getChecked), "Whether a toggle is on.");
-        b.method("void set_checked(bool) property", NX_OBJ_LAST(setChecked), "Turns it on or off.");
-        b.method("bool get_secret() const property", NX_OBJ_LAST(getSecret), "Whether what is typed is hidden.");
-        b.method("void set_secret(bool) property", NX_OBJ_LAST(setSecret), "Hides it.");
-        b.method("bool get_numeric() const property", NX_OBJ_LAST(getNumeric), "Whether only a number can be typed.");
-        b.method("void set_numeric(bool) property", NX_OBJ_LAST(setNumeric), "Allows only a number.");
-        b.method("bool get_wrap() const property", NX_OBJ_LAST(getWrap), "Whether text goes on to other lines.");
-        b.method("void set_wrap(bool) property", NX_OBJ_LAST(setWrap), "Lets it.");
-        b.method("float get_value() const property", NX_OBJ_LAST(getValue), "Of a slider, or progress.");
-        b.method("void set_value(float) property", NX_OBJ_LAST(setValue), "Moves it.");
-        b.method("float get_low() const property", NX_OBJ_LAST(getLow), "The least it can be.");
-        b.method("void set_low(float) property", NX_OBJ_LAST(setLow), "Changes it.");
-        b.method("float get_high() const property", NX_OBJ_LAST(getHigh), "The most.");
-        b.method("void set_high(float) property", NX_OBJ_LAST(setHigh), "Changes it.");
-        b.method("float get_step() const property", NX_OBJ_LAST(getStep), "How far a press moves a slider, and what its value is a multiple of. 0: anything.");
-        b.method("void set_step(float) property", NX_OBJ_LAST(setStep), "Changes it.");
-        b.method("int get_chosen() const property", NX_OBJ_LAST(getChosen), "Which of a choice, tabs or a list.");
+        b.method("bool get_enabled() const property", NX_OBJ_LAST(getField<&Widget::enabled>), "Whether it, and what is in it, can be used.");
+        b.method("void set_enabled(bool) property", NX_OBJ_LAST(setField<&Widget::enabled>), "Lets it be, or not.");
+        b.method("bool get_checked() const property", NX_OBJ_LAST(getField<&Widget::checked>), "Whether a toggle is on.");
+        b.method("void set_checked(bool) property", NX_OBJ_LAST(setField<&Widget::checked>), "Turns it on or off.");
+        b.method("bool get_secret() const property", NX_OBJ_LAST(getField<&Widget::secret>), "Whether what is typed is hidden.");
+        b.method("void set_secret(bool) property", NX_OBJ_LAST(setField<&Widget::secret>), "Hides it.");
+        b.method("bool get_numeric() const property", NX_OBJ_LAST(getField<&Widget::numeric>), "Whether only a number can be typed.");
+        b.method("void set_numeric(bool) property", NX_OBJ_LAST(setField<&Widget::numeric>), "Allows only a number.");
+        b.method("bool get_wrap() const property", NX_OBJ_LAST(getField<&Widget::wrap>), "Whether text goes on to other lines.");
+        b.method("void set_wrap(bool) property", NX_OBJ_LAST(setFieldChanged<&Widget::wrap>), "Lets it.");
+        b.method("float get_value() const property", NX_OBJ_LAST(getField<&Widget::value>), "Of a slider, or progress.");
+        b.method("void set_value(float) property", NX_OBJ_LAST(setField<&Widget::value>), "Moves it.");
+        b.method("float get_low() const property", NX_OBJ_LAST(getField<&Widget::low>), "The least it can be.");
+        b.method("void set_low(float) property", NX_OBJ_LAST(setField<&Widget::low>), "Changes it.");
+        b.method("float get_high() const property", NX_OBJ_LAST(getField<&Widget::high>), "The most.");
+        b.method("void set_high(float) property", NX_OBJ_LAST(setField<&Widget::high>), "Changes it.");
+        b.method("float get_step() const property", NX_OBJ_LAST(getField<&Widget::step>), "How far a press moves a slider, and what its value is a multiple of. 0: anything.");
+        b.method("void set_step(float) property", NX_OBJ_LAST(setField<&Widget::step>), "Changes it.");
+        b.method("int get_chosen() const property", NX_OBJ_LAST(getField<&Widget::chosen>), "Which of a choice, tabs or a list.");
         b.method("void set_chosen(int) property", NX_OBJ_LAST(setChosen), "Chooses another.");
         b.method("string get_chosenText() const property", NX_OBJ_LAST(getChosenText), "What a choice's says.");
         b.method("void items(const array<string> &in items)", NX_OBJ_LAST(setItems), "What a choice is of.");
-        b.method("uint get_count() const property", NX_OBJ_LAST(getCount), "How many rows a list has.");
+        b.method("uint get_count() const property", NX_OBJ_LAST(getField<&Widget::count>), "How many rows a list has.");
         b.method("void set_count(uint) property", NX_OBJ_LAST(setCount), "Changes it, and makes them again.");
         b.method("void refresh()", NX_OBJ_LAST(refresh), "Makes a list's rows again, as what they show has changed.");
-        b.method("uint get_columns() const property", NX_OBJ_LAST(getColumns), "Of a grid or a list. 0: as many as fit.");
-        b.method("void set_columns(uint) property", NX_OBJ_LAST(setColumns), "Changes it.");
-        b.method("float get_columnWidth() const property", NX_OBJ_LAST(getColumnWidth), "How wide they would like to be, when it is as many as fit.");
+        b.method("uint get_columns() const property", NX_OBJ_LAST(getField<&Widget::columns>), "Of a grid or a list. 0: as many as fit.");
+        b.method("void set_columns(uint) property", NX_OBJ_LAST(setFieldChanged<&Widget::columns>), "Changes it.");
+        b.method("float get_columnWidth() const property", NX_OBJ_LAST(getField<&Widget::columnWidth>), "How wide they would like to be, when it is as many as fit.");
         b.method("void set_columnWidth(float) property", NX_OBJ_LAST(setColumnWidth), "Makes it as many as fit.");
-        b.method("float get_rowHeight() const property", NX_OBJ_LAST(getRowHeight), "Of a list's rows.");
+        b.method("float get_rowHeight() const property", NX_OBJ_LAST(getField<&Widget::rowHeight>), "Of a list's rows.");
         b.method("void set_rowHeight(float) property", NX_OBJ_LAST(setRowHeight), "Changes it.");
-        b.method("uint get_limit() const property", NX_OBJ_LAST(getLimit), "The most characters a field takes.");
-        b.method("void set_limit(uint) property", NX_OBJ_LAST(setLimit), "Changes it.");
-        b.method("int get_tag() const property", NX_OBJ_LAST(getTag), "A number for your own use.");
-        b.method("void set_tag(int) property", NX_OBJ_LAST(setTag), "Changes it.");
-        b.method("int get_index() const property", NX_OBJ_LAST(getIndex), "Which row of a list this is, or -1.");
-        b.method("float get_width() const property", NX_OBJ_LAST(getWidth), "How wide it must be. 0: as wide as it is given, or needs.");
-        b.method("void set_width(float) property", NX_OBJ_LAST(setWidth), "Changes it.");
-        b.method("float get_height() const property", NX_OBJ_LAST(getHeight), "How tall it must be, the same way.");
-        b.method("void set_height(float) property", NX_OBJ_LAST(setHeight), "Changes it.");
-        b.method("float get_minWidth() const property", NX_OBJ_LAST(getMinWidth), "At least this wide.");
-        b.method("void set_minWidth(float) property", NX_OBJ_LAST(setMinWidth), "Changes it.");
-        b.method("float get_maxWidth() const property", NX_OBJ_LAST(getMaxWidth), "At most this wide. 0: any.");
-        b.method("void set_maxWidth(float) property", NX_OBJ_LAST(setMaxWidth), "Changes it.");
-        b.method("float get_grow() const property", NX_OBJ_LAST(getGrow), "Its share of what is left over in a row or a column.");
-        b.method("void set_grow(float) property", NX_OBJ_LAST(setGrow), "Changes it.");
+        b.method("uint get_limit() const property", NX_OBJ_LAST(getField<&Widget::limit>), "The most characters a field takes.");
+        b.method("void set_limit(uint) property", NX_OBJ_LAST(setField<&Widget::limit>), "Changes it.");
+        b.method("int get_tag() const property", NX_OBJ_LAST(getField<&Widget::tag>), "A number for your own use.");
+        b.method("void set_tag(int) property", NX_OBJ_LAST(setField<&Widget::tag>), "Changes it.");
+        b.method("int get_index() const property", NX_OBJ_LAST(getField<&Widget::index>), "Which row of a list this is, or -1.");
+        b.method("float get_width() const property", NX_OBJ_LAST(getField<&Widget::width>), "How wide it must be. 0: as wide as it is given, or needs.");
+        b.method("void set_width(float) property", NX_OBJ_LAST(setFieldChanged<&Widget::width>), "Changes it.");
+        b.method("float get_height() const property", NX_OBJ_LAST(getField<&Widget::height>), "How tall it must be, the same way.");
+        b.method("void set_height(float) property", NX_OBJ_LAST(setFieldChanged<&Widget::height>), "Changes it.");
+        b.method("float get_minWidth() const property", NX_OBJ_LAST(getField<&Widget::minWidth>), "At least this wide.");
+        b.method("void set_minWidth(float) property", NX_OBJ_LAST(setFieldChanged<&Widget::minWidth>), "Changes it.");
+        b.method("float get_maxWidth() const property", NX_OBJ_LAST(getField<&Widget::maxWidth>), "At most this wide. 0: any.");
+        b.method("void set_maxWidth(float) property", NX_OBJ_LAST(setFieldChanged<&Widget::maxWidth>), "Changes it.");
+        b.method("float get_grow() const property", NX_OBJ_LAST(getField<&Widget::grow>), "Its share of what is left over in a row or a column.");
+        b.method("void set_grow(float) property", NX_OBJ_LAST(setFieldChanged<&Widget::grow>), "Changes it.");
         b.method("float get_gap() const property", NX_OBJ_LAST(getGap), "Between what is in it.");
-        b.method("void set_gap(float) property", NX_OBJ_LAST(setGap), "Changes it.");
+        b.method("void set_gap(float) property", NX_OBJ_LAST(setFieldChanged<&Widget::gap>), "Changes it.");
         b.method("float get_padding() const property", NX_OBJ_LAST(getPadding), "Between its edges and what is in it.");
         b.method("void set_padding(float) property", NX_OBJ_LAST(setPadding), "Changes it, on every side.");
         b.method("void pad(float left, float top, float right, float bottom)", NX_OBJ_LAST(setPaddings), "Changes it, on each side.");
@@ -525,11 +523,11 @@ namespace nx
         b.method("void set_justify(Place) property", NX_OBJ_LAST(setJustify), "Changes it.");
         b.method("Place get_self() const property", NX_OBJ_LAST(getSelf), "Where it goes itself, across what it is in.");
         b.method("void set_self(Place) property", NX_OBJ_LAST(setSelf), "Changes it.");
-        b.method("Color get_color() const property", NX_OBJ_LAST(getColor), "Multiplies its picture, or its text.");
-        b.method("void set_color(const Color &in) property", NX_OBJ_LAST(setColor), "Changes it.");
+        b.method("Color get_color() const property", NX_OBJ_LAST(getField<&Widget::color>), "Multiplies its picture, or its text.");
+        b.method("void set_color(const Color &in) property", NX_OBJ_LAST(setField<&Widget::color>), "Changes it.");
         b.method("void set_picture(Texture@+) property", NX_OBJ_LAST(giveImage), "The picture of an image, or in a button.");
-        b.method("float get_scrolled() const property", NX_OBJ_LAST(getScroll), "How far down it has scrolled.");
-        b.method("void set_scrolled(float) property", NX_OBJ_LAST(setScroll), "Scrolls it, smoothly.");
+        b.method("float get_scrolled() const property", NX_OBJ_LAST(getField<&Widget::scroll>), "How far down it has scrolled.");
+        b.method("void set_scrolled(float) property", NX_OBJ_LAST(setFieldChanged<&Widget::scrollTo>), "Scrolls it, smoothly.");
         b.method("Vec2 get_place() const property", NX_OBJ_LAST(getPlace), "Its top left corner, in design units.");
         b.method("Vec2 get_size() const property", NX_OBJ_LAST(getSize), "How large it has turned out.");
         b.method("bool get_focused() const property", NX_OBJ_LAST(getFocused), "Whether it is the one that Accept would press.");

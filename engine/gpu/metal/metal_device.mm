@@ -14,10 +14,11 @@
 // buffer keeps what it uses until it is done, so nothing waits to be let go.
 
 #include "gpu/gpu.h"
+#include "gpu/common.h"
 #include "gpu/effect_source.h"
 #include "gpu/gl/mesh_shaders.h"
 #include "gpu/gl/space_shaders.h"
-#include "gpu/gl/gl_window.h"
+#include "platform/gl_window.h"
 #include "gpu/spirv/shader_compiler.h"
 #include "gpu/mesh_uniforms.h"
 #include "base/handle.h"
@@ -33,6 +34,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -51,12 +53,12 @@ namespace nx::gpu
         constexpr MTLPixelFormat kStateFormat = MTLPixelFormatRGBA32Float;    // particles' places and speeds
         constexpr size_t kUniformBytes = 8u * 1024 * 1024;   // a frame's blocks of uniforms
         constexpr size_t kBlockBytes = 2048;                 // room for the largest block
+        constexpr u32 kNoBlock = 0xFFFFFFFFu;                // no room left in the frame's ring
         constexpr size_t kAlign = 256;                       // where each block may start
         constexpr size_t kCopyBytes = 4u * 1024 * 1024;      // a frame's copies, and particles' fresh
         constexpr u32 kShadowSlices = 5;
         constexpr u32 kSwarms = 16;
         constexpr u32 kFreshMost = 65536;
-        constexpr u32 kBlurs = 5;
         constexpr u32 kImages = kSpaceBindings - kBlocks;   // pictures 4 to 18
 
         // The depth of what is drawn, as a float picture effects read: Metal's own, not by way of SPIR-V.
@@ -97,6 +99,9 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
         struct MeshSlot
         {
             id<MTLBuffer> vertices = nil, indices = nil;
+            // A dynamic one's other vertices: each frame's changes go into the one the frame before isn't drawing from.
+            id<MTLBuffer> spare = nil;
+            u64 swapped = ~0ull;   // the frame they were last swapped in
             u32 vertexCount = 0, indexCount = 0;
             bool dynamic = false;
         };
@@ -149,12 +154,6 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             bool used = false;
             u32 side = 0, current = 0, next = 0;
             Work state[2][2];
-        };
-
-        struct SwarmUniforms
-        {
-            float viewProjection[16];
-            float right[4], up[4], colorStart[4], colorEnd[4], light[4], sizes[4], move[4], more[4], fresh[4];
         };
 
         struct Smooth
@@ -286,7 +285,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         destroySwarm(Swarm{ i + 1 });
                     }
                     m_buffers.forEach([](BufferSlot& b) { [b.buffer release]; });
-                    m_meshes.forEach([](MeshSlot& m) { [m.vertices release]; [m.indices release]; });
+                    m_meshes.forEach([](MeshSlot& m) { [m.vertices release]; [m.indices release]; [m.spare release]; });
                     m_textures.forEach([](TextureSlot& t) { [t.texture release]; [t.depth release]; });
                     m_effects.forEach([](EffectSlot& e) { freeShaders(e.shaders); });
                     for (Cached& c : m_cache)
@@ -762,7 +761,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             bool applyEffect(Effect handle, const float (&values)[16], float time, const Scissor& area) override
             {
                 const EffectSlot* slot = m_effects.get(handle);
-                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || slot == nullptr || slot->kind != EffectKind::Picture)
+                if (!readable() || slot == nullptr || slot->kind != EffectKind::Picture)
                 {
                     return false;   // for the screen only
                 }
@@ -785,7 +784,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
             bool blur(float pixels, const Scissor& area) override
             {
-                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || pixels <= 0)
+                if (!readable() || pixels <= 0)
                 {
                     return false;
                 }
@@ -796,11 +795,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         return false;
                     }
                     copyPicture();
-                    u32 levels = 1;
-                    while (levels < kBlurs && static_cast<float>(1u << levels) < pixels * static_cast<float>(m_height) / 720.0f)
-                    {
-                        levels++;
-                    }
+                    const u32 levels = blurLevels(pixels, m_height);
                     const Scissor all;
                     const auto step = [&](float what, u32 width, u32 height)
                     {
@@ -824,7 +819,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
             bool bloom(const Bloom& bloom, const Scissor& area) override
             {
-                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || bloom.strength <= 0)
+                if (!readable() || bloom.strength <= 0)
                 {
                     return false;
                 }
@@ -843,7 +838,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             bool grade(Texture table, float strength, const Scissor& area) override
             {
                 const TextureSlot* t = m_textures.get(table);
-                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || t == nullptr || !t->volume)
+                if (!readable() || t == nullptr || !t->volume)
                 {
                     return false;
                 }
@@ -867,7 +862,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
             bool spaceLook(const SpaceLook& look, const Scissor& area) override
             {
-                if (m_drawing || m_smoothing || !m_inFrame || m_shadowing || !m_viewDrawn)
+                if (!readable() || !m_viewDrawn)
                 {
                     return false;
                 }
@@ -924,7 +919,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
             bool beginHdr() override
             {
-                if (m_drawing || m_smoothing || !m_inFrame || m_hdrOn || m_shadowing)
+                if (!readable() || m_hdrOn)
                 {
                     return false;
                 }
@@ -1063,11 +1058,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     }
                     SwarmSlot& s = m_swarmSlots[slot];
                     s = SwarmSlot();
-                    s.side = 64;
-                    while (s.side * s.side < most && s.side < 1024)
-                    {
-                        s.side *= 2;
-                    }
+                    s.side = swarmSide(most);
                     s.used = true;
                     const Swarm handle{ slot + 1 };
                     for (u32 i = 0; i < 2; i++)
@@ -1117,6 +1108,10 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 @autoreleasepool
                 {
                     const u32 values = swarmValues(*s, look, seconds, time);
+                    if (values == kNoBlock)
+                    {
+                        return;
+                    }
                     const u32 other = 1 - s->current;
                     PipelineKey step;
                     step.vs = m_swarmShaders[0].vs;
@@ -1183,6 +1178,11 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 @autoreleasepool
                 {
                     const u32 values = swarmValues(*s, look, 0, 0);
+                    if (values == kNoBlock)
+                    {
+                        m_current.rejected++;
+                        return;
+                    }
                     PipelineKey key = screenKey(m_swarmShaders[2], Layout::None, static_cast<u32>(look.blend));
                     id<MTLRenderPipelineState> chosen = pipeline(key);
                     if (chosen == nil)
@@ -1238,6 +1238,13 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         }
                     }
                     dispatch_semaphore_wait(m_inflight, DISPATCH_TIME_FOREVER);
+                    // A frame the GPU could not finish (it took too long, was out of memory, or the GPU was reset or
+                    // taken away), said once, as the other GPUs say a lost device.
+                    if (const int code = m_failed.exchange(0, std::memory_order_relaxed); code != 0 && !m_failedSaid)
+                    {
+                        m_failedSaid = true;
+                        NX_ERROR("metal: the GPU could not finish a frame (MTLCommandBufferError %d); what is drawn may be wrong", code);
+                    }
                     m_commands = [[m_queue commandBuffer] retain];
                     Frame& f = m_frames[m_frame];
                     f.used = 0;
@@ -1273,7 +1280,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 const PipelineDesc* desc = m_pipelines.get(draw.pipeline);
                 TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
                 const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || desc == nullptr || texture == nullptr || texture->volume || draw.first > available || draw.count > available - draw.first)
+                if ((draw.vertices && buffer == nullptr) || desc == nullptr || texture == nullptr || texture->volume || !drawFits(draw, available))
                 {
                     m_current.rejected++;
                     return;
@@ -1303,6 +1310,12 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     {
                         return;
                     }
+                    const u32 values = shading ? setValues(draw.values, draw.time, {}) : 0;
+                    if (values == kNoBlock)
+                    {
+                        m_current.rejected++;
+                        return;
+                    }
                     id<MTLRenderCommandEncoder> e = m_encoder;
                     setPipeline(chosen);
                     [e setViewport:(MTLViewport){ 0, 0, static_cast<double>(m_width), static_cast<double>(m_height), 0, 1 }];
@@ -1325,7 +1338,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         images.set(4, texture->texture, how);
                         extras(images, *shading);
                         bindImages(e, images);
-                        bindBlocks(e, 0, 0, 0, setValues(draw.values, draw.time, {}));
+                        bindBlocks(e, 0, 0, 0, values);
                     }
                     else
                     {
@@ -1367,13 +1380,21 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         [m_commands presentDrawable:drawable];
                     }
                     dispatch_semaphore_t inflight = m_inflight;
-                    [m_commands addCompletedHandler:^(id<MTLCommandBuffer>) { dispatch_semaphore_signal(inflight); }];
+                    std::atomic<int>* failed = &m_failed;
+                    [m_commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
+                        if (done.status == MTLCommandBufferStatusError)
+                        {
+                            failed->store(static_cast<int>(done.error.code), std::memory_order_relaxed);
+                        }
+                        dispatch_semaphore_signal(inflight);
+                    }];
                     [m_commands commit];
                     [m_lastCommands release];
                     m_lastCommands = m_commands;
                     m_commands = nil;
                     m_last = m_current;
                     m_frame = (m_frame + 1) % kFrames;
+                    m_frameCount++;
                 }
             }
 
@@ -1391,18 +1412,24 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 m.dynamic = dynamic;
                 m.vertices = [m_device newBufferWithBytes:vertices length:vertexCount * sizeof(MeshVertex) options:MTLResourceStorageModeShared];
                 m.indices = [m_device newBufferWithBytes:indices length:indexCount * sizeof(u16) options:MTLResourceStorageModeShared];
-                if (m.vertices == nil || m.indices == nil)
+                if (dynamic)
+                {
+                    m.spare = [m_device newBufferWithBytes:vertices length:vertexCount * sizeof(MeshVertex) options:MTLResourceStorageModeShared];
+                }
+                if (m.vertices == nil || m.indices == nil || (dynamic && m.spare == nil))
                 {
                     [m.vertices release];
                     [m.indices release];
+                    [m.spare release];
                     return {};
                 }
-                m_bufferBytes += vertexCount * sizeof(MeshVertex) + indexCount * sizeof(u16);
+                m_bufferBytes += (dynamic ? 2 : 1) * vertexCount * sizeof(MeshVertex) + indexCount * sizeof(u16);
                 const Mesh handle = m_meshes.add(m);
                 if (!handle)
                 {
                     [m.vertices release];
                     [m.indices release];
+                    [m.spare release];
                 }
                 return handle;
             }
@@ -1412,6 +1439,19 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 MeshSlot* m = m_meshes.get(handle);
                 if (m && m->dynamic && vertices && vertexCount <= m->vertexCount)
                 {
+                    // Not into what the frame still on the GPU draws from: Apple's GPUs tile, and read it late. Once a
+                    // frame; again in the same frame, into the same. Between frames, the half swapped to may be the one the
+                    // frame before last still reads, so the frames sent are waited for first (they finish in order), as
+                    // D3D12 and Vulkan do.
+                    if (m->spare && m->swapped != m_frameCount)
+                    {
+                        if (!m_inFrame && m_lastCommands)
+                        {
+                            [m_lastCommands waitUntilCompleted];
+                        }
+                        std::swap(m->vertices, m->spare);
+                        m->swapped = m_frameCount;
+                    }
                     memcpy([m->vertices contents], vertices, vertexCount * sizeof(MeshVertex));
                 }
             }
@@ -1420,7 +1460,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             {
                 if (MeshSlot* m = m_meshes.get(handle))
                 {
-                    m_bufferBytes -= m->vertexCount * sizeof(MeshVertex) + m->indexCount * sizeof(u16);
+                    m_bufferBytes -= (m->spare ? 2 : 1) * m->vertexCount * sizeof(MeshVertex) + m->indexCount * sizeof(u16);
                     for (size_t i = 0; i < m_blas.size();)
                     {
                         if (m_blas[i].mesh == handle)
@@ -1436,6 +1476,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     }
                     [m->vertices release];
                     [m->indices release];
+                    [m->spare release];
                     m_meshes.remove(handle);
                 }
             }
@@ -1451,7 +1492,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     m_swarmRight = view.right.normalized();
                     m_swarmUp = view.up.normalized();
                     m_viewTime = view.time;
-                    sceneOf(view, m_scene);
+                    fillScene(view, m_scene);
                     m_viewDrawn = m_viewDrawn || !m_drawing;
                     const TextureSlot* sky = view.skyPicture ? m_textures.get(view.skyPicture) : nullptr;
                     u.skyInfo[0] = sky ? 1.0f : 0.0f;
@@ -1474,8 +1515,8 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 NX_ASSERT(m_inFrame);
                 const MeshSlot* m = m_meshes.get(draw.mesh);
                 const TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
-                const u32 count = m && draw.count == 0 && draw.first <= m->indexCount ? m->indexCount - draw.first : draw.count;
-                if (m == nullptr || texture == nullptr || texture->volume || draw.first > m->indexCount || count > m->indexCount - draw.first || draw.lightCount > kMeshLights)
+                u32 count = 0;
+                if (m == nullptr || texture == nullptr || texture->volume || !meshDrawCount(draw, m->indexCount, count))
                 {
                     m_current.rejected++;
                     return;
@@ -1501,9 +1542,15 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     ObjectUniforms u;
                     fillObject(u, draw);
                     const u32 object = uniforms(&u, sizeof(u));
+                    const u32 values = effect ? setValues(draw.values, m_viewTime, {}) : 0;
+                    if (m_viewOffset == kNoBlock || object == kNoBlock || values == kNoBlock)
+                    {
+                        m_current.rejected++;
+                        return;
+                    }
                     const Texture maps[4] = { draw.normalMap, draw.materialMap, draw.emissiveMap, draw.occlusionMap };
                     bindImages(m_encoder, spaceImagesFor(*texture, draw.repeat, draw.physical ? maps : nullptr, draw.volume, effect));
-                    bindBlocks(m_encoder, m_viewOffset, object, 0, effect ? setValues(draw.values, m_viewTime, {}) : 0);
+                    bindBlocks(m_encoder, m_viewOffset, object, 0, values);
                     [m_encoder setVertexBuffer:m->vertices offset:0 atIndex:kMetalVertices];
                     if (!m_shadowing)
                     {
@@ -2604,17 +2651,8 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
             MTLScissorRect scissorOf(const Scissor& s) const
             {
-                i32 left = 0, top = 0, right = static_cast<i32>(m_width), bottom = static_cast<i32>(m_height);
-                if (s.enabled)
-                {
-                    const i32 r = s.x + (s.width > 0 ? s.width : 0);
-                    const i32 b = s.y + (s.height > 0 ? s.height : 0);
-                    left = s.x > 0 ? s.x : 0;
-                    top = s.y > 0 ? s.y : 0;
-                    right = r < right ? r : right;
-                    bottom = b < bottom ? b : bottom;
-                }
-                return { static_cast<NSUInteger>(left), static_cast<NSUInteger>(top), static_cast<NSUInteger>(right > left ? right - left : 0), static_cast<NSUInteger>(bottom > top ? bottom - top : 0) };
+                const ClipRect c = clampScissor(s, m_width, m_height);
+                return { static_cast<NSUInteger>(c.x), static_cast<NSUInteger>(c.y), static_cast<NSUInteger>(c.width), static_cast<NSUInteger>(c.height) };
             }
 
             // What every draw in space has the same: its viewport (the view's area, or the shadow map's), and how
@@ -2650,15 +2688,20 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 [e setStencilReferenceValue:0];
             }
 
-            // A block for the shaders, in this frame's ring: its offset.
+            // A block for the shaders, in this frame's ring: its offset, or kNoBlock when the ring is full, and then what
+            // would have used it is refused rather than reading another draw's block.
             u32 uniforms(const void* data, size_t size)
             {
                 Frame& f = m_frames[m_frame];
                 const size_t at = (f.used + kAlign - 1) / kAlign * kAlign;
                 if (at + kBlockBytes > kUniformBytes)
                 {
-                    NX_WARN("metal: more blocks of uniforms in a frame than there is room for");
-                    return 0;
+                    if (f.used < kUniformBytes)
+                    {
+                        NX_WARN("metal: more blocks of uniforms in a frame than there is room for; the rest of the frame's are refused");
+                        f.used = kUniformBytes;   // said once a frame
+                    }
+                    return kNoBlock;
                 }
                 u8* to = static_cast<u8*>([f.uniforms contents]) + at;
                 memset(to, 0, kBlockBytes);
@@ -2759,8 +2802,14 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     }
                     resume();
                     bindSpace(chosen, Cull::None, program == Program::Field);
+                    const u32 at = field ? uniforms(field, size) : 0;
+                    if (m_viewOffset == kNoBlock || at == kNoBlock)
+                    {
+                        m_current.rejected++;
+                        return false;
+                    }
                     bindImages(m_encoder, spaceImagesFor(*m_textures.get(m_white), false, nullptr, {}, nullptr));
-                    bindBlocks(m_encoder, m_viewOffset, 0, field ? uniforms(field, size) : 0, 0);
+                    bindBlocks(m_encoder, m_viewOffset, 0, at, 0);
                     [m_encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
                     m_current.draws++;
                     return true;
@@ -2804,7 +2853,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 key.formats[0] = format;
                 key.blend = how;
                 id<MTLRenderPipelineState> chosen = pipeline(key);
-                if (chosen == nil)
+                if (chosen == nil || values == kNoBlock)
                 {
                     return;
                 }
@@ -2889,53 +2938,13 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
             u32 setValues(const float* values, float time, const Scissor& area)
             {
-                shaders::EffectUniforms u = {};
-                if (values)
-                {
-                    memcpy(u.values, values, sizeof(u.values));
-                }
-                const float w = static_cast<float>(m_width), h = static_cast<float>(m_height);
-                u.area[2] = u.area[3] = 1;
-                u.info[0] = w;
-                u.info[1] = h;
-                u.info[2] = time;
-                if (area.enabled)
-                {
-                    u.area[0] = static_cast<float>(area.x) / w;
-                    u.area[1] = static_cast<float>(area.y) / h;
-                    u.area[2] = static_cast<float>(area.width) / w;
-                    u.area[3] = static_cast<float>(area.height) / h;
-                    u.info[0] = static_cast<float>(area.width);
-                    u.info[1] = static_cast<float>(area.height);
-                }
-                memcpy(u.scene, m_scene, sizeof(u.scene) + sizeof(u.up) + sizeof(u.sun));
-                if (!m_viewDrawn)
-                {
-                    u.scene[0] = 0;
-                    u.up[3] = 1e6f;
-                }
+                shaders::EffectUniforms u;
+                fillEffect(u, values, time, area, m_width, m_height, m_scene, m_viewDrawn);
                 return uniforms(&u, sizeof(u));
             }
 
-            static void sceneOf(const View& view, float (&out)[12])
-            {
-                const Mat4& p = view.projection;
-                out[0] = p.m[0];
-                out[1] = p.m[5];
-                out[2] = p.m[10];
-                out[3] = p.m[14];
-                const Vec3 up = view.view.transformDirection({ 0, 1, 0 });
-                out[4] = up.x;
-                out[5] = up.y;
-                out[6] = -up.z;
-                out[7] = p.m[10] + 1 != 0 ? p.m[14] / (1 + p.m[10]) : 1e6f;
-                const Vec3 sun = view.view.transformDirection(view.sunDirection);
-                const float ahead = -sun.z;
-                out[8] = ahead > 1e-4f ? 0.5f + 0.5f * sun.x * p.m[0] / ahead : 0.5f;
-                out[9] = ahead > 1e-4f ? 0.5f - 0.5f * sun.y * p.m[5] / ahead : 0.5f;
-                out[10] = ahead > 1e-4f ? 1.0f : 0.0f;
-                out[11] = 0;
-            }
+            // Whether what has been drawn can be read back now: see canReadBack.
+            bool readable() const { return canReadBack(m_inFrame, static_cast<bool>(m_drawing), m_smoothing != nullptr, m_shadowing); }
 
             // Bloom: what is bright in from, smaller and smaller, then larger again and added up, and added onto to.
             void spill(const Work& from, const Work* to, float threshold, float spread, float strength, const Scissor& clip)
@@ -2968,27 +2977,9 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
             u32 swarmValues(const SwarmSlot& s, const SwarmLook& look, float seconds, float time)
             {
-                SwarmUniforms u = {};
-                memcpy(u.viewProjection, m_swarmViewProjection.m, sizeof(u.viewProjection));
-                const auto put3 = [](float (&to)[4], const Vec3& v, float w) { to[0] = v.x; to[1] = v.y; to[2] = v.z; to[3] = w; };
-                const auto putColor = [](float (&to)[4], const Color& c) { to[0] = c.r; to[1] = c.g; to[2] = c.b; to[3] = c.a; };
-                put3(u.right, m_swarmRight, 0);
-                put3(u.up, m_swarmUp, 0);
-                putColor(u.colorStart, look.colorStart);
-                putColor(u.colorEnd, look.colorEnd);
-                putColor(u.light, look.light);
                 const TextureSlot* pictureOf = look.texture ? m_textures.get(look.texture) : nullptr;
-                u.sizes[0] = look.sizeStart;
-                u.sizes[1] = look.sizeEnd;
-                u.sizes[2] = look.fadeIn;
-                u.sizes[3] = pictureOf ? 1.0f : 0.0f;
-                put3(u.move, look.gravity, look.drag);
-                u.more[0] = look.turbulence;
-                u.more[1] = seconds;
-                u.more[2] = time;
-                u.more[3] = static_cast<float>(s.side);
-                u.fresh[0] = static_cast<float>(s.next);
-                u.fresh[1] = static_cast<float>(s.side * s.side);
+                SwarmUniforms u;
+                fillSwarm(u, m_swarmViewProjection, m_swarmRight, m_swarmUp, look, pictureOf != nullptr, seconds, time, s.side, s.next);
                 return uniforms(&u, sizeof(u));
             }
 
@@ -3013,7 +3004,10 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
             Frame m_frames[kFrames];
             u32 m_frame = 0;
+            u64 m_frameCount = 0;   // frames ended, all told
             id<MTLCommandBuffer> m_commands = nil, m_lastCommands = nil;
+            std::atomic<int> m_failed { 0 };   // set by a frame's completion, on another thread: its error, 0 for none
+            bool m_failedSaid = false;
             id<MTLRenderCommandEncoder> m_encoder = nil;
             id<MTLRenderPipelineState> m_bound = nil;
             bool m_rays = false;           // traced by rays, where the GPU can

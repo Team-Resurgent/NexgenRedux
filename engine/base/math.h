@@ -2,6 +2,12 @@
 
 namespace nx
 {
+    // v kept between low and high. Not a number counts as low, so a bad value never travels on.
+    inline float clampFloat(float v, float low, float high)
+    {
+        return !(v >= low) ? low : v > high ? high : v;
+    }
+
     struct Vec2
     {
         float x = 0, y = 0;

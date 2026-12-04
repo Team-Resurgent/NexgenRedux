@@ -86,6 +86,9 @@ namespace nx
         virtual bool start(Mix mix, void* user) = 0;
         virtual void stop() = 0;
         virtual const char* name() const = 0;
+        // Once a frame, on the game thread, while started: a chance to notice that it has stopped by itself (a device
+        // unplugged) and to play on another, or on a clock, so that mixing never stops for good.
+        virtual void tend() {}
 
         // The microphone: listened to from now, or not. False where there is none.
         virtual bool listen(bool on) { (void)on; return false; }
@@ -124,6 +127,11 @@ namespace nx
 
         // Once a frame.
         void update();
+
+        // Put to sleep, as when the app goes behind another: nothing is played or listened to until woken, and then
+        // both go on as they were. For the platform's sleep handler.
+        void suspend(bool asleep);
+        bool suspended() const { return m_suspended; }
 
         // --- The microphone ---
 
@@ -217,6 +225,9 @@ namespace nx
         Slot* slotOf(Voice voice);
         const Slot* slotOf(Voice voice) const;
         bool send(const Command& command);
+        // Sent now, or kept in order and sent from update() once there is room: for what mustn't be lost.
+        bool sendSoon(const Command& command);
+        void sendBacklog();
         void run(const Command& command);
         void mixChannel(u32 index, float* buffer, u32 frames);
         void analyse();
@@ -226,12 +237,16 @@ namespace nx
         float* m_heard = nullptr;
         u32 m_heardSize = 0, m_heardStart = 0, m_heardCount = 0;
         bool m_listening = false;
+        bool m_suspended = false;
         float m_hearingLevel = 0;
         Slot m_slots[kVoices];
         Channel* m_channels = nullptr;
         Command* m_commands = nullptr;
         std::atomic<u32> m_commandsWritten{ 0 };
         std::atomic<u32> m_commandsRead{ 0 };
+        // The game thread's: those that didn't fit, oldest first.
+        Command* m_backlog = nullptr;
+        u32 m_backlogCount = 0;
 
         float m_busVolume[static_cast<size_t>(Bus::Count)] = { 1, 1, 1 };
         float m_master = 1;

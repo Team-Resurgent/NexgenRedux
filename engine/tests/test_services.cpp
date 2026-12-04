@@ -2,7 +2,7 @@
 #include "rig.h"
 #include "bindings/script_refs.h"
 
-#include "assets/formats.h"
+#include "formats/formats.h"
 #include <vector>
 #include "canvas/look.h"
 
@@ -255,6 +255,11 @@ NX_TEST(savesComeBack)
         other.init(platform, "t");
         NX_EXPECT(other.flush());
     }
+    // Cut short: what came whole before is kept, and what isn't a string is passed over.
+    platform.saved = "{\"a\": \"b\", \"n\": 3, \"deep\": [[{\"x\": \"y\"}]], \"c\": \"d\", \"e\": \"cut";
+    Save cut;
+    cut.init(platform, "t");
+    NX_EXPECT(strcmp(cut.get("a", ""), "b") == 0 && strcmp(cut.get("c", ""), "d") == 0 && strcmp(cut.get("e", "none"), "none") == 0 && strcmp(cut.get("n", "none"), "none") == 0);
 }
 
 NX_TEST(soundsFromScripts)
@@ -439,7 +444,7 @@ NX_TEST(eachMachineSaysWhatItHas)
                 "  int here = (Xbox::available ? 1 : 0) + (Xbox360::available ? 1 : 0) + (XboxOne::available ? 1 : 0) + (Windows::available ? 1 : 0) + (Mac::available ? 1 : 0) + (Linux::available ? 1 : 0);"
                 "  Save::set(\"here\", formatInt(here));"
                 "  Save::set(\"named\", (Windows::available ? Windows::version + Windows::computer : Mac::available ? Mac::version : Linux::available ? Linux::distribution + Linux::kernel : \"x\") != \"\" ? \"yes\" : \"no\");"
-                "  Save::set(\"elsewhere\", Xbox360::cpuTemperature == -1 && Xbox360::kernel == \"\" && XboxOne::model == \"\" && !Xbox360::launch(\"nowhere\") ? \"yes\" : \"no\");"
+                "  Save::set(\"elsewhere\", Xbox360::cpuTemperature == -1 && Xbox360::text(Xbox360::Text::Kernel) == \"\" && XboxOne::model == \"\" && !Xbox360::launch(\"nowhere\") ? \"yes\" : \"no\");"
                 "  int battery = Windows::battery + Mac::battery + Linux::battery;"
                 "  Save::set(\"battery\", battery >= -3 && battery <= 100 ? \"yes\" : \"no\"); }"
                 "void draw(Canvas@ c) {} }");
@@ -526,7 +531,7 @@ NX_TEST(keysButtonsAndGestures)
     Input input;
     InputState state;
     const float dt = 1.0f / 60;
-    const auto step = [&] { input.update(state, dt); };
+    const auto step = [&] { input.update(state, dt); state.settle(); };   // a frame, then the next one starts
     // A key and the side buttons: down and up, once each.
     state.keys[static_cast<size_t>(Key::K)] = true;
     state.mouseButtons[3] = true;
@@ -608,6 +613,12 @@ NX_TEST(inputIsRecordedAndReplayed)
     input.update(state, dt);
     const std::string kept = input.stopRecording();
     NX_EXPECT(!input.recording() && kept.size() > 12);
+    // Little-endian whatever made it, so it plays the same on the Xbox 360: a step's size, then three steps, the
+    // first's keys first, Right held.
+    const u32 stepBytes = static_cast<u32>(static_cast<u8>(kept[8])) | static_cast<u32>(static_cast<u8>(kept[9])) << 8 |
+                          static_cast<u32>(static_cast<u8>(kept[10])) << 16 | static_cast<u32>(static_cast<u8>(kept[11])) << 24;
+    const size_t right = static_cast<size_t>(Key::Right);
+    NX_EXPECT(stepBytes > 0 && kept.size() == 12 + 3 * static_cast<size_t>(stepBytes) && ((static_cast<u8>(kept[12 + right / 8]) >> (right % 8)) & 1) == 1);
     // Played back while nothing is touched: the same, step by step.
     InputState idle;
     idle.wheel = 50;   // what the devices say now doesn't matter

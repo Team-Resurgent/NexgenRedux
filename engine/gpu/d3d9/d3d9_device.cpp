@@ -1,6 +1,7 @@
 #include "gpu/gpu.h"
 #include "gpu/d3d9/d3d9_shaders.h"
 #include "gpu/d3d9/space_shaders360.h"
+#include "gpu/common.h"
 #include "gpu/mesh_uniforms.h"
 #include "base/handle.h"
 #include "base/log.h"
@@ -377,7 +378,7 @@ namespace nx::gpu
                 PipelineSlot* pipeline = m_pipelines.get(draw.pipeline);
                 TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
                 const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || draw.first > available || draw.count > available - draw.first)
+                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !drawFits(draw, available))
                 {
                     m_current.rejected++;
                     return;
@@ -529,7 +530,7 @@ namespace nx::gpu
                 NX_ASSERT(m_inFrame);
                 m_view = view;
                 fillView(m_viewUniforms, view, false);
-                sceneOf(view, m_scene);
+                fillScene(view, m_scene);
                 m_viewDrawn = m_viewDrawn || !m_drawing;
                 m_area = view.area;
                 m_mode = Mode::None;
@@ -541,8 +542,8 @@ namespace nx::gpu
                 NX_ASSERT(m_inFrame);
                 const MeshSlot* m = m_meshes.get(draw.mesh);
                 const TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
-                const u32 count = m && draw.count == 0 && draw.first <= m->indexCount ? m->indexCount - draw.first : draw.count;
-                if (m == nullptr || texture == nullptr || draw.first > m->indexCount || count > m->indexCount - draw.first || draw.lightCount > kMeshLights)
+                u32 count = 0;
+                if (m == nullptr || texture == nullptr || !meshDrawCount(draw, m->indexCount, count))
                 {
                     m_current.rejected++;
                     return;
@@ -820,12 +821,8 @@ namespace nx::gpu
 
             bool grade(Texture table, float strength, const Scissor& area) override
             {
-                if (m_drawing)
-                {
-                    return false;   // for the screen only
-                }
                 const TextureSlot* t = m_textures.get(table);
-                if (!m_inFrame || t == nullptr || t->volume == nullptr || !makePost())
+                if (!readable() || t == nullptr || t->volume == nullptr || !makePost())
                 {
                     return false;
                 }
@@ -845,11 +842,7 @@ namespace nx::gpu
 
             bool bloom(const Bloom& b, const Scissor& area) override
             {
-                if (m_drawing)
-                {
-                    return false;   // for the screen only
-                }
-                if (!m_inFrame || b.strength <= 0 || !makePost())
+                if (!readable() || b.strength <= 0 || !makePost())
                 {
                     return false;
                 }
@@ -968,12 +961,8 @@ namespace nx::gpu
 
             bool applyEffect(Effect handle, const float (&values)[16], float time, const Scissor& area) override
             {
-                if (m_drawing)
-                {
-                    return false;   // for the screen only
-                }
                 const EffectSlot* e = m_effects.get(handle);
-                if (!m_inFrame || e == nullptr || e->kind != EffectKind::Picture || !makePost())
+                if (!readable() || e == nullptr || e->kind != EffectKind::Picture || !makePost())
                 {
                     return false;
                 }
@@ -1000,11 +989,7 @@ namespace nx::gpu
             // Smaller, spread along and down as far as it is to be blurred, and back over it.
             bool blur(float pixels, const Scissor& area) override
             {
-                if (m_drawing)
-                {
-                    return false;   // for the screen only
-                }
-                if (!m_inFrame || pixels <= 0 || !makePost())
+                if (!readable() || pixels <= 0 || !makePost())
                 {
                     return false;
                 }
@@ -1049,7 +1034,7 @@ namespace nx::gpu
 
             bool spaceLook(const SpaceLook& look, const Scissor& area) override
             {
-                if (m_drawing || !m_inFrame || !m_viewDrawn || !makePost() || !makeSpace())
+                if (!readable() || !m_viewDrawn || !makePost() || !makeSpace())
                 {
                     return false;
                 }
@@ -1193,26 +1178,8 @@ namespace nx::gpu
                 m_device->SetTexture(4, nullptr);
             }
 
-            // What effects are told of a view: see EffectUniforms.
-            static void sceneOf(const View& view, float (&out)[12])
-            {
-                const Mat4& p = view.projection;
-                out[0] = p.m[0];
-                out[1] = p.m[5];
-                out[2] = p.m[10];
-                out[3] = p.m[14];
-                const Vec3 up = view.view.transformDirection({ 0, 1, 0 });
-                out[4] = up.x;
-                out[5] = up.y;
-                out[6] = -up.z;
-                out[7] = p.m[10] + 1 != 0 ? p.m[14] / (1 + p.m[10]) : 1e6f;
-                const Vec3 sun = view.view.transformDirection(view.sunDirection);
-                const float ahead = -sun.z;
-                out[8] = ahead > 1e-4f ? 0.5f + 0.5f * sun.x * p.m[0] / ahead : 0.5f;
-                out[9] = ahead > 1e-4f ? 0.5f - 0.5f * sun.y * p.m[5] / ahead : 0.5f;
-                out[10] = ahead > 1e-4f ? 1.0f : 0.0f;
-                out[11] = 0;
-            }
+            // Whether what has been drawn can be read back now: see canReadBack. Nothing is smoothed here.
+            bool readable() const { return canReadBack(m_inFrame, static_cast<bool>(m_drawing), false, m_shadowing); }
 
             // What the sun sees, as how far it is: into the GPU's memory after the screen, then copied out.
             bool beginShadows(const Mat4& sunViewProjection, u32 layer) override
@@ -1420,11 +1387,8 @@ namespace nx::gpu
                 m_device->SetRenderState(D3DRS_SCISSORTESTENABLE, s.enabled ? TRUE : FALSE);
                 if (s.enabled)
                 {
-                    RECT r = { s.x, s.y, s.x + s.width, s.y + s.height };
-                    r.left = r.left < 0 ? 0 : r.left;
-                    r.top = r.top < 0 ? 0 : r.top;
-                    r.right = r.right < r.left ? r.left : r.right;
-                    r.bottom = r.bottom < r.top ? r.top : r.bottom;
+                    const ClipRect c = clampScissor(s, m_width, m_height);
+                    const RECT r = { c.x, c.y, c.x + c.width, c.y + c.height };
                     m_device->SetScissorRect(&r);
                 }
             }

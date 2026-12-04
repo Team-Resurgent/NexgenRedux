@@ -1,0 +1,65 @@
+#pragma once
+
+#include "assets/geometry.h"
+#include "base/grow_array.h"
+#include "base/math.h"
+#include "gpu/gpu.h"
+
+namespace nx
+{
+    // A sea, as a Space has it: flat at one height, with waves, foam and the sky in it, out to the horizon around the
+    // camera. What lies under it comes from the Space, which has the land.
+    class Water
+    {
+    public:
+        // The land's height at a place, or below -9e5 where there is none.
+        using GroundAt = float (*)(const void* user, float x, float z);
+
+        // The shallow colour is the one given, and the deep one a darker, clearer-less copy of it, until setColors.
+        void set(float height, const gpu::Color& color)
+        {
+            m_on = true;
+            m_level = height;
+            m_shallow = { color.r * 1.25f + 0.05f, color.g * 1.25f + 0.08f, color.b * 1.15f + 0.05f, color.a * 0.75f };
+            m_deep = { color.r * 0.55f, color.g * 0.6f, color.b * 0.75f, color.a < 1 ? 0.92f : 1.0f };
+        }
+        // How it moves: how high the waves are, how long, how fast, and how sharp their crests (0 round, 1 pointed).
+        void setWaves(float height, float length, float speed, float choppy)
+        {
+            m_waveHeight = height < 0 ? 0 : height;
+            m_waveLength = length < 0.5f ? 0.5f : length;
+            m_waveSpeed = speed;
+            m_waveChop = choppy < 0 ? 0 : choppy > 1 ? 1 : choppy;
+        }
+        void setColors(const gpu::Color& shallow, const gpu::Color& deep) { m_shallow = shallow; m_deep = deep; }
+        // White where it meets the land, and on the tops of waves.
+        void setFoam(float shore, float crests) { m_foamShore = shore; m_foamCrests = crests; }
+        // Flat colours in bands, and a hard line of foam, for a drawn look.
+        void setCartoon(bool on) { m_cartoon = on; }
+
+        bool on() const { return m_on; }
+        float level() const { return m_level; }
+        // Under the water there, by some way.
+        bool under(float y, float by) const { return m_on && y < m_level - by; }
+
+        // The surface around the eye, as far as reach, made into its mesh: draw is filled in, but for its lights.
+        // landChanges says when what ground gives has changed. False if there is no room.
+        bool prepare(gpu::Device& device, const gpu::View& view, float reach, float time, const gpu::Color& sky, u32 landChanges,
+                     GroundAt ground, const void* user, gpu::MeshDraw& draw);
+        // Its mesh back to the device, if there is one.
+        void forgetMesh(gpu::Device* device);
+
+    private:
+        bool m_on = false;
+        float m_level = 0;
+        gpu::Color m_shallow = { 0.25f, 0.52f, 0.62f, 0.55f }, m_deep = { 0.08f, 0.21f, 0.37f, 0.92f };
+        float m_waveHeight = 0.18f, m_waveLength = 9, m_waveSpeed = 1, m_waveChop = 0.2f, m_foamShore = 1, m_foamCrests = 0;
+        bool m_cartoon = false;
+        GrowArray<float> m_depth;
+        GrowArray<float> m_waves;   // prepare's sines and cosines of each wave, across and along
+        float m_depthX = 0, m_depthZ = 0, m_depthReach = 0, m_depthLevel = 0;
+        u32 m_depthChanges = 0;
+        gpu::Mesh m_mesh;
+        MeshData m_data;
+    };
+}

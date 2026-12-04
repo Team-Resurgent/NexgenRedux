@@ -118,4 +118,10 @@ namespace nx
     {
         Sleep(milliseconds);
     }
+
+    // Real threads here: nothing takes turns.
+    ThreadHandle startTurns(ThreadFunction, void*, ThreadFunction) { return {}; }
+    void takeTurns(double) {}
+    bool turnDue() { return false; }
+    void yieldTurn() {}
 }

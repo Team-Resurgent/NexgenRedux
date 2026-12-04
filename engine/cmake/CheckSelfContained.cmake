@@ -7,7 +7,7 @@ cmake_minimum_required(VERSION 3.21)
 set(_problems "")
 
 # Small source libraries, each a copy kept here. No frameworks such as SDL or GLFW.
-set(_allowed angelscript ssfn stb miniaudio dr_libs miniz cgltf mbedtls ufbx pl_mpeg libogg libvorbis brotli vulkan volk glslang spirv_cross)
+set(_allowed angelscript android_native_app_glue ssfn stb miniaudio dr_libs miniz cgltf mbedtls ufbx pl_mpeg libogg libvorbis brotli vulkan volk glslang spirv_cross)
 # They are a submodule of their own, NexgenRedux-ThirdParty: its own files besides the libraries are passed over.
 file(GLOB _third_party RELATIVE "${ROOT}/third_party" "${ROOT}/third_party/*")
 foreach(_library IN LISTS _third_party)
@@ -31,8 +31,8 @@ foreach(_file IN LISTS _cmake_files)
 endforeach()
 
 # Headers: the standard libraries, platform SDKs and AngelScript. Quoted includes must be ours.
-set(_standard "pthread|time|errno|assert|atomic|algorithm|bit|float|limits|map|math|new|stdarg|stddef|stdint|stdio|stdlib|string|type_traits|unordered_map|utility|vector|wchar")
-set(_platform "windows|shellapi|d3d11|d3d12|d3d12sdklayers|d3dcompiler|dxgi1_3|dxgi1_4|xinput|xtl|xvoice|conio|xmp|xonline|xcompress|nuiapi|xmedia2|xavatar|xhv2|commdlg|sapi|shobjidl|IOKit/pwr_mgt/IOPMLib|xkbd|xboxkrnl/xboxkrnl|xgraphics|xaudio2|gamingdeviceinformation|pwd|spawn|sys/utsname|sys/wait|AppKit/AppKit|dirent|fcntl|linux/input|sys/ioctl|sys/stat|unistd|dlfcn|winsock2|ws2tcpip|winsockx|bcrypt|arpa/inet|ifaddrs|net/if|netdb|netinet/in|netinet/tcp|sys/select|sys/socket|sys/time|mach-o/dyld|X11/Xatom|X11/Xlib|X11/cursorfont|X11/Xutil|X11/keysym|GL/glx|Cocoa/Cocoa|GameController/GameController|CoreHaptics/CoreHaptics|Metal/Metal|QuartzCore/CAMetalLayer|dispatch/dispatch")
+set(_standard "pthread|time|errno|assert|atomic|algorithm|bit|chrono|float|limits|map|math|new|stdarg|stddef|stdint|stdio|stdlib|string|type_traits|unordered_map|utility|vector|wchar")
+set(_platform "emscripten|emscripten/fetch|emscripten/fiber|emscripten/heap|emscripten/html5|emscripten/websocket|windows|shellapi|d3d11|d3d12|d3d12sdklayers|d3dcompiler|dxgi1_3|dxgi1_4|xinput|xtl|xvoice|conio|xmp|xonline|xcompress|nuiapi|xcam|xmedia2|xavatar|xhv2|commdlg|sapi|shobjidl|IOKit/pwr_mgt/IOPMLib|xkbd|xboxkrnl/xboxkrnl|xgraphics|xaudio2|gamingdeviceinformation|pwd|spawn|sys/utsname|sys/wait|AppKit/AppKit|dirent|fcntl|linux/input|sys/ioctl|sys/stat|unistd|dlfcn|winsock2|ws2tcpip|winsockx|bcrypt|arpa/inet|ifaddrs|net/if|netdb|netinet/in|netinet/tcp|sys/select|sys/socket|sys/time|mach-o/dyld|X11/Xatom|X11/Xlib|X11/cursorfont|X11/Xutil|X11/keysym|GL/glx|Cocoa/Cocoa|GameController/GameController|CoreHaptics/CoreHaptics|Metal/Metal|QuartzCore/CAMetalLayer|dispatch/dispatch|android/configuration|android/input|android/keycodes|android/looper|android/native_activity|android/native_window|android/window|android/log|android_native_app_glue|jni")
 file(GLOB_RECURSE _sources "${ROOT}/*.cpp" "${ROOT}/*.h" "${ROOT}/*.mm")
 foreach(_file IN LISTS _sources)
   if(_file MATCHES "/(build|third_party)/")

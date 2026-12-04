@@ -2,10 +2,11 @@
 
 #include "base/endian.h"
 #include "base/types.h"
+#include "formats/adpcm.h"
 #include "gpu/gpu.h"
 
 // What the cook tool writes and the engine reads. Little endian, and found by their first bytes, so a
-// cooked file keeps the name of the one it was made from.
+// cooked file keeps the name of the one it was made from. Pictures here; sounds in formats/adpcm.h, which needs no GPU.
 namespace nx
 {
     // "NXT1", width, height, stored width, stored height (u16 each), format (u8), three zeros, pixels.
@@ -31,6 +32,17 @@ namespace nx
         out.format = static_cast<gpu::PixelFormat>(data[12]);
         out.pixels = data + kTextureHeader;
         return gpu::validTexture(out) && size - kTextureHeader >= gpu::pixelBytes(out.format, out.fullWidth, out.fullHeight);
+    }
+
+    // What readCookedTexture reads, into kTextureHeader bytes at out: written by the cook tool, the pixels after it.
+    inline void writeCookedTextureHeader(u8* out, u32 width, u32 height, u32 fullWidth, u32 fullHeight, gpu::PixelFormat format)
+    {
+        writeU32(out, kTextureMagic);
+        writeU16(out + 4, static_cast<u16>(width));
+        writeU16(out + 6, static_cast<u16>(height));
+        writeU16(out + 8, static_cast<u16>(fullWidth));
+        writeU16(out + 10, static_cast<u16>(fullHeight));
+        writeU32(out + 12, static_cast<u8>(format));   // and three zeros
     }
 
     // A DirectDraw Surface (.dds), as other tools write compressed textures: DXT1 or DXT5 (BC1 or BC3, sRGB or not), the
@@ -88,21 +100,4 @@ namespace nx
         out.pixels = data + start;
         return gpu::validTexture(out) && size - start >= gpu::pixelBytes(out.format, out.fullWidth, out.fullHeight);
     }
-
-    // "NXA1", rate (u32), frames (u32), channels (u8), three zeros, blocks. IMA ADPCM: each block has a
-    // 4-byte start (sample, step index) per channel, then 4 bits a sample, channels one after the other.
-    constexpr u32 kAdpcmMagic = 0x3141584E;
-    constexpr size_t kAdpcmHeader = 16;
-    constexpr u32 kAdpcmFrames = 505;                                          // in a block
-    constexpr u32 kAdpcmChannelBytes = 4 + (kAdpcmFrames - 1) / 2;             // in a block, per channel
-
-    inline size_t adpcmBlockBytes(u32 channels)
-    {
-        return static_cast<size_t>(kAdpcmChannelBytes) * channels;
-    }
-
-    // frames is how many of the block's 505 are real; the rest of the input is taken as silence.
-    void adpcmEncodeBlock(const i16* samples, u32 frames, u32 channels, int* stepIndex, u8* out);
-    // Writes interleaved samples for a whole block.
-    void adpcmDecodeBlock(const u8* block, u32 channels, i16* samples);
 }

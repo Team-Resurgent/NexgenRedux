@@ -101,6 +101,8 @@ namespace nx
 
     // --- Requests ---
 
+#if !defined(__EMSCRIPTEN__)
+    // In a browser, the browser asks: see http.cpp.
     Request::Request(Net& net, const char* url, const char* method, const std::string& body, const char* type)
     {
         if (!net.start())
@@ -117,12 +119,20 @@ namespace nx
         m_fetch->sent = body;
         m_fetch->type = type;
         m_fetch->users.store(2);
-        const u32 worker = net.m_nextWorker++ % Net::kWorkers;
-        net.m_working[worker] = net.m_working[worker] || net.m_jobs[worker].start();
-        if (!net.m_working[worker] || !net.m_jobs[worker].add(run, m_fetch))
+        // Each worker in turn, until one has room. If none has, it is refused rather than asked here: the game would
+        // wait for it, through every redirect, a minute and more.
+        bool queued = false;
+        for (u32 tries = 0; tries < Net::kWorkers && !queued; tries++)
         {
-            // With no thread to ask from, the game waits.
-            run(m_fetch);
+            const u32 worker = net.m_nextWorker++ % Net::kWorkers;
+            net.m_working[worker] = net.m_working[worker] || net.m_jobs[worker].start();
+            queued = net.m_working[worker] && net.m_jobs[worker].add(run, m_fetch);
+        }
+        if (!queued)
+        {
+            m_fetch->error = "too many requests at once";
+            m_fetch->state.store(2, std::memory_order_release);
+            letGo(m_fetch);   // the worker's share, which no worker will let go of
         }
     }
 
@@ -135,20 +145,21 @@ namespace nx
         }
     }
 
-    void Request::letGo(Fetch* fetch)
-    {
-        if (fetch->users.fetch_sub(1) == 1)
-        {
-            destroy(fetch);
-        }
-    }
-
     void Request::run(void* user)
     {
         Fetch* fetch = static_cast<Fetch*>(user);
         const bool ok = !fetch->cancelled.load() && httpFetch(*fetch);
         fetch->state.store(ok ? 1 : 2, std::memory_order_release);
         letGo(fetch);
+    }
+#endif
+
+    void Request::letGo(Fetch* fetch)
+    {
+        if (fetch->users.fetch_sub(1) == 1)
+        {
+            destroy(fetch);
+        }
     }
 
     const std::string& Request::text() const

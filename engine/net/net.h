@@ -227,6 +227,7 @@ namespace nx
         // The meeting place.
         char m_place[96] = {};
         Endpoint m_meeting;
+        u32 m_cookie = 0;                 // what the meeting place gave this address, sent back with everything
         Lookup* m_lookup = nullptr;       // of the meeting place's name
         Lookup* m_hostLookup = nullptr;   // of the name of one being joined
         bool m_met = false, m_far = false, m_relay = false, m_onlyRelay = false;
@@ -280,9 +281,11 @@ namespace nx
         void handle(const Endpoint& from, const u8* data, size_t size);
         bool allowed(const Endpoint& from);
         Pair* pairOf(const Endpoint& a, const Endpoint& b);
+        u32 cookieFor(const Endpoint& e, u32 epoch) const;
 
         UdpSocket m_socket;
         bool m_started = false;
+        u8 m_secret[16] = {};   // what cookies are made from, new each time it opens
         double m_now = 0;
         u64 m_passed = 0;
         GrowArray<Listing, MemTag::General> m_listings;
@@ -304,6 +307,7 @@ namespace nx
         std::atomic<int> state{ 0 };                     // 0 going, 1 done, 2 failed
         std::atomic<bool> cancelled{ false };
         std::atomic<int> users{ 1 };
+        void* job = nullptr;                             // the browser's own, in a browser
     };
 
     // Waits. http:// or https://, following where it is sent on to.

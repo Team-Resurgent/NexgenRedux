@@ -1,13 +1,14 @@
 #pragma once
 
 #include "platform/platform.h"
+#include "platform/save_files.h"
 
 #include <vector>
 
 namespace nx
 {
     // Time and files, which the desktop and UWP share. Windows and input are in the classes made from it.
-    class PlatformWindows : public Platform
+    class PlatformWindows : public Platform, private SaveFiles
     {
     public:
         double seconds() override;
@@ -46,6 +47,12 @@ namespace nx
     private:
         bool mediaPath(const char* path, const wchar_t* suffix, wchar_t (&full)[kMaxPath]) const;
         bool savePath(const char* name, const wchar_t* suffix, wchar_t (&full)[kMaxPath]) const;
+
+        // The saves' own files, as SaveFiles keeps them: name.sav, and name.sav.new written beside it.
+        bool readCopy(const char* name, Copy copy, FileData& out) override;
+        bool hasData(const char* name, Copy copy) override;
+        bool writeFresh(const char* name, const void* data, size_t size) override;
+        bool putInPlace(const char* name) override;
 
         wchar_t m_base[kMaxPath] = {};
         wchar_t m_saves[kMaxPath] = {};

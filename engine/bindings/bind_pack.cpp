@@ -224,6 +224,12 @@ namespace nx
         }
         void writeFixed(const std::string& text, u32 count, Packed* p)
         {
+            // Checked before anything is made of count, which is the script's and may be anything.
+            if (count > kMostBytes || p->bytes.size() > kMostBytes - count)
+            {
+                p->whole = false;
+                return;
+            }
             std::string fixed = text.substr(0, count);
             fixed.resize(count, '\0');
             writeRaw(fixed, p);
@@ -252,7 +258,7 @@ namespace nx
         }
         std::string readRaw(u32 count, Packed* p)
         {
-            if (p->at + count > p->bytes.size())
+            if (count > p->bytes.size() - p->at)  // not at + count, which can wrap where size_t is 32 bits
             {
                 p->whole = false;
                 count = static_cast<u32>(p->bytes.size() - p->at);

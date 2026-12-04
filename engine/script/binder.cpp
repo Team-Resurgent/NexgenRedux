@@ -79,6 +79,19 @@ namespace nx
         }
     }
 
+    // "Xbox::File" is File, in the namespace Xbox: a type each console has its own of. Its methods, values and
+    // behaviours are registered inside that namespace too, so that the names they use are its own.
+    void Binder::typeName(const char* name)
+    {
+        const std::string text = name;
+        const size_t colons = text.rfind("::");
+        m_typeSpace = colons == std::string::npos ? std::string() : text.substr(0, colons);
+        m_type = colons == std::string::npos ? text : text.substr(colons + 2);
+        m_namespace.clear();
+        cased(m_typeSpace.c_str(), m_typeSpace.size(), true);
+        cased(m_type.c_str(), m_type.size(), true);
+    }
+
     void Binder::section(const char* title, const char* doc)
     {
         m_text += "\n## ";
@@ -91,44 +104,46 @@ namespace nx
 
     void Binder::valueType(const char* name, size_t size, asQWORD flags, const char* doc)
     {
-        m_type = name;
-        m_namespace.clear();
-        cased(name, strlen(name), true);
-        m_ok = m_host.check(m_engine->RegisterObjectType(name, static_cast<int>(size), asOBJ_VALUE | flags), name) && m_ok;
+        typeName(name);
+        m_engine->SetDefaultNamespace(m_typeSpace.c_str());
+        m_ok = m_host.check(m_engine->RegisterObjectType(m_type.c_str(), static_cast<int>(size), asOBJ_VALUE | flags), name) && m_ok;
+        m_engine->SetDefaultNamespace("");
         section(name, doc);
     }
 
     void Binder::refType(const char* name, asQWORD flags, const char* doc)
     {
-        m_type = name;
-        m_namespace.clear();
-        cased(name, strlen(name), true);
-        m_ok = m_host.check(m_engine->RegisterObjectType(name, 0, asOBJ_REF | flags), name) && m_ok;
+        typeName(name);
+        m_engine->SetDefaultNamespace(m_typeSpace.c_str());
+        m_ok = m_host.check(m_engine->RegisterObjectType(m_type.c_str(), 0, asOBJ_REF | flags), name) && m_ok;
+        m_engine->SetDefaultNamespace("");
         section(name, doc);
     }
 
     void Binder::enumType(const char* name, const char* doc)
     {
-        m_type = name;
-        m_namespace.clear();
-        cased(name, strlen(name), true);
-        m_ok = m_host.check(m_engine->RegisterEnum(name), name) && m_ok;
+        typeName(name);
+        m_engine->SetDefaultNamespace(m_typeSpace.c_str());
+        m_ok = m_host.check(m_engine->RegisterEnum(m_type.c_str()), name) && m_ok;
+        m_engine->SetDefaultNamespace("");
         section(name, doc);
     }
 
     void Binder::enumValue(const char* value, int number, const char* doc)
     {
         cased(value, strlen(value), true);
+        m_engine->SetDefaultNamespace(m_typeSpace.c_str());
         m_ok = m_host.check(m_engine->RegisterEnumValue(m_type.c_str(), value, number), value) && m_ok;
+        m_engine->SetDefaultNamespace("");
         entry(value, doc);
     }
 
     void Binder::interfaceType(const char* name, const char* doc)
     {
-        m_type = name;
-        m_namespace.clear();
-        cased(name, strlen(name), true);
-        m_ok = m_host.check(m_engine->RegisterInterface(name), name) && m_ok;
+        typeName(name);
+        m_engine->SetDefaultNamespace(m_typeSpace.c_str());
+        m_ok = m_host.check(m_engine->RegisterInterface(m_type.c_str()), name) && m_ok;
+        m_engine->SetDefaultNamespace("");
         section(name, doc);
     }
 
@@ -137,13 +152,25 @@ namespace nx
         m_namespace.clear();
         m_ok = m_host.check(m_engine->RegisterFuncdef(declaration), declaration) && m_ok;
         described(declaration, doc);
-        section(declaration, doc);
+        // Titled by its name, as a type is ("Copy", not all of "Entity@ Copy(const string &in kind, int player)"),
+        // with the whole of it written out beneath.
+        const std::string text = declaration;
+        const size_t bracket = text.find('(');
+        size_t start = text.rfind(' ', bracket == std::string::npos ? std::string::npos : bracket - 1);
+        start = start == std::string::npos ? 0 : start + 1;
+        const std::string name = text.substr(start, (bracket == std::string::npos ? text.size() : bracket) - start);
+        m_text += "\n## ";
+        m_text += name;
+        m_text += "\n\n`";
+        m_text += declaration;
+        m_text += "`\n\n";
+        m_text += doc;
+        m_text += "\n";
     }
 
     void Binder::reopen(const char* name)
     {
-        m_type = name;
-        m_namespace.clear();
+        typeName(name);
         m_text += "\n### ";
         m_text += name;
         m_text += "\n\n| | |\n|---|---|\n";
@@ -152,20 +179,26 @@ namespace nx
     void Binder::method(const char* declaration, const asSFuncPtr& fn, asDWORD convention, const char* doc)
     {
         casedName(declaration, false);
+        m_engine->SetDefaultNamespace(m_typeSpace.c_str());
         m_ok = m_host.check(m_engine->RegisterObjectMethod(m_type.c_str(), declaration, fn, convention), declaration) && m_ok;
+        m_engine->SetDefaultNamespace("");
         entry(declaration, doc);
     }
 
     void Binder::property(const char* declaration, size_t offset, const char* doc)
     {
         casedName(declaration, false);
+        m_engine->SetDefaultNamespace(m_typeSpace.c_str());
         m_ok = m_host.check(m_engine->RegisterObjectProperty(m_type.c_str(), declaration, static_cast<int>(offset)), declaration) && m_ok;
+        m_engine->SetDefaultNamespace("");
         entry(declaration, doc);
     }
 
     void Binder::constructor(const char* declaration, const asSFuncPtr& fn, asDWORD convention, const char* doc)
     {
+        m_engine->SetDefaultNamespace(m_typeSpace.c_str());
         m_ok = m_host.check(m_engine->RegisterObjectBehaviour(m_type.c_str(), asBEHAVE_CONSTRUCT, declaration, fn, convention), declaration) && m_ok;
+        m_engine->SetDefaultNamespace("");
         // Registered as "void f(...)", written as "Type(...)".
         const std::string text = declaration;
         entry((m_type + text.substr(text.find('('))).c_str(), doc);
@@ -173,7 +206,9 @@ namespace nx
 
     void Binder::behaviour(asEBehaviours kind, const char* declaration, const asSFuncPtr& fn, asDWORD convention)
     {
+        m_engine->SetDefaultNamespace(m_typeSpace.c_str());
         m_ok = m_host.check(m_engine->RegisterObjectBehaviour(m_type.c_str(), kind, declaration, fn, convention), declaration) && m_ok;
+        m_engine->SetDefaultNamespace("");
     }
 
     void Binder::callback(const char* declaration, const char* doc)

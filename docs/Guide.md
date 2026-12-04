@@ -1092,6 +1092,37 @@ It is worked out as each thing is drawn, on Windows, Linux, macOS, Android and t
 the original Xbox and the Xbox 360 it is fog of its colour, as the light lights it, unless the scene has fog of its own.
 The **Haze** showcase is a dusty barn by day and a stage in smoke at night.
 
+### Planets
+
+`Space::planet(seed, radius, height, sea)` makes a whole world, round: land and sea over a ball of `radius` metres,
+its land up to about `height` above and below that, and the sea at `sea` metres. It is seen from orbit down to a few
+metres up. The ball is a cube blown round, each face cut into four again and again where the camera is near, and every
+piece is made on another thread, so the land comes in finer as the camera comes down. The land is the same at every
+distance: `Space::planetHeight(direction)` gives its height toward a direction, as it is drawn, so land made around a
+landing place with `endlessLand` can match it. `Space::planetAltitude(place)` is how high a place is above the land or
+sea under it. `Space::planetColors` sets its sand, grass, rock, snow and shallow and deep sea. It is gone when the
+screen changes.
+
+```cpp
+Space::planet(7, 60000, 2500);                    // 60 km round, mountains to 2.5 km, the sea at 0
+Space::planetAir(30000);                          // a sky: blue from the ground, a rim from orbit, red at sunset
+Space::planetClouds(0.5f, 2600, 40);              // half the sky, 2.6 km up, going 40 metres a second
+Space::cameraUp = (eye - Space::planetPlace).normalized();   // the horizon level wherever the camera is
+```
+
+`Space::planetAir(thickness, scatter, haze)` puts air round it, worked out along the way to each pixel. Light is
+scattered blue first, so the sky is blue and the sunset red, and the land is faded with distance. `scatter` is how much
+of each colour it scatters, and `haze` the dust that whitens it toward the sun. The air is as thick as Earth's, however
+thick it is: make it about ten times as thick as the land is high. `Space::planetClouds(cover, height, speed)` is a layer
+of clouds in it, lit by the sun through the air, with their shadows on the land. Air and clouds need a GPU that sees
+depth.
+
+`Space::planetPlace` and `Space::planetTurn` move and turn it. Turn it through its day; and far from the middle, keep
+the camera near 0, 0, 0 and move the planet instead, as `float`s are exact only so far. Near it, nothing nearer the
+camera than about a two-hundredth of its height is drawn, and it is seen to the horizon, so that depth is exact enough.
+`Space::planetDetail` makes it finer or coarser near the camera (1 at first), and `Space::planetPieces` says how many
+pieces were drawn. The **Planet** showcase goes from orbit down through the clouds and on over the mountains.
+
 ### Blocks
 
 `Space::voxels(corner, across, high, deep, size)` makes a world of blocks, up to 1024 across, 256 high and 1024 deep, each

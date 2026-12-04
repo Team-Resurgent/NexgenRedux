@@ -647,6 +647,7 @@ float4 effect(float2 uv, float4 color)
             removeCloth(m_cloths.count() - 1);
         }
         clearVoxels();
+        clearPlanet();
         clearNav();
         for (const Waiting& w : m_waiting)
         {
@@ -672,6 +673,7 @@ float4 effect(float2 uv, float4 color)
         m_fields.clear(device);
         m_haze = 0;
         m_motionBlur = 0;
+        m_cameraUp = { 0, 1, 0 };
         m_seenValid = m_keptValid = false;
     }
 
@@ -2449,7 +2451,7 @@ float4 effect(float2 uv, float4 color)
         const float aspect = static_cast<float>(view.area.width) / static_cast<float>(view.area.height);
         const float angle = m_angle * kDegrees;
         // Up, rolled about the way it looks.
-        Vec3 skyward(0, 1, 0);
+        Vec3 skyward = m_cameraUp;
         if (m_roll != 0)
         {
             const Vec3 ahead = (m_to - m_from).normalized();
@@ -2472,7 +2474,10 @@ float4 effect(float2 uv, float4 color)
         }
         else
         {
-            view.projection = Mat4::perspective(angle, aspect, 0.1f, m_far);
+            // Farther round a planet, to its horizon, and with the nearest cut off higher up, for depth enough.
+            float nearest = 0.1f, farthest = m_far;
+            m_planet.range(m_from, nearest, farthest);
+            view.projection = Mat4::perspective(angle, aspect, nearest, farthest);
         }
         m_lastOrtho = m_ortho > 0;
         view.eye = m_from;
@@ -2796,7 +2801,7 @@ float4 effect(float2 uv, float4 color)
         // Light brighter than white, if it is asked for and the GPU can.
         const bool bright = m_hdr && device.beginHdr();
         // Many samples to a pixel, if they are chosen and nothing of this view's look reads its depth.
-        const bool readsDepth = m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0;
+        const bool readsDepth = m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0 || m_planet.airy(device);
         const bool smooth = antialias == Antialias::Msaa && !readsDepth && device.beginSmooth(4);
         device.beginView(view);
         if (m_hasSky && !device.drawSky())
@@ -2846,6 +2851,7 @@ float4 effect(float2 uv, float4 color)
             device.drawMesh(d);
         }
         drawLand(view, frustum, false);
+        m_planet.draw(device, view, frustum);
         drawVoxels(view, frustum, false);
         drawGrass(view, frustum);
         for (const Item& item : m_items)
@@ -2949,6 +2955,7 @@ float4 effect(float2 uv, float4 color)
         {
             device.spaceLook(m_look, view.area);
         }
+        m_planet.drawAir(device, view, m_time, view.area);
         if (m_showShapes || m_showNavigation || m_debug.vertices.count())
         {
             drawOverlays();

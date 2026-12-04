@@ -14,6 +14,7 @@
 #include "scene/nav_grid.h"
 #include "scene/particles3.h"
 #include "scene/water.h"
+#include "scene/planet.h"
 #include "scene/voxels.h"
 
 #include <string>
@@ -533,6 +534,9 @@ namespace nx
         // The camera rolled about the way it looks, in degrees, clockwise as it sees.
         void setRoll(float degrees) { m_roll = degrees; }
         float roll() const { return m_roll; }
+        // Which way is up for the camera, before it is rolled: +y at first; away from a planet's middle, on one.
+        void setCameraUp(const Vec3& up) { m_cameraUp = up.dot(up) > 1e-8f ? up.normalized() : Vec3(0, 1, 0); }
+        Vec3 cameraUp() const { return m_cameraUp; }
         // Where a ray through a place on the screen starts: the eye, or in orthographic, on the picture.
         Vec3 rayStart(const Vec2& screen) const;
         void setCamera(const Vec3& from, const Vec3& to, float angle) { m_from = from; m_to = to; m_focusTo[m_focusCount < 4 ? m_focusCount : 3] = to; m_focus[m_focusCount < 4 ? m_focusCount++ : 3] = from; m_angle = angle < 5 ? 5 : angle > 150 ? 150 : angle; }
@@ -699,6 +703,11 @@ namespace nx
             m_landChanges++;
             return true;
         }
+        // A planet: see planet.h. Gone when the screen changes.
+        Planet& planet() { return m_planet; }
+        const Planet& planet() const { return m_planet; }
+        void makePlanet(u32 seed, float radius, float height, float sea) { m_planet.make(m_solids ? m_solids->device() : nullptr, seed, radius, height, sea); }
+        void clearPlanet() { m_planet.clear(m_solids ? m_solids->device() : nullptr); }
         void clearVoxels()
         {
             m_voxels.clear(m_solids ? m_solids->device() : nullptr);
@@ -1173,6 +1182,7 @@ namespace nx
         Vec3 m_from = { 0, 2, 6 }, m_to;
         float m_angle = 60, m_far = 400;
         float m_ortho = 0, m_roll = 0;
+        Vec3 m_cameraUp = { 0, 1, 0 };
         bool m_lastOrtho = false;
         Vec3 m_sun = { 0.4f, 0.8f, 0.45f };
         gpu::Color m_sunColor = { 0.9f, 0.86f, 0.78f, 1 };
@@ -1238,6 +1248,7 @@ namespace nx
         Cloth* findCloth(u32 id);
         bool clothFrame(u32 id, Mat4& world);
         Voxels m_voxels;
+        Planet m_planet;
         NavGrid m_nav;
 
         bool m_landOn = false, m_started = false;

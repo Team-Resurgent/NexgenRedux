@@ -691,6 +691,28 @@ namespace nx
         void spaceSetHazeSteps(u32 v) { space().setHazeSteps(v); }
         float spaceHazeReach() { return space().hazeReach(); }
         float spaceMotionBlur() { return space().motionBlur(); }
+        void spacePlanet(u32 seed, float radius, float height, float sea) { space().makePlanet(seed, radius, height, sea); }
+        void spaceClearPlanet() { space().clearPlanet(); }
+        bool spaceHasPlanet() { return space().planet().has(); }
+        Vec3 spacePlanetPlace() { return space().planet().place(); }
+        void spaceSetPlanetPlace(const Vec3& place) { space().planet().setPlace(place); }
+        Quat spacePlanetTurn() { return space().planet().turn(); }
+        void spaceSetPlanetTurn(const Quat& turn) { space().planet().setTurn(turn.normalized()); }
+        float spacePlanetRadius() { return space().planet().radius(); }
+        float spacePlanetSea() { return space().planet().sea(); }
+        float spacePlanetHeight(const Vec3& direction) { return space().planet().height(direction); }
+        float spacePlanetAltitude(const Vec3& at) { return space().planet().altitude(at); }
+        void spacePlanetColors(const Color& sand, const Color& grass, const Color& rock, const Color& snow, const Color& shallow, const Color& deep)
+        {
+            const gpu::Color colors[6] = { sand, grass, rock, snow, shallow, deep };
+            space().planet().setColors(colors);
+        }
+        float spacePlanetDetail() { return space().planet().detail(); }
+        void spaceSetPlanetDetail(float detail) { space().planet().setDetail(detail); }
+        void spacePlanetAir(float thickness, const Color& scatter, float haze) { space().planet().setAir(thickness, scatter, haze); }
+        void spacePlanetClouds(float cover, float height, float speed) { space().planet().setClouds(cover, height, speed); }
+        u32 spacePlanetPieces() { return space().planet().drawn(); }
+        u32 spacePlanetWaiting() { return space().planet().waiting(); }
         void spaceSetMotionBlur(float amount) { space().setMotionBlur(amount); }
         void spaceSetHazeReach(float v) { space().setHazeReach(v); }
         Vec3 spaceWind() { return space().wind(); }
@@ -1142,6 +1164,8 @@ namespace nx
         float spaceGetOrthographic() { return space().orthographic(); }
         void spaceRoll(float degrees) { space().setRoll(degrees); }
         float spaceGetRoll() { return space().roll(); }
+        Vec3 spaceCameraUp() { return space().cameraUp(); }
+        void spaceSetCameraUp(const Vec3& up) { space().setCameraUp(up); }
         Vec3 spaceRayStart(const Vec2& screen) { return space().rayStart(screen); }
         u32 spaceDrawn() { return space().stats().drawn; }
         u32 spaceHidden() { return space().stats().hidden; }
@@ -1374,6 +1398,24 @@ namespace nx
         b.function("void set_hazeSteps(uint) property", NX_FN(spaceSetHazeSteps), "Sets them.");
         b.function("float get_hazeReach() property", NX_FN(spaceHazeReach), "How far, in metres, haze is worked out over the sky: 120 at first.");
         b.function("void set_hazeReach(float) property", NX_FN(spaceSetHazeReach), "Sets it.");
+        b.function("void planet(uint seed, float radius, float height, float sea = 0)", NX_FN(spacePlanet), "A whole planet, round: land and sea over a ball of so many metres, its land up to about height above and below that, the sea at sea metres. Seen from orbit to a few metres up, finer where the camera is near; the same land at every distance. Its middle is at planetPlace, 0, 0, 0 at first. Gone when the screen changes.");
+        b.function("void clearPlanet()", NX_FN(spaceClearPlanet), "Takes it away.");
+        b.function("bool get_hasPlanet() property", NX_FN(spaceHasPlanet), "Whether there is one.");
+        b.function("Vec3 get_planetPlace() property", NX_FN(spacePlanetPlace), "Where its middle is.");
+        b.function("void set_planetPlace(const Vec3 &in) property", NX_FN(spaceSetPlanetPlace), "Moves it: to keep the camera near 0, 0, 0 and the planet moving instead, as is best far from the middle.");
+        b.function("Quat get_planetTurn() property", NX_FN(spacePlanetTurn), "How it is turned about its middle.");
+        b.function("void set_planetTurn(const Quat &in) property", NX_FN(spaceSetPlanetTurn), "Turns it: to spin it through its day.");
+        b.function("float get_planetRadius() property", NX_FN(spacePlanetRadius), "Metres from its middle to 0 height.");
+        b.function("float get_planetSea() property", NX_FN(spacePlanetSea), "How high the sea is, from the radius.");
+        b.function("float planetHeight(const Vec3 &in direction)", NX_FN(spacePlanetHeight), "How high the land is toward a direction from its middle, in its own frame (before its turn): metres from the radius, below the sea too. The same as is drawn: for land made around a landing place with endlessLand, so that it matches.");
+        b.function("float planetAltitude(const Vec3 &in at)", NX_FN(spacePlanetAltitude), "How high a place is above the land or the sea under it.");
+        b.function("void planetColors(const Color &in sand, const Color &in grass, const Color &in rock, const Color &in snow, const Color &in shallow, const Color &in deep)", NX_FN(spacePlanetColors), "Its colours: sand by the sea, grass above, rock high up and where it is steep, snow on the tops and toward the poles, and the sea shallow and deep. Made again.");
+        b.function("float get_planetDetail() property", NX_FN(spacePlanetDetail), "How fine it is near the camera: 1 at first, 2 twice as fine, from 0.25 to 4.");
+        b.function("void set_planetDetail(float) property", NX_FN(spaceSetPlanetDetail), "Sets it.");
+        b.function("void planetAir(float thickness, const Color &in scatter = Color(0.175, 0.41, 1), float haze = 1)", NX_FN(spacePlanetAir), "Air around it, so many metres thick (0 for none): the sky blue from the ground and a blue rim from orbit, red at sunset, and the land faded with distance. scatter is how much of each colour it scatters (Earth's, blue first, to begin with); haze is the dust that whitens it toward the sun. Where the GPU sees depth.");
+        b.function("void planetClouds(float cover, float height, float speed = 10)", NX_FN(spacePlanetClouds), "Clouds in its air: how much of the sky they cover, 0 (none) to 1, how many metres up, and how fast they go, metres a second. Lit by the sun through the air, with their shadows on the land.");
+        b.function("uint get_planetPieces() property", NX_FN(spacePlanetPieces), "How many pieces of it were drawn last frame.");
+        b.function("uint get_planetWaiting() property", NX_FN(spacePlanetWaiting), "How many are being made.");
         b.function("float get_motionBlur() property", NX_FN(spaceMotionBlur), "How much everything is blurred along the way it moves across the screen as the camera moves: 1 as far as it moved in a frame, 0 (as at first) not at all, up to 4. Where the GPU sees depth, for a view of the whole screen in perspective; not with AntialiasMsaa.");
         b.function("void set_motionBlur(float) property", NX_FN(spaceSetMotionBlur), "Sets it.");
         b.function("void grass(Model@+ tuft, float perSquareMetre = 3, float distance = 30)", NX_FN(spaceGrass), "Grows tufts of a model over the land near the camera, where it is green, flat enough and dry, coloured as the land is there; they bend in the wind. null for none.");
@@ -1490,6 +1532,8 @@ namespace nx
         b.function("void set_orthographic(float) property", NX_FN(spaceOrthographic), "Sets it; 0 for perspective. Looks that read depth (occlusion, reflections, focus, exposure, depthAt) are for perspective.");
         b.function("float get_roll() property", NX_FN(spaceGetRoll), "Degrees the camera is rolled about the way it looks, clockwise as it sees: a plane banking, a car leaning into a bend.");
         b.function("void set_roll(float) property", NX_FN(spaceRoll), "Rolls it; 0, as at first, keeps it level.");
+        b.function("Vec3 get_cameraUp() property", NX_FN(spaceCameraUp), "Which way is up for the camera before it is rolled: Vec3(0, 1, 0) at first.");
+        b.function("void set_cameraUp(const Vec3 &in) property", NX_FN(spaceSetCameraUp), "Sets it: on a planet, away from its middle, so that the horizon is level wherever on it the camera is.");
         b.function("uint get_drawn() property", NX_FN(spaceDrawn), "How many entities were drawn last.");
         b.function("uint drawnAt(uint level)", NX_FN(spaceDrawnAt), "How many at a level of detail: 0 is all of it, 2 the least.");
         b.function("uint get_hidden() property", NX_FN(spaceHidden), "How many were out of sight or too small.");

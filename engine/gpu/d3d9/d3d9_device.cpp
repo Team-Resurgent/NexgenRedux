@@ -806,6 +806,17 @@ namespace nx::gpu
                 return handle;
             }
 
+            bool keepPicture(Texture handle) override
+            {
+                TextureSlot* t = m_textures.get(handle);
+                if (!readable() || t == nullptr || t->texture == nullptr || t->info.width != m_width || t->info.height != m_height)
+                {
+                    return false;
+                }
+                m_device->Resolve(D3DRESOLVE_RENDERTARGET0, nullptr, t->texture, nullptr, 0, 0, nullptr, 1.0f, 0, nullptr);
+                return true;
+            }
+
             bool beginTarget(Texture handle, const Color& clear, bool keep) override
             {
                 TextureSlot* t = m_textures.get(handle);

@@ -662,6 +662,24 @@ namespace nx::gpu
                 return true;
             }
 
+            bool keepPicture(Texture handle) override
+            {
+                TextureSlot* t = m_textures.get(handle);
+                if (!readable() || t == nullptr || t->rtv == kNone || t->info.width != m_width || t->info.height != m_height)
+                {
+                    return false;
+                }
+                copyScreen();
+                Out into = {};
+                into.count = 1;
+                into.rt[0] = &t->image;
+                into.rtv[0] = m_rtvHeap.cpu(t->rtv);
+                into.formats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+                into.samples = 1;
+                pass(shaders12::copyPs, sizeof(shaders12::copyPs), m_copy, into, {}, false);
+                return true;
+            }
+
             void endTarget() override
             {
                 if (!m_screen.active)

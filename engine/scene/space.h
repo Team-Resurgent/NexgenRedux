@@ -25,9 +25,9 @@ namespace nx
     // Meshes that every screen can use, made once.
     enum class Solid : u8 { None, Box, Sphere, Cylinder, Cone, Torus, Capsule, Plane, Count };
 
-    // How a space's edges are smoothed: not at all, by a pass over the finished view, or with many samples to a pixel
-    // (which is the first where the view's look reads depth, or the GPU can't).
-    enum class Antialias : u8 { Off, Fxaa, Msaa };
+    // How a space's edges are smoothed: not at all, by a pass over the finished view, with many samples to a pixel (which
+    // is the first where the view's look reads depth, or the GPU can't), or over time (the first where it can't).
+    enum class Antialias : u8 { Off, Fxaa, Msaa, Taa };
 
     class SolidMeshes : NonCopyable
     {
@@ -53,11 +53,21 @@ namespace nx
         void setAntialias(Antialias a) { m_antialias = a; }
         // The pass that smooths edges, made when first needed; none where the GPU has no effects.
         gpu::Effect fxaa();
+        // The pass that smooths over time and blurs by motion, the same.
+        gpu::Effect temporal();
+        // A picture as big as the screen, for what it showed last frame; made again when the screen's size changes, and
+        // then fresh. None where there are none.
+        gpu::Texture history(u32 width, u32 height, bool& fresh);
+        // When the screen can't be kept, it isn't tried again.
+        bool keepFailed() const { return m_keepFailed; }
+        void setKeepFailed() { m_keepFailed = true; }
 
     private:
         Antialias m_antialias = Antialias::Off;
-        gpu::Effect m_fxaa;
-        bool m_fxaaTried = false;
+        gpu::Effect m_fxaa, m_temporal;
+        bool m_fxaaTried = false, m_temporalTried = false, m_keepFailed = false;
+        gpu::Texture m_history;
+        u32 m_historyWidth = 0, m_historyHeight = 0;
         gpu::Device* m_device = nullptr;
         bool m_made = false;
         const void* m_domeOwner = nullptr;
@@ -548,6 +558,10 @@ namespace nx
         u32 hazeSteps() const { return m_hazeSteps; }
         void setHazeReach(float metres) { m_hazeReach = metres > 1 ? metres : 1; }
         float hazeReach() const { return m_hazeReach; }
+        // Everything blurred along the way it moves across the screen as the camera moves: 1 as much as it moved in a
+        // frame, 0 (as at first) not at all. Where the GPU sees depth, for a view of the whole screen.
+        void setMotionBlur(float amount) { m_motionBlur = amount < 0 ? 0 : amount > 4 ? 4 : amount; }
+        float motionBlur() const { return m_motionBlur; }
         // Only edges, to see how things are made.
         // Tufts of a model over the land near the camera, where it is green: so many to a square metre, out to a
         // distance. None without a model.
@@ -1167,6 +1181,12 @@ namespace nx
         gpu::Color m_fog = { 0.75f, 0.85f, 0.95f, 1 };
         float m_fogStart = 1e6f, m_fogEnd = 2e6f;
         float m_haze = 0, m_hazeHeight = 0, m_hazeThinning = 0, m_hazeAhead = 0.6f, m_hazeReach = 120;
+        // Over time: how the last frame saw the world (unnudged), whether that is known and the screen was kept, and
+        // which nudge is next.
+        float m_motionBlur = 0;
+        Mat4 m_seenBefore;
+        bool m_seenValid = false, m_keptValid = false;
+        u32 m_nudge = 0;
         gpu::Color m_hazeColor = { 1, 1, 1, 1 };
         u32 m_hazeSteps = 24;
         float m_shadowStrength = 0.75f, m_shadowDistance = 40;

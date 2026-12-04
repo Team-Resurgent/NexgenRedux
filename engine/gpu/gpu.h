@@ -433,6 +433,9 @@ namespace nx::gpu
         // A picture's pixels, RGBA, top row first: not while it is drawn into. False where it can't be read back.
         virtual bool readTarget(Texture target, u8* pixels, size_t size) { (void)target; (void)pixels; (void)size; return false; }
         virtual void endTarget() {}
+        // The screen as it is now, into a picture made by createTarget as big as it is: what was drawn last frame, for
+        // an effect to read (as extra1) the next. False if this GPU can't.
+        virtual bool keepPicture(Texture target) { (void)target; return false; }
         virtual TextureInfo textureInfo(Texture texture) = 0;
 
         // False when there is nothing to draw to this frame (a minimised window); skip the frame.

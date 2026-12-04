@@ -581,6 +581,19 @@ namespace nx::gpu
                 return true;
             }
 
+            bool keepPicture(Texture handle) override
+            {
+                TextureSlot* t = m_textures.get(handle);
+                if (!readable() || t == nullptr || t->target == nullptr || t->info.width != m_width || t->info.height != m_height || !copyTargets())
+                {
+                    return false;
+                }
+                m_context->CopyResource(m_copy, m_color);
+                pass(m_copyPs, m_copyView, t->target, {}, m_width, m_height, false);
+                m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
+                return true;
+            }
+
             void endTarget() override
             {
                 if (m_screen.colorView == nullptr)

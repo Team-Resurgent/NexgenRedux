@@ -2061,7 +2061,7 @@ Window::fullscreen = true;                 // over the whole screen, without a b
 Window::title = "Level 3";
 Window::resize(1600, 900);                 // its inside, in pixels, while it isn't full-screen
 Window::vsync = false;                     // as many frames as it can make; consoles always wait for the refresh
-Window::antialias = AntialiasMsaa;         // smooth edges in space: AntialiasFxaa, AntialiasMsaa, or AntialiasOff
+Window::antialias = AntialiasTaa;          // smooth edges in space: AntialiasFxaa, AntialiasMsaa, AntialiasTaa, or AntialiasOff
 Window::pointer = PointerHand;             // over a button; PointerText over a field, PointerCrosshair to aim
 Window::pointerPicture(Assets::pixels("asset:sword.png"), 2, 2);   // a picture as the pointer, pointing from 2, 2
 if (!Window::focused) pause();             // the player is in another window
@@ -2133,7 +2133,18 @@ if (Input::touchPadShown) hudBottom = 0.7f;   // keep what matters out from unde
 `Window::antialias` smooths the edges of things in space, for every view; a game that lets the player choose keeps the choice itself, with `Save::set`: `AntialiasFxaa` by a
 pass over each view once it is drawn, cheap and on every GPU with effects; `AntialiasMsaa` with four samples to a pixel on
 Windows, Linux and macOS, the cleanest. A view whose look reads its depth (occlusion, reflections, focus, exposure) is smoothed
-as by FXAA instead, and so is every view where the GPU can't. Text and the interface stay sharp either way.
+as by FXAA instead, and so is every view where the GPU can't. `AntialiasTaa` smooths over time: each frame is nudged by
+a different part of a pixel, and each pixel takes in what was at the same place in the world last frame, found from how
+far away it is and where the camera was, kept within the colours around it now so that what moves leaves little ghost. It
+is as clean as MSAA, works with every look, and is what wires, fences and painted lines need to stop crawling as the camera
+moves; what moves by itself is a little soft. It is for a view of the whole screen in perspective, on Windows, Linux,
+macOS and the Xbox 360; other views, and GPUs that can't, are smoothed as by FXAA. Text and the interface stay sharp
+whichever it is.
+
+`Space::motionBlur` blurs everything along the way it moves across the screen as the camera moves: 1 as far as it moved
+in a frame, 0 (as at first) not at all, up to 4. It needs what TAA needs, but not TAA itself, and isn't there with MSAA;
+it is gone when the screen changes. The **Smooth** showcase is a yard of fences, wires and a lattice tower, gone round
+with each of them in turn.
 
 The engine remembers the window as the player left it, as any program does: its size and place, whether it was maximised or
 full-screen, and vsync. It opens so next time; a game that sets them as it starts sets them over that. Runs that are to be

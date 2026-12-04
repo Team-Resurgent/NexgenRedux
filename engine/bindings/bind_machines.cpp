@@ -237,7 +237,7 @@ namespace nx
         int windowAntialias() { return services().solids ? static_cast<int>(services().solids->antialias()) : 0; }
         void windowSetAntialias(int value)
         {
-            if (services().solids && value >= 0 && value <= static_cast<int>(Antialias::Msaa))
+            if (services().solids && value >= 0 && value <= static_cast<int>(Antialias::Taa))
             {
                 services().solids->setAntialias(static_cast<Antialias>(value));
             }
@@ -447,6 +447,7 @@ namespace nx
         b.enumValue("AntialiasOff", 0, "Not at all: the sharpest, and the quickest.");
         b.enumValue("AntialiasFxaa", 1, "By a pass over each view once it is drawn: cheap, on every GPU with effects, and with every look. A little softer.");
         b.enumValue("AntialiasMsaa", 2, "With four samples to a pixel, on Windows, Linux and macOS: the cleanest. Where a view's look reads its depth (occlusion, reflections, focus, exposure), or the GPU can't, that view is smoothed as by AntialiasFxaa instead. A screen effect after it that asks depthAt sees the sky.");
+        b.enumValue("AntialiasTaa", 3, "Over time: each frame nudged by part of a pixel, and what each pixel showed last frame taken in, on Windows, Linux and macOS. As clean as AntialiasMsaa and works with every look, but what moves fast is a little soft. For a view of the whole screen in perspective; elsewhere, and where the GPU can't, as AntialiasFxaa.");
 
         b.enumType("Orientation", "Which way round a phone or tablet is held for the game.");
         b.enumValue("OrientationAny", 0, "Either, turning as the player turns it, where their phone lets it turn.");

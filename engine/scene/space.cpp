@@ -195,6 +195,123 @@ float4 effect(float2 uv, float4 color)
 )";
     }
 
+    // Smoothing over time, as TAA does: each frame is nudged by a different part of a pixel, and each pixel takes in what
+    // was at the same place in the world last frame, found from how far away it is and where the camera was then, kept
+    // within the colours around it now so that what moved leaves no ghost. Or, the second time, each pixel blurred along
+    // the way it moved across the screen since last frame. values[0..3]: what turns a point as the camera sees it (right,
+    // up, away) into where the last frame's camera saw it; values[4]: what to do (0 smooth, 1 blur), how much of last
+    // frame is kept, the blur, and whether there is a last frame; values[5].xy: this frame's nudge.
+    const char kTemporal[] = R"(
+float2 seenBefore(float2 uv)
+{
+    float away = depthAt(uv);
+    float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) - values[5].xy;
+    float3 p = float3(ndc.x / effectScene.x, ndc.y / effectScene.y, 1.0) * away;
+    float4 was = values[0] * p.x + values[1] * p.y + values[2] * p.z + values[3];
+    float w = max(was.w, 0.001);
+    float2 then = float2(0.5 + 0.5 * was.x / w, 0.5 - 0.5 * was.y / w);
+    return was.w > 0.001 ? then : float2(-1.0, -1.0);
+}
+
+float4 effect(float2 uv, float4 color)
+{
+    float2 px = 1.0 / size;
+    float3 result = color.rgb;
+    if (values[4].x < 0.5)
+    {
+        float3 lo = color.rgb;
+        float3 hi = color.rgb;
+        float3 sum = float3(0.0, 0.0, 0.0);
+        float3 squares = float3(0.0, 0.0, 0.0);
+        float nearest = depthAt(uv);
+        float2 from = uv;
+        for (int y = -1; y <= 1; y++)
+        {
+            for (int x = -1; x <= 1; x++)
+            {
+                float2 at = uv + float2(float(x), float(y)) * px;
+                float3 c = picture(at).rgb;
+                lo = min(lo, c);
+                hi = max(hi, c);
+                sum += c;
+                squares += c * c;
+                if (x != 0 && y != 0)
+                {
+                    float d = depthAt(at);
+                    if (d < nearest)
+                    {
+                        nearest = d;
+                        from = at;
+                    }
+                }
+            }
+        }
+        // Moved as the nearest thing about it moved, so that edges keep with what is in front.
+        float2 before = seenBefore(from);
+        float2 then = uv + before - from;
+        if (values[4].w > 0.5 && before.x > -0.5 && then.x >= 0.0 && then.y >= 0.0 && then.x <= 1.0 && then.y <= 1.0)
+        {
+            // Within the colours about it now, and nearer their middle than their ends: what moved by itself, which
+            // this can't follow, leaves less of a ghost.
+            float3 middle = sum / 9.0;
+            float3 spread = sqrt(max(squares / 9.0 - middle * middle, float3(0.0, 0.0, 0.0)));
+            float3 old = clamp(extra1(effectArea.xy + then * effectArea.zw).rgb, max(lo, middle - spread), min(hi, middle + spread));
+            result = lerp(color.rgb, old, values[4].y);
+        }
+    }
+    else
+    {
+        float2 before = seenBefore(uv);
+        if (values[4].w > 0.5 && before.x > -0.5)
+        {
+            float2 motion = (uv - before) * values[4].z;
+            float pixels = length(motion * size);
+            // Not where the camera jumped.
+            if (pixels > 0.5 && pixels < 300.0)
+            {
+                motion *= min(1.0, 32.0 / pixels);
+                float3 sum = float3(0.0, 0.0, 0.0);
+                for (int i = 0; i < 12; i++)
+                {
+                    sum += picture(uv - motion * (float(i) / 11.0 - 0.5)).rgb;
+                }
+                result = sum / 12.0;
+            }
+        }
+    }
+    return float4(result, color.a);
+}
+)";
+
+    gpu::Effect SolidMeshes::temporal()
+    {
+        if (!m_temporalTried && m_device)
+        {
+            m_temporalTried = true;
+            char error[256] = "";
+            m_temporal = m_device->createEffect(gpu::EffectKind::Picture, kTemporal, error, sizeof(error));
+            if (!m_temporal && error[0])
+            {
+                NX_WARN("smoothing over time: %s", error);
+            }
+        }
+        return m_temporal;
+    }
+
+    gpu::Texture SolidMeshes::history(u32 width, u32 height, bool& fresh)
+    {
+        fresh = false;
+        if (m_device && (width != m_historyWidth || height != m_historyHeight || !m_history))
+        {
+            m_device->destroyTexture(m_history);
+            m_history = m_device->createTarget(width, height);
+            m_historyWidth = width;
+            m_historyHeight = height;
+            fresh = true;
+        }
+        return m_history;
+    }
+
     gpu::Effect SolidMeshes::fxaa()
     {
         if (!m_fxaaTried && m_device)
@@ -220,6 +337,16 @@ float4 effect(float2 uv, float4 color)
         m_device->destroyEffect(m_fxaa);
         m_fxaa = {};
         m_fxaaTried = false;
+        m_device->destroyEffect(m_temporal);
+        m_temporal = {};
+        m_temporalTried = false;
+        if (m_history)
+        {
+            m_device->destroyTexture(m_history);
+        }
+        m_history = {};
+        m_historyWidth = m_historyHeight = 0;
+        m_keepFailed = false;
         for (auto& solid : m_meshes)
         {
             for (gpu::Mesh& mesh : solid)
@@ -544,6 +671,8 @@ float4 effect(float2 uv, float4 color)
         m_landOn = false;
         m_fields.clear(device);
         m_haze = 0;
+        m_motionBlur = 0;
+        m_seenValid = m_keptValid = false;
     }
 
     void Space::setModel(u32 id, Asset* model)
@@ -2637,10 +2766,36 @@ float4 effect(float2 uv, float4 color)
 
         stepSwarms(device);
         m_lastView = view;
+        const Antialias antialias = m_solids->antialias();
+        // Over time, or blurred by motion: for a view of the whole screen, in perspective, where the GPU sees depth.
+        const bool whole = !canvas.inTarget() && view.area.x == 0 && view.area.y == 0 && static_cast<float>(view.area.width) == canvas.pixelWidth() &&
+                           static_cast<float>(view.area.height) == canvas.pixelHeight();
+        const bool timely = whole && m_ortho <= 0 && device.seesDepth() && m_solids->temporal();
+        const bool overTime = timely && antialias == Antialias::Taa && !m_solids->keepFailed();
+        const bool blurs = timely && m_motionBlur > 0;
+        const Mat4 seen = view.projection * view.view;
+        float nudge[2] = {};
+        if (overTime)
+        {
+            // Halton's 2 and 3, eight of them over and over: a different part of a pixel each frame.
+            const u32 n = (m_nudge++ % 8) + 1;
+            float bases[2] = { 2, 3 };
+            for (u32 axis = 0; axis < 2; axis++)
+            {
+                float f = 1, r = 0;
+                for (u32 i = n; i > 0; i /= static_cast<u32>(bases[axis]))
+                {
+                    f /= bases[axis];
+                    r += f * static_cast<float>(i % static_cast<u32>(bases[axis]));
+                }
+                nudge[axis] = (r - 0.5f) * 2 / static_cast<float>(axis == 0 ? view.area.width : view.area.height);
+            }
+            view.projection.m[8] -= nudge[0];
+            view.projection.m[9] -= nudge[1];
+        }
         // Light brighter than white, if it is asked for and the GPU can.
         const bool bright = m_hdr && device.beginHdr();
         // Many samples to a pixel, if they are chosen and nothing of this view's look reads its depth.
-        const Antialias antialias = m_solids->antialias();
         const bool readsDepth = m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0;
         const bool smooth = antialias == Antialias::Msaa && !readsDepth && device.beginSmooth(4);
         device.beginView(view);
@@ -2798,6 +2953,22 @@ float4 effect(float2 uv, float4 color)
         {
             drawOverlays();
         }
+        // What turns a point as the camera sees it now into where the last frame's camera saw it.
+        float values[gpu::kEffectValues] = {};
+        const gpu::Effect effect = m_solids->temporal();
+        if (overTime || blurs)
+        {
+            Mat4 then = m_seenBefore * view.view.inverse();
+            for (u32 i = 8; i < 12; i++)
+            {
+                then.m[i] = -then.m[i];
+            }
+            memcpy(values, then.m, sizeof(then.m));
+            values[17] = 0.88f;
+            values[18] = m_motionBlur;
+            values[20] = nudge[0];
+            values[21] = nudge[1];
+        }
         if (smooth)
         {
             if (!bright)
@@ -2805,10 +2976,35 @@ float4 effect(float2 uv, float4 color)
                 device.endSmooth(view.area);
             }
         }
+        else if (overTime)
+        {
+            bool fresh = false;
+            const gpu::Texture history = m_solids->history(static_cast<u32>(view.area.width), static_cast<u32>(view.area.height), fresh);
+            values[19] = m_seenValid && m_keptValid && !fresh ? 1.0f : 0.0f;
+            device.setEffectTextures(effect, history, {});
+            device.applyEffect(effect, values, 0, view.area);
+            m_keptValid = device.keepPicture(history);
+            if (!m_keptValid)
+            {
+                m_solids->setKeepFailed();
+            }
+        }
         else if (antialias != Antialias::Off && m_solids->fxaa())
         {
-            const float values[gpu::kEffectValues] = {};
-            device.applyEffect(m_solids->fxaa(), values, 0, view.area);
+            const float none[gpu::kEffectValues] = {};
+            device.applyEffect(m_solids->fxaa(), none, 0, view.area);
+        }
+        if (blurs && !smooth)
+        {
+            values[16] = 1;
+            values[19] = m_seenValid ? 1.0f : 0.0f;
+            device.applyEffect(effect, values, 0, view.area);
+        }
+        if (whole)
+        {
+            m_seenBefore = seen;
+            m_seenValid = timely;
+            m_keptValid = m_keptValid && overTime;
         }
     }
 

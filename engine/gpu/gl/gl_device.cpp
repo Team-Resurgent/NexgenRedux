@@ -679,6 +679,23 @@ void main()
                 return ok("picture read back");
             }
 
+            bool keepPicture(Texture handle) override
+            {
+                const TextureSlot* t = m_textures.get(handle);
+                if (!readable() || t == nullptr || t->finalTarget == 0 || t->info.width != m_width || t->info.height != m_height)
+                {
+                    return false;
+                }
+                // Turned the right way up, as a picture is kept.
+                const GLint w = static_cast<GLint>(m_width), h = static_cast<GLint>(m_height);
+                gl.Disable(GL_SCISSOR_TEST);
+                gl.BindFramebuffer(GL_READ_FRAMEBUFFER, m_target);
+                gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, t->finalTarget);
+                gl.BlitFramebuffer(0, 0, w, h, 0, h, w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                gl.BindFramebuffer(GL_FRAMEBUFFER, m_target);
+                return ok("picture kept");
+            }
+
             void endTarget() override
             {
                 if (m_screenTarget == 0)

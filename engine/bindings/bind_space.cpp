@@ -690,6 +690,8 @@ namespace nx
         u32 spaceHazeSteps() { return space().hazeSteps(); }
         void spaceSetHazeSteps(u32 v) { space().setHazeSteps(v); }
         float spaceHazeReach() { return space().hazeReach(); }
+        float spaceMotionBlur() { return space().motionBlur(); }
+        void spaceSetMotionBlur(float amount) { space().setMotionBlur(amount); }
         void spaceSetHazeReach(float v) { space().setHazeReach(v); }
         Vec3 spaceWind() { return space().wind(); }
         void spaceGrass(const ModelRef* tuft, float perSquareMetre, float distance) { space().setGrass(tuft ? tuft->asset : nullptr, perSquareMetre, distance); }
@@ -1372,6 +1374,8 @@ namespace nx
         b.function("void set_hazeSteps(uint) property", NX_FN(spaceSetHazeSteps), "Sets them.");
         b.function("float get_hazeReach() property", NX_FN(spaceHazeReach), "How far, in metres, haze is worked out over the sky: 120 at first.");
         b.function("void set_hazeReach(float) property", NX_FN(spaceSetHazeReach), "Sets it.");
+        b.function("float get_motionBlur() property", NX_FN(spaceMotionBlur), "How much everything is blurred along the way it moves across the screen as the camera moves: 1 as far as it moved in a frame, 0 (as at first) not at all, up to 4. Where the GPU sees depth, for a view of the whole screen in perspective; not with AntialiasMsaa.");
+        b.function("void set_motionBlur(float) property", NX_FN(spaceSetMotionBlur), "Sets it.");
         b.function("void grass(Model@+ tuft, float perSquareMetre = 3, float distance = 30)", NX_FN(spaceGrass), "Grows tufts of a model over the land near the camera, where it is green, flat enough and dry, coloured as the land is there; they bend in the wind. null for none.");
         b.function("bool navigate(const Vec3 &in middle, float size, float cell = 1, float climb = 0.6f, uint groups = 0xFFFD)", NX_FN(spaceNavigate), "Works out where things can walk, in squares over a part of the world as it is now: what is under each square, of the groups given (all but group 1, those that walk, unless told otherwise), not too steep and not under water; a step from one to the next no higher than a climb. Up to 256 squares a side. Again if the world changes.");
         b.function("bool path(const Vec3 &in from, const Vec3 &in to, array<Vec3>@+ way)", NX_FN(spacePath), "The way from one place to another, round what is in the way, made as straight as it can be: the places to go through, the first where it starts. False if the end can't be reached, and then the way as near to it as can be got.");

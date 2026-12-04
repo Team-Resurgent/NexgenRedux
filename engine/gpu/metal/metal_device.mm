@@ -3018,6 +3018,23 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 copyInto(m_color, &m_copy);
             }
 
+            bool keepPicture(Texture handle) override
+            {
+                TextureSlot* t = m_textures.get(handle);
+                if (!readable() || t == nullptr || t->depth == nil || t->info.width != m_width || t->info.height != m_height)
+                {
+                    return false;
+                }
+                endScreen();
+                Work kept;
+                kept.texture = t->texture;
+                kept.format = kTargetFormat;
+                kept.width = t->info.width;
+                kept.height = t->info.height;
+                copyInto(m_color, &kept);
+                return true;
+            }
+
             // How far away each pixel is, copied where effects can read it.
             void seeDepth()
             {

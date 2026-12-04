@@ -1,5 +1,6 @@
 #include "scene/space.h"
 #include "base/math.h"
+#include "scene/touch.h"
 #include "scene/world.h"
 
 #include <math.h>
@@ -9,6 +10,8 @@
 // of what is solid. Points and sticks, moved as they were moving (Verlet), the sticks made right a few times a step.
 namespace nx
 {
+    using touch::Touchable;
+
     namespace
     {
 #if defined(NX_GPU_D3D8)
@@ -20,75 +23,6 @@ namespace nx
 #endif
         constexpr float kThick = 0.045f;   // how far it keeps from what it touches
         constexpr u32 kMostPoints = 64 * 64;
-
-        // What it may touch, this step.
-        struct Touchable
-        {
-            Shape3 shape;
-            Vec3 place, axes[3], half;
-            u32 body;          // that moves, or kNone
-        };
-
-        // Two points made so far apart, each by as much as it can move.
-        inline void stick(Vec3& a, Vec3& b, float freeA, float freeB, float length, float stiffness)
-        {
-            const Vec3 d = b - a;
-            const float now = d.dot(d);
-            const float both = freeA + freeB;
-            if (both <= 0 || now < 1e-12f)
-            {
-                return;
-            }
-            const float distance = squareRoot(now);
-            const Vec3 by = d * ((distance - length) / (distance * both) * stiffness);
-            a = a + by * freeA;
-            b = b - by * freeB;
-        }
-
-        // Out of a shape, if it is in it: which way, and by how much. False if it isn't.
-        bool outOf(const Touchable& s, const Vec3& p, Vec3& normal, float& depth)
-        {
-            if (s.shape == Shape3::Sphere || s.shape == Shape3::Capsule)
-            {
-                Vec3 centre = s.place;
-                if (s.shape == Shape3::Capsule)
-                {
-                    const float reach = fmaxf(0, s.half.y - s.half.x);
-                    const float along = fmaxf(-reach, fminf(reach, (p - s.place).dot(s.axes[1])));
-                    centre = s.place + s.axes[1] * along;
-                }
-                const Vec3 d = p - centre;
-                const float radius = s.half.x + kThick, square = d.dot(d);
-                if (square >= radius * radius)
-                {
-                    return false;
-                }
-                const float distance = squareRoot(square);
-                normal = distance > 1e-6f ? d * (1 / distance) : Vec3(0, 1, 0);
-                depth = radius - distance;
-                return true;
-            }
-            // Boxes, and what is drawn or made of hulls, as the box around it.
-            const Vec3 d = p - s.place;
-            float least = 1e9f;
-            for (u32 i = 0; i < 3; i++)
-            {
-                const float along = d.dot(s.axes[i]);
-                const float half = (i == 0 ? s.half.x : i == 1 ? s.half.y : s.half.z) + kThick;
-                const float in = half - (along < 0 ? -along : along);
-                if (in <= 0)
-                {
-                    return false;
-                }
-                if (in < least)
-                {
-                    least = in;
-                    normal = along >= 0 ? s.axes[i] : -s.axes[i];
-                }
-            }
-            depth = least;
-            return true;
-        }
     }
 
     Space::Cloth* Space::findCloth(u32 id)
@@ -260,6 +194,29 @@ namespace nx
         return true;
     }
 
+    // What has a collider within a box, but the entity at skip: what is solid and what moves.
+    void Space::touchables(const Vec3& low, const Vec3& high, u32 skip, GrowArray<touch::Touchable, MemTag::General>& out)
+    {
+        out.clear();
+        for (const Collider3& k : m_colliders)
+        {
+            const u32 body = m_world.m_entities[k.owner].parts3[4];
+            const bool moves = body != kNone && (m_bodies[body].mass > 0 || m_bodies[body].walker);
+            if (k.owner == skip || (!k.wall && !moves) || !visibleCollider(k))
+            {
+                continue;
+            }
+            refresh(k);
+            if (k.at.x + k.reach.x < low.x || k.at.x - k.reach.x > high.x || k.at.y + k.reach.y < low.y || k.at.y - k.reach.y > high.y ||
+                k.at.z + k.reach.z < low.z || k.at.z - k.reach.z > high.z)
+            {
+                continue;
+            }
+            const Shape3 shape = k.shape == Shape3::Sphere || k.shape == Shape3::Capsule ? k.shape : Shape3::Box;
+            out.push({ shape, k.at, { k.axes[0], k.axes[1], k.axes[2] }, k.halves, moves && m_bodies[body].mass > 0 ? body : kNone });
+        }
+    }
+
     void Space::moveCloths(float dt)
     {
         if (dt <= 0)
@@ -324,26 +281,8 @@ namespace nx
             const Vec3 margin = Vec3(1, 1, 1) * (0.5f + kThick);
             low = low - margin;
             high = high + margin;
-            solids.clear();
             const World::Entity* own = m_world.find(c.owner);
-            const u32 ownIndex = own ? static_cast<u32>(own - m_world.m_entities.begin()) : kNone;
-            for (const Collider3& k : m_colliders)
-            {
-                const u32 body = m_world.m_entities[k.owner].parts3[4];
-                const bool moves = body != kNone && (m_bodies[body].mass > 0 || m_bodies[body].walker);
-                if (k.owner == ownIndex || (!k.wall && !moves) || !visibleCollider(k))
-                {
-                    continue;
-                }
-                refresh(k);
-                if (k.at.x + k.reach.x < low.x || k.at.x - k.reach.x > high.x || k.at.y + k.reach.y < low.y || k.at.y - k.reach.y > high.y ||
-                    k.at.z + k.reach.z < low.z || k.at.z - k.reach.z > high.z)
-                {
-                    continue;
-                }
-                const Shape3 shape = k.shape == Shape3::Sphere || k.shape == Shape3::Capsule ? k.shape : Shape3::Box;
-                solids.push({ shape, k.at, { k.axes[0], k.axes[1], k.axes[2] }, k.halves, moves && m_bodies[body].mass > 0 ? body : kNone });
-            }
+            touchables(low, high, own ? static_cast<u32>(own - m_world.m_entities.begin()) : kNone, solids);
             const bool ground = heightAt(low.x, low.z) > -9e5f || heightAt(high.x, high.z) > -9e5f || m_landOn;
 
             // Which way each point faces, for the wind.
@@ -390,7 +329,7 @@ namespace nx
                             const auto with = [&](u32 r2, u32 k2, float length, float stiffness)
                             {
                                 ClothPoint& b = points[r2 * columns + k2];
-                                stick(a.place, b.place, fa, b.pinned ? 0.0f : 1.0f, length, stiffness);
+                                touch::stick(a.place, b.place, fa, b.pinned ? 0.0f : 1.0f, length, stiffness);
                             };
                             if (k + 1 < columns)
                             {
@@ -436,7 +375,7 @@ namespace nx
                     {
                         Vec3 n;
                         float depth;
-                        if (outOf(solid, p.place, n, depth))
+                        if (touch::outOf(solid, p.place, kThick, n, depth))
                         {
                             p.place = p.place + n * depth;
                             rub(n);
@@ -472,7 +411,7 @@ namespace nx
                             {
                                 Vec3 n;
                                 float depth;
-                                if (!outOf(solid, middle, n, depth))
+                                if (!touch::outOf(solid, middle, kThick, n, depth))
                                 {
                                     continue;
                                 }

@@ -822,6 +822,30 @@ It is worked out on the CPU, a few hundred points to a thousand or so in a scene
 is made right fewer times a step. The **Cloth** showcase has a flag, a sheet dropped over a ball and a box, and a curtain
 that balls are thrown at.
 
+### Soft bodies
+
+`softBody(shape, size, mass, stiffness, pressure, detail)` makes an entity soft: a `"ball"` or a `"box"` so many metres
+across each way, its skin a net of points held together by springs, kept as full as it was made (times `pressure`, which
+blows it up past 1) and pulled back toward its own shape as it turns. It falls, squashes, wobbles and settles, kept out of
+whatever has a collider, of the land and of other soft things, so that soft things pile up. What moves pushes into it and
+is pushed back: a ball dropped on a jelly dents it and rests on it or bounces off. `stiffness` runs from 0 to 1: about
+0.1 a water balloon, 0.3 a jelly, 0.9 a rubber ball. `detail` is squares along each edge, 2 to 12; 6 is plenty for most.
+
+It moves and turns its entity as it goes, so `place` is where it is now, and setting `place` or `angles` moves the whole of
+it there. `softPush(motion)` adds to how all of it moves, a jump or a throw; `softPoke(place, motion, reach)` to how its
+skin moves near a place, a finger or a blow.
+
+```cpp
+Entity@ jelly = Space::spawn(Vec3(0, 1, 0));
+jelly.shape(SolidBox, Color(0.9f, 0.2f, 0.3f));
+jelly.softBody("box", Vec3(1, 1, 1), 2, 0.3f);
+jelly.softPoke(jelly.place + Vec3(0, 0.3f, 0.5f), Vec3(0, 0, -8), 0.6f);
+```
+
+Like cloth it is worked out on the CPU, every soft thing together, a few thousand points in a scene (about a thousand on
+the original Xbox, with fewer steps). The **Jelly** showcase has four jellies from wobbly to firm with balls dropped on
+them, a pile of soft balls and boxes in a tray, and a big jelly poked beside a bouncing water balloon.
+
 ### Breaking things
 
 `#include "engine:fracture.as"` brings in `shatter`, which breaks a box (a crate, a brick, a pane of glass) into pieces

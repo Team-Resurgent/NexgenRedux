@@ -646,6 +646,10 @@ float4 effect(float2 uv, float4 color)
         {
             removeCloth(m_cloths.count() - 1);
         }
+        while (m_softs.count())
+        {
+            removeSoft(m_softs.count() - 1);
+        }
         clearVoxels();
         clearPlanet();
         clearNav();
@@ -1070,6 +1074,10 @@ float4 effect(float2 uv, float4 color)
         if (m_cloths.count())
         {
             moveCloths(dt);
+        }
+        if (m_softs.count())
+        {
+            moveSofts(dt);
         }
         emitParticles(dt);
         moveParticles(dt);

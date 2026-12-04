@@ -180,6 +180,11 @@ namespace nx
     };
 
     struct Moves;
+    struct SoftBody;
+    namespace touch
+    {
+        struct Touchable;
+    }
 
     // What it looks like.
     // Copies of an entity's look, each placed from where it is: drawn at each of them instead of once, many at once
@@ -441,6 +446,14 @@ namespace nx
         // what is pinned), or lets it go. False if it isn't cloth or there is no such point.
         bool pinCloth(u32 id, u32 column, u32 row, u32 to, bool on);
         bool isCloth(u32 id) const;
+        // Makes it soft: a ball or a box of points over its skin, so big across each way, of mass kilograms, falling,
+        // bouncing and wobbling, kept apart by springs (stiffness 0 to 1, how much they and its shape hold it), filled
+        // to pressure times its volume, kept out of what has a collider, the land and other soft things, and pushing
+        // what moves. detail is squares along each edge (2 to 12). It moves its entity as it goes. False if there is no room.
+        bool softBody(u32 id, bool ball, const Vec3& size, float mass, float stiffness, float pressure, u32 detail);
+        // Changes how its points move, metres a second: those within reach of a place, less further out (reach 0: all).
+        bool pushSoft(u32 id, const Vec3& place, const Vec3& velocity, float reach);
+        bool isSoft(u32 id) const;
         // A picture laid over whatever is drawn at a place, facing a way (the surface's), so big across and turned by
         // degrees: what doesn't bend there, the land and the ground, cut to a square. Its own entity, or 0 if there is
         // nothing there. Past the limit, the oldest goes.
@@ -1247,6 +1260,12 @@ namespace nx
         void removeCloth(u32 index);
         Cloth* findCloth(u32 id);
         bool clothFrame(u32 id, Mat4& world);
+        void touchables(const Vec3& low, const Vec3& high, u32 skip, GrowArray<touch::Touchable, MemTag::General>& out);
+        // Soft bodies, each its own.
+        GrowArray<SoftBody*> m_softs;
+        void moveSofts(float dt);
+        void removeSoft(u32 index);
+        SoftBody* findSoft(u32 id) const;
         Voxels m_voxels;
         Planet m_planet;
         NavGrid m_nav;

@@ -547,7 +547,10 @@ def quat(x=0, y=0, z=0):
     return mul(mul(q(0, math.sin(y), 0, math.cos(y)), q(math.sin(x), 0, 0, math.cos(x))), q(0, 0, math.sin(z), math.cos(z))).tolist()
 
 
-def robot():
+def robot(far=False):
+    """far: the same bones and animations, plainer, for a crowd's distant ones: boxes square, rounds of few sides."""
+    sides = (lambda n: max(5, n // 2)) if far else (lambda n: n)
+    bevel = (lambda b: 0) if far else (lambda b: b)
     # name, parent, place from the parent. It faces +z, its feet on the ground.
     bones = [('hips', -1, (0, 0.78, 0)), ('chest', 0, (0, 0.2, 0)), ('head', 1, (0, 0.46, 0)),
              ('arm.l', 1, (0.36, 0.3, 0)), ('hand.l', 3, (0.02, -0.3, 0)), ('arm.r', 1, (-0.36, 0.3, 0)), ('hand.r', 5, (-0.02, -0.3, 0)),
@@ -567,30 +570,30 @@ def robot():
         def weights(q):
             t = min(max((a[1] - q[1] - length + 0.09) / 0.18, 0), 1)
             return [(top, 1 - t), (bottom, t)]
-        put(body, lathe(profile, 12), color, (b[0], a[1], a[2]), bones=weights)
+        put(body, lathe(profile, sides(12)), color, (b[0], a[1], a[2]), bones=weights)
 
-    put(body, box(0.4, 0.22, 0.3, 0.09), dark, at[0] + (0, 0, 0), bones=0)
-    put(body, lathe([(0.001, -0.08), (0.2, -0.06), (0.3, 0.1), (0.31, 0.28), (0.22, 0.4), (0.001, 0.43)], 18), shell, at[1], None, (1, 1, 0.8), bones=1)
-    put(body, lathe([(0.302, 0.08), (0.325, 0.12), (0.312, 0.16)], 18), accent, at[1], None, (1, 1, 0.8), bones=1)
-    put(body, lathe([(0.09, 0.38), (0.09, 0.5)], 10), dark, at[1], bones=1)
-    put(body, box(0.3, 0.32, 0.14, 0.06), accent, at[1] + (0, 0.2, -0.27), bones=1)
-    put(body, box(0.58, 0.42, 0.46, 0.16), shell, at[2] + (0, 0.18, 0), bones=2)
-    put(body, box(0.48, 0.28, 0.12, 0.055), dark, at[2] + (0, 0.17, 0.2), bones=2)
+    put(body, box(0.4, 0.22, 0.3, bevel(0.09)), dark, at[0] + (0, 0, 0), bones=0)
+    put(body, lathe([(0.001, -0.08), (0.2, -0.06), (0.3, 0.1), (0.31, 0.28), (0.22, 0.4), (0.001, 0.43)], sides(18)), shell, at[1], None, (1, 1, 0.8), bones=1)
+    put(body, lathe([(0.302, 0.08), (0.325, 0.12), (0.312, 0.16)], sides(18)), accent, at[1], None, (1, 1, 0.8), bones=1)
+    put(body, lathe([(0.09, 0.38), (0.09, 0.5)], sides(10)), dark, at[1], bones=1)
+    put(body, box(0.3, 0.32, 0.14, bevel(0.06)), accent, at[1] + (0, 0.2, -0.27), bones=1)
+    put(body, box(0.58, 0.42, 0.46, bevel(0.16)), shell, at[2] + (0, 0.18, 0), bones=2)
+    put(body, box(0.48, 0.28, 0.12, bevel(0.055)), dark, at[2] + (0, 0.17, 0.2), bones=2)
     for x in (-0.31, 0.31):
-        put(body, lathe([(0.001, -0.04), (0.1, -0.03), (0.1, 0.03), (0.001, 0.04)], 12), accent, at[2] + (x, 0.18, 0), rotation(z=90), bones=2)
-    put(body, lathe([(0.02, 0), (0.014, 0.2)], 6), dark, at[11] + (0, 0.02, 0), bones=11)
-    put(glow, ball(0.055, 10), (1, 0.45, 0.2, 1), at[11] + (0, 0.25, 0), bones=11)
+        put(body, lathe([(0.001, -0.04), (0.1, -0.03), (0.1, 0.03), (0.001, 0.04)], sides(12)), accent, at[2] + (x, 0.18, 0), rotation(z=90), bones=2)
+    put(body, lathe([(0.02, 0), (0.014, 0.2)], sides(6)), dark, at[11] + (0, 0.02, 0), bones=11)
+    put(glow, ball(0.055, sides(10)), (1, 0.45, 0.2, 1), at[11] + (0, 0.25, 0), bones=11)
     for x in (-0.11, 0.11):
-        put(glow, ball(0.062, 10), (0.35, 0.95, 1, 1), at[2] + (x, 0.18, 0.25), None, (1, 1.25, 0.5), bones=2)
-    put(glow, ball(0.05, 10), (0.35, 0.95, 1, 1), at[1] + (0, 0.22, 0.24), None, (1, 1, 0.5), bones=1)
+        put(glow, ball(0.062, sides(10)), (0.35, 0.95, 1, 1), at[2] + (x, 0.18, 0.25), None, (1, 1.25, 0.5), bones=2)
+    put(glow, ball(0.05, sides(10)), (0.35, 0.95, 1, 1), at[1] + (0, 0.22, 0.24), None, (1, 1, 0.5), bones=1)
     for top, bottom in ((3, 4), (5, 6)):
-        put(body, ball(0.115, 12), accent, at[top], bones=top)
+        put(body, ball(0.115, sides(12)), accent, at[top], bones=top)
         limb(top, bottom, 0.075, 0.085, dark)
-        put(body, ball(0.1, 12), shell, at[bottom] + (0, -0.2, 0), bones=bottom)
+        put(body, ball(0.1, sides(12)), shell, at[bottom] + (0, -0.2, 0), bones=bottom)
     for top, bottom in ((7, 8), (9, 10)):
         limb(top, bottom, 0.1, 0.1, dark)
-        put(body, box(0.2, 0.16, 0.34, 0.07), shell, at[bottom] + (0, -0.3, 0.05), bones=bottom)
-        put(body, box(0.205, 0.05, 0.345, 0.02), accent, at[bottom] + (0, -0.355, 0.05), bones=bottom)
+        put(body, box(0.2, 0.16, 0.34, bevel(0.07)), shell, at[bottom] + (0, -0.3, 0.05), bones=bottom)
+        put(body, box(0.205, 0.05, 0.345, bevel(0.02)), accent, at[bottom] + (0, -0.355, 0.05), bones=bottom)
 
     def cycle(length, count, fn):
         return [(length * i / count, quat(**fn(2 * math.pi * i / count))) for i in range(count + 1)]
@@ -635,7 +638,7 @@ def robot():
     # A walk that goes somewhere: the hips travel forward, for root motion.
     stride = gait(0.86, 32, 50, 28, 16, 3, 0.05, 7)
     stride['hips']['translation'] = [(t, (x, y, 1.3 * t / 0.86)) for t, (x, y, _) in stride['hips']['translation']]
-    save('robot', [(body, matter()), (glow, matter(glow=True))], bones, {
+    save('robot-far' if far else 'robot', [(body, matter()), (glow, matter(glow=True))], bones, {
         'idle': rest(2.6), 'walk': gait(0.86, 32, 50, 28, 16, 3, 0.05, 7), 'run': gait(0.56, 50, 82, 52, 42, 12, 0.08, 10), 'jump': air, 'wave': wave, 'dance': dance, 'stride': stride})
 
 
@@ -904,6 +907,7 @@ def main():
     save('boat', boat())
     save('campfire', [(campfire(), matter())])
     robot()
+    robot(far=True)
     save('grass', [(grass(np.random.default_rng(11)), matter(two_sided=True))])
     blob()
     rocketbox_face()

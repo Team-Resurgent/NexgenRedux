@@ -807,7 +807,7 @@ if (Space::sphereCast(target, wanted, 0.3f, at, normal))
 
 `cloth(columns, rows, width, height, pins, weight)` makes an entity a sheet of cloth, hanging down from where it is across
 its own x: points kept so far from those beside them, falling, blown by `Space::wind` as they face it, and kept out of
-whatever has a collider and of the ground, pushing what moves a little as they go. `pins` holds its `"top"` edge (a
+whatever has a collider and of the ground, its points and the middle of each square, pushing what moves as they go. `pins` holds its `"top"` edge (a
 curtain), its `"left"` (a flag), its `"corners"`, or `"none"` of it (a sheet thrown over something). Moving the entity moves
 what is pinned to it; `pinCloth(column, row, other)` holds a point to something else, a hand or a cart, and `unpinCloth`
 lets it go. weight is kilograms a square metre: the lighter, the more the wind moves it.
@@ -835,8 +835,9 @@ for (uint i = 0; i < bits.length(); i++)
     bits[i].lifetime = 8;        // gone after a while
 ```
 
-It is a script, the pieces cut from the box around points scattered in it (each is what is nearer its point than any
-other), so a game can change it. A few dozen pieces at once suit the original Xbox. The **Fracture** showcase has a wall
+The pieces are cut from the box around points scattered in it, each what is nearer its point than any other, by
+`Mesh.boxCell` in the engine; the rest is a script, so a game can change it. On the original Xbox a pane in 26 pieces
+breaks in about 16 ms, a frame, and they fall at 60 frames a second. The **Fracture** showcase has a wall
 a ball goes through, a pane broken where it is struck, and crates that burst as they land.
 
 ### A world to walk in
@@ -1024,6 +1025,24 @@ Ways round what is in the way come from the engine: `Space::navigate(middle, siz
 squares over a part of the world, and `Space::path(from, to, way)` gives the shortest way between two places, made as
 straight as it can be. In a scene file, a thing with a `"role"` moves by itself as the level's crowd, and a patrol's
 `"route"` is the waypoints of that name; the editor has both. The **Guards** showcase is a game of getting past them.
+
+For hundreds at once, a market or a stadium, `#include "engine:people.as"` brings in `People`. They walk about an area,
+each to somewhere and then stand a while, keep out of each other's way, and run from what `fear(place, radius)` says is
+coming. However many there are, only a few models are posed each frame (walking at six points of the stride, running
+and standing at three; fewer if you say) and everyone is a copy of one of them, in its own place, facing its own way,
+tinted and sized its own, so a crowd costs little more than its copies. `farModel(model, from)` gives a plainer one, with
+the same bones and animations, for those further than so far from the camera.
+
+```cpp
+People town(Assets::model("shared:model/robot.glb"), Vec3(-20, 0, -20), Vec3(20, 0, 20));
+town.farModel(Assets::model("shared:model/robot-far.glb"), 24);
+for (uint i = 0; i < 400; i++)
+    town.add(Vec3(random(-20, 20), 0, random(-20, 20)), hsv(random(0, 1), 0.4f, 0.9f));
+...each update: town.update(dt);        // town.fear(boulder.place, 6) as it rolls through
+```
+
+They are a script, so a game can give them more to do. The **Crowds** showcase is a square of 400 and a boulder; on the
+original Xbox 100, without shadows, at 60 frames a second (each copy that shadows fall on costs it about twice as much).
 
 ### Water
 

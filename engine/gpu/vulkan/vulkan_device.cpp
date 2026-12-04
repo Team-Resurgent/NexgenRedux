@@ -3742,10 +3742,10 @@ namespace nx::gpu
                 if (m_tess)
                 {
                     const char* vertex[2] = { kMeshCommon, kMeshVertex };
-                    const char* control[2] = { kMeshCommon, kMeshTessControl };
-                    const char* evaluation[2] = { kMeshCommon, kMeshTessEvaluation };
+                    const char* control[3] = { kMeshCommon, kMeshTessFactor, kMeshTessControl };
+                    const char* evaluation[3] = { kMeshCommon, kMeshTessEvaluationIn, kMeshTessEvaluation };
                     const char* fragment[4] = { kMeshCommon, kShade, kMeshFinish, kMeshFragment };
-                    const std::string parts[4] = { vulkanShader(vertex, 2), vulkanShader(control, 2), vulkanShader(evaluation, 2), vulkanShader(fragment, 4, m_rays) };
+                    const std::string parts[4] = { vulkanShader(vertex, 2), vulkanShader(control, 3), vulkanShader(evaluation, 3), vulkanShader(fragment, 4, m_rays) };
                     const char* stageSources[4] = { parts[0].c_str(), parts[1].c_str(), parts[2].c_str(), parts[3].c_str() };
                     std::vector<u32> words[4];
                     if (compileTessellated(stageSources, words, error, sizeof(error), m_old))

@@ -174,8 +174,31 @@ namespace nx::gpu::spirv
         return compileStages(sources, stages, 4, words, error, errorSize, old);
     }
 
+    bool compileEvaluation(const char* source, std::vector<u32>& words, char* error, size_t errorSize)
+    {
+        const EShLanguage stage = EShLangTessEvaluation;
+        return compileStages(&source, &stage, 1, &words, error, errorSize, false);
+    }
+
 #if defined(NX_GPU_SPIRV_MSL)
+    namespace
+    {
+        bool toMetalStage(const std::vector<u32>& words, spv::ExecutionModel stage, std::string& source, char* error, size_t errorSize);
+    }
+
     bool toMetal(const std::vector<u32>& words, bool fragment, std::string& source, char* error, size_t errorSize)
+    {
+        return toMetalStage(words, fragment ? spv::ExecutionModelFragment : spv::ExecutionModelVertex, source, error, errorSize);
+    }
+
+    bool toMetalEvaluation(const std::vector<u32>& words, std::string& source, char* error, size_t errorSize)
+    {
+        return toMetalStage(words, spv::ExecutionModelTessellationEvaluation, source, error, errorSize);
+    }
+
+    namespace
+    {
+    bool toMetalStage(const std::vector<u32>& words, spv::ExecutionModel stage, std::string& source, char* error, size_t errorSize)
     {
         // SPIRV-Cross says what it can't do by throwing: this file and it are built with exceptions, unlike the rest.
         try
@@ -187,7 +210,10 @@ namespace nx::gpu::spirv
             options.enable_point_size_builtin = true;
             options.pad_fragment_output_components = true;
             msl.set_msl_options(options);
-            const spv::ExecutionModel stage = fragment ? spv::ExecutionModelFragment : spv::ExecutionModelVertex;
+            if (stage == spv::ExecutionModelTessellationEvaluation)
+            {
+                msl.set_execution_mode(spv::ExecutionModeOutputVertices, 3);   // triangles' three corners, which a control stage would say
+            }
             const auto bind = [&](u32 set, u32 binding, u32 buffer, u32 texture, u32 sampler)
             {
                 spirv_cross::MSLResourceBinding b;
@@ -249,6 +275,7 @@ namespace nx::gpu::spirv
             snprintf(error, errorSize, "SPIRV-Cross: %s", e.what());
             return false;
         }
+    }
     }
 #endif
 }

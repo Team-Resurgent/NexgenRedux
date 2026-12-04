@@ -88,6 +88,10 @@ void main()
     // (vertex, control, evaluation, fragment).
     bool compileTessellated(const char* const sources[4], std::vector<u32> words[4], char* error, size_t errorSize, bool old = false);
 
+    // A tessellation evaluation shader on its own: Metal's, which has no control stage before it. What it passes on is
+    // placed by the order it is declared in, as the fragment shader's are.
+    bool compileEvaluation(const char* source, std::vector<u32>& words, char* error, size_t errorSize);
+
     // Metal's buffers: the blocks at their bindings (0 to 3), what is pushed at 4, the rays' records at 5; vertices at
     // kMetalVertices, copies (one each) at kMetalCopies, particles' fresh at kMetalVertices too. Pictures are textures at
     // their bindings, each with a sampler numbered 4 less (Metal has 16 to a stage; space's pictures are 4 to 18), or
@@ -98,5 +102,8 @@ void main()
     // SPIR-V to Metal's shading language, for the vertex or the fragment stage; its function is "main0".
 #if defined(NX_GPU_SPIRV_MSL)
     bool toMetal(const std::vector<u32>& words, bool fragment, std::string& source, char* error, size_t errorSize);
+    // A tessellation evaluation shader as Metal's post-tessellation vertex function, of triangles, its corners from the
+    // vertex buffer (as attributes 0 to 3, one for each control point).
+    bool toMetalEvaluation(const std::vector<u32>& words, std::string& source, char* error, size_t errorSize);
 #endif
 }

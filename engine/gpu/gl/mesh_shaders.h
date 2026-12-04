@@ -79,6 +79,17 @@ void main()
     // Tessellation, after kMeshVertex, where the GPU has it (OpenGL 4, Vulkan): each triangle cut into more, the nearer
     // the more, rounded between its corners' directions and pushed out along them by a height map. As meshHs and meshDs
     // in mesh.hlsl: change them together. Their version line is made 4.00 for OpenGL.
+    inline const char kMeshTessFactor[] = R"(
+// How many pieces an edge is cut into: the most near, one far away, by its middle's distance from the eye.
+float tessFactor(vec3 a, vec3 b)
+{
+    float far = distance((a + b) * 0.5, eye.xyz);
+    float t = clamp((tessellation.z - far) / max(tessellation.z - tessellation.y, 0.001), 0.0, 1.0);
+    return clamp(tessellation.x * t, 1.0, 64.0);
+}
+)";
+
+    // After kMeshTessFactor.
     inline const char kMeshTessControl[] = R"(
 layout(vertices = 3) out;
 in vec4 vertexColor[];
@@ -89,13 +100,6 @@ out vec4 tessColor[];
 out vec3 tessNormal[];
 out vec3 tessPlace[];
 out vec2 tessUv[];
-// How many pieces an edge is cut into: the most near, one far away, by its middle's distance from the eye.
-float tessFactor(vec3 a, vec3 b)
-{
-    float far = distance((a + b) * 0.5, eye.xyz);
-    float t = clamp((tessellation.z - far) / max(tessellation.z - tessellation.y, 0.001), 0.0, 1.0);
-    return clamp(tessellation.x * t, 1.0, 64.0);
-}
 void main()
 {
     tessColor[gl_InvocationID] = vertexColor[gl_InvocationID];
@@ -112,12 +116,39 @@ void main()
 }
 )";
 
-    inline const char kMeshTessEvaluation[] = R"(
-layout(triangles, fractional_odd_spacing, ccw) in;   // cw for Vulkan, whose y is the other way up (vulkanShader)
+    // What the evaluation shader is given: each corner as the control shader passed it on, and the cut it chose.
+    inline const char kMeshTessEvaluationIn[] = R"(
 in vec4 tessColor[];
 in vec3 tessNormal[];
 in vec3 tessPlace[];
 in vec2 tessUv[];
+vec4 cornerColor(int i) { return tessColor[i]; }
+vec3 cornerNormal(int i) { return tessNormal[i]; }
+vec3 cornerPlace(int i) { return tessPlace[i]; }
+vec2 cornerUv(int i) { return tessUv[i]; }
+float tessLevel(int i) { return gl_TessLevelOuter[i]; }
+)";
+
+    // Metal's instead, after kMeshTessFactor: it has no stage between fetching vertices and cutting them, so the corners
+    // are the mesh's own vertices, put in the world here, and the cut is worked out again (as the CPU did it).
+    inline const char kMeshTessEvaluationMetalIn[] = R"(
+layout(location = 0) in vec3 inPosition[];
+layout(location = 1) in vec3 inNormal[];
+layout(location = 2) in vec4 inColor[];
+layout(location = 3) in vec2 inUv[];
+vec4 cornerColor(int i) { return inColor[i] * tint; }
+vec3 cornerNormal(int i) { return mat3(world) * inNormal[i]; }
+vec3 cornerPlace(int i) { return (world * vec4(inPosition[i], 1.0)).xyz; }
+vec2 cornerUv(int i) { return inUv[i]; }
+float tessLevel(int i)
+{
+    return i == 0 ? tessFactor(cornerPlace(1), cornerPlace(2)) : i == 1 ? tessFactor(cornerPlace(2), cornerPlace(0)) : tessFactor(cornerPlace(0), cornerPlace(1));
+}
+)";
+
+    // After kMeshTessEvaluationIn (or Metal's).
+    inline const char kMeshTessEvaluation[] = R"(
+layout(triangles, fractional_odd_spacing, ccw) in;   // cw for Vulkan, whose y is the other way up (vulkanShader)
 out vec4 vertexColor;
 out vec3 vertexNormal;
 out vec3 vertexPlace;
@@ -132,25 +163,25 @@ float heightAt(vec2 uv)
 void main()
 {
     vec3 b = gl_TessCoord;
-    vec3 place = tessPlace[0] * b.x + tessPlace[1] * b.y + tessPlace[2] * b.z;
-    vec3 normal = normalize(tessNormal[0] * b.x + tessNormal[1] * b.y + tessNormal[2] * b.z);
-    vec2 uv = tessUv[0] * b.x + tessUv[1] * b.y + tessUv[2] * b.z;
+    vec3 place = cornerPlace(0) * b.x + cornerPlace(1) * b.y + cornerPlace(2) * b.z;
+    vec3 normal = normalize(cornerNormal(0) * b.x + cornerNormal(1) * b.y + cornerNormal(2) * b.z);
+    vec2 uv = cornerUv(0) * b.x + cornerUv(1) * b.y + cornerUv(2) * b.z;
     // Phong's: the place on each corner's flat, mixed as the place was, so the triangle bulges as its directions say.
     if (tessMore.x > 0.0)
     {
-        vec3 n0 = normalize(tessNormal[0]), n1 = normalize(tessNormal[1]), n2 = normalize(tessNormal[2]);
-        vec3 q0 = place - dot(place - tessPlace[0], n0) * n0;
-        vec3 q1 = place - dot(place - tessPlace[1], n1) * n1;
-        vec3 q2 = place - dot(place - tessPlace[2], n2) * n2;
+        vec3 n0 = normalize(cornerNormal(0)), n1 = normalize(cornerNormal(1)), n2 = normalize(cornerNormal(2));
+        vec3 q0 = place - dot(place - cornerPlace(0), n0) * n0;
+        vec3 q1 = place - dot(place - cornerPlace(1), n1) * n1;
+        vec3 q2 = place - dot(place - cornerPlace(2), n2) * n2;
         place = mix(place, q0 * b.x + q1 * b.y + q2 * b.z, tessMore.x * 0.75);
     }
     if (tessMore.y > 0.5)
     {
         // Out along its direction by the map, and turned as the map slopes, from the way place changes with uv.
-        vec3 e1 = tessPlace[1] - tessPlace[0], e2 = tessPlace[2] - tessPlace[0];
-        vec2 t1 = tessUv[1] - tessUv[0], t2 = tessUv[2] - tessUv[0];
+        vec3 e1 = cornerPlace(1) - cornerPlace(0), e2 = cornerPlace(2) - cornerPlace(0);
+        vec2 t1 = cornerUv(1) - cornerUv(0), t2 = cornerUv(2) - cornerUv(0);
         vec2 mapSize = vec2(textureSize(heightMap, 0));
-        float pieces = max(max(gl_TessLevelOuter[0], gl_TessLevelOuter[1]), max(gl_TessLevelOuter[2], 1.0));
+        float pieces = max(max(tessLevel(0), tessLevel(1)), max(tessLevel(2), 1.0));
         float across = max(length(t1 * mapSize), length(t2 * mapSize)) / pieces;
         heightLevel = max(0.0, log2(max(across, 1.0)) + 0.5);
         float h = heightAt(uv);
@@ -173,7 +204,7 @@ void main()
     gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;
     vertexPlace = place;
     vertexNormal = normal;
-    vertexColor = tessColor[0] * b.x + tessColor[1] * b.y + tessColor[2] * b.z;
+    vertexColor = cornerColor(0) * b.x + cornerColor(1) * b.y + cornerColor(2) * b.z;
     vertexUv = uv;
 }
 )";

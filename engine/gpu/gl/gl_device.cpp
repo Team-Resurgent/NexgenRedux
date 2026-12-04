@@ -2434,7 +2434,9 @@ void main()
                 const char* version = reinterpret_cast<const char*>(gl.GetString(GL_VERSION));
                 if (gl.PatchParameteri && version && version[0] >= '4' && version[0] <= '9' && version[1] == '.')
                 {
-                    m_tessProgram = link(kMeshVertex, shading.c_str(), kMeshFragment, kMeshTessControl, kMeshTessEvaluation);
+                    const std::string control = std::string(kMeshTessFactor) + kMeshTessControl;
+                    const std::string evaluation = std::string(kMeshTessEvaluationIn) + kMeshTessEvaluation;
+                    m_tessProgram = link(kMeshVertex, shading.c_str(), kMeshFragment, control.c_str(), evaluation.c_str());
                 }
 #endif
                 gl.GenBuffers(1, &m_copyBuffer);

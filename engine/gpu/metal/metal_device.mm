@@ -56,6 +56,21 @@ namespace nx::gpu
         constexpr u32 kNoBlock = 0xFFFFFFFFu;                // no room left in the frame's ring
         constexpr size_t kAlign = 256;                       // where each block may start
         constexpr size_t kCopyBytes = 4u * 1024 * 1024;      // a frame's copies, and particles' fresh
+        constexpr size_t kFactorBytes = 1u * 1024 * 1024;    // a frame's tessellation factors: 8 bytes a triangle
+
+        // A float as a half, for tessellation factors (1 to 64, so no subnormals, infinities or rounding to worry about).
+        inline u16 toHalf(float f)
+        {
+            u32 bits;
+            memcpy(&bits, &f, 4);
+            const u32 sign = (bits >> 16) & 0x8000u;
+            const i32 exponent = static_cast<i32>((bits >> 23) & 0xFF) - 127 + 15;
+            if (exponent <= 0)
+            {
+                return static_cast<u16>(sign);
+            }
+            return static_cast<u16>(sign | (static_cast<u32>(exponent) << 10) | ((bits >> 13) & 0x3FFu));
+        }
         constexpr u32 kShadowSlices = 5;
         constexpr u32 kSwarms = 16;
         constexpr u32 kFreshMost = 65536;
@@ -164,8 +179,8 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
         struct Frame
         {
-            id<MTLBuffer> stream = nil, uniforms = nil, copies = nil;
-            size_t used = 0, copied = 0;
+            id<MTLBuffer> stream = nil, uniforms = nil, copies = nil, factors = nil;
+            size_t used = 0, copied = 0, factored = 0;
             // The scene as rays see it: its acceleration structure, each thing's place in it and record, and what the
             // shaders reach only through it (meshes' structures and buffers).
             id<MTLAccelerationStructure> scene = nil;
@@ -198,11 +213,12 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             u32 samples = 1;
             MTLPixelFormat depth = MTLPixelFormatInvalid;   // with stencil, where it is kDepthFormat
             bool points = false;
+            bool tess = false;        // vs is a post-tessellation vertex function, of triangles
 
             bool operator==(const PipelineKey& o) const
             {
                 return vs == o.vs && fs == o.fs && layout == o.layout && colors == o.colors && formats[0] == o.formats[0] && formats[1] == o.formats[1] &&
-                       blend == o.blend && write == o.write && samples == o.samples && depth == o.depth && points == o.points;
+                       blend == o.blend && write == o.write && samples == o.samples && depth == o.depth && points == o.points && tess == o.tess;
             }
         };
 
@@ -306,11 +322,13 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     }
                     freeShaders(m_flat);
                     freeShaders(m_depthCopyShaders);
+                    [m_tessVs release];
                     for (Frame& f : m_frames)
                     {
                         [f.stream release];
                         [f.uniforms release];
                         [f.copies release];
+                        [f.factors release];
                         [f.scene release];
                         [f.instances release];
                         [f.records release];
@@ -1249,6 +1267,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     Frame& f = m_frames[m_frame];
                     f.used = 0;
                     f.copied = 0;
+                    f.factored = 0;
                     f.traced = false;
                     m_inFrame = true;
                     m_viewDrawn = false;
@@ -1488,6 +1507,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 {
                     ViewUniforms u;
                     fillView(u, view, false);   // the shadow map's rows go down, as Direct3D's do
+                    m_eye = Vec3(u.eye[0], u.eye[1], u.eye[2]);
                     m_swarmViewProjection = u.viewProjection;
                     m_swarmRight = view.right.normalized();
                     m_swarmUp = view.up.normalized();
@@ -1528,8 +1548,14 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     const EffectSlot* effect = draw.effect && !m_shadowing && !m_copies ? m_effects.get(draw.effect) : nullptr;
                     effect = effect && effect->kind == EffectKind::Surface ? effect : nullptr;
                     const Layout layout = m_copies ? Layout::MeshCopies : Layout::Mesh;
+                    const bool tess = draw.tessellate > 0 && m_tessVs && !m_shadowing && !effect && !m_copies && count >= 3;
                     PipelineKey key = m_shadowing ? shadowKey(m_space[static_cast<u32>(program)], layout)
                                                   : screenKey(effect ? effect->shaders : m_space[static_cast<u32>(program)], layout, static_cast<u32>(draw.blend));
+                    if (tess)
+                    {
+                        key.vs = m_tessVs;
+                        key.tess = true;
+                    }
                     id<MTLRenderPipelineState> chosen = pipeline(key);
                     if (chosen == nil)
                     {
@@ -1549,7 +1575,15 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         return;
                     }
                     const Texture maps[4] = { draw.normalMap, draw.materialMap, draw.emissiveMap, draw.occlusionMap };
-                    bindImages(m_encoder, spaceImagesFor(*texture, draw.repeat, draw.physical ? maps : nullptr, draw.volume, effect));
+                    Images images = spaceImagesFor(*texture, draw.repeat, draw.physical ? maps : nullptr, draw.volume, effect);
+                    if (tess)
+                    {
+                        // Tessellation's height map, where particles' places are in theirs.
+                        const TextureSlot* h = draw.heightMap ? m_textures.get(draw.heightMap) : nullptr;
+                        h = h && !h->volume ? h : m_textures.get(m_white);
+                        images.set(16, h->texture, sampler(Filter::Linear, Wrap::Repeat, 0, [h->texture mipmapLevelCount] > 1));
+                    }
+                    bindImages(m_encoder, images);
                     bindBlocks(m_encoder, m_viewOffset, object, 0, values);
                     [m_encoder setVertexBuffer:m->vertices offset:0 atIndex:kMetalVertices];
                     if (!m_shadowing)
@@ -1569,8 +1603,55 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         [m_encoder setVertexBuffer:f.copies offset:f.copied atIndex:kMetalCopies];
                         f.copied += (bytes + 15) / 16 * 16;
                     }
-                    [m_encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:count indexType:MTLIndexTypeUInt16 indexBuffer:m->indices
-                                   indexBufferOffset:static_cast<NSUInteger>(draw.first) * sizeof(u16) instanceCount:copies];
+                    if (tess)
+                    {
+                        // Metal has no stage to choose how finely each triangle is cut: the CPU does, as the control
+                        // shaders elsewhere do, from the mesh's own vertices (which it shares with the GPU).
+                        Frame& f = m_frames[m_frame];
+                        const u32 patches = count / 3;
+                        const size_t bytes = static_cast<size_t>(patches) * 8;
+                        if (f.factored + bytes > kFactorBytes)
+                        {
+                            m_current.rejected++;
+                            return;
+                        }
+                        const MeshVertex* vertices = static_cast<const MeshVertex*>([m->vertices contents]);
+                        const u16* indices = static_cast<const u16*>([m->indices contents]) + draw.first;
+                        u16* out = reinterpret_cast<u16*>(static_cast<u8*>([f.factors contents]) + f.factored);
+                        const float most = u.tessellation[0], nearest = u.tessellation[1], none = u.tessellation[2];
+                        const auto factor = [&](const Vec3& a, const Vec3& b)
+                        {
+                            const float far = ((a + b) * 0.5f - m_eye).length();
+                            float t = (none - far) / std::max(none - nearest, 0.001f);
+                            t = t < 0 ? 0 : t > 1 ? 1 : t;
+                            const float pieces = most * t;
+                            return pieces < 1 ? 1.0f : pieces > 64 ? 64.0f : pieces;
+                        };
+                        for (u32 p = 0; p < patches; p++)
+                        {
+                            Vec3 at[3];
+                            for (u32 k = 0; k < 3; k++)
+                            {
+                                const MeshVertex& v = vertices[indices[p * 3 + k]];
+                                at[k] = u.world.transformPoint(Vec3(v.x, v.y, v.z));
+                            }
+                            const float e0 = factor(at[1], at[2]), e1 = factor(at[2], at[0]), e2 = factor(at[0], at[1]);
+                            out[p * 4 + 0] = toHalf(e0);
+                            out[p * 4 + 1] = toHalf(e1);
+                            out[p * 4 + 2] = toHalf(e2);
+                            out[p * 4 + 3] = toHalf((e0 + e1 + e2) / 3.0f);
+                        }
+                        [m_encoder setTessellationFactorBuffer:f.factors offset:f.factored instanceStride:0];
+                        f.factored += (bytes + 15) / 16 * 16;
+                        [m_encoder drawIndexedPatches:3 patchStart:0 patchCount:patches patchIndexBuffer:nil patchIndexBufferOffset:0
+                              controlPointIndexBuffer:m->indices controlPointIndexBufferOffset:static_cast<NSUInteger>(draw.first) * sizeof(u16)
+                                        instanceCount:1 baseInstance:0];
+                    }
+                    else
+                    {
+                        [m_encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:count indexType:MTLIndexTypeUInt16 indexBuffer:m->indices
+                                       indexBufferOffset:static_cast<NSUInteger>(draw.first) * sizeof(u16) instanceCount:copies];
+                    }
                     m_current.draws++;
                     m_current.triangles += count / 3 * copies;
                 }
@@ -1612,6 +1693,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             u32 shadowLayers() const override { return 3; }
             bool pointShadows() const override { return true; }
             bool rayTracing() const override { return m_rays; }
+            bool tessellates() const override { return m_tessVs != nil; }
 
             // The scene as rays see it this frame: each thing's triangles in a structure of their own (made once, or
             // again each frame for a mesh that moves), and this frame's of them all, where each is.
@@ -1737,7 +1819,8 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     f.stream = [m_device newBufferWithLength:kStreamVertices * sizeof(Vertex) options:MTLResourceStorageModeShared];
                     f.uniforms = [m_device newBufferWithLength:kUniformBytes options:MTLResourceStorageModeShared];
                     f.copies = [m_device newBufferWithLength:kCopyBytes options:MTLResourceStorageModeShared];
-                    if (f.stream == nil || f.uniforms == nil || f.copies == nil)
+                    f.factors = [m_device newBufferWithLength:kFactorBytes options:MTLResourceStorageModeShared];
+                    if (f.stream == nil || f.uniforms == nil || f.copies == nil || f.factors == nil)
                     {
                         return false;
                     }
@@ -2103,6 +2186,21 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         return false;
                     }
                 }
+                // Tessellation: the mesh's evaluation shader as a post-tessellation vertex function. None is no fault.
+                {
+                    const char* parts[4] = { kMeshCommon, kMeshTessFactor, kMeshTessEvaluationMetalIn, kMeshTessEvaluation };
+                    const std::string source = vulkanShader(parts, 4);
+                    std::vector<u32> words;
+                    std::string msl;
+                    if (compileEvaluation(source.c_str(), words, error, sizeof(error)) && toMetalEvaluation(words, msl, error, sizeof(error)))
+                    {
+                        m_tessVs = function(msl, error, sizeof(error));
+                    }
+                    if (m_tessVs == nil)
+                    {
+                        NX_WARN("metal: tessellation's shader wouldn't compile, so it is off: %.1500s", error);
+                    }
+                }
                 // The shadow map: the sun far and near, a spotlight, and a light all round's six faces in two more.
                 MTLTextureDescriptor* map = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:kShadowFormat width:kShadowSize height:kShadowSize mipmapped:NO];
                 map.textureType = MTLTextureType2DArray;
@@ -2314,6 +2412,17 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 if (key.points)
                 {
                     d.inputPrimitiveTopology = MTLPrimitiveTopologyClassPoint;
+                }
+                if (key.tess)
+                {
+                    // Each triangle a patch of three of the mesh's vertices, cut as the factors the CPU wrote say.
+                    d.vertexDescriptor.layouts[kMetalVertices].stepFunction = MTLVertexStepFunctionPerPatchControlPoint;
+                    d.tessellationPartitionMode = MTLTessellationPartitionModeFractionalOdd;
+                    d.maxTessellationFactor = 64;
+                    d.tessellationFactorFormat = MTLTessellationFactorFormatHalf;
+                    d.tessellationFactorStepFunction = MTLTessellationFactorStepFunctionPerPatch;
+                    d.tessellationControlPointIndexType = MTLTessellationControlPointIndexTypeUInt16;
+                    d.tessellationOutputWindingOrder = MTLWindingCounterClockwise;
                 }
                 NSError* why = nil;
                 id<MTLRenderPipelineState> state = [m_device newRenderPipelineStateWithDescriptor:d error:&why];
@@ -3030,6 +3139,8 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
             // Space.
             Shaders m_space[kPrograms];
+            id<MTLFunction> m_tessVs = nil;   // the mesh's post-tessellation vertex function, with Mesh's fragment shader
+            Vec3 m_eye;                       // the view's, for tessellation factors
             id<MTLTexture> m_shadowMap = nil, m_volume = nil;
             id<MTLSamplerState> m_shadowSampler = nil;
             MTLViewport m_shadowViewport = {};

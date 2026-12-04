@@ -45,6 +45,8 @@ cbuffer Object : register(b1)
     float4 material;             // metal, rough, normal strength, physical
     float4 emissive;             // its own light; w: occlusion strength
     float4 maps;                 // a normal map, metal and roughness, emissive, occlusion: 1 for each it has
+    float4 tessellation;         // most pieces an edge is cut into, metres at which it is most, and at which none; depth
+    float4 tessMore;             // how much it is rounded; 1 with a height map
 };
 
 cbuffer Field : register(b2)
@@ -967,3 +969,123 @@ FieldOut fieldPs(ScreenOut input)
     output.depth = saturate(clip.z / clip.w);
     return output;
 }
+
+
+#ifdef NX_TESS
+// --- Tessellation, where the GPU has hull and domain shaders (feature level 11): each triangle cut into more, the
+// nearer the more, rounded between its corners' directions and pushed out along them by a height map. ---
+Texture2D heightMap : register(t12);
+SamplerState heightSampler : register(s7);
+
+struct TessPoint
+{
+    float4 color : COLOR;
+    float3 normal : NORMAL;
+    float3 place : TEXCOORD1;
+    float2 uv : TEXCOORD0;
+};
+
+struct TessEdges
+{
+    float edges[3] : SV_TessFactor;
+    float inside : SV_InsideTessFactor;
+};
+
+TessPoint meshTessVs(MeshIn input)
+{
+    MeshOut o = meshVs(input);
+    TessPoint t;
+    t.color = o.color;
+    t.normal = o.normal;
+    t.place = o.place;
+    t.uv = o.uv;
+    return t;
+}
+
+// How many pieces an edge is cut into: the most near, one far away, by its middle's distance from the eye.
+float tessFactor(float3 a, float3 b)
+{
+    float far = distance((a + b) * 0.5, eye.xyz);
+    float t = saturate((tessellation.z - far) / max(tessellation.z - tessellation.y, 0.001));
+    return clamp(tessellation.x * t, 1.0, 64.0);
+}
+
+TessEdges meshEdges(InputPatch<TessPoint, 3> p)
+{
+    TessEdges e;
+    e.edges[0] = tessFactor(p[1].place, p[2].place);
+    e.edges[1] = tessFactor(p[2].place, p[0].place);
+    e.edges[2] = tessFactor(p[0].place, p[1].place);
+    e.inside = (e.edges[0] + e.edges[1] + e.edges[2]) / 3.0;
+    return e;
+}
+
+[domain("tri")]
+[partitioning("fractional_odd")]
+[outputtopology("triangle_cw")]
+[outputcontrolpoints(3)]
+[patchconstantfunc("meshEdges")]
+TessPoint meshHs(InputPatch<TessPoint, 3> p, uint i : SV_OutputControlPointID)
+{
+    return p[i];
+}
+
+// The map as finely as the triangles are cut: a smaller copy where its pixels are finer than they are.
+static float heightLevel = 0.0;
+
+float heightAt(float2 uv)
+{
+    return heightMap.SampleLevel(heightSampler, uv, heightLevel).r;
+}
+
+[domain("tri")]
+MeshOut meshDs(TessEdges e, float3 b : SV_DomainLocation, const OutputPatch<TessPoint, 3> p)
+{
+    float3 place = p[0].place * b.x + p[1].place * b.y + p[2].place * b.z;
+    float3 normal = normalize(p[0].normal * b.x + p[1].normal * b.y + p[2].normal * b.z);
+    float2 uv = p[0].uv * b.x + p[1].uv * b.y + p[2].uv * b.z;
+    // Phong's: the place on each corner's flat, mixed as the place was, so the triangle bulges as its directions say.
+    if (tessMore.x > 0.0)
+    {
+        float3 n0 = normalize(p[0].normal), n1 = normalize(p[1].normal), n2 = normalize(p[2].normal);
+        float3 q0 = place - dot(place - p[0].place, n0) * n0;
+        float3 q1 = place - dot(place - p[1].place, n1) * n1;
+        float3 q2 = place - dot(place - p[2].place, n2) * n2;
+        place = lerp(place, q0 * b.x + q1 * b.y + q2 * b.z, tessMore.x * 0.75);
+    }
+    if (tessMore.y > 0.5)
+    {
+        // Out along its direction by the map, so its shadow (of it as made) is never above it; and turned as the map slopes, from the
+        // way place changes with uv across the triangle.
+        float3 e1 = p[1].place - p[0].place, e2 = p[2].place - p[0].place;
+        float2 t1 = p[1].uv - p[0].uv, t2 = p[2].uv - p[0].uv;
+        float mapWidth, mapHeight;
+        heightMap.GetDimensions(mapWidth, mapHeight);
+        float pieces = max(max(e.edges[0], e.edges[1]), max(e.edges[2], 1.0));
+        float across = max(length(t1 * float2(mapWidth, mapHeight)), length(t2 * float2(mapWidth, mapHeight))) / pieces;
+        heightLevel = max(0.0, log2(max(across, 1.0)) + 0.5);
+        float h = heightAt(uv);
+        place += normal * (h * tessellation.w);
+        float det = t1.x * t2.y - t2.x * t1.y;
+        if (abs(det) > 1e-12)
+        {
+            float3 du = (e1 * t2.y - e2 * t1.y) / det;
+            float3 dv = (e2 * t1.x - e1 * t2.x) / det;
+            float2 step = exp2(heightLevel) / float2(mapWidth, mapHeight);
+            float hu = (heightAt(uv + float2(step.x, 0.0)) - heightAt(uv - float2(step.x, 0.0))) / (2.0 * step.x);
+            float hv = (heightAt(uv + float2(0.0, step.y)) - heightAt(uv - float2(0.0, step.y))) / (2.0 * step.y);
+            float3 along = du + normal * (hu * tessellation.w);
+            float3 up = dv + normal * (hv * tessellation.w);
+            float3 n = cross(along, up);
+            normal = dot(n, normal) < 0.0 ? -normalize(n) : normalize(n);
+        }
+    }
+    MeshOut o;
+    o.position = mul(viewProjection, float4(place, 1.0));
+    o.place = place;
+    o.normal = normal;
+    o.color = p[0].color * b.x + p[1].color * b.y + p[2].color * b.z;
+    o.uv = uv;
+    return o;
+}
+#endif

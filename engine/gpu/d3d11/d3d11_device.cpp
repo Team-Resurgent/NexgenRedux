@@ -238,6 +238,9 @@ namespace nx::gpu
                 release(m_meter.texture);
                 release(m_meshVs);
                 release(m_meshPs);
+                release(m_meshTessVs);
+                release(m_meshHs);
+                release(m_meshDs);
                 release(m_shadowVs);
                 release(m_screenVs);
                 release(m_skyPs);
@@ -898,7 +901,30 @@ namespace nx::gpu
                     return;
                 }
                 m_context->IASetVertexBuffers(0, 1, &m->vertices, &stride, &offset);
-                m_context->DrawIndexed(count, draw.first, 0);
+                if (draw.tessellate > 0 && m_meshDs && !m_shadowing && !effect && !draw.lines)
+                {
+                    // Cut into more as it is drawn: each triangle a patch of three, through the hull and domain.
+                    ID3D11Buffer* blocks[2] = { m_viewUniforms, m_objectUniforms };
+                    m_context->HSSetConstantBuffers(0, 2, blocks);
+                    m_context->DSSetConstantBuffers(0, 2, blocks);
+                    const TextureSlot* heights = draw.heightMap ? m_textures.get(draw.heightMap) : nullptr;
+                    heights = heights ? heights : m_textures.get(m_white);
+                    m_context->DSSetShaderResources(12, 1, &heights->view);
+                    m_context->DSSetSamplers(7, 1, &m_wrap);
+                    m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST);
+                    m_context->VSSetShader(m_meshTessVs, nullptr, 0);
+                    m_context->HSSetShader(m_meshHs, nullptr, 0);
+                    m_context->DSSetShader(m_meshDs, nullptr, 0);
+                    m_context->DrawIndexed(count, draw.first, 0);
+                    m_context->HSSetShader(nullptr, nullptr, 0);
+                    m_context->DSSetShader(nullptr, nullptr, 0);
+                    m_context->VSSetShader(m_meshVs, nullptr, 0);
+                    m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                }
+                else
+                {
+                    m_context->DrawIndexed(count, draw.first, 0);
+                }
                 if (effect)
                 {
                     m_context->VSSetShader(m_meshVs, nullptr, 0);
@@ -1487,6 +1513,7 @@ namespace nx::gpu
             }
 
             bool seesDepth() const override { return m_depthRead != nullptr && m_occlusionPs != nullptr; }
+            bool tessellates() const override { return m_meshDs != nullptr; }
 
             bool spaceLook(const SpaceLook& look, const Scissor& area) override
             {
@@ -1958,6 +1985,16 @@ namespace nx::gpu
                             ok(m_device->CreatePixelShader(skyPs, sizeof(skyPs), nullptr, &m_skyPs), "sky shader") &&
                             ok(m_device->CreatePixelShader(fieldPs, sizeof(fieldPs), nullptr, &m_fieldPs), "field shader") &&
                             ok(m_device->CreateInputLayout(layout, ARRAYSIZE(layout), meshVs, sizeof(meshVs), &m_meshLayout), "mesh layout");
+                // Tessellation, where there are hull and domain shaders: without them, meshes are drawn as they are.
+                if (fine && m_device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 &&
+                    !(SUCCEEDED(m_device->CreateVertexShader(meshTessVs, sizeof(meshTessVs), nullptr, &m_meshTessVs)) &&
+                      SUCCEEDED(m_device->CreateHullShader(meshHs, sizeof(meshHs), nullptr, &m_meshHs)) &&
+                      SUCCEEDED(m_device->CreateDomainShader(meshDs, sizeof(meshDs), nullptr, &m_meshDs))))
+                {
+                    release(m_meshTessVs);
+                    release(m_meshHs);
+                    release(m_meshDs);
+                }
                 // Copies: the same, and each one's world, as four columns, and tint, a step for each copy. Without
                 // them, each is drawn on its own.
                 const D3D11_INPUT_ELEMENT_DESC copies[] = {
@@ -2329,6 +2366,9 @@ namespace nx::gpu
             float m_viewTime = 0;
             ID3D11VertexShader* m_meshVs = nullptr;
             ID3D11PixelShader* m_meshPs = nullptr;
+            ID3D11VertexShader* m_meshTessVs = nullptr;   // tessellation's, on feature level 11
+            ID3D11HullShader* m_meshHs = nullptr;
+            ID3D11DomainShader* m_meshDs = nullptr;
             ID3D11VertexShader* m_shadowVs = nullptr;
             ID3D11VertexShader* m_screenVs = nullptr;
             ID3D11PixelShader* m_skyPs = nullptr;

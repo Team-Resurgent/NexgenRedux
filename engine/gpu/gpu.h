@@ -286,6 +286,12 @@ namespace nx::gpu
         float normalStrength = 1, occlusionStrength = 1;
         Color emissive = { 0, 0, 0, 0 };
         Texture normalMap, materialMap, emissiveMap, occlusionMap;
+        // Where the GPU tessellates: each triangle cut into up to so many pieces an edge, the most nearer than
+        // tessNear metres and none from tessFar; rounded between its corners' directions by tessRound (0 to 1); and
+        // pushed out along them by heightMap's red, by tessDepth metres at 1.
+        float tessellate = 0;
+        float tessNear = 2, tessFar = 30, tessRound = 0, tessDepth = 0;
+        Texture heightMap;
     };
 
     enum class FieldKind : u8 { Sphere, Box, Torus, Capsule, Plane, Cylinder };
@@ -450,6 +456,8 @@ namespace nx::gpu
         virtual u32 lightsPerMesh() const { return 4; }
         // Whether drawCopies draws them at once.
         virtual bool copiesAtOnce() const { return false; }
+        // Whether it cuts triangles into more as it draws them (MeshDraw::tessellate): hull and domain shaders.
+        virtual bool tessellates() const { return false; }
         virtual void drawCopies(const MeshDraw& draw, const MeshCopy* copies, u32 count)
         {
             MeshDraw one = draw;

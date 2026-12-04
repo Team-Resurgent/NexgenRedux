@@ -221,6 +221,8 @@ namespace nx
         u32 owner;
         Asset* model;          // held
         Asset* texture;        // held; instead of the model's own
+        Asset* heights;        // held; a height map that pushes it out where it is tessellated
+        float tessellate, tessNear, tessFar, tessRound, tessDepth;   // see gpu::MeshDraw
         CustomMesh* custom;    // held
         EffectUse* effect;     // held
         Solid solid;
@@ -395,6 +397,9 @@ namespace nx
         Body3* getBody(u32 id);
         void setModel(u32 id, Asset* model);
         void setTexture(u32 id, Asset* texture);
+        // Cut into more triangles as it is drawn, where the GPU tessellates: see gpu::MeshDraw. 0 most for none.
+        void setTessellation(u32 id, float most, Asset* heights, float depth, float round, float near, float far);
+        bool tessellates() const { return m_solids && m_solids->device() && m_solids->device()->tessellates(); }
         void setCustom(u32 id, CustomMesh* mesh);
         void setSolid(u32 id, Solid solid);
         void setEffect(u32 id, EffectUse* effect);

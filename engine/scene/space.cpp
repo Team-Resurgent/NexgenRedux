@@ -417,6 +417,11 @@ float4 effect(float2 uv, float4 color)
         {
             m_assets.release(a.model);
         }
+        if (a.heights)
+        {
+            m_assets.release(a.heights);
+            a.heights = nullptr;
+        }
         if (a.texture)
         {
             m_assets.release(a.texture);
@@ -582,6 +587,27 @@ float4 effect(float2 uv, float4 color)
                 m_assets.release(a->texture);
             }
             a->texture = texture;
+        }
+    }
+
+    void Space::setTessellation(u32 id, float most, Asset* heights, float depth, float round, float near, float far)
+    {
+        if (Appearance* a = appearance(id))
+        {
+            if (heights)
+            {
+                m_assets.addRef(heights);
+            }
+            if (a->heights)
+            {
+                m_assets.release(a->heights);
+            }
+            a->heights = heights;
+            a->tessellate = most < 0 ? 0 : most > 64 ? 64 : most;
+            a->tessDepth = depth;
+            a->tessRound = round < 0 ? 0 : round > 1 ? 1 : round;
+            a->tessNear = near < 0 ? 0 : near;
+            a->tessFar = far > a->tessNear ? far : a->tessNear + 1;
         }
     }
 
@@ -2067,6 +2093,15 @@ float4 effect(float2 uv, float4 color)
         draw.cull = a.twoSided ? gpu::Cull::None : gpu::Cull::Back;
         draw.repeat = a.repeat;
         draw.lines = m_lines && !shadow;
+        if (a.tessellate > 0)
+        {
+            draw.tessellate = a.tessellate;
+            draw.tessNear = a.tessNear;
+            draw.tessFar = a.tessFar;
+            draw.tessRound = a.tessRound;
+            draw.tessDepth = a.tessDepth;
+            draw.heightMap = a.heights && a.heights->ready && !a.heights->failed ? a.heights->texture : gpu::Texture();
+        }
         if (a.effect && a.effect->works())
         {
             a.effect->bind(device);

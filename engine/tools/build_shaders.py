@@ -24,6 +24,10 @@ FILES = {
 }
 
 
+# Tessellation's, shader model 5.0: for feature level 11 only, so compiled apart, with NX_TESS.
+TESS = [("meshTessVs", "meshTessVs", "vs_5_0"), ("meshHs", "meshHs", "hs_5_0"), ("meshDs", "meshDs", "ds_5_0")]
+
+
 # Direct3D 12's with rays: shader model 6.5, compiled by dxc.
 RAYS = [("meshRaysVs", "meshVs", "vs_6_5"), ("meshCopiesRaysVs", "meshCopiesVs", "vs_6_5"), ("meshRaysPs", "meshPs", "ps_6_5"),
         ("screenRaysVs", "screenVs", "vs_6_5"), ("fieldRaysPs", "fieldPs", "ps_6_5")]
@@ -66,6 +70,11 @@ def main():
                 subprocess.run([fxc, "/nologo", "/T", profile.replace("_4_0", "_5_0"), "/E", entry, "/O3", "/WX", "/Qstrip_debug",
                                 "/Qstrip_reflect", "/Fo", str(binary), str(SHADERS / (file + ".hlsl"))], check=True)
                 twelve.append(array(name, binary.read_bytes()))
+        for name, entry, profile in TESS:
+            binary = pathlib.Path(tmp) / (name + ".cso")
+            subprocess.run([fxc, "/nologo", "/T", profile, "/E", entry, "/D", "NX_TESS", "/O3", "/WX", "/Qstrip_debug",
+                            "/Qstrip_reflect", "/Fo", str(binary), str(SHADERS / "mesh.hlsl")], check=True)
+            twelve.append(array(name, binary.read_bytes()))
         # And with rays (DXR 1.1's ray queries, shader model 6.5, by dxc, signed by its dxil.dll): what space draws.
         dxc = find_dxc()
         for name, entry, profile in RAYS:
@@ -85,6 +94,11 @@ def main():
                 binary = pathlib.Path(tmp) / (name + ".cso")
                 subprocess.run([fxc, "/nologo", "/T", profile, "/E", entry, "/O3", "/WX", "/Qstrip_debug",
                                 "/Qstrip_reflect", "/Fo", str(binary), str(SHADERS / (file + ".hlsl"))], check=True)
+                out.append(array(name, binary.read_bytes()))
+            for name, entry, profile in (TESS if file == "mesh" else []):
+                binary = pathlib.Path(tmp) / (name + ".cso")
+                subprocess.run([fxc, "/nologo", "/T", profile, "/E", entry, "/D", "NX_TESS", "/O3", "/WX", "/Qstrip_debug",
+                                "/Qstrip_reflect", "/Fo", str(binary), str(SHADERS / "mesh.hlsl")], check=True)
                 out.append(array(name, binary.read_bytes()))
         out.append("}")
         target = SHADERS / (file + "_shaders.h")

@@ -291,6 +291,18 @@ namespace nx
                 }
             }
         }
+        void entityTessellate(float most, const TextureRef* heights, float depth, float round, float near, float far, EntityRef* e)
+        {
+            if (e->world)
+            {
+                e->world->space().setTessellation(e->id, most, heights ? heights->asset : nullptr, depth, round, near, far);
+            }
+        }
+        float getTessellation(const EntityRef* e)
+        {
+            const Appearance* a = e->world ? e->world->space().getAppearance(e->id) : nullptr;
+            return a ? a->tessellate : 0;
+        }
         const Appearance* someLook(const EntityRef* e) { return e->world ? e->world->space().getAppearance(e->id) : nullptr; }
         float getShine(const EntityRef* e) { const Appearance* a = someLook(e); return a ? a->shine : 0; }
         float getGlowing(const EntityRef* e) { const Appearance* a = someLook(e); return a ? a->glow : 0; }
@@ -914,6 +926,7 @@ namespace nx
             space().setExposureSpeed(speed);
         }
         bool spaceSeesDepth() { return space().seesDepth(); }
+        bool spaceTessellates() { return space().tessellates(); }
         bool spaceCopiesAtOnce() { return space().copiesAtOnce(); }
         bool spaceCopyDetail() { return space().copyDetail(); }
         void spaceSetCopyDetail(bool on) { space().setCopyDetail(on); }
@@ -1170,6 +1183,9 @@ namespace nx
         b.method("void shape(Solid solid, const Color &in color = White)", NX_OBJ_LAST(entitySolid), "Looks like a simple shape.");
         b.method("void glow(float size, const Color &in color)", NX_OBJ_LAST(entityGlow), "Looks like a soft ball of light. `light` is what lights other things.");
         b.method("void skin(Texture@+ texture, bool repeat = false)", NX_OBJ_LAST(entitySkin), "Puts an image on it, instead of any of the model's own.");
+        b.method("void tessellate(float most, Texture@+ heights = null, float depth = 0.05, float round = 0, float near = 2, float far = 30)", NX_OBJ_LAST(entityTessellate),
+                 "Cuts each of its triangles into more as it is drawn, where `Space::tessellates`: each edge into up to `most` pieces (up to 64) nearer than `near` metres, fewer further off and none from `far`. `round` (0 to 1) bulges them between its corners' directions, so a few flat faces look round; `heights`' red pushes them out along those directions, from where they are made out to `depth` metres at white, and turns them as it slopes: cobbles, bark, a rock's cracks. 0 most for none. Elsewhere it is drawn as it is.");
+        b.method("float get_tessellation() const property", NX_OBJ_LAST(getTessellation), "The most pieces an edge is cut into; 0 for none.");
         b.method("void effect(Effect@+ effect)", NX_OBJ_LAST(entityEffect), "Colours it, and may move its corners, with a shader of your own; null for none. Where there are no shaders it stays as it is.");
         b.method("bool get_impostor() const property", NX_OBJ_LAST(getImpostor), "Whether, further away than `Space::impostors`, it is drawn as a picture of itself.");
         b.method("void set_impostor(bool) property", NX_OBJ_LAST(setImpostor), "Further away than `Space::impostors`, drawn as a picture of itself, made from its model: for trees and the like, of which there are many.");
@@ -1288,6 +1304,7 @@ namespace nx
         b.function("bool get_copyDetail() property", NX_FN(spaceCopyDetail), "Whether each copy has a level of detail of its own, by how big it looks, and is left out when too small to see, as an entity of its own is. Off at first: every copy at its entity's level, and all drawn.");
         b.function("void set_copyDetail(bool) property", NX_FN(spaceSetCopyDetail), "Turns it on or off, at any time.");
         b.function("bool get_copiesAtOnce() property", NX_FN(spaceCopiesAtOnce), "Whether an entity's copies are drawn all at once here, as on Windows, Linux and macOS, or one after another, as on the Xboxes: the same either way, only slower.");
+        b.function("bool get_tessellates() property", NX_FN(spaceTessellates), "Whether this GPU cuts triangles into more as it draws them, for Entity.tessellate: Direct3D 11 at feature level 11.");
         b.function("bool get_depthEffects() property", NX_FN(spaceSeesDepth), "Whether this GPU can do occlusion, reflections, focus and autoExposure, and depthAt in picture effects: everywhere but the original Xbox.");
         b.function("void fog(const Color &in color, float start, float end)", NX_FN(spaceFog), "Hides what is far away.");
         b.function("void grass(Model@+ tuft, float perSquareMetre = 3, float distance = 30)", NX_FN(spaceGrass), "Grows tufts of a model over the land near the camera, where it is green, flat enough and dry, coloured as the land is there; they bend in the wind. null for none.");

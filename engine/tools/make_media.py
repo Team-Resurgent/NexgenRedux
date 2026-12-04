@@ -324,6 +324,47 @@ def pictures():
         Image.fromarray((np.clip(image, 0, 1) * 255).astype('uint8')).save(os.path.join(folder, 'picture%d.jpg' % i), quality=88)
 
 
+
+def cobbles(folder):
+    """Cobbles that tile: a height map, white the tops of the stones and black the gaps between, and their colour."""
+    from PIL import Image
+    size, cells = 512, 8
+    r = np.random.default_rng(31)
+    points = (np.mgrid[0:cells, 0:cells].reshape(2, -1).T + r.uniform(0.15, 0.85, (cells * cells, 2))) / cells
+    tone = r.uniform(0, 1, len(points))
+    y, x = (np.mgrid[0:size, 0:size] + 0.5) / size
+    near, second, which = np.full((size, size), 9.0), np.full((size, size), 9.0), np.zeros((size, size), int)
+    for i, (px, py) in enumerate(points):
+        for ox in (-1, 0, 1):
+            for oy in (-1, 0, 1):
+                d = np.hypot(x - px - ox, y - py - oy)
+                closer = d < near
+                second = np.where(closer, near, np.minimum(second, d))
+                which = np.where(closer, i, which)
+                near = np.where(closer, d, near)
+    edge = (second - near) * cells   # 0 on the line between two stones
+    dome = np.clip(edge / 0.35, 0, 1) ** 0.6 * (1 - 0.35 * (near * cells) ** 2)
+    def noise(f):
+        # Random values on an f by f grid that wraps, smoothly between: grain with no lines in it.
+        g = r.uniform(-1, 1, (f, f))
+        gx, gy = x * f, y * f
+        ix, iy = np.floor(gx).astype(int), np.floor(gy).astype(int)
+        tx, ty = gx - ix, gy - iy
+        tx, ty = tx * tx * (3 - 2 * tx), ty * ty * (3 - 2 * ty)
+        a, b = g[iy % f, ix % f], g[iy % f, (ix + 1) % f]
+        c, d = g[(iy + 1) % f, ix % f], g[(iy + 1) % f, (ix + 1) % f]
+        return (a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty
+    grain = (noise(32) * 0.5 + noise(64) * 0.3 + noise(128) * 0.2) * 0.05
+    height = np.clip(dome + grain * (dome > 0.05), 0, 1)
+    Image.fromarray((height * 255).astype('uint8')).save(os.path.join(folder, 'cobbles-height.png'))
+    warm = r.uniform(0, 1, len(points))[which]
+    base = np.stack([0.3 + 0.16 * tone[which] + 0.06 * warm, 0.29 + 0.13 * tone[which] + 0.02 * warm, 0.28 + 0.1 * tone[which] - 0.03 * warm], -1)
+    base = base * (0.75 + 0.25 * height[..., None]) + grain[..., None]
+    mortar = np.array([0.13, 0.12, 0.1])
+    colour = np.where((height < 0.12)[..., None], mortar, base)
+    Image.fromarray((np.clip(colour, 0, 1) * 255).astype('uint8')).save(os.path.join(folder, 'cobbles.png'))
+
+
 if __name__ == '__main__':
     effects()
     music = os.path.join(MEDIA, 'showcase', 'music', 'asset')
@@ -331,6 +372,7 @@ if __name__ == '__main__':
     tune(os.path.join(music, 'tune.ogg'))
     ambient(os.path.join(music, 'ambient.ogg'))
     pictures()
+    cobbles(os.path.join(MEDIA, 'showcase', 'shared', 'picture'))
     shared = os.path.join(MEDIA, 'showcase', 'shared', 'music')
     os.makedirs(shared, exist_ok=True)
     chip(os.path.join(shared, 'chip.ogg'))

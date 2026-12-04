@@ -43,6 +43,8 @@ layout(std140) uniform Object
     vec4 material;
     vec4 emissive;
     vec4 maps;
+    vec4 tessellation;   // most pieces an edge, metres at which it is most, and at which none; depth
+    vec4 tessMore;       // how much it is rounded; 1 with a height map
 };
 )";
 

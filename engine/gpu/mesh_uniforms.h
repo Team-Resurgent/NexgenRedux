@@ -35,6 +35,8 @@ namespace nx::gpu
         float material[4];  // metal, rough, normal strength, physical
         float emissive[4];  // its own light; occlusion strength
         float maps[4];      // a normal map, metal and roughness, emissive, occlusion: 1 for each it has
+        float tessellation[4];  // most pieces an edge, metres at which it is most, and at which none; depth
+        float tessMore[4];      // how much it is rounded; 1 with a height map
     };
 
     struct FieldUniforms
@@ -173,6 +175,12 @@ namespace nx::gpu
         u.maps[1] = d.materialMap ? 1.0f : 0.0f;
         u.maps[2] = d.emissiveMap ? 1.0f : 0.0f;
         u.maps[3] = d.occlusionMap ? 1.0f : 0.0f;
+        u.tessellation[0] = d.tessellate;
+        u.tessellation[1] = d.tessNear;
+        u.tessellation[2] = d.tessFar > d.tessNear ? d.tessFar : d.tessNear + 0.001f;
+        u.tessellation[3] = d.tessDepth;
+        u.tessMore[0] = d.tessRound;
+        u.tessMore[1] = d.heightMap ? 1.0f : 0.0f;
     }
 
     inline void fillField(FieldUniforms& u, const Field& f)

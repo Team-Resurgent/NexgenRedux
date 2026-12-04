@@ -1145,6 +1145,8 @@ Entities that move, collide and are drawn by the engine. Each screen has its own
 | `void shape(Solid solid, const Color &in color = White)` | Looks like a simple shape. |
 | `void glow(float size, const Color &in color)` | Looks like a soft ball of light. `light` is what lights other things. |
 | `void skin(Texture@+ texture, bool repeat = false)` | Puts an image on it, instead of any of the model's own. |
+| `void tessellate(float most, Texture@+ heights = null, float depth = 0.05, float round = 0, float near = 2, float far = 30)` | Cuts each of its triangles into more as it is drawn, where `Space::tessellates`: each edge into up to `most` pieces (up to 64) nearer than `near` metres, fewer further off and none from `far`. `round` (0 to 1) bulges them between its corners' directions, so a few flat faces look round; `heights`' red pushes them out along those directions, from where they are made out to `depth` metres at white, and turns them as it slopes: cobbles, bark, a rock's cracks. 0 most for none. Elsewhere it is drawn as it is. |
+| `float get_tessellation() const property` | The most pieces an edge is cut into; 0 for none. |
 | `void effect(Effect@+ effect)` | Colours it, and may move its corners, with a shader of your own; null for none. Where there are no shaders it stays as it is. |
 | `bool get_impostor() const property` | Whether, further away than `Space::impostors`, it is drawn as a picture of itself. |
 | `void set_impostor(bool) property` | Further away than `Space::impostors`, drawn as a picture of itself, made from its model: for trees and the like, of which there are many. |
@@ -1278,6 +1280,7 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `bool Space::get_copyDetail() property` | Whether each copy has a level of detail of its own, by how big it looks, and is left out when too small to see, as an entity of its own is. Off at first: every copy at its entity's level, and all drawn. |
 | `void Space::set_copyDetail(bool) property` | Turns it on or off, at any time. |
 | `bool Space::get_copiesAtOnce() property` | Whether an entity's copies are drawn all at once here, as on Windows, Linux and macOS, or one after another, as on the Xboxes: the same either way, only slower. |
+| `bool Space::get_tessellates() property` | Whether this GPU cuts triangles into more as it draws them, for Entity.tessellate: Direct3D 11 at feature level 11. |
 | `bool Space::get_depthEffects() property` | Whether this GPU can do occlusion, reflections, focus and autoExposure, and depthAt in picture effects: everywhere but the original Xbox. |
 | `void Space::fog(const Color &in color, float start, float end)` | Hides what is far away. |
 | `void Space::grass(Model@+ tuft, float perSquareMetre = 3, float distance = 30)` | Grows tufts of a model over the land near the camera, where it is green, flat enough and dry, coloured as the land is there; they bend in the wind. null for none. |

@@ -51,6 +51,8 @@ cbuffer Object : register(b1)
     float4 material;             // metal, rough, normal strength, physical
     float4 emissive;             // its own light; w: occlusion strength
     float4 maps;                 // a normal map, metal and roughness, emissive, occlusion: 1 for each it has
+    float4 tessellation;         // most pieces an edge is cut into, metres at which it is most, and at which none; depth
+    float4 tessMore;             // how much it is rounded; 1 with a height map
 };
 
 cbuffer Field : register(b2)
@@ -336,12 +338,12 @@ float pointShadowAt(float3 place)
         return 1.0;
     }
     float tile = float(face & 3u);
-    at.xy = clamp(at.xy, 2.0 / 1024.0, 1.0 - 2.0 / 1024.0) * 0.5 + float2(fmod(tile, 2.0), floor(tile / 2.0)) * 0.5;
+)"
+        R"(    at.xy = clamp(at.xy, 2.0 / 1024.0, 1.0 - 2.0 / 1024.0) * 0.5 + float2(fmod(tile, 2.0), floor(tile / 2.0)) * 0.5;
     return shadowIn(at, 3.0 + float(face >> 2u), 0.00012);
 }
 
-)"
-        R"(// Both, read once for a place before the loops over a mesh's lights: read in them, the shader grows too large to be
+// Both, read once for a place before the loops over a mesh's lights: read in them, the shader grows too large to be
 // drawn right.
 float2 lightShadows(float3 place)
 {
@@ -631,11 +633,11 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
     // What is really there, where it is smooth enough to show it: the rougher, the more only the sky.
     if (rayInfo.y > 0.5 && rough < 0.7)
     {
-        mirrored = lerp(rayColor(place + normal * 0.03, reflect(-toEye, normal), rough), mirrored, smoothstep(0.25, 0.7, rough));
+)"
+        R"(        mirrored = lerp(rayColor(place + normal * 0.03, reflect(-toEye, normal), rough), mirrored, smoothstep(0.25, 0.7, rough));
     }
 #endif
-)"
-        R"(    color += (albedo * (1.0 - metal) * around + mirrored * shown(f0, rough, nv)) * occluded;
+    color += (albedo * (1.0 - metal) * around + mirrored * shown(f0, rough, nv)) * occluded;
     float3 own = emissive.rgb;
     if (maps.z > 0.5)
     {

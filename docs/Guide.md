@@ -732,6 +732,28 @@ apps name them (ARKit's 52) drive any face the same way. The **Morphs** screen m
 its own animation of weights; the **Face** screen has a head of 41 such shapes that blinks, glances, follows the
 pointer, plays expressions from its file, wears a mood you mix and talks with what the microphone hears.
 
+### Tessellation
+
+Where the GPU has a tessellation stage, a model can be cut into more triangles as it is drawn: many near the eye, none
+far off, so a close look costs more only where it is close. Cut finely, a few flat faces can be bulged round between
+their corners' directions, and a height map can push them out, which makes stones stand up out of a street, not just
+look as if they do.
+
+```cpp
+if (space.tessellates)
+{
+    street.tessellate(32, cobblesHeight, 0.1f);   // up to 32 pieces an edge, pushed out up to 10 cm at white
+    ball.tessellate(16, null, 0, 1);               // no heights: just rounded between its corners
+}
+street.tessellate(0);                              // back to as it was made
+```
+
+The cut goes from `most` pieces an edge nearer than `near` metres down to none at `far`. The height map's red pushes
+outward only, so it never sinks below its shadow, which is cast as the model was made. Where there is no tessellation
+stage the model is drawn as it is, so the call is safe everywhere. It works on Direct3D 11 so far. The **Tessellation**
+screen has a cobbled street and a ball with six sides; Alternate shows the lines and Left and Right change how finely
+it is cut.
+
 ### Ragdolls
 
 `ragdoll(true)` makes a model go limp. It gets a body for each bone that moves some of its skin, sized from that skin and pinned

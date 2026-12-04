@@ -822,6 +822,23 @@ It is worked out on the CPU, a few hundred points to a thousand or so in a scene
 is made right fewer times a step. The **Cloth** showcase has a flag, a sheet dropped over a ball and a box, and a curtain
 that balls are thrown at.
 
+### Breaking things
+
+`#include "engine:fracture.as"` brings in `shatter`, which breaks a box (a crate, a brick, a pane of glass) into pieces
+where it is hit. Each piece is a body of its own with a convex collider, where the box was and moving as it was, thrown out
+from the hit; they are smaller near the hit and larger further from it, the box's colour outside and another where it
+broke. The original goes, and its mass is shared out among them.
+
+```cpp
+array<Entity@>@ bits = shatter(crate, 12, hitPlace, 3, Color(0.7f, 0.5f, 0.3f), Color(0.9f, 0.8f, 0.6f));
+for (uint i = 0; i < bits.length(); i++)
+    bits[i].lifetime = 8;        // gone after a while
+```
+
+It is a script, the pieces cut from the box around points scattered in it (each is what is nearer its point than any
+other), so a game can change it. A few dozen pieces at once suit the original Xbox. The **Fracture** showcase has a wall
+a ball goes through, a pane broken where it is struck, and crates that burst as they land.
+
 ### A world to walk in
 
 ```cpp

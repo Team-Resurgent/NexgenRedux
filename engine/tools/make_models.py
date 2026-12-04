@@ -458,24 +458,30 @@ def boat():
     # Rings along z: half its width, how deep below the waterline, the deck's height.
     rings = [(-2.9, 0.75, 0.35, 0.75), (-2.2, 1.05, 0.55, 0.72), (-0.8, 1.2, 0.7, 0.7), (0.8, 1.1, 0.68, 0.74), (2.0, 0.7, 0.55, 0.85), (2.9, 0.06, 0.4, 0.95)]
     n = 16
-    p, t = [], []
+    white, red = (0.92, 0.92, 0.88, 1), (0.62, 0.1, 0.08, 1)
+    p, t, colors = [], [], []
+    # Each ring from one side's deck, down to a line just above the water, round under it and up the other side. The
+    # line is two points in one place, white above and red below, so the colours change there, not across the side.
+    line = 0.06
     for z, w, deep, deck in rings:
-        for i in range(n + 1):
-            a = math.pi * i / n                # under it, from one side's deck round to the other's
-            x, y = -math.cos(a) * w, -math.sin(a) * deep
-            p.append((x, y + (deck if i in (0, n) else 0) * (1 if i in (0, n) else 0), z))
+        ring = [((-w, deck), white), ((-w, line), white), ((-w, line), red)]
+        ring += [((-math.cos(math.pi * i / n) * w, -math.sin(math.pi * i / n) * deep), red) for i in range(n + 1)]
+        ring += [((w, line), red), ((w, line), white), ((w, deck), white)]
+        for (x, y), color in ring:
+            p.append((x, y, z))
+            colors.append(color)
+    m = n + 7
     for k in range(len(rings) - 1):
-        for i in range(n):
-            a, b, c, d = k * (n + 1) + i, k * (n + 1) + i + 1, (k + 1) * (n + 1) + i, (k + 1) * (n + 1) + i + 1
-            t += [[a, d, b], [a, c, d]]
-    colors = [(0.92, 0.92, 0.88, 1) if y > -0.12 else (0.55, 0.12, 0.1, 1) for _, y, _ in p]
-    hull.add(p, smooth(p, t), colors, t)
+        for i in range(m - 1):
+            a, b, c, d = k * m + i, k * m + i + 1, (k + 1) * m + i, (k + 1) * m + i + 1
+            t += [[a, b, d], [a, d, c]]   # counter-clockwise from outside
+    hull.add(p, smooth(p, t, weld=True), colors, t)
     # The deck: a lid over the top, wood.
     top = [(x, y, z) for k, (z, w, deep, deck) in enumerate(rings) for x, y in ((-w, deck), (w, deck))]
     dt = []
     for k in range(len(rings) - 1):
         a, b, c, d = 2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3
-        dt += [[a, b, d], [a, d, c]]
+        dt += [[a, d, b], [a, c, d]]   # facing up
     hull.add(top, [(0, 1, 0)] * len(top), (0.62, 0.45, 0.28, 1), dt)
     put(hull, box(1.1, 0.5, 1.6, 0.06), (0.9, 0.9, 0.86, 1), (0, 0.98, -0.9))
     put(hull, lathe([(0.07, 0), (0.06, 6.5), (0.001, 6.55)], 8), (0.75, 0.7, 0.62, 1), (0, 0.72, 0.4))

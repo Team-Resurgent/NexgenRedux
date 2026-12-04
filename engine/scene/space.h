@@ -580,6 +580,10 @@ namespace nx
         void setWaterFoam(float shore, float crests) { m_waters.setFoam(shore, crests); }
         // Flat colours in bands, and a hard line of foam, for a drawn look.
         void setWaterCartoon(bool on) { m_waters.setCartoon(on); }
+        // An open ocean of waves of every length the wind makes, or 0 wind for the four trains.
+        void setWaterOcean(float wind, float direction, float choppy) { m_waters.setOcean(wind, direction, choppy); }
+        // The water's height at a place, as last drawn, and which way it faces; below -9e5 if there is none.
+        float waterHeight(float x, float z, Vec3* normal = nullptr) const { return m_waters.heightAt(x, z, normal); }
 
         // --- Land ---
 

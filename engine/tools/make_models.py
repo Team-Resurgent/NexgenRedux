@@ -451,6 +451,41 @@ def skimmer():
     return [(hull, matter(two_sided=True)), (glow, matter(glow=True, two_sided=True))]
 
 
+def boat():
+    """A small sailing boat, 6 metres long, its waterline at y 0: a hull, a deck, a cabin, a mast and two sails. It
+    faces +z."""
+    hull, sail = Mesh(), Mesh()
+    # Rings along z: half its width, how deep below the waterline, the deck's height.
+    rings = [(-2.9, 0.75, 0.35, 0.75), (-2.2, 1.05, 0.55, 0.72), (-0.8, 1.2, 0.7, 0.7), (0.8, 1.1, 0.68, 0.74), (2.0, 0.7, 0.55, 0.85), (2.9, 0.06, 0.4, 0.95)]
+    n = 16
+    p, t = [], []
+    for z, w, deep, deck in rings:
+        for i in range(n + 1):
+            a = math.pi * i / n                # under it, from one side's deck round to the other's
+            x, y = -math.cos(a) * w, -math.sin(a) * deep
+            p.append((x, y + (deck if i in (0, n) else 0) * (1 if i in (0, n) else 0), z))
+    for k in range(len(rings) - 1):
+        for i in range(n):
+            a, b, c, d = k * (n + 1) + i, k * (n + 1) + i + 1, (k + 1) * (n + 1) + i, (k + 1) * (n + 1) + i + 1
+            t += [[a, d, b], [a, c, d]]
+    colors = [(0.92, 0.92, 0.88, 1) if y > -0.12 else (0.55, 0.12, 0.1, 1) for _, y, _ in p]
+    hull.add(p, smooth(p, t), colors, t)
+    # The deck: a lid over the top, wood.
+    top = [(x, y, z) for k, (z, w, deep, deck) in enumerate(rings) for x, y in ((-w, deck), (w, deck))]
+    dt = []
+    for k in range(len(rings) - 1):
+        a, b, c, d = 2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3
+        dt += [[a, b, d], [a, d, c]]
+    hull.add(top, [(0, 1, 0)] * len(top), (0.62, 0.45, 0.28, 1), dt)
+    put(hull, box(1.1, 0.5, 1.6, 0.06), (0.9, 0.9, 0.86, 1), (0, 0.98, -0.9))
+    put(hull, lathe([(0.07, 0), (0.06, 6.5), (0.001, 6.55)], 8), (0.75, 0.7, 0.62, 1), (0, 0.72, 0.4))
+    put(hull, lathe([(0.05, 0), (0.05, 2.6), (0.001, 2.62)], 8), (0.75, 0.7, 0.62, 1), (0, 1.5, 0.4), rotation(x=-90))
+    # The mainsail behind the mast, the jib before it.
+    for corners in (((0, 1.55, 0.35), (0, 7.0, 0.35), (0, 1.55, -2.15)), ((0, 1.0, 0.5), (0, 6.6, 0.5), (0, 0.95, 2.8))):
+        sail.add(list(corners), [(1, 0, 0)] * 3, (0.8, 0.79, 0.75, 1), [[0, 1, 2]])
+    return [(hull, matter()), (sail, matter(two_sided=True))]
+
+
 def gate():
     """A ring to go through, 9 metres across, standing up and facing +z."""
     frame, light = Mesh(), Mesh()
@@ -850,6 +885,7 @@ def main():
     save('well', [(well(), matter(two_sided=True))])
     save('skimmer', skimmer())
     save('gate', gate())
+    save('boat', boat())
     save('campfire', [(campfire(), matter())])
     robot()
     save('grass', [(grass(np.random.default_rng(11)), matter(two_sided=True))])

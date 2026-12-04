@@ -36,6 +36,15 @@ namespace nx
         void setFoam(float shore, float crests) { m_foamShore = shore; m_foamCrests = crests; }
         // Flat colours in bands, and a hard line of foam, for a drawn look.
         void setCartoon(bool on) { m_cartoon = on; }
+        // An open ocean instead of the four trains: waves of every length the wind makes, worked out together (a
+        // Tessendorf spectrum, turned into a sea by FFT each frame), sharp-crested by choppy, with foam where they
+        // fold. Wind in metres a second, its direction in degrees about y (0 blows toward +z). A wind of 0: the trains.
+        void setOcean(float wind, float direction, float choppy);
+        bool ocean() const { return m_wind > 0; }
+
+        // The surface's height at a place, as it was last drawn (in the open, where nothing makes it shallow), and
+        // which way it faces there. Below -9e5 if there is no water.
+        float heightAt(float x, float z, Vec3* normal = nullptr) const;
 
         bool on() const { return m_on; }
         float level() const { return m_level; }
@@ -59,6 +68,21 @@ namespace nx
         GrowArray<float> m_waves;   // prepare's sines and cosines of each wave, across and along
         float m_depthX = 0, m_depthZ = 0, m_depthReach = 0, m_depthLevel = 0;
         u32 m_depthChanges = 0;
+        float m_time = 0;           // as last drawn
+        float m_eyeX = 0, m_eyeZ = 0, m_reach = 1;
+        u32 m_squares = 0;
+
+        // The ocean: its spectrum at rest (two numbers a wave), how fast each turns, and each frame's sea, a tile
+        // so many metres a side that repeats: height, how far each point is pushed across and along, slopes, foam.
+        // Two tiles: a large one for the long waves and a small one, a little under a seventh as wide, for the short.
+        void oceanAt(float time);
+        // What the sea does at a place: both tiles' height, push across and along, slopes and foam, added, each by
+        // so much (where the squares are too far apart for a tile's waves, they go).
+        void seaAt(float x, float z, float* out, float large = 1, float small = 1) const;
+        void trains(float time, float x, float z, float& y, float& slopeX, float& slopeZ) const;
+        float m_wind = 0, m_windWay = 0, m_oceanChop = 1, m_tile[2] = { 100, 15 }, m_oceanTime = -1;
+        u32 m_n = 0;
+        GrowArray<float> m_spectrum, m_turns, m_sea, m_work;
         gpu::Mesh m_mesh;
         MeshData m_data;
     };

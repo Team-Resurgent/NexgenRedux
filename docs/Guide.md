@@ -998,6 +998,13 @@ that lean and break white), `storm`, or `cartoon` (flat light and a hard line of
 on the CPU, so they look and cost the same everywhere; a scene file says `"seaStyle"` in its sky, and the editor has it on
 the Sky tab. The **Water** showcase goes round an island in each style.
 
+`ocean` is the open sea instead: `Space::waterOcean(wind, direction, choppy)` makes waves of every length a wind of so many
+metres a second raises (a Tessendorf spectrum, made into a sea each frame by FFT), sharp-crested by choppy, with foam where
+they fold. It is two tiles that repeat, a large one for the swell and a small one for the chop, worked out on the CPU like
+the rest: 64 by 64 points each, 32 on the original Xbox. A wind of 0 goes back to the trains of waves. To float things on
+it, `Space::waterHeight(x, z)` and `waterNormal(x, z)` say where the surface is, as it was drawn. The **Ocean** showcase is
+boats riding a breeze, a fresh wind and a gale.
+
 ### Mist, smoke and fire
 
 `Space::mist(middle, size, color, thickness, swirl, grain)` puts a box of mist in the world that can be walked into: billows

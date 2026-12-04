@@ -713,6 +713,14 @@ namespace nx
         void spaceWaterWaves(float height, float length, float speed, float choppy) { space().setWaterWaves(height, length, speed, choppy); }
         void spaceWaterColors(const Color& shallow, const Color& deep) { space().setWaterColors(shallow, deep); }
         void spaceWaterFoam(float shore, float crests) { space().setWaterFoam(shore, crests); }
+        void spaceWaterOcean(float wind, float direction, float choppy) { space().setWaterOcean(wind, direction, choppy); }
+        float spaceWaterHeight(float x, float z) { return space().waterHeight(x, z); }
+        Vec3 spaceWaterNormal(float x, float z)
+        {
+            Vec3 n(0, 1, 0);
+            space().waterHeight(x, z, &n);
+            return n;
+        }
         u32 spaceMist(const Vec3& middle, const Vec3& size, const Color& color, float thickness, float swirl, float grain) { return space().addMist(middle, size, color, thickness, swirl, grain); }
         bool spaceMoveMist(u32 id, const Vec3& middle) { return space().moveMist(id, middle); }
         void spaceRemoveMist(u32 id) { space().removeMist(id); }
@@ -735,12 +743,14 @@ namespace nx
         {
             Space& s = space();
             s.setWaterCartoon(name == "cartoon");
-            if (name == "calm") { s.setWaterWaves(0.05f, 6, 0.6f, 0); s.setWaterFoam(0.5f, 0); }
+            s.setWaterOcean(name == "ocean" ? 11.0f : 0.0f, 25, 1);
+            if (name == "ocean") { s.setWaterFoam(1, 1); }
+            else if (name == "calm") { s.setWaterWaves(0.05f, 6, 0.6f, 0); s.setWaterFoam(0.5f, 0); }
             else if (name == "sea") { s.setWaterWaves(0.18f, 9, 1, 0.2f); s.setWaterFoam(1, 0); }
             else if (name == "choppy") { s.setWaterWaves(0.45f, 10, 1.2f, 0.75f); s.setWaterFoam(1, 0.6f); }
             else if (name == "storm") { s.setWaterWaves(1.3f, 18, 1.3f, 0.9f); s.setWaterFoam(1, 1); }
             else if (name == "cartoon") { s.setWaterWaves(0.12f, 8, 0.8f, 0.3f); s.setWaterFoam(1.2f, 0); }
-            else scriptError("water styles are calm, sea, choppy, storm and cartoon");
+            else scriptError("water styles are calm, sea, choppy, storm, cartoon and ocean");
         }
         void spaceLand(u32 seed, u32 squares, float spacing, float height, float roughness, bool island)
         {
@@ -1362,10 +1372,13 @@ namespace nx
         b.function("bool voxelRay(const Vec3 &in from, const Vec3 &in to, Vec3 &out cell, Vec3 &out face, Vec3 &out hit)", NX_FN(spaceVoxelRay), "The first block on a line, which way the face it meets looks, and where: cell plus face is where a new block would go.");
         b.function("uint voxelChunks()", NX_FN(spaceVoxelChunks), "How many chunks of 16 blocks each way have anything in them.");
         b.function("uint voxelsWaiting()", NX_FN(spaceVoxelsWaiting), "How many chunks are still to be made into triangles: a few are, each frame.");
-        b.function("void waterStyle(const string &in style)", NX_FN(spaceWaterStyle), "How the water moves and looks: calm, sea, choppy, storm or cartoon.");
+        b.function("void waterStyle(const string &in style)", NX_FN(spaceWaterStyle), "How the water moves and looks: calm, sea, choppy, storm, cartoon, or ocean: open sea, waves of every length a wind makes.");
         b.function("void waterWaves(float height = 0.18f, float length = 9, float speed = 1, float choppy = 0.2f)", NX_FN(spaceWaterWaves), "How high the waves are, how long from one to the next, how fast as waves that long go, and how sharp their crests: 0 round, 1 pointed.");
         b.function("void waterColors(const Color &in shallow, const Color &in deep)", NX_FN(spaceWaterColors), "Its colour where it is shallow and where it is deep; alpha is how much it hides.");
         b.function("void waterFoam(float shore = 1, float crests = 0)", NX_FN(spaceWaterFoam), "How much foam where it meets the land, and on the tops of waves.");
+        b.function("void waterOcean(float wind = 11, float direction = 25, float choppy = 1)", NX_FN(spaceWaterOcean), "An open ocean: waves of every length a wind this strong (metres a second) makes, blowing toward a direction (degrees about y, 0 toward +z), their crests as sharp as choppy (0 round, about 1 as the sea has them), with foam where they break. A wind of 0 goes back to waterWaves' four trains. On the CPU, the same everywhere.");
+        b.function("float waterHeight(float x, float z)", NX_FN(spaceWaterHeight), "The water's surface at a place, waves and all, as it was last drawn (in open water; shallows aren't taken in). Below -900000 if there is no water. To float things on it.");
+        b.function("Vec3 waterNormal(float x, float z)", NX_FN(spaceWaterNormal), "Which way the water's surface faces at a place, as it was last drawn: up, tipped by the waves.");
         b.function("void land(uint seed, uint squares, float spacing, float height, float roughness = 0.5, bool island = false)", NX_FN(spaceLand), "Makes hills: so many squares each way (a multiple of 64, up to 256), metres to a square, and about how high. An island goes down all round, to below 0.");
         b.function("void landFrom(const Pixels@+ heights, float spacing = 1, float height = 20)", NX_FN(spaceLandFrom), "Makes land as a picture says: the brighter, the higher, from 0 to so many metres. A pixel to each square, up to 256 each way, its middle at 0, 0. Raise, flatten and paint it as any land.");
         b.function("void endlessLand(uint seed, float spacing, float height, float roughness = 0.5, uint reach = 5)", NX_FN(spaceEndless), "The same without end: regions of 32 squares are made in the background as the camera comes near, up to so many away, and go when it leaves.");

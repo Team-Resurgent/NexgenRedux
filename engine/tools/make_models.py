@@ -476,6 +476,16 @@ def boat():
             a, b, c, d = k * m + i, k * m + i + 1, (k + 1) * m + i, (k + 1) * m + i + 1
             t += [[a, b, d], [a, d, c]]   # counter-clockwise from outside
     hull.add(p, smooth(p, t, weld=True), colors, t)
+    # Its ends closed, the stern's transom and the bow's tip: white above the line and red below, as the sides are.
+    for (z, w, deep, deck), facing in ((rings[0], -1), (rings[-1], 1)):
+        curve = [(-math.cos(math.pi * i / n) * w, -math.sin(math.pi * i / n) * deep, z) for i in range(n + 1)]
+        for points, color in (([(-w, deck, z), (-w, line, z), (w, line, z), (w, deck, z)], white), ([(0, line, z), (-w, line, z)] + curve + [(w, line, z)], red)):
+            fan = [[0, i, i + 1] for i in range(1, len(points) - 1)]
+            if points[0][1] == deck:
+                fan = [[0, 1, 2], [0, 2, 3]]
+            q = np.array(points, float)
+            fan = [f if np.cross(q[f[1]] - q[f[0]], q[f[2]] - q[f[0]])[2] * facing >= 0 else [f[0], f[2], f[1]] for f in fan]
+            hull.add(points, [(0, 0, facing)] * len(points), color, fan)
     # The deck: a lid over the top, wood.
     top = [(x, y, z) for k, (z, w, deep, deck) in enumerate(rings) for x, y in ((-w, deck), (w, deck))]
     dt = []

@@ -1551,7 +1551,7 @@ namespace nx::gpu
                 if (look.exposure > 0)
                 {
                     // How bright it is, a little of the way there each frame; all of the way the first.
-                    const float measure[16] = { m_metered ? look.exposureAdapt : 1.0f };
+                    const float measure[kEffectValues] = { m_metered ? look.exposureAdapt : 1.0f };
                     copyScreen();
                     setValues(measure, 0, area);
                     pass(shaders12::meterPs, sizeof(shaders12::meterPs), m_copy, outOf(m_meter), {}, false, {}, Blend::Alpha);

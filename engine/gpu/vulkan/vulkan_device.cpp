@@ -988,7 +988,7 @@ namespace nx::gpu
                 if (look.exposure > 0)
                 {
                     // How bright it is, a little of the way there each frame; all of the way the first.
-                    const float measure[16] = { m_metered ? look.exposureAdapt : 1.0f };
+                    const float measure[kEffectValues] = { m_metered ? look.exposureAdapt : 1.0f };
                     copyPicture();
                     pass(modules(Pass::Meter), spaceImages(nullptr), setValues(measure, 0, area), &m_meter, {}, kMix);
                     m_metered = true;

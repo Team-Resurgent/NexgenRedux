@@ -799,7 +799,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     const Scissor all;
                     const auto step = [&](float what, u32 width, u32 height)
                     {
-                        const float v[16] = { what, 0, 1, 0, 1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height) };
+                        const float v[kEffectValues] = { what, 0, 1, 0, 1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height) };
                         return setValues(v, 0, all);
                     };
                     const Shaders& blurs = m_passes[static_cast<u32>(Pass::Blur)];
@@ -902,7 +902,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     }
                     if (look.exposure > 0)
                     {
-                        const float measure[16] = { m_metered ? look.exposureAdapt : 1.0f };
+                        const float measure[kEffectValues] = { m_metered ? look.exposureAdapt : 1.0f };
                         copyPicture();
                         pass(shadersOf(Pass::Meter), spaceImages(nullptr), setValues(measure, 0, area), &m_meter, {}, kMix);
                         m_metered = true;

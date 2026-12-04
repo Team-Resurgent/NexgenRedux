@@ -130,6 +130,25 @@ namespace nx
             m->changed = true;
             m->data.clear();
         }
+        bool meshBoxCell(const Vec3& half, CScriptArray* seeds, u32 which, const Color& outside, const Color& inside, float gap, Vec3& middle, float& volume, CustomMesh* m)
+        {
+            middle = {};
+            volume = 0;
+            if (seeds == nullptr || seeds->GetSize() == 0 || seeds->GetSize() > 4096)
+            {
+                return false;
+            }
+            GrowArray<Vec3, MemTag::Frame> points;
+            for (u32 i = 0; i < seeds->GetSize(); i++)
+            {
+                if (!points.push(*static_cast<const Vec3*>(seeds->At(i))))
+                {
+                    return false;
+                }
+            }
+            m->changed = true;
+            return boxCell(half, points.begin(), points.count(), which, outside, inside, gap, m->data, middle, volume);
+        }
 
         float modelRadius(const ModelRef* m) { return m->asset->model ? m->asset->model->radius : 0; }
         Vec3 modelLow(const ModelRef* m) { return m->asset->model ? m->asset->model->low : Vec3(); }
@@ -1185,6 +1204,7 @@ namespace nx
         b.method("void move(uint firstVertex, const Vec3 &in place, const Vec3 &in angles = Vec3(), const Vec3 &in size = Vec3(1, 1, 1))", NX_OBJ_LAST(meshMove), "Moves everything from a vertex on: resized, then turned, then moved.");
         b.method("void smooth()", NX_OBJ_LAST(meshSmooth), "Works out the normals from the triangles.");
         b.method("void clear()", NX_OBJ_LAST(meshClear), "Takes everything out.");
+        b.method("bool boxCell(const Vec3 &in half, const array<Vec3>@+ seeds, uint which, const Color &in outside, const Color &in inside, float gap, Vec3 &out middle, float &out volume)", NX_OBJ_LAST(meshBoxCell), "Adds one piece of a box broken around points: what of the box (half so big each way about its middle) is nearer seeds[which] than any other seed, flat-faced, the box's outside one colour and the broken faces another, shrunk toward its own middle by gap metres. It is added about that middle, which is given back with how big it is in cubic metres, as engine:fracture.as's shatter() uses it. False if nothing of the box is nearest that seed.");
     }
 
     void bindSpace(Binder& b)

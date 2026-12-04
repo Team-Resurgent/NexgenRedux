@@ -44,5 +44,12 @@ namespace nx
     // the longest side.
     void simplify(const gpu::MeshVertex* vertices, u32 vertexCount, const u16* indices, u32 indexCount, u32 cells, MeshData& out);
 
+    // One piece of a box broken around points (a Voronoi cell): what of the box, half so big each way about its middle,
+    // is nearer seeds[which] than any other seed, each face of it flat, the box's own outside and the broken faces
+    // inside, shrunk toward its middle by gap. Added to out about its middle, which is given, with how big it is. False
+    // if there is nothing of it, or no room.
+    bool boxCell(const Vec3& half, const Vec3* seeds, u32 count, u32 which, const gpu::Color& outside, const gpu::Color& inside,
+                 float gap, MeshData& out, Vec3& middle, float& volume);
+
     gpu::MeshVertex meshVertex(const Vec3& place, const Vec3& normal, const gpu::Color& color, float u, float v);
 }

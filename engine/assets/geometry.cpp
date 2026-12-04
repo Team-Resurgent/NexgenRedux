@@ -274,7 +274,7 @@ namespace nx
             const Vec3 d = Vec3(v.x, v.y, v.z) - middle;
             most = fmaxf(most, d.dot(d));
         }
-        radius = sqrtf(most);
+        radius = squareRoot(most);
     }
 
     void simplify(const gpu::MeshVertex* in, u32 vertexCount, const u16* indices, u32 indexCount, u32 cells, MeshData& out)
@@ -366,5 +366,238 @@ namespace nx
         memFree(place);
         memFree(becomes);
         memFree(sums);
+    }
+
+    namespace
+    {
+        // A convex piece, as flat faces: corners counter-clockwise from outside, and whether each face is a break.
+        struct CellFace
+        {
+            static constexpr u32 kMost = 40;
+            Vec3 corner[kMost];
+            u32 count;
+            bool broken;
+        };
+
+        // Cuts away what is beyond a plane (normal . p > distance) and closes the cut. False if there is no room.
+        bool cutCell(GrowArray<CellFace, MemTag::General>& faces, GrowArray<CellFace, MemTag::General>& kept, const Vec3& normal, float distance)
+        {
+            kept.clear();
+            Vec3 cap[CellFace::kMost * 2];
+            u32 capCount = 0;
+            for (const CellFace& f : faces)
+            {
+                CellFace out;
+                out.count = 0;
+                out.broken = f.broken;
+                for (u32 i = 0; i < f.count; i++)
+                {
+                    const Vec3& a = f.corner[i];
+                    const Vec3& b = f.corner[(i + 1) % f.count];
+                    const float da = normal.dot(a) - distance, db = normal.dot(b) - distance;
+                    if (da <= 0 && out.count < CellFace::kMost)
+                    {
+                        out.corner[out.count++] = a;
+                    }
+                    if ((da <= 0) != (db <= 0))
+                    {
+                        const Vec3 at = a + (b - a) * (da / (da - db));
+                        if (out.count < CellFace::kMost)
+                        {
+                            out.corner[out.count++] = at;
+                        }
+                        if (capCount < CellFace::kMost * 2)
+                        {
+                            cap[capCount++] = at;
+                        }
+                    }
+                }
+                if (out.count >= 3 && !kept.push(out))
+                {
+                    return false;
+                }
+            }
+            // The cut's corners, once each, round their middle, facing out along the normal.
+            CellFace lid;
+            lid.count = 0;
+            lid.broken = true;
+            for (u32 i = 0; i < capCount; i++)
+            {
+                bool known = false;
+                for (u32 k = 0; k < lid.count && !known; k++)
+                {
+                    const Vec3 d = lid.corner[k] - cap[i];
+                    known = d.dot(d) < 1e-10f;
+                }
+                if (!known && lid.count < CellFace::kMost)
+                {
+                    lid.corner[lid.count++] = cap[i];
+                }
+            }
+            if (lid.count >= 3)
+            {
+                Vec3 middle;
+                for (u32 i = 0; i < lid.count; i++)
+                {
+                    middle = middle + lid.corner[i];
+                }
+                middle = middle * (1.0f / static_cast<float>(lid.count));
+                const Vec3 u = (lid.corner[0] - middle).normalized();
+                const Vec3 v = normal.cross(u);
+                float angle[CellFace::kMost];
+                for (u32 i = 0; i < lid.count; i++)
+                {
+                    const Vec3 d = lid.corner[i] - middle;
+                    angle[i] = atan2f(d.dot(v), d.dot(u));
+                }
+                for (u32 i = 1; i < lid.count; i++)
+                {
+                    for (u32 k = i; k > 0 && angle[k] < angle[k - 1]; k--)
+                    {
+                        const float t = angle[k];
+                        angle[k] = angle[k - 1];
+                        angle[k - 1] = t;
+                        const Vec3 p = lid.corner[k];
+                        lid.corner[k] = lid.corner[k - 1];
+                        lid.corner[k - 1] = p;
+                    }
+                }
+                if (!kept.push(lid))
+                {
+                    return false;
+                }
+            }
+            faces.swap(kept);
+            return true;
+        }
+    }
+
+    bool boxCell(const Vec3& half, const Vec3* seeds, u32 count, u32 which, const gpu::Color& outside, const gpu::Color& inside,
+                 float gap, MeshData& out, Vec3& middle, float& volume)
+    {
+        if (which >= count)
+        {
+            return false;
+        }
+        GrowArray<CellFace, MemTag::General> faces, kept;
+        const Vec3 h = half;
+        const Vec3 box[6][4] = {
+            { { h.x, -h.y, -h.z }, { h.x, h.y, -h.z }, { h.x, h.y, h.z }, { h.x, -h.y, h.z } },
+            { { -h.x, -h.y, -h.z }, { -h.x, -h.y, h.z }, { -h.x, h.y, h.z }, { -h.x, h.y, -h.z } },
+            { { -h.x, h.y, -h.z }, { -h.x, h.y, h.z }, { h.x, h.y, h.z }, { h.x, h.y, -h.z } },
+            { { -h.x, -h.y, -h.z }, { h.x, -h.y, -h.z }, { h.x, -h.y, h.z }, { -h.x, -h.y, h.z } },
+            { { -h.x, -h.y, h.z }, { h.x, -h.y, h.z }, { h.x, h.y, h.z }, { -h.x, h.y, h.z } },
+            { { -h.x, -h.y, -h.z }, { -h.x, h.y, -h.z }, { h.x, h.y, -h.z }, { h.x, -h.y, -h.z } },
+        };
+        for (const auto& side : box)
+        {
+            CellFace f;
+            f.count = 4;
+            f.broken = false;
+            for (u32 i = 0; i < 4; i++)
+            {
+                f.corner[i] = side[i];
+            }
+            if (!faces.push(f))
+            {
+                return false;
+            }
+        }
+        // The other seeds nearest first: once the piece's farthest corner is nearer its seed than halfway to the next,
+        // nothing further can cut it.
+        GrowArray<u32, MemTag::General> order;
+        GrowArray<float, MemTag::General> apart;
+        const Vec3 own = seeds[which];
+        for (u32 k = 0; k < count; k++)
+        {
+            const Vec3 d = seeds[k] - own;
+            const float dd = d.dot(d);
+            if (k == which || dd < 1e-10f)
+            {
+                continue;
+            }
+            u32 at = order.count();
+            if (!order.push(k) || !apart.push(dd))
+            {
+                return false;
+            }
+            for (; at > 0 && apart[at] < apart[at - 1]; at--)
+            {
+                const float t = apart[at];
+                apart[at] = apart[at - 1];
+                apart[at - 1] = t;
+                const u32 o = order[at];
+                order[at] = order[at - 1];
+                order[at - 1] = o;
+            }
+        }
+        float reach = h.dot(h) * 4;
+        for (u32 j = 0; j < order.count() && faces.count() >= 4; j++)
+        {
+            if (apart[j] * 0.25f > reach)
+            {
+                break;
+            }
+            const Vec3 other = seeds[order[j]];
+            const Vec3 n = (other - own).normalized();
+            if (!cutCell(faces, kept, n, n.dot((own + other) * 0.5f)))
+            {
+                return false;
+            }
+            reach = 0;
+            for (const CellFace& f : faces)
+            {
+                for (u32 c = 0; c < f.count; c++)
+                {
+                    const Vec3 d = f.corner[c] - own;
+                    reach = d.dot(d) > reach ? d.dot(d) : reach;
+                }
+            }
+        }
+        if (faces.count() < 4)
+        {
+            return false;
+        }
+        middle = Vec3();
+        u32 corners = 0;
+        for (const CellFace& f : faces)
+        {
+            for (u32 c = 0; c < f.count; c++)
+            {
+                middle = middle + f.corner[c];
+                corners++;
+            }
+        }
+        middle = middle * (1.0f / static_cast<float>(corners));
+        volume = 0;
+        for (const CellFace& f : faces)
+        {
+            Vec3 normal = (f.corner[1] - f.corner[0]).cross(f.corner[2] - f.corner[0]);
+            for (u32 c = 3; normal.dot(normal) < 1e-14f && c < f.count; c++)
+            {
+                normal = (f.corner[1] - f.corner[0]).cross(f.corner[c] - f.corner[0]);
+            }
+            normal = normal.normalized();
+            const u32 first = out.vertices.count();
+            if (first + f.count > 65536)
+            {
+                return false;
+            }
+            for (u32 c = 0; c < f.count; c++)
+            {
+                // A little smaller than it was, so that the pieces don't begin pressed together and fly apart.
+                const Vec3 d = f.corner[c] - middle;
+                const float length = d.length();
+                const float by = length > 0 ? 1 - (gap < length * 0.15f ? gap : length * 0.15f) / length : 1;
+                out.vertex(d * by, normal, f.broken ? inside : outside, 0, 0);
+            }
+            for (u32 c = 1; c + 1 < f.count; c++)
+            {
+                out.triangle(first, first + c, first + c + 1);
+                const float six = (f.corner[0] - middle).dot((f.corner[c] - middle).cross(f.corner[c + 1] - middle));
+                volume += (six < 0 ? -six : six) / 6;
+            }
+        }
+        return volume > 0;
     }
 }

@@ -421,6 +421,15 @@ namespace nx
         // False if it has no model that bends.
         bool ragdoll(u32 id, bool on, float mass, const Vec3& push, float change);
         bool ragdolled(u32 id) const;
+        // Makes it a sheet of cloth, so wide and so high, of columns by rows of points: hanging down from where it is,
+        // across its own x, falling, blown by the wind, kept out of what has a collider and of the land, and pushing
+        // what moves a little. pins: "top", "left", "corners" or "none". weight is kilograms a square metre. False if
+        // there is no room.
+        bool cloth(u32 id, u32 columns, u32 rows, float width, float height, const char* pins, float weight);
+        // Holds one of its points where it is now, moving with an entity (0: the cloth's own, so that moving it moves
+        // what is pinned), or lets it go. False if it isn't cloth or there is no such point.
+        bool pinCloth(u32 id, u32 column, u32 row, u32 to, bool on);
+        bool isCloth(u32 id) const;
         // A picture laid over whatever is drawn at a place, facing a way (the surface's), so big across and turned by
         // degrees: what doesn't bend there, the land and the ground, cut to a square. Its own entity, or 0 if there is
         // nothing there. Past the limit, the oldest goes.
@@ -1159,6 +1168,33 @@ namespace nx
         u32 m_cardsDrawn = 0;
         u32 m_animFrame = 0;
         Mists m_mists;
+        // Cloth: each sheet's points are a run of m_clothPoints, and its pins hold some of them to entities.
+        struct ClothPoint
+        {
+            Vec3 place, before;
+            bool pinned;
+        };
+        struct Cloth
+        {
+            u32 owner;             // its entity's id
+            u32 columns, rows, first;
+            float across, down, weight;
+            CustomMesh* mesh;      // held
+        };
+        struct ClothPin
+        {
+            u32 cloth;             // its entity's id
+            u32 point;             // within the sheet
+            u32 to;                // an entity's id, whose own space local is in
+            Vec3 local;
+        };
+        GrowArray<Cloth> m_cloths;
+        GrowArray<ClothPoint> m_clothPoints;
+        GrowArray<ClothPin> m_clothPins;
+        void moveCloths(float dt);
+        void removeCloth(u32 index);
+        Cloth* findCloth(u32 id);
+        bool clothFrame(u32 id, Mat4& world);
         Voxels m_voxels;
         NavGrid m_nav;
 

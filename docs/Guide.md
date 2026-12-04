@@ -803,6 +803,25 @@ if (Space::sphereCast(target, wanted, 0.3f, at, normal))
     camera = at;                    // as near as it can be without going into the wall
 ```
 
+### Cloth
+
+`cloth(columns, rows, width, height, pins, weight)` makes an entity a sheet of cloth, hanging down from where it is across
+its own x: points kept so far from those beside them, falling, blown by `Space::wind` as they face it, and kept out of
+whatever has a collider and of the ground, pushing what moves a little as they go. `pins` holds its `"top"` edge (a
+curtain), its `"left"` (a flag), its `"corners"`, or `"none"` of it (a sheet thrown over something). Moving the entity moves
+what is pinned to it; `pinCloth(column, row, other)` holds a point to something else, a hand or a cart, and `unpinCloth`
+lets it go. weight is kilograms a square metre: the lighter, the more the wind moves it.
+
+```cpp
+Entity@ flag = Space::spawn(Vec3(1.5f, 6, 0));
+flag.cloth(24, 15, 3, 1.9f, "left", 0.2f);
+flag.skin(Assets::texture("flag.png"));
+```
+
+It is worked out on the CPU, a few hundred points to a thousand or so in a scene, the original Xbox included, where it
+is made right fewer times a step. The **Cloth** showcase has a flag, a sheet dropped over a ball and a box, and a curtain
+that balls are thrown at.
+
 ### A world to walk in
 
 ```cpp

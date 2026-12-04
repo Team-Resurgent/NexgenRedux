@@ -515,6 +515,10 @@ float4 effect(float2 uv, float4 color)
         m_debug.clear();
         freeCards();
         clearMists();
+        while (m_cloths.count())
+        {
+            removeCloth(m_cloths.count() - 1);
+        }
         clearVoxels();
         clearNav();
         for (const Waiting& w : m_waiting)
@@ -931,6 +935,10 @@ float4 effect(float2 uv, float4 color)
         follow(dt);
         walk(dt);
         physics(dt);
+        if (m_cloths.count())
+        {
+            moveCloths(dt);
+        }
         emitParticles(dt);
         moveParticles(dt);
     }

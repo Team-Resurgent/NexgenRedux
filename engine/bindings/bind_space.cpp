@@ -545,6 +545,21 @@ namespace nx
             return e->world->space().ragdoll(e->id, limp, body && body->mass > 0 ? body->mass : 60, push, change);
         }
         bool getRagdolled(const EntityRef* e) { return e->world && e->world->space().ragdolled(e->id); }
+        bool entityCloth(u32 columns, u32 rows, float width, float height, const std::string& pins, float weight, EntityRef* e)
+        {
+            if (pins != "top" && pins != "left" && pins != "corners" && pins != "none")
+            {
+                scriptError("pins are top, left, corners or none");
+                return false;
+            }
+            return e->world && e->world->space().cloth(e->id, columns, rows, width, height, pins.c_str(), weight);
+        }
+        bool entityPinCloth(u32 column, u32 row, EntityRef* to, EntityRef* e)
+        {
+            return e->world && e->world->space().pinCloth(e->id, column, row, to ? to->id : 0, true);
+        }
+        bool entityUnpinCloth(u32 column, u32 row, EntityRef* e) { return e->world && e->world->space().pinCloth(e->id, column, row, 0, false); }
+        bool getIsCloth(const EntityRef* e) { return e->world && e->world->space().isCloth(e->id); }
         bool entityReach(const std::string& bone, const Vec3& place, float amount, EntityRef* e)
         {
             return e->world && e->world->space().reach(e->id, bone.c_str(), place, amount);
@@ -1251,6 +1266,10 @@ namespace nx
         b.method("bool reach(const string &in bone, const Vec3 &in place, float amount = 1)", NX_OBJ_LAST(entityReach), "Bends a bone and the one above it, over whatever the animation does, so that the bone's end touches a place: \"hand.r\" on a lever, \"foot.l\" on a step. Its end is where the bone below it starts, or as far again as it is from the one above. Up to four at once; amount 0 lets one go, smoothly, and it can be asked every update as the place moves. False if the bone isn't there.");
         b.method("bool ragdoll(bool limp, const Vec3 &in push = Vec3(), float change = 0.6f)", NX_OBJ_LAST(entityRagdoll), "Goes limp: a body for each bone of its model that moves some of its skin, pinned where the bones meet and swinging only so far, falls as it is pushed, sent off at a speed as well as how it was moving; its own collider isn't there meanwhile, and what hits a body hits it. `push` on it then pushes the body nearest the place. false gets it up again, into whatever it plays, over some seconds. False if its model doesn't bend.");
         b.method("bool get_ragdolled() const property", NX_OBJ_LAST(getRagdolled), "Whether it is limp.");
+        b.method("bool cloth(uint columns, uint rows, float width, float height, const string &in pins = \"top\", float weight = 0.3f)", NX_OBJ_LAST(entityCloth), "Makes it a sheet of cloth, so many metres wide and high, of columns by rows of points (2 to 64 each way): hanging down from where it is across its own x, facing its +z, it falls, blows in the wind, drapes over what has a collider and the land, and pushes what moves a little. pins holds its top edge, its left edge (a flag), its top corners, or none of it; moving the entity moves what is pinned to it. weight is kilograms a square metre: 0.3 a curtain, 0.1 silk, 1 a heavy canvas. Its texture and color work as a mesh's. False if there is no room.");
+        b.method("bool pinCloth(uint column, uint row, Entity@ to = null)", NX_OBJ_LAST(entityPinCloth), "Holds one of its points where it is now, moving with another entity (a hand, a pole, a cart) or, with null, with the cloth's own entity. False if it isn't cloth or there is no such point.");
+        b.method("bool unpinCloth(uint column, uint row)", NX_OBJ_LAST(entityUnpinCloth), "Lets one of its points go: it falls with the rest.");
+        b.method("bool get_isCloth() const property", NX_OBJ_LAST(getIsCloth), "Whether it is cloth.");
 
         b.method("Vec3 get_motion() const property", NX_OBJ_LAST(getMotion), "Metres a second.");
         b.method("void set_motion(const Vec3 &in) property", NX_OBJ_LAST(setMotion), "Sets it going.");

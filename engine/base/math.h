@@ -1,7 +1,25 @@
 #pragma once
 
+#if defined(__SSE__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
+#include <xmmintrin.h>
+#define NX_SSE_ROOT 1
+#else
+#include <math.h>
+#endif
+
 namespace nx
 {
+    // A square root by the processor's own instruction where it has SSE, the same to the last bit as sqrtf: where the C
+    // library's is worked out in software (the original Xbox's), many times faster.
+    inline float squareRoot(float v)
+    {
+#if defined(NX_SSE_ROOT)
+        return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(v)));
+#else
+        return sqrtf(v);
+#endif
+    }
+
     // v kept between low and high. Not a number counts as low, so a bad value never travels on.
     inline float clampFloat(float v, float low, float high)
     {

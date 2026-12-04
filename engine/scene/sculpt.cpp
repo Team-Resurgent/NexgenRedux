@@ -244,7 +244,7 @@ namespace nx
             for (int cx = b.fromX; cx <= b.toX; cx++)
             {
                 const float dx = static_cast<float>(cx) - b.x, dz = static_cast<float>(cz) - b.z;
-                const float much = falloff(sqrtf(dx * dx + dz * dz), b.radius);
+                const float much = falloff(squareRoot(dx * dx + dz * dz), b.radius);
                 const float was = sculpted(cx, cz);
                 const float want = much > 0 ? was + by(cx, cz, corner(cx, cz), much) : was;
                 moved[static_cast<u32>(cz - b.fromZ) * wide + static_cast<u32>(cx - b.fromX)] = clampFloat(want, -kFarthest, kFarthest) - was;
@@ -341,7 +341,7 @@ namespace nx
             for (int cx = b.fromX; cx <= b.toX; cx++)
             {
                 const float dx = static_cast<float>(cx) - b.x, dz = static_cast<float>(cz) - b.z;
-                const float much = amount * clampFloat(falloff(sqrtf(dx * dx + dz * dz), b.radius) * 2, 0, 1);
+                const float much = amount * clampFloat(falloff(squareRoot(dx * dx + dz * dz), b.radius) * 2, 0, 1);
                 if (much < 0.002f)
                 {
                     continue;

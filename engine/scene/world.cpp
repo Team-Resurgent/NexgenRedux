@@ -1293,7 +1293,7 @@ namespace nx
             p.position = position;
             if (s.radius > 0)
             {
-                const float angle = random(0, 360) * kDegrees, away = sqrtf(random(0, 1)) * s.radius;
+                const float angle = random(0, 360) * kDegrees, away = squareRoot(random(0, 1)) * s.radius;
                 p.position = position + Vec2(cosf(angle) * away, sinf(angle) * away);
             }
             p.age = 0;
@@ -1371,7 +1371,7 @@ namespace nx
         if (c.shape == Shape::Circle)
         {
             const float sx = m[0] * m[0] + m[1] * m[1], sy = m[2] * m[2] + m[3] * m[3];
-            x = y = c.halfWidth * sqrtf(sx > sy ? sx : sy);
+            x = y = c.halfWidth * squareRoot(sx > sy ? sx : sy);
         }
         else
         {
@@ -1391,7 +1391,7 @@ namespace nx
             Placed(const Collider& c, const float (&m)[6])
             {
                 at = { m[4], m[5] };
-                const float sx = sqrtf(m[0] * m[0] + m[1] * m[1]), sy = sqrtf(m[2] * m[2] + m[3] * m[3]);
+                const float sx = squareRoot(m[0] * m[0] + m[1] * m[1]), sy = squareRoot(m[2] * m[2] + m[3] * m[3]);
                 u = sx > 0 ? Vec2(m[0] / sx, m[1] / sx) : Vec2(1, 0);
                 v = sy > 0 ? Vec2(m[2] / sy, m[3] / sy) : Vec2(0, 1);
                 hx = c.halfWidth * (c.shape == Shape::Circle && sy > sx ? sy : sx);
@@ -1479,7 +1479,7 @@ namespace nx
             const Vec2 ab = b - a;
             const float t = ab.dot(ab) > 0 ? fminf(1, fmaxf(0, (p - a).dot(ab) / ab.dot(ab))) : 0;
             const Vec2 d = p - (a + ab * t);
-            return sqrtf(d.dot(d));
+            return squareRoot(d.dot(d));
         }
 
         bool circleInOutline(const Outline& o, Vec2 at, float radius)
@@ -1697,7 +1697,7 @@ namespace nx
             {
                 const float a = way.dot(way), b = d.dot(way), k = d.dot(d) - p.hx * p.hx;
                 const float root = b * b - a * k;
-                at = a > 0 && root >= 0 ? (-b - sqrtf(root)) / a : 2;
+                at = a > 0 && root >= 0 ? (-b - squareRoot(root)) / a : 2;
                 at = k <= 0 ? 0 : at;  // starts inside
             }
             else
@@ -1989,7 +1989,7 @@ namespace nx
             float halfX = m_viewWidth * 0.5f / m_cameraZoom, halfY = m_viewHeight * 0.5f / m_cameraZoom;
             if (m_cameraTurn != 0)
             {
-                halfX = halfY = sqrtf(halfX * halfX + halfY * halfY);
+                halfX = halfY = squareRoot(halfX * halfX + halfY * halfY);
             }
             view[0] = m_cameraAt.x - halfX;
             view[1] = m_cameraAt.y - halfY;

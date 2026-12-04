@@ -160,7 +160,7 @@ namespace nx
         for (Mist& m : m_mists)
         {
             const Vec3 half = m.size * 0.5f;
-            const float radius = sqrtf(half.dot(half));
+            const float radius = squareRoot(half.dot(half));
             if (!frustum.sees(m.middle, radius))
             {
                 continue;

@@ -22,7 +22,7 @@ namespace nx
             const float x = m.m[0] * m.m[0] + m.m[1] * m.m[1] + m.m[2] * m.m[2];
             const float y = m.m[4] * m.m[4] + m.m[5] * m.m[5] + m.m[6] * m.m[6];
             const float z = m.m[8] * m.m[8] + m.m[9] * m.m[9] + m.m[10] * m.m[10];
-            return sqrtf(fmaxf(x, fmaxf(y, z)));
+            return squareRoot(fmaxf(x, fmaxf(y, z)));
         }
     }
 
@@ -68,7 +68,7 @@ namespace nx
         for (u32 i = 0; i < 32 * 32; i++)
         {
             const float dx = (static_cast<float>(i % 32) - 15.5f) / 15.0f, dy = (static_cast<float>(i / 32) - 15.5f) / 15.0f;
-            const float left = 1 - sqrtf(dx * dx + dy * dy);
+            const float left = 1 - squareRoot(dx * dx + dy * dy);
             soft[i * 4] = soft[i * 4 + 1] = soft[i * 4 + 2] = 255;
             soft[i * 4 + 3] = left > 0 ? static_cast<u8>(left * left * (3 - 2 * left) * 255) : 0;
         }
@@ -1746,7 +1746,7 @@ float4 effect(float2 uv, float4 color)
         void hold(Copies::Ball& ball, const Copies::Ball& other)
         {
             const Vec3 d = other.middle - ball.middle;
-            const float reach = sqrtf(d.dot(d)) + other.radius;
+            const float reach = squareRoot(d.dot(d)) + other.radius;
             if (reach > ball.radius)
             {
                 ball.radius = reach;
@@ -1795,7 +1795,7 @@ float4 effect(float2 uv, float4 color)
             highZ = fmaxf(highZ, ball.middle.z);
         }
         // Up to 32 cells each way, about 64 copies to a cell where there are few.
-        const u32 across = count < 64 ? 1 : std::min(32u, static_cast<u32>(sqrtf(static_cast<float>(count) / 64.0f)) + 1);
+        const u32 across = count < 64 ? 1 : std::min(32u, static_cast<u32>(squareRoot(static_cast<float>(count) / 64.0f)) + 1);
         const float wide = fmaxf(highX - lowX, 1e-3f) / static_cast<float>(across), deep = fmaxf(highZ - lowZ, 1e-3f) / static_cast<float>(across);
         if (!cells.reserve(across * across) || !cellOf.reserve(count) || !order.reserve(count))
         {
@@ -1904,7 +1904,7 @@ float4 effect(float2 uv, float4 color)
                     return true;
                 }
                 const Vec3 d = middle - m_from;
-                const float size = radius / (m_ortho > 0 ? m_seeingTall : fmaxf(sqrtf(d.dot(d)) - radius, 0.1f) * m_seeingTall);
+                const float size = radius / (m_ortho > 0 ? m_seeingTall : fmaxf(squareRoot(d.dot(d)) - radius, 0.1f) * m_seeingTall);
                 if (size <= 0.004f)
                 {
                     return false;   // too small to see, as an entity would be
@@ -2038,7 +2038,7 @@ float4 effect(float2 uv, float4 color)
         {
             const gpu::PointLight& l = view.lights[i];
             const Vec3 d = l.place - middle;
-            const float far = sqrtf(d.dot(d)) - radius;
+            const float far = squareRoot(d.dot(d)) - radius;
             if (far >= l.range)
             {
                 continue;
@@ -2405,7 +2405,7 @@ float4 effect(float2 uv, float4 color)
                 frustum.planes[i][c] = (i == 4 ? 0.0f : both.m[c * 4 + 3]) + sign * both.m[c * 4 + row];
             }
             float* p = frustum.planes[i];
-            const float length = sqrtf(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+            const float length = squareRoot(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
             for (u32 c = 0; c < 4 && length > 0; c++)
             {
                 p[c] /= length;
@@ -2436,7 +2436,7 @@ float4 effect(float2 uv, float4 color)
             {
                 // A picture: about as big as it is said to be.
                 const Vec3 up = { placed.m[4], placed.m[5], placed.m[6] }, across = { placed.m[0], placed.m[1], placed.m[2] };
-                const float high = sqrtf(up.dot(up)), wide = sqrtf(across.dot(across));
+                const float high = squareRoot(up.dot(up)), wide = squareRoot(across.dot(across));
                 if (frustum.sees(Vec3(placed.m[12], placed.m[13], placed.m[14]) + up * 0.5f, high + wide) && card(a, placed, view))
                 {
                     m_stats.drawn++;
@@ -2447,7 +2447,7 @@ float4 effect(float2 uv, float4 color)
             float radius;
             boundsOf(a, placed, middle, radius);
             const Vec3 d = middle - m_from;
-            const float far = m_ortho > 0 ? 1.0f : sqrtf(d.dot(d));
+            const float far = m_ortho > 0 ? 1.0f : squareRoot(d.dot(d));
             const float size = radius / (m_ortho > 0 ? tall : fmaxf(far - radius, 0.1f) * tall);  // of half the picture
             const bool seen = frustum.sees(middle, radius) && size > 0.004f;
             // With some give, so that it doesn't change its mind every frame.
@@ -3083,7 +3083,7 @@ float4 effect(float2 uv, float4 color)
         upward = out.cross(a);
         across = a;
         const float half = size * 0.5f, deep = fmaxf(half, 0.25f);
-        const float reach = sqrtf(half * half * 2 + deep * deep);
+        const float reach = squareRoot(half * half * 2 + deep * deep);
         const auto into = [&](const Vec3& p) { const Vec3 d = p - place; return Vec3(d.dot(across), d.dot(upward), d.dot(out)); };
 
         CustomMesh* mesh = create<CustomMesh>(MemTag::General);

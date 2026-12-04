@@ -57,22 +57,22 @@ namespace nx
                 Quat q;
                 if (trace > 0)
                 {
-                    const float s = sqrtf(trace + 1) * 2;
+                    const float s = squareRoot(trace + 1) * 2;
                     q = { (b.z - c.y) / s, (c.x - a.z) / s, (a.y - b.x) / s, s / 4 };
                 }
                 else if (a.x > b.y && a.x > c.z)
                 {
-                    const float s = sqrtf(1 + a.x - b.y - c.z) * 2;
+                    const float s = squareRoot(1 + a.x - b.y - c.z) * 2;
                     q = { s / 4, (b.x + a.y) / s, (c.x + a.z) / s, (b.z - c.y) / s };
                 }
                 else if (b.y > c.z)
                 {
-                    const float s = sqrtf(1 + b.y - a.x - c.z) * 2;
+                    const float s = squareRoot(1 + b.y - a.x - c.z) * 2;
                     q = { (b.x + a.y) / s, s / 4, (c.y + b.z) / s, (c.x - a.z) / s };
                 }
                 else
                 {
-                    const float s = sqrtf(1 + c.z - a.x - b.y) * 2;
+                    const float s = squareRoot(1 + c.z - a.x - b.y) * 2;
                     q = { (c.x + a.z) / s, (c.y + b.z) / s, s / 4, (a.y - b.x) / s };
                 }
                 bone.turn = q.normalized();

@@ -298,7 +298,7 @@ namespace nx
                     for (int x = mx - r; x <= mx + r; x++)
                     {
                         const float dx = static_cast<float>(x) - fx, dz = static_cast<float>(z) - fz;
-                        const float far = sqrtf(dx * dx + dz * dz);
+                        const float far = squareRoot(dx * dx + dz * dz);
                         if (far < reach && !chunkAt(x, z))
                         {
                             m_regionsWaiting++;
@@ -333,7 +333,7 @@ namespace nx
             for (u32 f = 0; f < m_focusCount; f++)
             {
                 const float dx = static_cast<float>(c.x) + 0.5f - m_focus[f].x / size, dz = static_cast<float>(c.z) + 0.5f - m_focus[f].z / size;
-                near = near || sqrtf(dx * dx + dz * dz) < static_cast<float>(m_reach) + 1.7f;
+                near = near || squareRoot(dx * dx + dz * dz) < static_cast<float>(m_reach) + 1.7f;
             }
             if (near)
             {
@@ -558,9 +558,9 @@ namespace nx
         {
             const Vec3 middle((static_cast<float>(c.x) + 0.5f) * size, (c.low + c.high) * 0.5f, (static_cast<float>(c.z) + 0.5f) * size);
             const float tall = (c.high - c.low) * 0.5f;
-            const float radius = sqrtf(size * size * 0.5f + tall * tall);
+            const float radius = squareRoot(size * size * 0.5f + tall * tall);
             const Vec3 d = middle - view.eye;
-            const float far = fmaxf(0, sqrtf(d.dot(d)) - radius);
+            const float far = fmaxf(0, squareRoot(d.dot(d)) - radius);
             if (shadow ? far > m_shadowDistance * 2 : !frustum.sees(middle, radius))
             {
                 continue;

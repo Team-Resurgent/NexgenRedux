@@ -6,7 +6,7 @@ namespace nx
 {
     float Vec3::length() const
     {
-        return sqrtf(dot(*this));
+        return squareRoot(dot(*this));
     }
 
     Vec3 Vec3::normalized() const
@@ -193,7 +193,7 @@ namespace nx
 
     Quat Quat::normalized() const
     {
-        const float l = sqrtf(x * x + y * y + z * z + w * w);
+        const float l = squareRoot(x * x + y * y + z * z + w * w);
         return l > 1e-12f ? Quat(x / l, y / l, z / l, w / l) : Quat();
     }
 

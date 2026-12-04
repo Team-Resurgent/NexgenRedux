@@ -60,7 +60,7 @@ namespace nx
         {
             const float dx = (static_cast<float>(i % 32) - 15.5f) / 15.5f;
             const float dy = (static_cast<float>(i / 32) - 15.5f) / 15.5f;
-            const float left = 1 - sqrtf(dx * dx + dy * dy);
+            const float left = 1 - squareRoot(dx * dx + dy * dy);
             soft[i * 4 + 0] = soft[i * 4 + 1] = soft[i * 4 + 2] = 255;
             soft[i * 4 + 3] = left > 0 ? static_cast<u8>(left * left * (3 - 2 * left) * 255) : 0;
         }
@@ -520,7 +520,7 @@ namespace nx
     int Canvas::cornerSteps(float radius) const
     {
         const float* m = m_state.m;
-        const float pixels = radius * sqrtf(fabsf(m[0] * m[3] - m[1] * m[2]));
+        const float pixels = radius * squareRoot(fabsf(m[0] * m[3] - m[1] * m[2]));
         if (pixels <= 1)
         {
             return 1;
@@ -585,7 +585,7 @@ namespace nx
     {
         const float dx = x2 - x1;
         const float dy = y2 - y1;
-        const float length = sqrtf(dx * dx + dy * dy);
+        const float length = squareRoot(dx * dx + dy * dy);
         if (length <= 0)
         {
             return;
@@ -618,7 +618,7 @@ namespace nx
         const float start = startDegrees * kPi / 180.0f;
         // As few sides as stay within a quarter of a pixel of the true curve.
         const float* m = m_state.m;
-        const float pixels = radius * sqrtf(fabsf(m[0] * m[3] - m[1] * m[2]));
+        const float pixels = radius * squareRoot(fabsf(m[0] * m[3] - m[1] * m[2]));
         const float side = pixels > 1 ? 2 * acosf(1 - 0.25f / pixels) : 1.5f;
         int steps = static_cast<int>(ceilf(sweep / side));
         const int fewest = static_cast<int>(ceilf(sweep / 1.5f));
@@ -702,7 +702,7 @@ namespace nx
         const u32 segments = closed ? n : n - 1;
         const auto normal = [&](u32 s) {
             const Vec2 a = q[s % n], b = q[(s + 1) % n];
-            const float dx = b.x - a.x, dy = b.y - a.y, length = sqrtf(dx * dx + dy * dy);
+            const float dx = b.x - a.x, dy = b.y - a.y, length = squareRoot(dx * dx + dy * dy);
             return Vec2(-dy / length, dx / length);
         };
         // Where each line starts and ends, to either side.
@@ -718,7 +718,7 @@ namespace nx
             }
             const Vec2 n0 = normal((j + n - 1) % n), n1 = normal(j);
             Vec2 m(n0.x + n1.x, n0.y + n1.y);
-            const float length = sqrtf(m.x * m.x + m.y * m.y);
+            const float length = squareRoot(m.x * m.x + m.y * m.y);
             const float along = length > 1e-3f ? (m.x * n1.x + m.y * n1.y) / length : 0;
             if (along > 0.5f)
             {
@@ -749,7 +749,7 @@ namespace nx
         u32 ellipsePoints(const float* m, float x, float y, float rx, float ry, Vec2* out, u32 most)
         {
             const float radius = rx > ry ? rx : ry;
-            const float pixels = radius * sqrtf(fabsf(m[0] * m[3] - m[1] * m[2]));
+            const float pixels = radius * squareRoot(fabsf(m[0] * m[3] - m[1] * m[2]));
             const float side = pixels > 1 ? 2 * acosf(1 - 0.25f / pixels) : 1.5f;
             u32 steps = static_cast<u32>(ceilf(2 * kPi / side));
             steps = steps < 8 ? 8 : steps > most ? most : steps;

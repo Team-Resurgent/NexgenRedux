@@ -17,12 +17,12 @@ namespace nx
             static const float ways[4][3] = { { 1.0f, 0.2f, 1.0f }, { -0.45f, 1.0f, 0.62f }, { 0.75f, -0.8f, 0.41f }, { -0.9f, -0.35f, 0.27f } };
             for (u32 n = 0; n < 4; n++)
             {
-                const float len = sqrtf(ways[n][0] * ways[n][0] + ways[n][1] * ways[n][1]);
+                const float len = squareRoot(ways[n][0] * ways[n][0] + ways[n][1] * ways[n][1]);
                 const float length = waveLength * (1.6f - ways[n][2]);
                 trains[n].dx = ways[n][0] / len;
                 trains[n].dz = ways[n][1] / len;
                 trains[n].k = 6.2832f / length;
-                trains[n].speed = sqrtf(9.8f / trains[n].k) * waveSpeed;   // as fast as waves that long go
+                trains[n].speed = squareRoot(9.8f / trains[n].k) * waveSpeed;   // as fast as waves that long go
                 trains[n].height = waveHeight * ways[n][2] * 0.5f;
                 trains[n].length = length;
             }
@@ -151,9 +151,9 @@ namespace nx
                     const int column = static_cast<int>(i % n), row = static_cast<int>(i / n);
                     const float kx = 6.2832f * static_cast<float>(column < static_cast<int>(n / 2) ? column : column - static_cast<int>(n)) / m_tile[c];
                     const float kz = 6.2832f * static_cast<float>(row < static_cast<int>(n / 2) ? row : row - static_cast<int>(n)) / m_tile[c];
-                    const float k = sqrtf(kx * kx + kz * kz);
+                    const float k = squareRoot(kx * kx + kz * kz);
                     // Two numbers from a bell curve (Box and Muller), whatever the wave, so the sea is always the same one.
-                    const float r = sqrtf(-2 * logf(random())), a = 6.2832f * random();
+                    const float r = squareRoot(-2 * logf(random())), a = 6.2832f * random();
                     float power = 0;
                     if (k > 1e-6f && (c == 0 ? k < split : k >= split))
                     {
@@ -164,10 +164,10 @@ namespace nx
                         // A wave's power is by its length; the tiles' sizes count its share of each.
                         power *= (6.2832f / m_tile[c]) * (6.2832f / m_tile[c]);
                     }
-                    const float amount = sqrtf(power * 0.5f);
+                    const float amount = squareRoot(power * 0.5f);
                     m_spectrum[(c * cells + i) * 2] = r * cosf(a) * amount;
                     m_spectrum[(c * cells + i) * 2 + 1] = r * sinf(a) * amount;
-                    m_turns[c * cells + i] = sqrtf(g * k);
+                    m_turns[c * cells + i] = squareRoot(g * k);
                 }
             }
             // As high as a sea that wind has made over open water: the highest third of its waves about 0.22 times
@@ -183,7 +183,7 @@ namespace nx
                     sum += h * h;
                 }
             }
-            const float rms = sqrtf(sum / static_cast<float>(cells));
+            const float rms = squareRoot(sum / static_cast<float>(cells));
             const float scale = rms > 0 ? 0.22f * longest / (4 * rms) : 0;
             for (u32 i = 0; i < cells * 4; i++)
             {
@@ -222,7 +222,7 @@ namespace nx
                 const int ci = static_cast<int>(column), ri = static_cast<int>(row);
                 const float kx = 6.2832f * static_cast<float>(ci < static_cast<int>(n / 2) ? ci : ci - static_cast<int>(n)) / m_tile[tile];
                 const float kz = 6.2832f * static_cast<float>(ri < static_cast<int>(n / 2) ? ri : ri - static_cast<int>(n)) / m_tile[tile];
-                const float k = sqrtf(kx * kx + kz * kz), ux = k > 0 ? kx / k : 0, uz = k > 0 ? kz / k : 0;
+                const float k = squareRoot(kx * kx + kz * kz), ux = k > 0 ? kx / k : 0, uz = k > 0 ? kz / k : 0;
                 // Across: -i kx/k h. Along: -i kz/k h. Slopes: i kx h and i kz h.
                 const float acrossRe = ux * hIm, acrossIm = -ux * hRe;
                 const float alongRe = uz * hIm, alongIm = -uz * hRe;
@@ -508,7 +508,7 @@ namespace nx
             Vec3 normal = Vec3(nx, 1, nz).normalized();
             // From the camera: steeply, the water's own colour; along it, the sky's.
             Vec3 toEye = view.eye - Vec3(v.x, v.y, v.z);
-            const float far = sqrtf(toEye.dot(toEye));
+            const float far = squareRoot(toEye.dot(toEye));
             toEye = far > 0 ? toEye * (1 / far) : Vec3(0, 1, 0);
             const float facing = clampFloat(toEye.dot(normal), 0, 1);
             float sheen = powf(1 - facing, 4) * 0.85f;

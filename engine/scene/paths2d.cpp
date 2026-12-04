@@ -214,7 +214,7 @@ namespace nx
         const auto clear = [&](Vec2 a, Vec2 b)
         {
             const Vec2 d = b - a;
-            const float far = sqrtf(d.x * d.x + d.y * d.y);
+            const float far = squareRoot(d.x * d.x + d.y * d.y);
             const Vec2 side = far > 0 ? Vec2(-d.y / far, d.x / far) * (grid.size * 0.45f) : Vec2();
             const u32 steps = static_cast<u32>(far / (grid.size * 0.25f)) + 1;
             for (u32 i = 0; i <= steps; i++)

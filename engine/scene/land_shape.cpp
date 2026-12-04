@@ -51,7 +51,7 @@ namespace nx
         for (const Flat& f : flats)
         {
             const float ox = wx - f.x, oz = wz - f.z;
-            const float far = sqrtf(ox * ox + oz * oz) / f.radius;
+            const float far = squareRoot(ox * ox + oz * oz) / f.radius;
             if (far < 1)
             {
                 const float t = clampFloat((1 - far) * 2, 0, 1);
@@ -101,7 +101,7 @@ namespace nx
         {
             const float half = static_cast<float>(squares) * 0.5f;
             const float dx = static_cast<float>(x) / half, dz = static_cast<float>(z) / half;
-            const float t = clampFloat((sqrtf(dx * dx + dz * dz) + (noise(px * 2 + 50, pz * 2 + 50, seed + 50) - 0.5f) * 0.2f - 0.55f) / 0.4f, 0, 1);
+            const float t = clampFloat((squareRoot(dx * dx + dz * dz) + (noise(px * 2 + 50, pz * 2 + 50, seed + 50) - 0.5f) * 0.2f - 0.55f) / 0.4f, 0, 1);
             level += (-height * 0.3f - level) * t * t * (3 - 2 * t);
         }
         return levelled(level, x, z);

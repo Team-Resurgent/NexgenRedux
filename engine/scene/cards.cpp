@@ -204,7 +204,7 @@ namespace nx
                         continue;
                     }
                     const float dx = (static_cast<float>(x) + 0.5f) * kCell - m_from.x, dz = (static_cast<float>(z) + 0.5f) * kCell - m_from.z;
-                    const float far = sqrtf(dx * dx + dz * dz);
+                    const float far = squareRoot(dx * dx + dz * dz);
                     if (far > m_grassFar + kCell * 0.7f)
                     {
                         continue;
@@ -341,7 +341,7 @@ namespace nx
             float half = 0.01f;
             for (const gpu::MeshVertex& v : model->mesh.vertices)
             {
-                half = fmaxf(half, sqrtf(v.x * v.x + v.z * v.z));
+                half = fmaxf(half, squareRoot(v.x * v.x + v.z * v.z));
             }
             made.half = half;
             made.low = model->low.y;
@@ -508,10 +508,10 @@ namespace nx
         const Vec3 place = { world.m[12], world.m[13], world.m[14] };
         Vec3 look = m_from - place;
         look.y = 0;
-        const float far = sqrtf(look.dot(look));
+        const float far = squareRoot(look.dot(look));
         look = far > 1e-4f ? look * (1 / far) : Vec3(0, 0, 1);
         const Vec3 axisX = { world.m[0], world.m[1], world.m[2] }, axisY = { world.m[4], world.m[5], world.m[6] }, axisZ = { world.m[8], world.m[9], world.m[10] };
-        const float sizeX = sqrtf(axisX.dot(axisX)), sizeY = sqrtf(axisY.dot(axisY));
+        const float sizeX = squareRoot(axisX.dot(axisX)), sizeY = squareRoot(axisY.dot(axisY));
         // Seen from which side of it: 0 in front, going round to its left.
         const float side = atan2f(look.dot(axisX), look.dot(axisZ));
         if (a.sprite)

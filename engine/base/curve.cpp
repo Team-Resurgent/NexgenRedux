@@ -117,7 +117,7 @@ namespace nx
         {
             const Vec2 p = at(static_cast<float>(i) / static_cast<float>(pieces));
             const Vec2 d = p - last;
-            total += sqrtf(d.dot(d));
+            total += squareRoot(d.dot(d));
             last = p;
         }
         return total;

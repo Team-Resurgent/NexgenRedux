@@ -462,7 +462,7 @@ namespace nx
                     best = q;
                 }
             }
-            const float far = sqrtf(nearest);
+            const float far = squareRoot(nearest);
             if (far > radius + kMargin)
             {
                 return false;

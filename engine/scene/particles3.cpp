@@ -38,12 +38,12 @@ namespace nx
             for (u32 i = 0; i < count && fresh.count() < 65536; i++)
             {
                 const float height = world.random(widest, 1), angle = world.random(0, 6.2831853f);
-                const float out = sqrtf(fmaxf(0, 1 - height * height));
+                const float out = squareRoot(fmaxf(0, 1 - height * height));
                 const Vec3 velocity = (up * height + side * (out * cosf(angle)) + along * (out * sinf(angle))) * world.random(s.speedMin, s.speedMax);
                 Vec3 at = place;
                 if (s.radius > 0)
                 {
-                    const float a = world.random(0, 6.2831853f), away = sqrtf(world.random(0, 1)) * s.radius;
+                    const float a = world.random(0, 6.2831853f), away = squareRoot(world.random(0, 1)) * s.radius;
                     at = at + side * (cosf(a) * away) + along * (sinf(a) * away);
                 }
                 if (!fresh.push({ at.x, at.y, at.z, 0, velocity.x, velocity.y, velocity.z, world.random(s.lifeMin, s.lifeMax) }))
@@ -58,12 +58,12 @@ namespace nx
             Particle3 p;
             // Evenly over the cap of a ball.
             const float height = world.random(widest, 1), angle = world.random(0, 6.2831853f);
-            const float out = sqrtf(fmaxf(0, 1 - height * height));
+            const float out = squareRoot(fmaxf(0, 1 - height * height));
             p.velocity = (up * height + side * (out * cosf(angle)) + along * (out * sinf(angle))) * world.random(s.speedMin, s.speedMax);
             p.place = place;
             if (s.radius > 0)
             {
-                const float a = world.random(0, 6.2831853f), away = sqrtf(world.random(0, 1)) * s.radius;
+                const float a = world.random(0, 6.2831853f), away = squareRoot(world.random(0, 1)) * s.radius;
                 p.place = p.place + side * (cosf(a) * away) + along * (sinf(a) * away);
             }
             p.age = 0;

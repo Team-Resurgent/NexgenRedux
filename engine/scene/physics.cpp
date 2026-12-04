@@ -68,7 +68,7 @@ namespace nx
         r.entity = c.owner;
         r.shape = c.shape;
         const float* m = e.world;
-        const float sx = sqrtf(m[0] * m[0] + m[1] * m[1]), sy = sqrtf(m[2] * m[2] + m[3] * m[3]);
+        const float sx = squareRoot(m[0] * m[0] + m[1] * m[1]), sy = squareRoot(m[2] * m[2] + m[3] * m[3]);
         r.position = { m[4], m[5] };
         r.angle = body == kNone ? atan2f(m[1], m[0]) : e.rotation * kDegrees;
         r.halfWidth = c.halfWidth * sx;
@@ -132,7 +132,7 @@ namespace nx
             for (u32 i = 0; i < corners; i++)
             {
                 const Vec2 edge = r.points[(i + 1) % corners] - r.points[i];
-                const float length = sqrtf(edge.dot(edge));
+                const float length = squareRoot(edge.dot(edge));
                 r.normals[i] = length > 0 ? Vec2(edge.y / length, -edge.x / length) : Vec2(0, -1);
             }
         }
@@ -205,7 +205,7 @@ namespace nx
         Corner edge[2] = { { o.points[incident], incident * 2 }, { o.points[(incident + 1) % o.count], incident * 2 + 1 } };
         const Vec2 v1 = r.points[face], v2 = r.points[(face + 1) % r.count];
         Vec2 side = v2 - v1;
-        const float length = sqrtf(side.dot(side));
+        const float length = squareRoot(side.dot(side));
         side = length > 0 ? side / length : Vec2(1, 0);
         Corner once[2], twice[2];
         if (clip(once, edge, -side, -side.dot(v1), 1) < 2 || clip(twice, once, side, side.dot(v2), 2) < 2)
@@ -266,7 +266,7 @@ namespace nx
         const float t = along.dot(along) > 0 ? (at - v1).dot(along) / along.dot(along) : 0;
         const Vec2 nearest = t <= 0 ? v1 : t >= 1 ? v2 : v1 + along * t;
         const Vec2 d = at - nearest;
-        const float distance = sqrtf(d.dot(d));
+        const float distance = squareRoot(d.dot(d));
         if (distance > radius)
         {
             return 0;
@@ -285,7 +285,7 @@ namespace nx
         const Vec2 at(d.x * box.c + d.y * box.s, -d.x * box.s + d.y * box.c);
         Vec2 near(clampFloat(at.x, -box.halfWidth, box.halfWidth), clampFloat(at.y, -box.halfHeight, box.halfHeight));
         Vec2 out = at - near;
-        float distance = sqrtf(out.dot(out));
+        float distance = squareRoot(out.dot(out));
         if (distance > circle.halfWidth)
         {
             return 0;
@@ -410,7 +410,7 @@ namespace nx
             {
                 return 0;
             }
-            const float distance = sqrtf(square);
+            const float distance = squareRoot(square);
             contacts[0] = {};
             contacts[0].normal = distance > 1e-4f ? d / distance : Vec2(0, 1);
             contacts[0].separation = distance - reach;
@@ -557,7 +557,7 @@ namespace nx
         if (j.kind == JointKind::Rope || j.kind == JointKind::Spring)
         {
             const Vec2 d = otherEnd - (a.position + j.fromA);
-            const float far = sqrtf(d.dot(d));
+            const float far = squareRoot(d.dot(d));
             j.axis = far > 1e-4f ? d / far : Vec2(0, 1);
             const float ra = cross(j.fromA, j.axis), rb = cross(j.fromB, j.axis);
             float k = a.inverseMass + inverseMassB + a.inverseInertia * ra * ra + inverseInertiaB * rb * rb;
@@ -616,7 +616,7 @@ namespace nx
             j.bias = gap * -beta;
             a.turning *= 0.98f;
             // No harder than so many times its weight.
-            j.length = j.strength * mass * fmaxf(sqrtf(m_gravity.dot(m_gravity)), 500.0f) * dt;
+            j.length = j.strength * mass * fmaxf(squareRoot(m_gravity.dot(m_gravity)), 500.0f) * dt;
         }
         const float m = a.inverseMass + inverseMassB + j.softness;
         const float k11 = m + a.inverseInertia * j.fromA.y * j.fromA.y + inverseInertiaB * j.fromB.y * j.fromB.y;
@@ -748,7 +748,7 @@ namespace nx
         j.impulse = j.impulse + impulse;
         if (j.kind == JointKind::Drag)
         {
-            const float most = sqrtf(j.impulse.dot(j.impulse));
+            const float most = squareRoot(j.impulse.dot(j.impulse));
             if (most > j.length && most > 0)
             {
                 const Vec2 kept = j.impulse * (j.length / most);
@@ -836,7 +836,7 @@ namespace nx
         j.localA = localOf(*ea, atA);
         j.localB = eb ? localOf(*eb, atB) : atB;
         const Vec2 d = atB - atA;
-        j.length = length >= 0 ? length : sqrtf(d.dot(d));
+        j.length = length >= 0 ? length : squareRoot(d.dot(d));
         return m_joints.push(j);
     }
 
@@ -862,7 +862,7 @@ namespace nx
         }
         Joint& j = m_joints[m_joints.count() - 1];
         j.kind = JointKind::Slider;
-        axis = axis / sqrtf(axis.dot(axis));
+        axis = axis / squareRoot(axis.dot(axis));
         // In b's own directions, so that the line turns with it.
         const float c = eb ? cosf(eb->rotation * kDegrees) : 1, s = eb ? sinf(eb->rotation * kDegrees) : 0;
         j.localAxis = { axis.x * c + axis.y * s, -axis.x * s + axis.y * c };
@@ -898,7 +898,7 @@ namespace nx
         }
         Joint& j = m_joints[m_joints.count() - 1];
         j.kind = JointKind::Wheel;
-        axis = axis / sqrtf(axis.dot(axis));
+        axis = axis / squareRoot(axis.dot(axis));
         const float c = eb ? cosf(eb->rotation * kDegrees) : 1, s = eb ? sinf(eb->rotation * kDegrees) : 0;
         j.localAxis = { axis.x * c + axis.y * s, -axis.x * s + axis.y * c };
         j.frequency = frequency > 0 ? frequency : 0;
@@ -927,7 +927,7 @@ namespace nx
         j.groundB = groundB;
         j.ratio = ratio;
         const Vec2 da = atA - groundA, db = atB - groundB;
-        j.length = sqrtf(da.dot(da)) + ratio * sqrtf(db.dot(db));
+        j.length = squareRoot(da.dot(da)) + ratio * squareRoot(db.dot(db));
         return m_joints.push(j);
     }
 
@@ -1006,7 +1006,7 @@ namespace nx
         const Vec2 pa = a.position + j.fromA, pb = b ? b->position + j.fromB : j.localB;
         // How strong it may be: so many times the weight of what it moves, as a drag is.
         const float pairMass = ima + imb > 0 ? 1 / (ima + imb) : 0;
-        const float most = j.strength * pairMass * fmaxf(sqrtf(m_gravity.dot(m_gravity)), 500.0f) * dt;
+        const float most = j.strength * pairMass * fmaxf(squareRoot(m_gravity.dot(m_gravity)), 500.0f) * dt;
         // What is followed is pushed back, but not turned by where on it the place is: it leads.
         const Vec2 leverA = j.kind == JointKind::Follow ? Vec2() : j.fromA;
         const auto applyLinear = [&](Vec2 impulse)  // to b, and against a
@@ -1082,7 +1082,7 @@ namespace nx
         if (j.kind == JointKind::Pulley)
         {
             Vec2 ua = pa - j.groundA, ub = pb - j.groundB;
-            const float la = sqrtf(ua.dot(ua)), lb = sqrtf(ub.dot(ub));
+            const float la = squareRoot(ua.dot(ua)), lb = squareRoot(ub.dot(ub));
             ua = la > 1e-3f ? ua / la : Vec2();
             ub = lb > 1e-3f ? ub / lb : Vec2();
             j.axis = ua;
@@ -1116,7 +1116,7 @@ namespace nx
             pointMass();
             j.length = most;
             // Turning is held as hard as its weight at the size of the body.
-            j.low = ima > 0 && iia > 0 ? most * sqrtf(ima / iia) : most;
+            j.low = ima > 0 && iia > 0 ? most * squareRoot(ima / iia) : most;
             applyLinear(j.impulse);
             applyTurn(j.angularImpulse);
             return;
@@ -1125,7 +1125,7 @@ namespace nx
         j.fromB = Vec2();
         pointMass();
         j.length = most;
-        j.low = imb > 0 && iib > 0 ? most * sqrtf(imb / iib) : most;
+        j.low = imb > 0 && iib > 0 ? most * squareRoot(imb / iib) : most;
         const Vec2 gap = b->position - pa;
         j.bias = gap * (-j.correction / dt);
         float angle = b->angle - a.angle - j.reference;
@@ -1219,7 +1219,7 @@ namespace nx
         const Vec2 more(j.m[0] * wanted.x + j.m[2] * wanted.y, j.m[1] * wanted.x + j.m[3] * wanted.y);
         const Vec2 before = j.impulse;
         j.impulse = j.impulse + more;
-        const float size = sqrtf(j.impulse.dot(j.impulse));
+        const float size = squareRoot(j.impulse.dot(j.impulse));
         if (size > j.length)
         {
             j.impulse = size > 0 ? j.impulse * (j.length / size) : Vec2();
@@ -1397,7 +1397,7 @@ namespace nx
                     r.points[0] = points[k];
                     r.points[1] = points[(k + 1) % count];
                     const Vec2 edge = r.points[1] - r.points[0];
-                    const float length = sqrtf(edge.dot(edge));
+                    const float length = squareRoot(edge.dot(edge));
                     r.normals[0] = length > 0 ? Vec2(edge.y / length, -edge.x / length) : Vec2(0, -1);
                     r.normals[1] = -r.normals[0];
                     r.position = (r.points[0] + r.points[1]) * 0.5f;
@@ -1489,7 +1489,7 @@ namespace nx
                     // Held up by it only when coming down onto its top, not when coming up through it or from the side.
                     const bool aIs = a.oneWay;
                     const Rigid& mover = aIs ? b : a;
-                    const Vec2 up = m_gravity.dot(m_gravity) > 0 ? -m_gravity / sqrtf(m_gravity.dot(m_gravity)) : Vec2(0, -1);
+                    const Vec2 up = m_gravity.dot(m_gravity) > 0 ? -m_gravity / squareRoot(m_gravity.dot(m_gravity)) : Vec2(0, -1);
                     const Vec2 out = aIs ? t.contacts[0].normal : -t.contacts[0].normal;   // from the platform to the mover
                     const float reach = mover.shape == Shape::Circle ? mover.halfWidth : fmaxf(mover.halfWidth, mover.halfHeight);
                     // As deep as it could have come down this step, and a little more: any deeper, it came from below.
@@ -1500,7 +1500,7 @@ namespace nx
                     }
                 }
                 t.key = (static_cast<u64>(a.id) << 32) | b.id;
-                t.friction = sqrtf(a.friction * b.friction);
+                t.friction = squareRoot(a.friction * b.friction);
                 const Touch* end = m_touchesBefore.begin() + m_touchesBefore.count();
                 const Touch* old = std::lower_bound(m_touchesBefore.begin(), m_touchesBefore.begin() + m_touchesBefore.count(), t.key, [](const Touch& x, u64 key) { return x.key < key; });
                 if (old != end && old->key == t.key)

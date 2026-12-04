@@ -641,7 +641,7 @@ namespace nx
             }
             const Vec3 middle = m_voxels.m_origin + Vec3(static_cast<float>(i % sx) + 0.5f, static_cast<float>(i / sx % sy) + 0.5f, static_cast<float>(i / sx / sy) + 0.5f) * side;
             const Vec3 d = middle - view.eye;
-            const float far = fmaxf(0, sqrtf(d.dot(d)) - radius);
+            const float far = fmaxf(0, squareRoot(d.dot(d)) - radius);
             if (shadow ? far > m_shadowDistance * 2 : (far > m_far || !frustum.sees(middle, radius)))
             {
                 continue;

@@ -73,7 +73,7 @@ namespace nx
                 {
                     continue;
                 }
-                far = sqrtf(square) - s.size.x;
+                far = squareRoot(square) - s.size.x;
             }
             else
             {
@@ -89,8 +89,8 @@ namespace nx
                 }
                 case gpu::FieldKind::Torus:
                 {
-                    const float ring = sqrtf(d.x * d.x + d.z * d.z) - s.size.x;
-                    far = sqrtf(ring * ring + d.y * d.y) - s.size.y;
+                    const float ring = squareRoot(d.x * d.x + d.z * d.z) - s.size.x;
+                    far = squareRoot(ring * ring + d.y * d.y) - s.size.y;
                     break;
                 }
                 case gpu::FieldKind::Capsule:
@@ -99,8 +99,8 @@ namespace nx
                     break;
                 case gpu::FieldKind::Cylinder:
                 {
-                    const float wx = sqrtf(d.x * d.x + d.z * d.z) - s.size.x, wy = fabsf(d.y) - s.size.y;
-                    far = fminf(fmaxf(wx, wy), 0) + sqrtf(fmaxf(wx, 0) * fmaxf(wx, 0) + fmaxf(wy, 0) * fmaxf(wy, 0));
+                    const float wx = squareRoot(d.x * d.x + d.z * d.z) - s.size.x, wy = fabsf(d.y) - s.size.y;
+                    far = fminf(fmaxf(wx, wy), 0) + squareRoot(fmaxf(wx, 0) * fmaxf(wx, 0) + fmaxf(wy, 0) * fmaxf(wy, 0));
                     break;
                 }
                 default: far = d.y; break;
@@ -288,7 +288,7 @@ namespace nx
             Vec3 reach = Vec3(1, 1, 1) * s.size.x;
             if (s.kind == gpu::FieldKind::Box)
             {
-                const float across = sqrtf(s.size.x * s.size.x + s.size.z * s.size.z);
+                const float across = squareRoot(s.size.x * s.size.x + s.size.z * s.size.z);
                 reach = { across, s.size.y, across };
             }
             else if (s.kind == gpu::FieldKind::Torus)

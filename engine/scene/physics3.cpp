@@ -263,7 +263,7 @@ namespace nx
         Vec3 surface = near;
         if (far > 1e-10f)
         {
-            const float length = sqrtf(far);
+            const float length = squareRoot(far);
             depth = radius - length;
             if (depth < -kMargin)
             {
@@ -1126,7 +1126,7 @@ namespace nx
             t.a = a;
             t.b = b;
             t.count = count;
-            t.friction = b == kLand ? m_rigid[a].friction : sqrtf(m_rigid[a].friction * m_rigid[b].friction);
+            t.friction = b == kLand ? m_rigid[a].friction : squareRoot(m_rigid[a].friction * m_rigid[b].friction);
             t.bounce = b == kLand ? m_rigid[a].bounce : fmaxf(m_rigid[a].bounce, m_rigid[b].bounce);
             for (u32 i = 0; i < count; i++)
             {
@@ -1367,7 +1367,7 @@ namespace nx
             {
                 return false;
             }
-            t = (-b - sqrtf(root)) / a;
+            t = (-b - squareRoot(root)) / a;
             return t >= 0;
         };
         for (const Collider3& c : m_colliders)
@@ -1405,7 +1405,7 @@ namespace nx
                 const float a = flat.dot(flat), b = off.dot(flat), k = off.dot(off) - r.half.x * r.half.x, root = b * b - a * k;
                 if (a > 1e-9f && root >= 0)
                 {
-                    s = (-b - sqrtf(root)) / a;
+                    s = (-b - squareRoot(root)) / a;
                     const Vec3 p = d + way * s;
                     if (s >= 0 && s < t && fabsf(p.dot(r.axes[1])) <= r.half.y - r.half.x)
                     {

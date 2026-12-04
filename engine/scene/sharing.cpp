@@ -494,7 +494,7 @@ namespace nx
                 t.place = t.place + copy.placeSpeed * dt;
             }
             const Vec3 gap = t.place - s->place;
-            const float speed = sqrtf(copy.placeSpeed.x * copy.placeSpeed.x + copy.placeSpeed.y * copy.placeSpeed.y + copy.placeSpeed.z * copy.placeSpeed.z);
+            const float speed = squareRoot(copy.placeSpeed.x * copy.placeSpeed.x + copy.placeSpeed.y * copy.placeSpeed.y + copy.placeSpeed.z * copy.placeSpeed.z);
             const float far = speed * 0.5f + 4;
             if (snap || gap.x * gap.x + gap.y * gap.y + gap.z * gap.z > far * far)
             {
@@ -519,7 +519,7 @@ namespace nx
             t.position = t.position + t.velocity * dt;
         }
         const Vec2 gap = t.position - e->position;
-        const float far = sqrtf(t.velocity.x * t.velocity.x + t.velocity.y * t.velocity.y) * 0.5f + 64;
+        const float far = squareRoot(t.velocity.x * t.velocity.x + t.velocity.y * t.velocity.y) * 0.5f + 64;
         if (snap || gap.x * gap.x + gap.y * gap.y > far * far)
         {
             e->position = t.position;

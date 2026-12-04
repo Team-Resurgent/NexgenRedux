@@ -441,7 +441,91 @@ float4 skyPs(float2 at : TEXCOORD0) : COLOR0
 {
     return float4(sky(rayOf(at)), 1.0);
 }
+
 )";
+
+    // After kMeshCommon and kMeshMain, on its own so that a compiler without it costs only tessellation.
+    inline const char kMeshTess[] = R"(
+// Tessellation on Xenos's own tessellator (indexed triangle lists, continuous): each triangle cut evenly, as finely as the
+// CPU chose for the whole draw by how near it comes; its corners fetched by index, put in the world as meshVs does,
+// rounded between their directions and pushed out by the height map's red. As meshDs in mesh.hlsl: change them together.
+sampler2D heightMap : register(s0);    // the vertex shader's first (D3DVERTEXTEXTURESAMPLER0)
+float4 tessellation : register(c78);   // most pieces an edge, near, far; depth
+float4 tessMore : register(c79);       // how much it is rounded; 1 with a height map; the level it is cut to
+
+float heightLevel = 0.0;
+
+float heightAt(float2 uv)
+{
+    return tex2Dlod(heightMap, float4(uv, 0.0, heightLevel)).r;
+}
+
+MeshOut meshTessVs(int3 index : INDEX, float3 uvw : BARYCENTRIC)
+{
+    float4 fetchPlace0, fetchNormal0, fetchColor0, fetchUv0, fetchPlace1, fetchNormal1, fetchColor1, fetchUv1, fetchPlace2, fetchNormal2, fetchColor2, fetchUv2;
+    asm
+    {
+        vfetch fetchPlace0, index.x, position
+        vfetch fetchNormal0, index.x, normal
+        vfetch fetchColor0, index.x, color
+        vfetch fetchUv0, index.x, texcoord
+        vfetch fetchPlace1, index.y, position
+        vfetch fetchNormal1, index.y, normal
+        vfetch fetchColor1, index.y, color
+        vfetch fetchUv1, index.y, texcoord
+        vfetch fetchPlace2, index.z, position
+        vfetch fetchNormal2, index.z, normal
+        vfetch fetchColor2, index.z, color
+        vfetch fetchUv2, index.z, texcoord
+    };
+    MeshIn i0, i1, i2;
+    i0.position = fetchPlace0.xyz; i0.normal = fetchNormal0.xyz; i0.color = fetchColor0; i0.uv = fetchUv0.xy;
+    i1.position = fetchPlace1.xyz; i1.normal = fetchNormal1.xyz; i1.color = fetchColor1; i1.uv = fetchUv1.xy;
+    i2.position = fetchPlace2.xyz; i2.normal = fetchNormal2.xyz; i2.color = fetchColor2; i2.uv = fetchUv2.xy;
+    MeshOut a = meshVsWith(i0), b = meshVsWith(i1), c = meshVsWith(i2);
+    float3 w = uvw.zyx;   // the first corner's weight last, as Xenos gives them
+    float3 place = a.place * w.x + b.place * w.y + c.place * w.z;
+    float3 normal = normalize(a.normal * w.x + b.normal * w.y + c.normal * w.z);
+    float2 uv = a.uv * w.x + b.uv * w.y + c.uv * w.z;
+    if (tessMore.x > 0.0)
+    {
+        float3 na = normalize(a.normal), nb = normalize(b.normal), nc = normalize(c.normal);
+        float3 qa = place - dot(place - a.place, na) * na;
+        float3 qb = place - dot(place - b.place, nb) * nb;
+        float3 qc = place - dot(place - c.place, nc) * nc;
+        place = lerp(place, qa * w.x + qb * w.y + qc * w.z, tessMore.x * 0.75);
+    }
+    if (tessMore.y > 0.5)
+    {
+        float3 e1 = b.place - a.place, e2 = c.place - a.place;
+        float2 s1 = b.uv - a.uv, s2 = c.uv - a.uv;
+        float size = 512.0;   // the height map's, near enough: the level only needs to be about right
+        float across = max(length(s1 * size), length(s2 * size)) / max(tessMore.z, 1.0);
+        heightLevel = max(0.0, log2(max(across, 1.0)) + 0.5);
+        float h = heightAt(uv);
+        place += normal * (h * tessellation.w);
+        float det = s1.x * s2.y - s2.x * s1.y;
+        if (abs(det) > 1e-12)
+        {
+            float3 du = (e1 * s2.y - e2 * s1.y) / det;
+            float3 dv = (e2 * s1.x - e1 * s2.x) / det;
+            float2 step = exp2(heightLevel) / float2(size, size);
+            float hu = (heightAt(uv + float2(step.x, 0.0)) - heightAt(uv - float2(step.x, 0.0))) / (2.0 * step.x);
+            float hv = (heightAt(uv + float2(0.0, step.y)) - heightAt(uv - float2(0.0, step.y))) / (2.0 * step.y);
+            float3 n = cross(du + normal * (hu * tessellation.w), dv + normal * (hv * tessellation.w));
+            normal = dot(n, normal) < 0.0 ? -normalize(n) : normalize(n);
+        }
+    }
+    MeshOut o;
+    o.position = mul(viewProjection, float4(place, 1.0));
+    o.place = place;
+    o.normal = normal;
+    o.color = a.color * w.x + b.color * w.y + c.color * w.z;
+    o.uv = uv;
+    return o;
+}
+)";
+
     // Over the picture: what was drawn, made brighter, blurred, added, graded. The corners say where, -1 to 1.
     inline const char kPost[] = R"(
 float4 post[4] : register(c0);

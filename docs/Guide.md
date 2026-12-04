@@ -750,7 +750,7 @@ street.tessellate(0);                              // back to as it was made
 
 The cut goes from `most` pieces an edge nearer than `near` metres down to none at `far`. The height map's red pushes
 outward only, so it never sinks below its shadow, which is cast as the model was made. Where there is no tessellation
-stage the model is drawn as it is, so the call is safe everywhere. It works on Direct3D 11 and 12, Vulkan (where the GPU has `tessellationShader`), OpenGL 4 (Linux, and macOS's 4.1) and Metal; not on WebGL. Metal has no stage that chooses how finely each triangle is cut, so there the CPU works it out from the mesh as it is drawn. The **Tessellation**
+stage the model is drawn as it is, so the call is safe everywhere. It works on Direct3D 11 and 12, Vulkan (where the GPU has `tessellationShader`), OpenGL 4 (Linux, and macOS's 4.1), Metal and the Xbox 360, whose own tessellator (Xenos's) cuts a whole draw evenly, as finely as its nearest point needs, up to 15 pieces an edge; not on WebGL or the original Xbox. Metal has no stage that chooses how finely each triangle is cut, so there the CPU works it out from the mesh as it is drawn. The **Tessellation**
 screen has a cobbled street and a ball with six sides; Alternate shows the lines and Left and Right change how finely
 it is cut.
 

@@ -12,6 +12,8 @@
 
 #include <string.h>
 
+#include <algorithm>
+
 #include <string>
 
 // Direct3D 9 on the Xbox 360. The shaders are HLSL, compiled when the device starts. The CPU is big endian and the
@@ -75,7 +77,26 @@ namespace nx::gpu
             IDirect3DIndexBuffer9* indices;
             u32 vertexCount, indexCount, current;
             bool dynamic;
+            Vec3 lo, hi;   // round its vertices, for how near a draw comes when it is tessellated
         };
+
+        inline DWORD floatBits(float f)
+        {
+            DWORD d;
+            memcpy(&d, &f, 4);
+            return d;
+        }
+
+        inline void boundsOf(const MeshVertex* vertices, u32 count, Vec3& lo, Vec3& hi)
+        {
+            lo = { 1e30f, 1e30f, 1e30f };
+            hi = { -1e30f, -1e30f, -1e30f };
+            for (u32 i = 0; i < count; i++)
+            {
+                lo = { (std::min)(lo.x, vertices[i].x), (std::min)(lo.y, vertices[i].y), (std::min)(lo.z, vertices[i].z) };
+                hi = { (std::max)(hi.x, vertices[i].x), (std::max)(hi.y, vertices[i].y), (std::max)(hi.z, vertices[i].z) };
+            }
+        }
 
         struct EffectSlot
         {
@@ -104,6 +125,7 @@ namespace nx::gpu
             float shadowInfo[4];
             float material[4], emissive[4], maps[4], skyInfo[4];   // c70 to c73: lit physically
             float lightAim[4][4];    // c74 to c77: a spotlight's way, and its outer cosine
+            float tessellation[4], tessMore[4];   // c78 and c79: how it is cut, where the tessellator cuts it
         };
         // The view is c0 to c51; its lights' aims and its sky go with each object's, from c73.
         static_assert(sizeof(ViewUniforms) == 104 * 16, "the view is c0 to c51, then what only other GPUs read");
@@ -122,6 +144,7 @@ namespace nx::gpu
                 release(m_flatVs);
                 release(m_flatPs);
                 release(m_meshVs);
+                release(m_meshTessVs);
                 release(m_meshPs);
                 release(m_shadowVs);
                 release(m_shadowPs);
@@ -467,6 +490,7 @@ namespace nx::gpu
                 m.vertexCount = vertexCount;
                 m.indexCount = indexCount;
                 m.dynamic = dynamic;
+                boundsOf(vertices, vertexCount, m.lo, m.hi);
                 const UINT vertexBytes = vertexCount * static_cast<UINT>(sizeof(MeshVertex));
                 const UINT indexBytes = indexCount * static_cast<UINT>(sizeof(u16));
                 bool fine = true;
@@ -505,6 +529,7 @@ namespace nx::gpu
                     return;
                 }
                 m->current = (m->current + 1) % kCopies;
+                boundsOf(vertices, count, m->lo, m->hi);
                 void* to = nullptr;
                 if (SUCCEEDED(m->vertices[m->current]->Lock(0, 0, &to, 0)))
                 {
@@ -640,7 +665,40 @@ namespace nx::gpu
                 }
                 m_device->SetStreamSource(0, m->vertices[m->current], 0, sizeof(MeshVertex));
                 m_device->SetIndices(m->indices);
-                m_device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, m->vertexCount, draw.first, count / 3);
+                if (draw.tessellate > 0 && m_meshTessVs && !effect)
+                {
+                    // Xenos's tessellator: one level for the whole draw, by how near its nearest point comes.
+                    Vec3 lo = { 1e30f, 1e30f, 1e30f }, hi = { -1e30f, -1e30f, -1e30f };
+                    for (u32 k = 0; k < 8; k++)
+                    {
+                        const Vec3 corner = draw.world.transformPoint({ k & 1 ? m->hi.x : m->lo.x, k & 2 ? m->hi.y : m->lo.y, k & 4 ? m->hi.z : m->lo.z });
+                        lo = { (std::min)(lo.x, corner.x), (std::min)(lo.y, corner.y), (std::min)(lo.z, corner.z) };
+                        hi = { (std::max)(hi.x, corner.x), (std::max)(hi.y, corner.y), (std::max)(hi.z, corner.z) };
+                    }
+                    const Vec3 e = m_view.eye;
+                    const Vec3 nearest = { (std::clamp)(e.x, lo.x, hi.x), (std::clamp)(e.y, lo.y, hi.y), (std::clamp)(e.z, lo.z, hi.z) };
+                    const float away = (nearest - e).length();
+                    const float none = draw.tessFar > draw.tessNear ? draw.tessFar : draw.tessNear + 0.001f;
+                    const float t = (std::clamp)((none - away) / (none - draw.tessNear), 0.0f, 1.0f);
+                    const float level = (std::clamp)(draw.tessellate * t, 1.0f, 15.0f);
+                    const float cut[8] = { draw.tessellate, draw.tessNear, none, draw.tessDepth, draw.tessRound, draw.heightMap ? 1.0f : 0.0f, level, 0 };
+                    m_device->SetVertexShaderConstantF(78, cut, 2);
+                    const TextureSlot* heights = draw.heightMap ? m_textures.get(draw.heightMap) : nullptr;
+                    heights = heights ? heights : m_textures.get(m_white);
+                    m_device->SetTexture(D3DVERTEXTEXTURESAMPLER0, heights ? heights->texture : nullptr);
+                    setSampler(D3DVERTEXTEXTURESAMPLER0, D3DTEXF_LINEAR, D3DTADDRESS_WRAP, true);
+                    m_device->SetRenderState(D3DRS_TESSELLATIONMODE, D3DTM_CONTINUOUS);
+                    m_device->SetRenderState(D3DRS_MAXTESSELLATIONLEVEL, floatBits(level));
+                    m_device->SetRenderState(D3DRS_MINTESSELLATIONLEVEL, floatBits(1.0f));
+                    m_device->SetVertexShader(m_meshTessVs);
+                    m_device->DrawIndexedTessellatedPrimitive(D3DTPT_TRIANGLELIST, 0, draw.first, count / 3);
+                    m_device->SetVertexShader(m_meshVs);
+                    m_device->SetTexture(D3DVERTEXTEXTURESAMPLER0, nullptr);
+                }
+                else
+                {
+                    m_device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, m->vertexCount, draw.first, count / 3);
+                }
                 m_device->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
                 if (effect)
                 {
@@ -1031,6 +1089,7 @@ namespace nx::gpu
             }
 
             bool seesDepth() const override { return true; }
+            bool tessellates() const override { return m_meshTessVs != nullptr; }   // Xenos's own tessellator
 
             bool spaceLook(const SpaceLook& look, const Scissor& area) override
             {
@@ -1631,7 +1690,16 @@ namespace nx::gpu
                                   vertexShader(mesh, length, "meshVs", m_meshVs) && pixelShader(mesh, length, "meshPs", m_meshPs) &&
                                   vertexShader(mesh, length, "shadowVs", m_shadowVs) && pixelShader(mesh, length, "shadowPs", m_shadowPs) &&
                                   vertexShader(mesh, length, "screenVs", m_screenVs) && pixelShader(mesh, length, "skyPs", m_skyPs);
+                // Xenos's tessellator: none is no fault.
                 memFree(mesh);
+                if (fine)
+                {
+                    const std::string tess = std::string(kMeshCommon) + kMeshMain + kMeshTess;
+                    if (!vertexShader(tess.c_str(), tess.size(), "meshTessVs", m_meshTessVs))
+                    {
+                        NX_WARN("d3d9: no tessellation");
+                    }
+                }
                 return fine && vertexShader(kPost, sizeof(kPost) - 1, "postVs", m_postVs) && pixelShader(kPost, sizeof(kPost) - 1, "brightPs", m_postPs[Post::Bright]) &&
                        pixelShader(kPost, sizeof(kPost) - 1, "blurPs", m_postPs[Post::Blur]) && pixelShader(kPost, sizeof(kPost) - 1, "addPs", m_postPs[Post::Add]) &&
                        pixelShader(kPost, sizeof(kPost) - 1, "gradePs", m_postPs[Post::Grade]) && pixelShader(kPost, sizeof(kPost) - 1, "copyPs", m_postPs[Post::Copy]);
@@ -1687,6 +1755,7 @@ namespace nx::gpu
             IDirect3DVertexShader9* m_flatVs = nullptr;
             IDirect3DPixelShader9* m_flatPs = nullptr;
             IDirect3DVertexShader9* m_meshVs = nullptr;
+            IDirect3DVertexShader9* m_meshTessVs = nullptr;   // Xenos's tessellator's
             IDirect3DPixelShader9* m_meshPs = nullptr;
             IDirect3DVertexShader9* m_shadowVs = nullptr;
             IDirect3DPixelShader9* m_shadowPs = nullptr;

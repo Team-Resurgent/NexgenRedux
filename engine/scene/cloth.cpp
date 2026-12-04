@@ -39,7 +39,7 @@ namespace nx
             {
                 return;
             }
-            const float distance = sqrtf(now);
+            const float distance = squareRoot(now);
             const Vec3 by = d * ((distance - length) / (distance * both) * stiffness);
             a = a + by * freeA;
             b = b - by * freeB;
@@ -63,7 +63,7 @@ namespace nx
                 {
                     return false;
                 }
-                const float distance = sqrtf(square);
+                const float distance = squareRoot(square);
                 normal = distance > 1e-6f ? d * (1 / distance) : Vec3(0, 1, 0);
                 depth = radius - distance;
                 return true;
@@ -75,7 +75,7 @@ namespace nx
             {
                 const float along = d.dot(s.axes[i]);
                 const float half = (i == 0 ? s.half.x : i == 1 ? s.half.y : s.half.z) + kThick;
-                const float in = half - fabsf(along);
+                const float in = half - (along < 0 ? -along : along);
                 if (in <= 0)
                 {
                     return false;
@@ -308,7 +308,7 @@ namespace nx
         {
             ClothPoint* points = &m_clothPoints[c.first];
             const u32 columns = c.columns, rows = c.rows, count = columns * rows;
-            const float diagonal = sqrtf(c.across * c.across + c.down * c.down);
+            const float diagonal = squareRoot(c.across * c.across + c.down * c.down);
             const float pointMass = c.weight * c.across * c.down;
             // Air pushes on it as it faces the wind, more the lighter it is.
             const float air = 0.4f / c.weight;
@@ -317,8 +317,9 @@ namespace nx
             Vec3 low = points[0].place, high = low;
             for (u32 i = 1; i < count; i++)
             {
-                low = Vec3(fminf(low.x, points[i].place.x), fminf(low.y, points[i].place.y), fminf(low.z, points[i].place.z));
-                high = Vec3(fmaxf(high.x, points[i].place.x), fmaxf(high.y, points[i].place.y), fmaxf(high.z, points[i].place.z));
+                const Vec3& q = points[i].place;
+                low = Vec3(q.x < low.x ? q.x : low.x, q.y < low.y ? q.y : low.y, q.z < low.z ? q.z : low.z);
+                high = Vec3(q.x > high.x ? q.x : high.x, q.y > high.y ? q.y : high.y, q.z > high.z ? q.z : high.z);
             }
             const Vec3 margin = Vec3(1, 1, 1) * (0.5f + kThick);
             low = low - margin;
@@ -442,7 +443,7 @@ namespace nx
                             if (solid.body != kNone)
                             {
                                 Body3& b = m_bodies[solid.body];
-                                b.velocity = b.velocity - n * (depth / step * pointMass / b.mass * 0.5f);
+                                b.velocity = b.velocity - n * (depth / step * pointMass / b.mass);
                                 b.still = 0;
                             }
                         }
@@ -454,6 +455,41 @@ namespace nx
                         {
                             p.place.y = h + kThick;
                             rub(normalAt(p.place.x, p.place.z));
+                        }
+                    }
+                }
+                // The middle of each square as well, so that an edge or a ball doesn't come through between the points:
+                // if it is in something, its four corners are pushed out together.
+                if (solids.count())
+                {
+                    for (u32 r = 0; r + 1 < rows; r++)
+                    {
+                        for (u32 k = 0; k + 1 < columns; k++)
+                        {
+                            ClothPoint* corner[4] = { &points[r * columns + k], &points[r * columns + k + 1], &points[(r + 1) * columns + k], &points[(r + 1) * columns + k + 1] };
+                            const Vec3 middle = (corner[0]->place + corner[1]->place + corner[2]->place + corner[3]->place) * 0.25f;
+                            for (const Touchable& solid : solids)
+                            {
+                                Vec3 n;
+                                float depth;
+                                if (!outOf(solid, middle, n, depth))
+                                {
+                                    continue;
+                                }
+                                for (ClothPoint* q : corner)
+                                {
+                                    if (!q->pinned)
+                                    {
+                                        q->place = q->place + n * depth;
+                                    }
+                                }
+                                if (solid.body != kNone)
+                                {
+                                    Body3& b = m_bodies[solid.body];
+                                    b.velocity = b.velocity - n * (depth / step * pointMass * 4 / b.mass);
+                                    b.still = 0;
+                                }
+                            }
                         }
                     }
                 }

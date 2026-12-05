@@ -247,11 +247,16 @@ namespace nx
             return fabsf(v) / 6;
         }
 
-        float hullVolume(std::vector<Vec3> p)
+        // Each corner of a triangle is in two or three more: once each.
+        void once(std::vector<Vec3>& p)
         {
-            // Each corner of a triangle is in two or three more.
             std::sort(p.begin(), p.end(), [](const Vec3& a, const Vec3& b) { return a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z; });
             p.erase(std::unique(p.begin(), p.end(), [](const Vec3& a, const Vec3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }), p.end());
+        }
+
+        float hullVolume(std::vector<Vec3> p)
+        {
+            once(p);
             std::vector<Tri> tris;
             return solidHull(p, tris) ? volumeOf(p, tris) : 0;
         }
@@ -306,6 +311,7 @@ namespace nx
         // One hull of points, into the set: its corners, its faces (triangles in a plane joined), its edges.
         bool addPiece(std::vector<Vec3> p, u32 most, HullSet& out)
         {
+            once(p);
             std::vector<Tri> tris;
             if (!solidHull(p, tris))
             {
@@ -724,7 +730,8 @@ namespace nx
             return false;
         }
         std::vector<Part> parts;
-        whole.volume = hullVolume(whole.triangles);
+        // Only needed to choose where to cut.
+        whole.volume = pieces > 1 ? hullVolume(whole.triangles) : 0;
         const float total = whole.volume;
         parts.push_back(std::move(whole));
         // Cut where it helps most, while it helps enough: a closer fit, of a piece not too small to matter.

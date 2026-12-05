@@ -360,8 +360,6 @@ namespace nx
         const u32 squares = ocean() ? kMost : 64;
 #endif
         m_time = time;
-        m_eyeX = floorf(view.eye.x);
-        m_eyeZ = floorf(view.eye.z);
         m_reach = reach;
         MeshData& d = m_data;
         if (m_squares != squares)
@@ -395,7 +393,12 @@ namespace nx
             at[n] = u < 0 ? -f : f;
             apartAt[n] = a <= inner ? near / inner * step : 2 * (a - inner) / ((1 - inner) * (1 - inner)) * (reach - near) * step + near / inner * step;
         }
-        const float ox = floorf(view.eye.x), oz = floorf(view.eye.z);
+        // The squares follow the camera a whole square at a time near it, so their points stay on the same places in
+        // the world and the waves under them don't jump as it moves.
+        const float grid = near / inner * step;
+        const float ox = floorf(view.eye.x / grid) * grid, oz = floorf(view.eye.z / grid) * grid;
+        m_eyeX = ox;
+        m_eyeZ = oz;
         // A wave's phase is part across and part along: their sines and cosines are worked out once a column and once a
         // row, and only put together for each point.
         // Kept by each Space's water, so two Spaces don't share them and they go with it.
@@ -424,7 +427,7 @@ namespace nx
                 }
             }
         }
-        // How deep it is at each point, kept until the squares move to another whole metre or the land changes.
+        // How deep it is at each point, kept until the squares move on a square or the land changes.
         const u32 count = d.vertices.count();
         if (m_depth.count() != count || ox != m_depthX || oz != m_depthZ || reach != m_depthReach || landChanges != m_depthChanges || m_level != m_depthLevel)
         {

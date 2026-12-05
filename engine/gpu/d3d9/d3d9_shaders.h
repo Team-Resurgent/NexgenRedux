@@ -64,7 +64,7 @@ float4 skyHorizon : register(c19);
 float4x4 world : register(c52);
 float4 tint : register(c56);
 float4 surface : register(c57);         // glow, shine, lit, fogged
-float4 materialMore : register(c58);    // an eye's iris: its middle, how wide, how deep; skin's: 1 with hair in its map's red
+float4 materialMore : register(c58);    // an eye's iris: its middle, how wide, how deep; skin's: 1 with hair in its map's red, wrinkles
 float4 wind : register(c59);            // bend along x and z for each metre of v; cutout
 float4 volume : register(c60);          // offset of the volume, and its scale; 0 for none
 float4 objectLightPlace[4] : register(c61);  // this mesh's lights; w: 1 / range, 0 for none
@@ -389,6 +389,20 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
         float3 across;
         pictureWays(normal, place, uv, across, hairWay);
     }
+    // Skin's wrinkles: its occlusion map's green, blue and alpha, each as deep as its area's morphs say, are grooves
+    // its normal bends into (as Mikkelsen bumps from a height) and that are darker inside.
+    float wrinkle = 0.0;
+    if (abs(material.w - 2.0) < 0.5 && maps.w > 0.5 && materialMore.y + materialMore.z + materialMore.w > 0.001)
+    {
+        wrinkle = dot(readOcclusion(uv).gba, materialMore.yzw);
+        float3 dx = ddx(place);
+        float3 dy = ddy(place);
+        float3 r1 = cross(dy, normal);
+        float3 r2 = cross(normal, dx);
+        float det = dot(dx, r1);
+        float3 grad = sign(det) * (ddx(wrinkle) * r1 + ddy(wrinkle) * r2);
+        normal = normalize(abs(det) * normal + grad * 0.0012);
+    }
     float metal = material.x;
     float rough = material.y;
     if (maps.y > 0.5)
@@ -414,6 +428,7 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
     {
         occluded = lerp(1.0, readOcclusion(uv).r, emissive.w);
     }
+    occluded *= 1.0 - 0.35 * wrinkle;
     float3 around = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
     color += (albedo * (1.0 - metal) * around + skyAt(reflect(-toEye, normal), rough) * shown(f0, rough, nv)) * occluded;
     if (abs(material.w - 3.0) < 0.5)

@@ -2496,6 +2496,7 @@ float4 effect(float2 uv, float4 color)
             {
                 return;
             }
+            float* shapes = nullptr;   // its morphs' weights, for a part whose wrinkles follow them
             for (const ModelPart& part : model->parts)
             {
                 if ((part.see || through) != see)
@@ -2503,6 +2504,24 @@ float4 effect(float2 uv, float4 color)
                     continue;
                 }
                 gpu::MeshDraw d = draw;
+                if (part.skin && (part.wrinkles[0][0] >= 0 || part.wrinkles[1][0] >= 0 || part.wrinkles[2][0] >= 0) && !shadow)
+                {
+                    if (shapes == nullptr && model->morphs.count())
+                    {
+                        shapes = static_cast<float*>(memAlloc(model->morphs.count() * sizeof(float), MemTag::Frame));
+                        if (shapes)
+                        {
+                            shapesOf(a, shapes);
+                        }
+                    }
+                    for (u32 area = 0; area < 3 && shapes; area++)
+                    {
+                        for (u32 k = 0; k < 6 && part.wrinkles[area][k] >= 0; k++)
+                        {
+                            d.wrinkles[area] = fmaxf(d.wrinkles[area], fminf(fmaxf(shapes[part.wrinkles[area][k]], 0.0f), 1.0f));
+                        }
+                    }
+                }
                 d.first = part.first[detail];
                 d.count = part.count[detail];
                 d.color = { a.color.r * part.color.r, a.color.g * part.color.g, a.color.b * part.color.b, a.color.a * part.color.a };
@@ -2539,6 +2558,7 @@ float4 effect(float2 uv, float4 color)
                 d.occlusionMap = map(part.occlusionMap);
                 drawEach(a, d, shadow, &part, detail);
             }
+            memFree(shapes);
             return;
         }
         if (through != see)

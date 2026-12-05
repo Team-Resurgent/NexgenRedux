@@ -28,6 +28,36 @@ namespace nx
             ~Parsed() { cgltf_free(data); }
         };
 
+        // A skin material's extras' "wrinkles": [["browInnerUp", ...], [...], [...]], each name the model's morph.
+        void readWrinkles(const ModelData& model, const char* extras, ModelPart& part)
+        {
+            const char* at = extras ? strstr(extras, "\"wrinkles\"") : nullptr;
+            at = at ? strchr(at, '[') : nullptr;
+            for (u32 area = 0; at && area < 3; area++)
+            {
+                at = strchr(at + 1, '[');
+                const char* end = at ? strchr(at, ']') : nullptr;
+                for (u32 k = 0; at && end && k < 6;)
+                {
+                    const char* open = strchr(at + 1, '"');
+                    const char* close = open && open < end ? strchr(open + 1, '"') : nullptr;
+                    if (close == nullptr || close > end)
+                    {
+                        break;
+                    }
+                    char name[32] = {};
+                    memcpy(name, open + 1, static_cast<size_t>(close - open - 1) < sizeof(name) - 1 ? static_cast<size_t>(close - open - 1) : sizeof(name) - 1);
+                    const int found = model.findMorph(name);
+                    if (found >= 0)
+                    {
+                        part.wrinkles[area][k++] = static_cast<i16>(found);
+                    }
+                    at = close;
+                }
+                at = end;
+            }
+        }
+
         Vec3 vec3(const float (&v)[3])
         {
             return { v[0], v[1], v[2] };
@@ -260,6 +290,7 @@ namespace nx
                 return fail(name, "more than 65536 vertices");
             }
             ModelPart part = {};
+            memset(part.wrinkles, 0xFF, sizeof(part.wrinkles));
             part.color = { 1, 1, 1, 1 };
             part.texture = -1;
             part.rough = 1;
@@ -378,6 +409,10 @@ namespace nx
                 model.mesh.triangle(t[0], t[1], t[2]);
             }
             part.count[0] = model.mesh.indices.count() - part.first[0];
+            if (primitive.material)
+            {
+                readWrinkles(model, primitive.material->extras.data, part);   // its morphs are read by now
+            }
             if (part.count[0])
             {
                 model.parts.push(part);

@@ -293,6 +293,8 @@ namespace nx::gpu
         bool hair = false;       // lit as hair, along its strands, which run down its picture ("hair...")
         float iris[3] = { 0.5f, 0.5f, 0.1f };   // an eye's: the middle of its iris in its picture, and how wide
         bool hairInRed = false;  // skin's: its metal and roughness map's red, which glTF leaves unused, says where it is hair
+        float wrinkles[3] = {};  // skin's: how deep its three areas of wrinkles are, 0 to 1, in its occlusion map's
+                                 // green, blue and alpha, which glTF leaves unused
         float metal = 0, rough = 1;
         float normalStrength = 1, occlusionStrength = 1;
         Color emissive = { 0, 0, 0, 0 };

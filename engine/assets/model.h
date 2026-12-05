@@ -20,6 +20,9 @@ namespace nx
         bool eye, hair;     // of a material whose name begins so: lit as an eye is, or hair
         float iris[3];      // an eye's: the middle of its iris in its picture, and how wide it is there (its extras' "iris")
         bool hairInRed;     // skin's: its metal and roughness map's red says where it is hair (its extras' "hair": "red")
+        // Skin's: three areas of wrinkles, deep in its occlusion map's green, blue and alpha, each as deep as the most
+        // of up to six of the model's morphs (its extras' "wrinkles": three lists of their names); -1 for none.
+        i16 wrinkles[3][6];
         bool see;           // through: drawn after everything solid
         float glow;
         // As glTF's metal and roughness: lit physically where the GPU can. Maps in the model, or -1.

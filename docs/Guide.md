@@ -626,6 +626,14 @@ further down the strands takes the hair's own colour. Hair painted on a skin pic
 skin material `"extras": {"hair": "red"}`. The red of its metal and roughness map, which glTF leaves unused, then says
 how much of it is hair at each pixel. The **Face** screen's eyes, hair cards and painted hair are so lit.
 
+Skin can wrinkle as its model's shapes are made: lines across the forehead as the brows lift, creases between them in a
+frown, and lines at the eyes' corners in a squint or a smile. Paint how deep the grooves are, in three areas, in the
+green, blue and alpha of the skin's occlusion map; glTF reads only its red, so keep the red as it was (white if
+nothing is shaded). Then name in the material's extras the shapes that deepen each area, up to six each:
+`"extras": {"wrinkles": [["browInnerUp"], ["browDown_L", "browDown_R"], ["eyeSquint_L", "eyeSquint_R"]]}`. Each area
+is as deep as the most made of its shapes, whether its animations or `morph` make them. Its grooves bend
+the light as a bump would, and are darker inside. The **Face** screen's head wrinkles so.
+
 It is on Windows, Linux, macOS and the Xbox 360. The original Xbox has no shaders for it, nor room for the maps: its models
 are lit as before, and a part with light of its own glows. The **Materials** showcase has plastics and metals from polished
 to rough, and each of the maps.

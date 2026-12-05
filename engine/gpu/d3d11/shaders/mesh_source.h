@@ -58,7 +58,7 @@ cbuffer Object : register(b1)
     float4 tessellation;         // most pieces an edge is cut into, metres at which it is most, and at which none; depth
     float4 tessMore;             // how much it is rounded; 1 with a height map
     float4 materialMore;         // an eye's iris: its middle in its picture, how wide, how deep; skin's: 1 if its
-                                 // metal and roughness map's red says where it is hair
+                                 // metal and roughness map's red says where it is hair, then how deep its three wrinkle areas
 };
 
 cbuffer Field : register(b2)
@@ -327,9 +327,9 @@ float spotShadowAt(float3 place)
 }
 
 // The shadow of the light all round that casts them: from the face of the cube around it that sees the place, each a
-// quarter of a layer, four in the fourth and two in the fifth.
 )"
-        R"(float pointShadowAt(float3 place)
+        R"(// quarter of a layer, four in the fourth and two in the fifth.
+float pointShadowAt(float3 place)
 {
     if (shadowMore.z < -0.5)
     {
@@ -641,10 +641,10 @@ float strandShine(float3 t, float3 h, float sharp)
 }
 
 // Where a way is in a sky picture: round it across, top to bottom down it.
-float2 skyPlace(float3 way)
-{
 )"
-        R"(    return float2(frac(atan2(-way.z, -way.x) / (2.0 * kPi)), acos(clamp(way.y, -1.0, 1.0)) / kPi);
+        R"(float2 skyPlace(float3 way)
+{
+    return float2(frac(atan2(-way.z, -way.x) / (2.0 * kPi)), acos(clamp(way.y, -1.0, 1.0)) / kPi);
 }
 
 // What is seen of the sky a way: its picture, blurred the rougher; its colours; or else the light around.
@@ -828,6 +828,20 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
         float3 across;
         pictureWays(normal, place, uv, across, hairWay);
     }
+    // Skin's wrinkles: its occlusion map's green, blue and alpha, each as deep as its area's morphs say, are grooves
+    // its normal bends into (as Mikkelsen bumps from a height) and that are darker inside.
+    float wrinkle = 0.0;
+    if (abs(material.w - 2.0) < 0.5 && maps.w > 0.5 && materialMore.y + materialMore.z + materialMore.w > 0.001)
+    {
+        wrinkle = dot(readOcclusion(uv).gba, materialMore.yzw);
+        float3 dx = ddx(place);
+        float3 dy = ddy(place);
+        float3 r1 = cross(dy, normal);
+        float3 r2 = cross(normal, dx);
+        float det = dot(dx, r1);
+        float3 grad = sign(det) * (ddx(wrinkle) * r1 + ddy(wrinkle) * r2);
+        normal = normalize(abs(det) * normal + grad * 0.0012);
+    }
     float metal = material.x;
     float rough = material.y;
     if (maps.y > 0.5)
@@ -853,6 +867,7 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
     {
         occluded = lerp(1.0, readOcclusion(uv).r, emissive.w);
     }
+    occluded *= 1.0 - 0.35 * wrinkle;
     occluded *= rayOpen(place, normal);
     float3 around = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
     float3 mirrored = skyAt(reflect(-toEye, normal), rough);
@@ -915,7 +930,8 @@ float4 finish(MeshOut input, float4 base, float glow)
     return float4(color, base.a);
 }
 
-float4 meshPs(MeshOut input) : SV_Target
+)"
+        R"(float4 meshPs(MeshOut input) : SV_Target
 {
     float2 uv = input.uv;
     if (surface.z > 0.5 && abs(material.w - 3.0) < 0.5)

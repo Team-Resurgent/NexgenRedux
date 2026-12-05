@@ -905,13 +905,46 @@ def rocketbox_face():
         Image.fromarray(picture.clip(0, 255).astype(np.uint8)).save(out, 'JPEG', quality=92)
         return out.getvalue()
 
+    def wrinkles(size=1024):
+        # How deep each groove is, in three areas the shader deepens as their shapes are made: across her forehead as
+        # her brows lift (green), between her brows and over her nose as she frowns (blue), and fanning from the outer
+        # corners of her eyes and under them as she squints or smiles (alpha). Red, the light that reaches her, is all.
+        v, u = (np.mgrid[0:size, 0:size] + 0.5) / size
+        groove = lambda d, w: np.exp(-(d / w) ** 2)
+        band = lambda x, a, b, soft: np.clip((x - a) / soft, 0, 1) * np.clip((b - x) / soft, 0, 1)
+        rng = np.random.default_rng(3)
+        forehead = np.zeros_like(u)
+        for k, at in enumerate((0.172, 0.188, 0.203, 0.218)):
+            line = at + 0.35 * (u - 0.5) ** 2 + 0.0015 * np.sin(u * 90 + k * 1.7)
+            reach = 0.075 + 0.02 * rng.random()
+            broken = np.clip(0.9 + 0.45 * np.sin(u * (45 + 11 * k) + 2.3 * k), 0, 1)   # in pieces, as they are
+            forehead = np.maximum(forehead, groove(v - line, 0.0028) * broken * band(np.abs(u - 0.5 + 0.004 * k), -1, reach, 0.03))
+        forehead *= band(v, 0.155, 0.232, 0.008)
+        frown = np.zeros_like(u)
+        for side in (-1, 1):
+            frown = np.maximum(frown, groove(u - 0.5 - side * (0.012 + 1.6 * (0.272 - v) ** 2), 0.0028) * band(v, 0.24, 0.274, 0.012))
+        frown = np.maximum(frown, 0.6 * groove(v - 0.292, 0.0028) * band(u, 0.488, 0.512, 0.006))
+        squint = np.zeros_like(u)
+        for side, corner in ((-1, 0.405), (1, 0.597)):
+            du, dv = (u - corner) * side, v - 0.284
+            r, angle = np.hypot(du, dv), np.arctan2(dv, du)
+            for k, aim in enumerate((-0.3, 0.0, 0.3, 0.6)):
+                squint = np.maximum(squint, 0.7 * groove(r * (angle - aim), 0.0034) * band(r, 0.006, 0.045 - 0.006 * abs(k - 1.5), 0.01) * (du > 0))
+            under = (u - (0.444 if side < 0 else 0.556)) / 0.04
+            squint = np.maximum(squint, 0.8 * groove(v - 0.305 - 0.012 * under ** 2, 0.0025) * band(np.abs(under), -1, 0.9, 0.3))
+        out = io.BytesIO()
+        Image.fromarray((np.stack([np.ones_like(u), forehead, frown, squint], 2) * 255 + 0.5).astype(np.uint8), 'RGBA').save(out, 'PNG', optimize=True)
+        return out.getvalue()
+
     images = [head_colour(), normal_map('f007_head_normal.jpg'), roughness('f007_head_specular.jpg', 'f007_head_color.jpg'),
               raw('f007_body_color.jpg'), normal_map('f007_body_normal.jpg'), roughness('f007_body_specular.jpg'),
-              raw('f007_opacity_color.png')]
+              raw('f007_opacity_color.png'), wrinkles()]
     textured = lambda name, colour, normal, rough, **more: dict({'name': name, 'pbrMetallicRoughness': {
         'baseColorFactor': [1, 1, 1, 1], 'baseColorTexture': {'index': colour}, 'metallicFactor': 1, 'roughnessFactor': 1,
         'metallicRoughnessTexture': {'index': rough}}, 'normalTexture': {'index': normal, 'scale': 1}}, **more)
-    materials = [textured('skin', 0, 1, 2, extras={'hair': 'red'}), textured('skin neck', 3, 4, 5),
+    creases = [['browInnerUp', 'browOuterUp_L', 'browOuterUp_R'], ['browDown_L', 'browDown_R', 'noseSneer_L', 'noseSneer_R'],
+               ['eyeSquint_L', 'eyeSquint_R', 'cheekSquint_L', 'cheekSquint_R', 'mouthSmile_L', 'mouthSmile_R']]
+    materials = [textured('skin', 0, 1, 2, occlusionTexture={'index': 7}, extras={'hair': 'red', 'wrinkles': creases}), textured('skin neck', 3, 4, 5),
                  {'name': 'hair', 'alphaMode': 'BLEND', 'doubleSided': True,
                   'pbrMetallicRoughness': {'baseColorFactor': [1, 1, 1, 1], 'baseColorTexture': {'index': 6}, 'metallicFactor': 0, 'roughnessFactor': 0.6}},
                  textured('eye', 0, 1, 2, extras={'iris': [round(v, 5) for v in iris]})]

@@ -52,7 +52,7 @@ cbuffer Object : register(b1)
     float4 tessellation;         // most pieces an edge is cut into, metres at which it is most, and at which none; depth
     float4 tessMore;             // how much it is rounded; 1 with a height map
     float4 materialMore;         // an eye's iris: its middle in its picture, how wide, how deep; skin's: 1 if its
-                                 // metal and roughness map's red says where it is hair
+                                 // metal and roughness map's red says where it is hair, then how deep its three wrinkle areas
 };
 
 cbuffer Field : register(b2)
@@ -820,6 +820,20 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
         float3 across;
         pictureWays(normal, place, uv, across, hairWay);
     }
+    // Skin's wrinkles: its occlusion map's green, blue and alpha, each as deep as its area's morphs say, are grooves
+    // its normal bends into (as Mikkelsen bumps from a height) and that are darker inside.
+    float wrinkle = 0.0;
+    if (abs(material.w - 2.0) < 0.5 && maps.w > 0.5 && materialMore.y + materialMore.z + materialMore.w > 0.001)
+    {
+        wrinkle = dot(readOcclusion(uv).gba, materialMore.yzw);
+        float3 dx = ddx(place);
+        float3 dy = ddy(place);
+        float3 r1 = cross(dy, normal);
+        float3 r2 = cross(normal, dx);
+        float det = dot(dx, r1);
+        float3 grad = sign(det) * (ddx(wrinkle) * r1 + ddy(wrinkle) * r2);
+        normal = normalize(abs(det) * normal + grad * 0.0012);
+    }
     float metal = material.x;
     float rough = material.y;
     if (maps.y > 0.5)
@@ -845,6 +859,7 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
     {
         occluded = lerp(1.0, readOcclusion(uv).r, emissive.w);
     }
+    occluded *= 1.0 - 0.35 * wrinkle;
     occluded *= rayOpen(place, normal);
     float3 around = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
     float3 mirrored = skyAt(reflect(-toEye, normal), rough);

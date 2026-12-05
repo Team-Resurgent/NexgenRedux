@@ -754,6 +754,8 @@ float4 effect(float2 uv, float4 color)
         m_wasAt.clear();
         m_cameraUp = { 0, 1, 0 };
         m_seenValid = m_keptValid = false;
+        forgetLight();
+        m_probesOn = true;
     }
 
     void Space::setModel(u32 id, Asset* model)
@@ -2387,6 +2389,11 @@ float4 effect(float2 uv, float4 color)
 
     void Space::pickLights(const gpu::View& view, const Vec3& middle, float radius, gpu::MeshDraw& draw) const
     {
+        // The light all round it, from the probes near its middle: not while they are first being found.
+        if (m_probesOn && m_probes.has() && !(m_baking && m_bakePass == 1))
+        {
+            draw.probed = m_probes.at(middle, draw.probeLight);
+        }
         // The strongest few that reach it: as many as the GPU lights a mesh with.
         const u32 most = m_solids && m_solids->device() ? std::min(m_solids->device()->lightsPerMesh(), gpu::kMeshLights) : 4;
         float strengths[gpu::kMeshLights] = {};
@@ -2682,6 +2689,11 @@ float4 effect(float2 uv, float4 color)
         }
         canvas.finish();
         gpu::Device& device = *m_solids->device();
+        // Light probes being found: a few more of them first, as part of this frame.
+        if (m_bakePass && !m_baking && !canvas.inTarget())
+        {
+            bakeStep(canvas);
+        }
         if (w <= 0 || h <= 0)
         {
             x = y = 0;
@@ -3022,7 +3034,10 @@ float4 effect(float2 uv, float4 color)
             break;
         }
 
-        stepSwarms(device);
+        if (!m_baking)
+        {
+            stepSwarms(device);
+        }
         m_lastView = view;
         const Antialias antialias = m_solids->antialias();
         // Over time, or blurred by motion: for a view of the whole screen, in perspective, where the GPU sees depth.
@@ -3057,7 +3072,7 @@ float4 effect(float2 uv, float4 color)
         const bool bright = m_hdr && device.beginHdr();
         // Many samples to a pixel, if they are chosen and nothing of this view's look reads its depth.
         const bool readsDepth = view.skinMarked || m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0 || m_planet.airy(device);
-        const bool smooth = antialias == Antialias::Msaa && !readsDepth && device.beginSmooth(4);
+        const bool smooth = antialias == Antialias::Msaa && !readsDepth && !m_baking && device.beginSmooth(4);
         device.beginView(view);
         if (m_hasSky && !device.drawSky())
         {
@@ -3206,7 +3221,7 @@ float4 effect(float2 uv, float4 color)
             }
             device.endHdr(m_hdrLook, view.area);
         }
-        if (view.skinMarked || m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0)
+        if (!m_baking && (view.skinMarked || m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0))
         {
             // Puddles stay where they are in the world as the camera moves, and the sky is the view's.
             const Vec3 right = view.right.normalized(), up = view.up.normalized(), ahead = view.forward.normalized();
@@ -3221,7 +3236,7 @@ float4 effect(float2 uv, float4 color)
             device.spaceLook(m_look, view.area);
         }
         m_planet.drawAir(device, view, m_time, view.area);
-        if (m_showShapes || m_showNavigation || m_debug.vertices.count())
+        if (!m_baking && (m_showShapes || m_showNavigation || m_debug.vertices.count()))
         {
             drawOverlays();
         }

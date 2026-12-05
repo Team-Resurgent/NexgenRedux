@@ -76,6 +76,7 @@ float4 maps : register(c72);            // a normal map, metal and roughness, em
 float4 skyInfo : register(c73);         // a sky picture, its mips, the sky's colours drawn; skin marked in alpha
 float4 objectLightSide[4] : register(c93); // a panel's: half its width along its side, and half its height (after effects' c80 to c92)
 float4 objectLightAim[4] : register(c74);  // a spotlight's way, and its outer cosine; -2, all round. Color w: inner
+float4 probeLight[6] : register(c97);   // light probes: the light from all round, +x, -x, +y, -y, +z, -z; [0].w 1 if there are
 
 sampler2D image : register(s0);
 sampler2D shadowMap : register(s1);
@@ -151,10 +152,19 @@ float shadowAt(float3 place, float facing)
     return lerp(1.0 - sunDirection.w, 1.0, max(sum / 9.0, fade));
 }
 
+// The light from all round a way: the light probes' near it, or else the sky's above and the ground's below.
+float3 ambientOf(float3 n)
+{
+    float3 q = n * n;
+    float3 probed = q.x * (n.x >= 0.0 ? probeLight[0].rgb : probeLight[1].rgb) + q.y * (n.y >= 0.0 ? probeLight[2].rgb : probeLight[3].rgb) +
+                    q.z * (n.z >= 0.0 ? probeLight[4].rgb : probeLight[5].rgb);
+    return probeLight[0].w > 0.5 ? probed : lerp(ambientGround.rgb, ambientSky.rgb, n.y * 0.5 + 0.5);
+}
+
 float3 shade(float3 albedo, float3 normal, float3 place, float shine, float shadow)
 {
     float3 toEye = normalize(eye.xyz - place);
-    float3 light = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
+    float3 light = ambientOf(normal);
     float facing = saturate(dot(normal, sunDirection.xyz));
     light += sunColor.rgb * (facing * shadow);
     float3 result = albedo * light;
@@ -266,7 +276,7 @@ float2 skyPlace(float3 way)
 // What is seen of the sky a way: its picture, blurred the rougher; its colours; or else the light around.
 float3 skyAt(float3 way, float rough)
 {
-    float3 around = lerp(ambientGround.rgb, ambientSky.rgb, way.y * 0.5 + 0.5);
+    float3 around = ambientOf(way);
     float3 seen = around;
     if (skyInfo.x > 0.5)
     {
@@ -483,7 +493,7 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
         occluded = lerp(1.0, readOcclusion(uv).r, emissive.w);
     }
     occluded *= 1.0 - 0.35 * wrinkle;
-    float3 around = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
+    float3 around = ambientOf(normal);
     color += (albedo * (1.0 - metal) * around + skyAt(reflect(-toEye, normal), rough) * shown(f0, rough, nv)) * occluded;
     if (abs(material.w - 3.0) < 0.5)
     {

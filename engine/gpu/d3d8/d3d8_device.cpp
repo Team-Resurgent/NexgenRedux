@@ -1337,6 +1337,27 @@ namespace nx::gpu
                     material.Diffuse.a = 1;
                     material.Emissive = colorValue({ glow, glow, glow, 1 });
                     m_device->SetMaterial(&material);
+                    // The light probes' light all round it, as the sky's and the ground's are: what is in common ambient,
+                    // and what is above more than below from above. The view's again after.
+                    if (draw.probed || m_probed)
+                    {
+                        const Color* p = draw.probeLight;
+                        const Color up = draw.probed ? p[2] : m_view.ambientSky, down = draw.probed ? p[3] : m_view.ambientGround;
+                        Color common = { (up.r + down.r) * 0.5f, (up.g + down.g) * 0.5f, (up.b + down.b) * 0.5f, 1 };
+                        if (draw.probed)
+                        {
+                            const float sides[3] = { (p[0].r + p[1].r + p[4].r + p[5].r) * 0.25f, (p[0].g + p[1].g + p[4].g + p[5].g) * 0.25f,
+                                                     (p[0].b + p[1].b + p[4].b + p[5].b) * 0.25f };
+                            common = { (common.r + sides[0]) * 0.5f, (common.g + sides[1]) * 0.5f, (common.b + sides[2]) * 0.5f, 1 };
+                        }
+                        m_device->SetRenderState(D3DRS_AMBIENT, packed(common));
+                        D3DLIGHT8 above = {};
+                        above.Type = D3DLIGHT_DIRECTIONAL;
+                        above.Diffuse = colorValue({ (up.r - down.r) * 0.5f, (up.g - down.g) * 0.5f, (up.b - down.b) * 0.5f, 1 });
+                        above.Direction.y = -1;
+                        m_device->SetLight(1, &above);
+                        m_probed = draw.probed;
+                    }
                     for (u32 i = 0; i < 4; i++)   // with the sun and the sky, six of its eight
                     {
                         const bool on = i < draw.lightCount && draw.lights[i] < m_view.lightCount;
@@ -1915,6 +1936,7 @@ namespace nx::gpu
                 m_device->SetTextureStageState(1, D3DTSS_ALPHAARG2, D3DTA_TFACTOR);
                 m_device->SetTextureStageState(2, D3DTSS_COLOROP, D3DTOP_DISABLE);
                 m_device->SetTextureStageState(2, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+                m_probed = false;
                 m_shadowed = m_view.shadowStrength > 0 && m_shadowDepth && m_shadowShader;
                 if (m_shadowed)
                 {
@@ -2545,6 +2567,7 @@ namespace nx::gpu
             IDirect3DSurface8* m_savedColor = nullptr;
             IDirect3DSurface8* m_savedDepth = nullptr;
             bool m_shadowsTried = false, m_inShadows = false, m_shadowed = false;
+            bool m_probed = false;   // the last lit draw was lit by light probes, not the view's sky and ground
             float m_shade = 0;
             DWORD m_shadowShader = 0, m_toneShader = 0, m_edgeShader = 0, m_gradeShader = 0;
             bool m_gradeTried = false;

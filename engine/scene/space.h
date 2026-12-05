@@ -10,6 +10,7 @@
 #include "scene/frustum.h"
 #include "scene/land_edits.h"
 #include "scene/land_shape.h"
+#include "scene/light_probes.h"
 #include "scene/mists.h"
 #include "scene/nav_grid.h"
 #include "scene/particles3.h"
@@ -527,6 +528,25 @@ namespace nx
         bool traced() const { return m_traced; }
         gpu::Hdr& hdrLook() { return m_hdrLook; }
 
+        // --- Light probes: the light from all round, found at places over a box of the world, lights what is near them ---
+        // Starts finding it, every spacing metres over size round middle: a few each frame as the space is drawn, then
+        // all again lit by what was found, for light that bounces twice. Those already found light things meanwhile.
+        // False if there would be none, or too many (LightProbes::kMost).
+        bool bakeLight(const Vec3& middle, const Vec3& size, float spacing);
+        bool lightBaking() const { return m_bakePass != 0; }
+        // How far the last bake has gone, 0 to 1; 1 when there is none going.
+        float lightBaked() const;
+        // What was found, as JSON text, to keep; and that again. Empty, and false, if there is none.
+        std::string lightProbes() const { return m_probes.text(); }
+        bool setLightProbes(const std::string& text);
+        void forgetLight();
+        u32 lightProbeCount() const { return m_probes.count(); }
+        // Off: things are lit by the sky and the ground as before, and the probes are kept.
+        void setLightProbesOn(bool on) { m_probesOn = on; }
+        bool lightProbesOn() const { return m_probesOn; }
+        // The light all round a place, as things there are lit: false where no probe reaches.
+        bool lightAt(const Vec3& place, gpu::Color (&out)[6]) const { return m_probes.at(place, out); }
+
         // --- Sound ---
 
         // A voice that gets quieter with distance and comes from where it is: from an entity, or a place.
@@ -562,6 +582,8 @@ namespace nx
         void setCamera(const Vec3& from, const Vec3& to, float angle) { m_from = from; m_to = to; m_focusTo[m_focusCount < 4 ? m_focusCount : 3] = to; m_focus[m_focusCount < 4 ? m_focusCount++ : 3] = from; m_angle = angle < 5 ? 5 : angle > 150 ? 150 : angle; }
         void setSun(const Vec3& direction, const gpu::Color& color) { m_sun = direction.normalized(); m_sunColor = color; }
         void setAmbient(const gpu::Color& sky, const gpu::Color& ground) { m_ambientSky = sky; m_ambientGround = ground; }
+        const gpu::Color& ambientSky() const { return m_ambientSky; }
+        const gpu::Color& ambientGround() const { return m_ambientGround; }
         void setSky(const gpu::Color& top, const gpu::Color& horizon) { m_skyTop = top; m_skyHorizon = horizon; m_hasSky = true; }
         void setFog(const gpu::Color& color, float start, float end) { m_fog = color; m_fogStart = start; m_fogEnd = end; }
         // Air that light shows in: how thick, a metre, at a height and below (0: none), how fast it thins above it, a
@@ -1008,6 +1030,8 @@ namespace nx
         void drawSwarms(gpu::Device& device) { m_particles.drawSwarms(device, m_world, m_gravity, dayLight()); }
         // Colliders and where things can walk, drawn as lines over the view.
         void drawOverlays();
+        // A few probes' views drawn and what they see found, as part of a frame.
+        void bakeStep(Canvas& canvas);
         void listen(float dt);
         void startSounds();
 
@@ -1229,6 +1253,12 @@ namespace nx
         u32 moversFor(const Mat4& seen, const gpu::View& view, gpu::Texture& texture, float& range);
         Mat4 m_seenBefore;
         bool m_seenValid = false, m_keptValid = false;
+        // Light probes, those in use and those being found; which pass (0 none, 1, 2) and which probe is next; drawing a
+        // probe's views now; and the picture they are drawn into.
+        LightProbes m_probes, m_probesNext;
+        bool m_probesOn = true, m_baking = false;
+        u32 m_bakePass = 0, m_bakeNext = 0;
+        gpu::Texture m_bakeTarget;
         u32 m_nudge = 0;
         gpu::Color m_hazeColor = { 1, 1, 1, 1 };
         u32 m_hazeSteps = 24;

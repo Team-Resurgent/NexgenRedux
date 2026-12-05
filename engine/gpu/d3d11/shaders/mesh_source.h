@@ -60,6 +60,7 @@ cbuffer Object : register(b1)
     float4 tessMore;             // how much it is rounded; 1 with a height map
     float4 materialMore;         // an eye's iris: its middle in its picture, how wide, how deep; skin's: 1 if its
                                  // metal and roughness map's red says where it is hair, then how deep its three wrinkle areas
+    float4 probeLight[6];        // light probes: the light from all round, +x, -x, +y, -y, +z, -z; [0].w 1 if there are
 };
 
 cbuffer Field : register(b2)
@@ -320,15 +321,15 @@ float spotShadowAt(float3 place)
     }
     float4 seen = mul(spotShadow, float4(place, 1.0));
     float3 at = seen.xyz / max(seen.w, 0.0001);
-    if (seen.w <= 0.0 || any(at < 0.0) || any(at > 1.0))
+)"
+        R"(    if (seen.w <= 0.0 || any(at < 0.0) || any(at > 1.0))
     {
         return 1.0;
     }
     return shadowIn(at, 2.0, 0.00012);
 }
 
-)"
-        R"(// The shadow of the light all round that casts them: from the face of the cube around it that sees the place, each a
+// The shadow of the light all round that casts them: from the face of the cube around it that sees the place, each a
 // quarter of a layer, four in the fourth and two in the fifth.
 float pointShadowAt(float3 place)
 {
@@ -395,10 +396,22 @@ float reachOf(int index, float3 place, float2 shadows, out float3 way)
     return reach;
 }
 
+// The light from all round a way: the light probes' near it, or else the sky's above and the ground's below.
+float3 ambientOf(float3 n)
+{
+    if (probeLight[0].w > 0.5)
+    {
+        float3 q = n * n;
+        return q.x * (n.x >= 0.0 ? probeLight[0].rgb : probeLight[1].rgb) + q.y * (n.y >= 0.0 ? probeLight[2].rgb : probeLight[3].rgb) +
+               q.z * (n.z >= 0.0 ? probeLight[4].rgb : probeLight[5].rgb);
+    }
+    return lerp(ambientGround.rgb, ambientSky.rgb, n.y * 0.5 + 0.5);
+}
+
 float3 shade(float3 albedo, float3 normal, float3 place, float shine, float shadow)
 {
     float3 toEye = normalize(eye.xyz - place);
-    float3 light = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5) * rayOpen(place, normal);
+    float3 light = ambientOf(normal) * rayOpen(place, normal);
     float facing = saturate(dot(normal, sunDirection.xyz));
     light += sunColor.rgb * (facing * shadow);
     float3 result = albedo * light;
@@ -624,7 +637,8 @@ float2 irisSeen(float3 normal, float3 place, float2 uv)
 static float3 corneaWay = float3(0.0, 0.0, 1.0);
 
 // How much light an eye's lids let reach it: less away from the iris, least from above.
-float lidShade(float2 uv)
+)"
+        R"(float lidShade(float2 uv)
 {
     float2 d = (uv - materialMore.xy) / materialMore.z;
     d.y *= d.y < 0.0 ? 1.5 : 1.0;
@@ -638,8 +652,7 @@ static float hairHere = 0.0;   // skin: how much of it is hair here
 float strandShine(float3 t, float3 h, float sharp)
 {
     float th = dot(t, h);
-)"
-        R"(    return pow(sqrt(saturate(1.0 - th * th)), sharp) * smoothstep(-1.0, 0.0, th);
+    return pow(sqrt(saturate(1.0 - th * th)), sharp) * smoothstep(-1.0, 0.0, th);
 }
 
 // Where a way is in a sky picture: round it across, top to bottom down it.
@@ -651,7 +664,7 @@ float2 skyPlace(float3 way)
 // What is seen of the sky a way: its picture, blurred the rougher; its colours; or else the light around.
 float3 skyAt(float3 way, float rough)
 {
-    float3 around = lerp(ambientGround.rgb, ambientSky.rgb, way.y * 0.5 + 0.5);
+    float3 around = ambientOf(way);
     float3 seen = around;
     if (skyInfo.x > 0.5)
     {
@@ -890,7 +903,8 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
         corneaWay = normalize(normal + (across * d.x + along * d.y) * (0.55 * (1.0 - smoothstep(0.9, 1.3, length(d)))));
     }
     // Over all of it, not only where it is hair: how the picture runs is found from neighbouring pixels.
-    if (abs(material.w - 4.0) < 0.5 || (abs(material.w - 2.0) < 0.5 && materialMore.x > 0.5))
+)"
+        R"(    if (abs(material.w - 4.0) < 0.5 || (abs(material.w - 2.0) < 0.5 && materialMore.x > 0.5))
     {
         float3 across;
         pictureWays(normal, place, uv, across, hairWay);
@@ -898,8 +912,7 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
     // Skin's wrinkles: its occlusion map's green, blue and alpha, each as deep as its area's morphs say, are grooves
     // its normal bends into (as Mikkelsen bumps from a height) and that are darker inside.
     float wrinkle = 0.0;
-)"
-        R"(    if (abs(material.w - 2.0) < 0.5 && maps.w > 0.5 && materialMore.y + materialMore.z + materialMore.w > 0.001)
+    if (abs(material.w - 2.0) < 0.5 && maps.w > 0.5 && materialMore.y + materialMore.z + materialMore.w > 0.001)
     {
         wrinkle = dot(readOcclusion(uv).gba, materialMore.yzw);
         float3 dx = ddx(place);
@@ -937,7 +950,7 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
     }
     occluded *= 1.0 - 0.35 * wrinkle;
     occluded *= rayOpen(place, normal);
-    float3 around = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
+    float3 around = ambientOf(normal);
     float3 mirrored = skyAt(reflect(-toEye, normal), rough);
 #ifdef NX_RAYS
     // What is really there, where it is smooth enough to show it: the rougher, the more only the sky.

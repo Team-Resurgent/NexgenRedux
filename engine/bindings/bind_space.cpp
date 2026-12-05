@@ -798,6 +798,32 @@ namespace nx
         bool spaceCanTrace() { return services().device && services().device->rayTracing(); }
         bool spaceTraced() { return space().traced(); }
         void spaceSetHdr(bool on) { space().setHdr(on); }
+        bool spaceBakeLight(const Vec3& middle, const Vec3& size, float spacing) { return space().bakeLight(middle, size, spacing); }
+        bool spaceLightBaking() { return space().lightBaking(); }
+        float spaceLightBaked() { return space().lightBaked(); }
+        std::string spaceLightProbeText() { return space().lightProbes(); }
+        bool spaceUseLightProbes(const std::string& text) { return space().setLightProbes(text); }
+        void spaceForgetLight() { space().forgetLight(); }
+        bool spaceGetLightProbes() { return space().lightProbesOn(); }
+        void spaceSetLightProbes(bool on) { space().setLightProbesOn(on); }
+        u32 spaceLightProbeCount() { return space().lightProbeCount(); }
+        // As a thing facing that way there is lit from all round: the probes' light, or else the sky's and the ground's.
+        Color spaceLightAt(const Vec3& place, const Vec3& facing)
+        {
+            const Vec3 n = facing.dot(facing) > 1e-12f ? facing.normalized() : Vec3(0, 1, 0);
+            gpu::Color six[6];
+            if (!space().lightProbesOn() || !space().lightAt(place, six))
+            {
+                const gpu::Color sky = space().ambientSky(), ground = space().ambientGround();
+                const float t = n.y * 0.5f + 0.5f;
+                return Color(ground.r + (sky.r - ground.r) * t, ground.g + (sky.g - ground.g) * t, ground.b + (sky.b - ground.b) * t, 1);
+            }
+            const float q[3] = { n.x * n.x, n.y * n.y, n.z * n.z };
+            const gpu::Color& x = six[n.x >= 0 ? 0 : 1];
+            const gpu::Color& y = six[n.y >= 0 ? 2 : 3];
+            const gpu::Color& z = six[n.z >= 0 ? 4 : 5];
+            return Color(q[0] * x.r + q[1] * y.r + q[2] * z.r, q[0] * x.g + q[1] * y.g + q[2] * z.g, q[0] * x.b + q[1] * y.b + q[2] * z.b, 1);
+        }
         float spaceGetExposure() { return space().hdrLook().exposure; }
         void spaceSetExposure(float v) { space().hdrLook().exposure = v > 0 ? v : 0.0001f; }
         void spaceHdrBloom(float strength, float threshold, float spread)
@@ -1495,6 +1521,16 @@ namespace nx
         b.function("void set_lines(bool) property", NX_FN(spaceSetLines), "Draws only those, to see how things are made.");
         b.function("void shadows(float strength, float distance = 40)", NX_FN(spaceShadows), "How dark they are, 0 to 1, and how far they reach. Simple ones are drawn where the GPU can't do real ones.");
         b.function("bool get_hdr() property", NX_FN(spaceGetHdr), "Whether it is drawn in light brighter than white.");
+        b.function("bool bakeLight(const Vec3 &in middle, const Vec3 &in size, float spacing = 2)", NX_FN(spaceBakeLight), "Finds the light from all round at places every `spacing` metres over a box `size` across round `middle`: light probes. Each draws what it sees six ways, so the sky, the sun and lights, and what they light, colour it; then all again, lit by what was found, for light that bounces twice. A few are done each frame as the space is drawn (`lightBaking`, `lightBaked`). Then each thing is lit from all round by those near it, in place of `ambient`: a red wall's light on the floor beside it, a room darker than the open air. Those inside the land or a collider are left out. False if there would be none, or more than 32768.");
+        b.function("bool get_lightBaking() property", NX_FN(spaceLightBaking), "Whether `bakeLight` is still going.");
+        b.function("float get_lightBaked() property", NX_FN(spaceLightBaked), "How far `bakeLight` has gone, 0 to 1; 1 when it is done.");
+        b.function("string lightProbeText()", NX_FN(spaceLightProbeText), "The light probes found, as JSON, to keep: `Assets::write(\"asset:yard-light.json\", Space::lightProbeText())`. Empty if there are none.");
+        b.function("bool useLightProbes(const string &in json)", NX_FN(spaceUseLightProbes), "Light probes kept before, so they needn't be found again: `Space::useLightProbes(Assets::read(\"asset:yard-light.json\"))`. False if it isn't them.");
+        b.function("void forgetLight()", NX_FN(spaceForgetLight), "No more light probes: things are lit by `ambient` again. They go when the screen changes, too.");
+        b.function("bool get_lightProbes() property", NX_FN(spaceGetLightProbes), "Whether light probes light things, where there are any. On at first.");
+        b.function("void set_lightProbes(bool) property", NX_FN(spaceSetLightProbes), "Off, things are lit by `ambient` as before, and the probes are kept for when it is on.");
+        b.function("uint get_lightProbeCount() property", NX_FN(spaceLightProbeCount), "How many light probes there are.");
+        b.function("Color lightAt(const Vec3 &in place, const Vec3 &in facing = Vec3(0, 1, 0))", NX_FN(spaceLightAt), "The light from all round on what faces that way there, as things are lit: from the light probes, or else `ambient`. For a sprite or a particle to be lit as what is beside it.");
         b.function("bool get_rayTracing() property", NX_FN(spaceGetRays), "Whether it is asked to be traced by rays.");
         b.function("void set_rayTracing(bool) property", NX_FN(spaceSetRays), "Traces it by rays, where the GPU can (`canTrace`): the sun and every light cast shadows, softened by how wide each is (`raySunSize`, `rayLightSize`), from what is out of view too, corners are darkened (`rayOcclusion`), and with `rayReflections`, what is smooth and lit physically shows what is really around it. Elsewhere it is drawn as it was. A game that lets the player choose keeps the choice itself.");
         b.function("bool get_rayReflections() property", NX_FN(spaceGetRayReflections), "Whether rays show what is around in what is smooth, with `rayTracing`. On at first.");

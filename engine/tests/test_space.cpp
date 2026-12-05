@@ -3,6 +3,7 @@
 
 #include "assets/geometry.h"
 #include "scene/hulls.h"
+#include "scene/light_probes.h"
 #include "scene/world.h"
 
 #include <math.h>
@@ -2161,4 +2162,73 @@ NX_TEST(copiesAreSortedIntoCells)
     NX_EXPECT(holds(17));
     c.changed();
     NX_EXPECT(!c.sorted);
+}
+
+// Light probes: the eight round a place, by how near, those buried left out; six views folded into six colours; and
+// kept as text and read back.
+NX_TEST(lightProbesBlendFoldAndKeep)
+{
+    LightProbes probes;
+    NX_EXPECT(probes.begin({ 0, 0, 0 }, { 2, 2, 2 }, 2));
+    NX_EXPECT(probes.count() == 8);
+    for (u32 p = 0; p < probes.count(); p++)
+    {
+        // Brighter the higher it is, from +x only.
+        float light[18] = {};
+        light[0] = probes.placeOf(p).y > 0 ? 1.0f : 0.0f;
+        probes.setLight(p, light);
+    }
+    gpu::Color six[6];
+    NX_EXPECT(probes.at({ 0, 0, 0 }, six) && fabsf(six[0].r - 0.5f) < 1e-4f && six[1].r == 0);
+    NX_EXPECT(probes.at({ 0, 0.5f, 0 }, six) && fabsf(six[0].r - 0.75f) < 1e-4f);
+    NX_EXPECT(!probes.at({ 0, 5, 0 }, six));
+    // The four below buried: only those above are left.
+    for (u32 p = 0; p < probes.count(); p++)
+    {
+        probes.setBuried(p, probes.placeOf(p).y < 0);
+    }
+    NX_EXPECT(probes.at({ 0, 0, 0 }, six) && fabsf(six[0].r - 1) < 1e-4f);
+
+    // Each view all one grey: every way that grey. Then white only ahead, +x: +x the most.
+    constexpr u32 face = LightProbes::kFace, pitch = face * 6 * 4;
+    static u8 row[face * pitch];
+    memset(row, 128, sizeof(row));
+    const Vec3 ways[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+    const Vec3 ups[6] = { { 0, 1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 }, { 0, 1, 0 }, { 0, 1, 0 } };
+    Vec3 rights[6];
+    for (u32 f = 0; f < 6; f++)
+    {
+        rights[f] = ways[f].cross(ups[f]);
+    }
+    float light[18];
+    LightProbes::fold(row, pitch, rights, ups, ways, 1, light);
+    for (float v : light)
+    {
+        NX_EXPECT(fabsf(v - 128 / 255.0f) < 1e-3f);
+    }
+    memset(row, 0, sizeof(row));
+    for (u32 y = 0; y < face; y++)
+    {
+        memset(row + y * pitch, 255, face * 4);
+    }
+    LightProbes::fold(row, pitch, rights, ups, ways, 1, light);
+    NX_EXPECT(light[0] > 0.5f && light[3] == 0 && light[6] > 0 && light[6] < light[0]);
+
+    // As text and back: the same to within a part in a hundred, and the buried still buried.
+    probes.setLight(7, light);
+    const std::string text = probes.text();
+    LightProbes again;
+    NX_EXPECT(again.read(text) && again.count() == 8 && again.buried(0) && !again.buried(7));
+    for (u32 k = 0; k < 18; k++)
+    {
+        NX_EXPECT(fabsf(again.lightOf(7)[k] - light[k]) <= light[k] * 0.01f + 1e-3f);
+    }
+    NX_EXPECT(!again.read("{\"lightProbes\":1}") && !again.has());
+
+    // The space lit by them, and off again.
+    Place place;
+    NX_EXPECT(place.space.setLightProbes(text) && place.space.lightProbeCount() == 8);
+    NX_EXPECT(place.space.lightAt({ 0, 1, 0 }, six));
+    place.space.forgetLight();
+    NX_EXPECT(place.space.lightProbeCount() == 0);
 }

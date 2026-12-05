@@ -54,6 +54,7 @@ cbuffer Object : register(b1)
     float4 tessMore;             // how much it is rounded; 1 with a height map
     float4 materialMore;         // an eye's iris: its middle in its picture, how wide, how deep; skin's: 1 if its
                                  // metal and roughness map's red says where it is hair, then how deep its three wrinkle areas
+    float4 probeLight[6];        // light probes: the light from all round, +x, -x, +y, -y, +z, -z; [0].w 1 if there are
 };
 
 cbuffer Field : register(b2)
@@ -388,10 +389,22 @@ float reachOf(int index, float3 place, float2 shadows, out float3 way)
     return reach;
 }
 
+// The light from all round a way: the light probes' near it, or else the sky's above and the ground's below.
+float3 ambientOf(float3 n)
+{
+    if (probeLight[0].w > 0.5)
+    {
+        float3 q = n * n;
+        return q.x * (n.x >= 0.0 ? probeLight[0].rgb : probeLight[1].rgb) + q.y * (n.y >= 0.0 ? probeLight[2].rgb : probeLight[3].rgb) +
+               q.z * (n.z >= 0.0 ? probeLight[4].rgb : probeLight[5].rgb);
+    }
+    return lerp(ambientGround.rgb, ambientSky.rgb, n.y * 0.5 + 0.5);
+}
+
 float3 shade(float3 albedo, float3 normal, float3 place, float shine, float shadow)
 {
     float3 toEye = normalize(eye.xyz - place);
-    float3 light = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5) * rayOpen(place, normal);
+    float3 light = ambientOf(normal) * rayOpen(place, normal);
     float facing = saturate(dot(normal, sunDirection.xyz));
     light += sunColor.rgb * (facing * shadow);
     float3 result = albedo * light;
@@ -643,7 +656,7 @@ float2 skyPlace(float3 way)
 // What is seen of the sky a way: its picture, blurred the rougher; its colours; or else the light around.
 float3 skyAt(float3 way, float rough)
 {
-    float3 around = lerp(ambientGround.rgb, ambientSky.rgb, way.y * 0.5 + 0.5);
+    float3 around = ambientOf(way);
     float3 seen = around;
     if (skyInfo.x > 0.5)
     {
@@ -928,7 +941,7 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
     }
     occluded *= 1.0 - 0.35 * wrinkle;
     occluded *= rayOpen(place, normal);
-    float3 around = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
+    float3 around = ambientOf(normal);
     float3 mirrored = skyAt(reflect(-toEye, normal), rough);
 #ifdef NX_RAYS
     // What is really there, where it is smooth enough to show it: the rougher, the more only the sky.

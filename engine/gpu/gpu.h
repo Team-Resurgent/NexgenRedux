@@ -304,6 +304,10 @@ namespace nx::gpu
         float metal = 0, rough = 1;
         float normalStrength = 1, occlusionStrength = 1;
         Color emissive = { 0, 0, 0, 0 };
+        // Light probes': the light from all round where it is, from +x, -x, +y, -y, +z and -z, in place of the view's
+        // sky and ground. Not probed: theirs.
+        bool probed = false;
+        Color probeLight[6];
         Texture normalMap, materialMap, emissiveMap, occlusionMap;
         // Where the GPU tessellates: each triangle cut into up to so many pieces an edge, the most nearer than
         // tessNear metres and none from tessFar; rounded between its corners' directions by tessRound (0 to 1); and

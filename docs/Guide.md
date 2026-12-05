@@ -1319,6 +1319,46 @@ Tracing** showcase is a stage at dusk with a chrome ball, a gold ring, dancers a
 shadow; Accept turns the rays off and on. **Traced Hills** is the land, a tower of blocks and melting shapes under a low
 sun; Up and Down make the sun wider or narrower, and Left and Right turn the darkened corners off and on.
 
+### Light probes
+
+```cpp
+void onEnter()
+{
+    // Kept from before, or found again: probes a metre apart over the room.
+    if (!Space::useLightProbes(Assets::read("asset:light.json")))
+        Space::bakeLight(Vec3(0, 2, 0), Vec3(9.6f, 3.6f, 9.6f), 1);
+}
+
+void onUpdate(float dt)
+{
+    if (Space::lightBaking)
+        status.text = "Finding the light: " + int(Space::lightBaked * 100) + "%";
+    else if (saving)
+        Assets::write("asset:light.json", Space::lightProbeText());   // kept for next time
+}
+```
+
+Light from all round is the sky's and the ground's, the same everywhere, unless the space has light probes: places in
+rows over a box of the world, each with the light that reaches it from six ways (+x, -x, +y, -y, +z and -z). Each thing
+is then lit from all round by the probes nearest its middle, by which way each part of it faces: inside a room, by the
+light that comes in through its window and off its walls, redder by a red wall, rather than by the open sky. `bakeLight`
+finds them over a few frames, as the space is drawn: each probe's six views are drawn by the engine itself, small, and
+what they see becomes its light. They are found twice, the second time lit by the first, so light that bounces once off
+a wall is in them as well. Probes inside something solid, or under the land, have none of their own, and those beside
+them stand in for them. `lightBaked` says how far it has got, and `lightBaking` whether it still is.
+
+`lightProbeText` gives them as JSON, about 50 characters a probe, and `useLightProbes` takes them back, so a game finds
+them while it is made and ships them. `Space::lightProbes = false` lights from the sky and ground again without
+forgetting them; `forgetLight` forgets them; `lightAt(place, facing)` is the light they give a place, facing a way. With
+none, nothing is drawn differently.
+
+Every GPU uses them: Direct3D 11 and 12, Vulkan, Metal and OpenGL, and the 360, by which way each pixel faces; the
+original Xbox has a light from all round and one from above, made from them. They are per thing for now, not per pixel
+across a big one: a long wall is lit as its middle is. Finding them reads back what was drawn, which every GPU can but
+which is slow on the original Xbox (about 40 seconds for a room of 400): games for the Xboxes should ship them found. In
+the **Light Probes** showcase a room is lit by the sun through a window, and by what bounces off its red and green
+walls; Accept turns the probes off and on, and Up finds them again.
+
 ### Shapes that melt
 
 `Space::field` adds one of up to 24 shapes that are drawn by marching along rays, so that they join softly, cut each other and

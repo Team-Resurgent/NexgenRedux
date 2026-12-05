@@ -44,6 +44,7 @@ namespace nx::gpu
         float tessMore[4];      // how much it is rounded; 1 with a height map
         float materialMore[4];  // an eye's iris: its middle in its picture, how wide, how deep; skin's: 1 if its metal and
                                 // roughness map's red says where it is hair, then how deep its three areas of wrinkles
+        float probeLight[6][4]; // light probes: the light from all round, +x, -x, +y, -y, +z, -z; [0][3] 1 if there are
     };
 
     struct FieldUniforms
@@ -215,6 +216,10 @@ namespace nx::gpu
             u.materialMore[1] = d.wrinkles[0];
             u.materialMore[2] = d.wrinkles[1];
             u.materialMore[3] = d.wrinkles[2];
+        }
+        for (u32 i = 0; i < 6; i++)
+        {
+            put(u.probeLight[i], d.probeLight[i], i == 0 && d.probed ? 1.0f : 0.0f);
         }
     }
 

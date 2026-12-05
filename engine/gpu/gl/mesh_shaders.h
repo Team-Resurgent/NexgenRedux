@@ -51,6 +51,7 @@ layout(std140) uniform Object
     vec4 tessMore;       // how much it is rounded; 1 with a height map
     vec4 materialMore;   // an eye's iris: its middle in its picture, how wide, how deep; skin's: 1 if its metal
                          // and roughness map's red says where it is hair, then how deep its three wrinkle areas
+    vec4 probeLight[6];  // light probes: the light from all round, +x, -x, +y, -y, +z, -z; [0].w 1 if there are
 };
 )";
 
@@ -495,10 +496,22 @@ float reachOf(int index, vec3 place, vec2 shadows, out vec3 way)
     return reach;
 }
 
+// The light from all round a way: the light probes' near it, or else the sky's above and the ground's below.
+vec3 ambientOf(vec3 n)
+{
+    if (probeLight[0].w > 0.5)
+    {
+        vec3 q = n * n;
+        return q.x * (n.x >= 0.0 ? probeLight[0].rgb : probeLight[1].rgb) + q.y * (n.y >= 0.0 ? probeLight[2].rgb : probeLight[3].rgb) +
+               q.z * (n.z >= 0.0 ? probeLight[4].rgb : probeLight[5].rgb);
+    }
+    return mix(ambientGround.rgb, ambientSky.rgb, n.y * 0.5 + 0.5);
+}
+
 vec3 shade(vec3 albedo, vec3 normal, vec3 place, float shine, float shadow)
 {
     vec3 toEye = normalize(eye.xyz - place);
-    vec3 light = mix(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5) * rayOpen(place, normal);
+    vec3 light = ambientOf(normal) * rayOpen(place, normal);
     float facing = clamp(dot(normal, sunDirection.xyz), 0.0, 1.0);
     light += sunColor.rgb * (facing * shadow);
     vec3 color = albedo * light;
@@ -740,7 +753,7 @@ vec2 skyPlace(vec3 way)
 // What is seen of the sky a way: its picture, blurred the rougher; its colours; or else the light around.
 vec3 skyAt(vec3 way, float rough)
 {
-    vec3 around = mix(ambientGround.rgb, ambientSky.rgb, way.y * 0.5 + 0.5);
+    vec3 around = ambientOf(way);
     vec3 seen = around;
     if (skyInfo.x > 0.5)
     {
@@ -1016,7 +1029,7 @@ vec3 physical(vec3 albedo, vec3 normal, vec3 place, vec2 uv)
     }
     occluded *= 1.0 - 0.35 * wrinkle;
     occluded *= rayOpen(place, normal);
-    vec3 around = mix(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
+    vec3 around = ambientOf(normal);
     vec3 mirrored = skyAt(reflect(-toEye, normal), rough);
 #ifdef NX_RAYS
     // What is really there, where it is smooth enough to show it: the rougher, the more only the sky.

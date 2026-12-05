@@ -628,6 +628,9 @@ namespace nx::gpu
                 m_device->SetVertexShaderConstantF(52, o.world.m, sizeof(o) / 16);
                 m_device->SetPixelShaderConstantF(52, o.world.m, sizeof(o) / 16);
                 m_device->SetPixelShaderConstantF(93, sides[0], 4);
+                // c97 to c102: the light probes' light all round it.
+                m_device->SetVertexShaderConstantF(97, physical.probeLight[0], 6);
+                m_device->SetPixelShaderConstantF(97, physical.probeLight[0], 6);
                 setBlend(draw.blend);
                 m_device->SetRenderState(D3DRS_CULLMODE, draw.cull == Cull::Back && !draw.lines ? D3DCULL_CW : D3DCULL_NONE);
                 m_device->SetRenderState(D3DRS_FILLMODE, draw.lines ? D3DFILL_WIREFRAME : D3DFILL_SOLID);
@@ -812,6 +815,39 @@ namespace nx::gpu
                 }
                 m_textureBytes += t.info.bytes;
                 return handle;
+            }
+
+            // What was copied out of the GPU's own memory as it was finished, read once the GPU has done: in its tiled
+            // order, each pixel a word, a, r, g, b from its top byte down.
+            bool readTarget(Texture handle, u8* pixels, size_t bytes) override
+            {
+                TextureSlot* t = m_textures.get(handle);
+                if (m_drawing == handle || m_shadowing || t == nullptr || t->color == nullptr || !t->drawn || pixels == nullptr ||
+                    bytes < static_cast<size_t>(t->info.width) * t->info.height * 4)
+                {
+                    return false;
+                }
+                m_device->BlockUntilIdle();
+                D3DLOCKED_RECT locked;
+                if (FAILED(t->texture->LockRect(0, &locked, nullptr, D3DLOCK_READONLY)))
+                {
+                    return false;
+                }
+                const u32* words = static_cast<const u32*>(locked.pBits);
+                for (u32 y = 0; y < t->info.height; y++)
+                {
+                    u8* out = pixels + static_cast<size_t>(y) * t->info.width * 4;
+                    for (u32 x = 0; x < t->info.width; x++)
+                    {
+                        const u32 v = words[XGAddress2DTiledOffset(x, y, t->info.width, 4)];
+                        out[x * 4] = static_cast<u8>(v >> 16);
+                        out[x * 4 + 1] = static_cast<u8>(v >> 8);
+                        out[x * 4 + 2] = static_cast<u8>(v);
+                        out[x * 4 + 3] = static_cast<u8>(v >> 24);
+                    }
+                }
+                t->texture->UnlockRect(0);
+                return true;
             }
 
             bool keepPicture(Texture handle) override

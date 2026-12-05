@@ -807,6 +807,9 @@ namespace nx
         bool spaceGetLightProbes() { return space().lightProbesOn(); }
         void spaceSetLightProbes(bool on) { space().setLightProbesOn(on); }
         u32 spaceLightProbeCount() { return space().lightProbeCount(); }
+        bool spaceGetProbesEachPixel() { return space().lightProbesEachPixel(); }
+        void spaceSetProbesEachPixel(bool on) { space().setLightProbesEachPixel(on); }
+        bool spaceProbesInPixels() { return space().lightProbesByPixel(); }
         // As a thing facing that way there is lit from all round: the probes' light, or else the sky's and the ground's.
         Color spaceLightAt(const Vec3& place, const Vec3& facing)
         {
@@ -1530,6 +1533,9 @@ namespace nx
         b.function("bool get_lightProbes() property", NX_FN(spaceGetLightProbes), "Whether light probes light things, where there are any. On at first.");
         b.function("void set_lightProbes(bool) property", NX_FN(spaceSetLightProbes), "Off, things are lit by `ambient` as before, and the probes are kept for when it is on.");
         b.function("uint get_lightProbeCount() property", NX_FN(spaceLightProbeCount), "How many light probes there are.");
+        b.function("bool get_lightProbesEachPixel() property", NX_FN(spaceGetProbesEachPixel), "Whether each pixel is lit by the light probes round it, where the GPU can (Windows, Linux and macOS), rather than each thing by those round its middle: a long wall lit along its length, the floor redder only near a red wall. On at first.");
+        b.function("void set_lightProbesEachPixel(bool) property", NX_FN(spaceSetProbesEachPixel), "Off, each thing is lit by the light probes round its middle, as on the Xboxes.");
+        b.function("bool get_lightProbesInPixels() property", NX_FN(spaceProbesInPixels), "Whether pixels are lit by the light probes round them now: there are some, they and `lightProbesEachPixel` are on, and the GPU can.");
         b.function("Color lightAt(const Vec3 &in place, const Vec3 &in facing = Vec3(0, 1, 0))", NX_FN(spaceLightAt), "The light from all round on what faces that way there, as things are lit: from the light probes, or else `ambient`. For a sprite or a particle to be lit as what is beside it.");
         b.function("bool get_rayTracing() property", NX_FN(spaceGetRays), "Whether it is asked to be traced by rays.");
         b.function("void set_rayTracing(bool) property", NX_FN(spaceSetRays), "Traces it by rays, where the GPU can (`canTrace`): the sun and every light cast shadows, softened by how wide each is (`raySunSize`, `rayLightSize`), from what is out of view too, corners are darkened (`rayOcclusion`), and with `rayReflections`, what is smooth and lit physically shows what is really around it. Elsewhere it is drawn as it was. A game that lets the player choose keeps the choice itself.");

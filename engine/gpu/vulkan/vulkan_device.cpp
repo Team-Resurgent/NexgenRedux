@@ -493,22 +493,22 @@ namespace nx::gpu
             }
 
             // A volume of colour, size on each side: RGBA, a slice at a time, its rows top first.
-            Texture createVolume(const u8* pixels, u32 size) override
+            Texture createVolume(const u8* pixels, u32 width, u32 height, u32 depth) override
             {
-                if (pixels == nullptr || size == 0 || size > 256 || (size & (size - 1)) != 0)
+                if (pixels == nullptr || width == 0 || height == 0 || depth == 0 || width > 2048 || height > 2048 || depth > 2048)
                 {
                     return {};
                 }
                 TextureSlot t;
                 t.format = VK_FORMAT_R8G8B8A8_UNORM;
                 t.volume = true;
-                t.fullWidth = t.fullHeight = size;
-                t.info.width = t.info.height = size;
-                t.info.bytes = static_cast<size_t>(size) * size * size * 4;
+                t.fullWidth = t.info.width = width;
+                t.fullHeight = t.info.height = height;
+                t.info.bytes = static_cast<size_t>(width) * height * depth * 4;
                 VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
                 info.imageType = VK_IMAGE_TYPE_3D;
                 info.format = t.format;
-                info.extent = { size, size, size };
+                info.extent = { width, height, depth };
                 info.mipLevels = 1;
                 info.arrayLayers = 1;
                 info.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -534,7 +534,7 @@ namespace nx::gpu
                     barrier(t.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
                     VkBufferImageCopy copy = {};
                     copy.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-                    copy.imageExtent = { size, size, size };
+                    copy.imageExtent = { width, height, depth };
                     vkCmdCopyBufferToImage(once, staging.buffer, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
                     barrier(t.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                     m_commands = drawing;

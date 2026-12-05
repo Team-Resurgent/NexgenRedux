@@ -399,22 +399,25 @@ namespace nx::gpu
                 }
             }
 
-            Texture createVolume(const u8* pixels, u32 size) override
+            Texture createVolume(const u8* pixels, u32 width, u32 height, u32 depth) override
             {
-                if (pixels == nullptr || size == 0 || size > 256 || (size & (size - 1)) != 0)
+                if (pixels == nullptr || width == 0 || height == 0 || depth == 0 || width > 2048 || height > 2048 || depth > 2048)
                 {
                     return {};
                 }
                 D3D11_TEXTURE3D_DESC desc = {};
-                desc.Width = desc.Height = desc.Depth = size;
+                desc.Width = width;
+                desc.Height = height;
+                desc.Depth = depth;
                 desc.MipLevels = 1;
                 desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
                 desc.Usage = D3D11_USAGE_IMMUTABLE;
                 desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-                const D3D11_SUBRESOURCE_DATA data = { pixels, size * 4, size * size * 4 };
+                const D3D11_SUBRESOURCE_DATA data = { pixels, width * 4, width * height * 4 };
                 TextureSlot t = {};
-                t.info.width = t.info.height = size;
-                t.info.bytes = size * size * size * 4;
+                t.info.width = width;
+                t.info.height = height;
+                t.info.bytes = static_cast<size_t>(width) * height * depth * 4;
                 if (!ok(m_device->CreateTexture3D(&desc, &data, &t.volume), "volume") || !ok(m_device->CreateShaderResourceView(t.volume, nullptr, &t.view), "volume view"))
                 {
                     releaseTexture(t);

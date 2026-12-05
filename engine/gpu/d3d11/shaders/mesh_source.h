@@ -61,6 +61,8 @@ cbuffer Object : register(b1)
     float4 materialMore;         // an eye's iris: its middle in its picture, how wide, how deep; skin's: 1 if its
                                  // metal and roughness map's red says where it is hair, then how deep its three wrinkle areas
     float4 probeLight[6];        // light probes: the light from all round, +x, -x, +y, -y, +z, -z; [0].w 1 if there are
+    float4 probeBox[2];          // light probes in the volume, for each pixel: their low corner, and 1 / their spacing; how
+                                 // many each way, and the brightest; [1].w 0 for none
 };
 
 cbuffer Field : register(b2)
@@ -313,7 +315,8 @@ float shadowAt(float3 place, float facing)
 }
 
 // The shadow of the spotlight that casts them, seen from it.
-float spotShadowAt(float3 place)
+)"
+        R"(float spotShadowAt(float3 place)
 {
     if (shadowMore.y < -0.5)
     {
@@ -321,8 +324,7 @@ float spotShadowAt(float3 place)
     }
     float4 seen = mul(spotShadow, float4(place, 1.0));
     float3 at = seen.xyz / max(seen.w, 0.0001);
-)"
-        R"(    if (seen.w <= 0.0 || any(at < 0.0) || any(at > 1.0))
+    if (seen.w <= 0.0 || any(at < 0.0) || any(at > 1.0))
     {
         return 1.0;
     }
@@ -408,10 +410,31 @@ float3 ambientOf(float3 n)
     return lerp(ambientGround.rgb, ambientSky.rgb, n.y * 0.5 + 0.5);
 }
 
+// One of the six ways' light, at a place among the probes in steps: the volume has six slabs, one a way, each light's
+// square root over the brightest. Kept to the middles of a slab's edge pixels, so that none blends with the next.
+float3 probeSlab(float3 g, float slab)
+{
+    float3 c = volumeImage.SampleLevel(volumeSampler, float3(g.xy / probeBox[1].xy, (g.z + slab * probeBox[1].z) / (6.0 * probeBox[1].z)), 0).rgb;
+    return c * c;
+}
+
+// The light from all round a way at a place: from the probes round that very place, where they are in the volume.
+float3 ambientAt(float3 place, float3 n)
+{
+    float3 light = ambientOf(n);
+    if (probeBox[1].w > 0.0)
+    {
+        float3 g = clamp((place - probeBox[0].xyz) * probeBox[0].w, 0.0, probeBox[1].xyz - 1.0) + 0.5;
+        float3 q = n * n;
+        light = (q.x * probeSlab(g, n.x >= 0.0 ? 0.0 : 1.0) + q.y * probeSlab(g, n.y >= 0.0 ? 2.0 : 3.0) + q.z * probeSlab(g, n.z >= 0.0 ? 4.0 : 5.0)) * probeBox[1].w;
+    }
+    return light;
+}
+
 float3 shade(float3 albedo, float3 normal, float3 place, float shine, float shadow)
 {
     float3 toEye = normalize(eye.xyz - place);
-    float3 light = ambientOf(normal) * rayOpen(place, normal);
+    float3 light = ambientAt(place, normal) * rayOpen(place, normal);
     float facing = saturate(dot(normal, sunDirection.xyz));
     light += sunColor.rgb * (facing * shadow);
     float3 result = albedo * light;
@@ -609,7 +632,8 @@ float3 mapped(float3 normal, float3 place, float2 uv)
 // Which ways its picture runs over a surface, across it and down it, each of length 1.
 void pictureWays(float3 normal, float3 place, float2 uv, out float3 across, out float3 along)
 {
-    float3 dx = ddx(place);
+)"
+        R"(    float3 dx = ddx(place);
     float3 dy = ddy(place);
     float2 tx = ddx(uv);
     float2 ty = ddy(uv);
@@ -637,8 +661,7 @@ float2 irisSeen(float3 normal, float3 place, float2 uv)
 static float3 corneaWay = float3(0.0, 0.0, 1.0);
 
 // How much light an eye's lids let reach it: less away from the iris, least from above.
-)"
-        R"(float lidShade(float2 uv)
+float lidShade(float2 uv)
 {
     float2 d = (uv - materialMore.xy) / materialMore.z;
     d.y *= d.y < 0.0 ? 1.5 : 1.0;
@@ -866,7 +889,8 @@ float3 rayColor(float3 from, float3 way, float rough)
     float facing = max(dot(normal, sunDirection.xyz), 0.0);
     if (facing > 0.0)
     {
-        light += sunColor.rgb * facing * lerp(1.0 - max(sunDirection.w, 0.0), 1.0, rayClear(place + normal * 0.03, place + sunDirection.xyz * rayInfo.w));
+)"
+        R"(        light += sunColor.rgb * facing * lerp(1.0 - max(sunDirection.w, 0.0), 1.0, rayClear(place + normal * 0.03, place + sunDirection.xyz * rayInfo.w));
     }
     [loop] for (int l = 0; l < 16; l++)
     {
@@ -903,8 +927,7 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
         corneaWay = normalize(normal + (across * d.x + along * d.y) * (0.55 * (1.0 - smoothstep(0.9, 1.3, length(d)))));
     }
     // Over all of it, not only where it is hair: how the picture runs is found from neighbouring pixels.
-)"
-        R"(    if (abs(material.w - 4.0) < 0.5 || (abs(material.w - 2.0) < 0.5 && materialMore.x > 0.5))
+    if (abs(material.w - 4.0) < 0.5 || (abs(material.w - 2.0) < 0.5 && materialMore.x > 0.5))
     {
         float3 across;
         pictureWays(normal, place, uv, across, hairWay);
@@ -950,7 +973,7 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
     }
     occluded *= 1.0 - 0.35 * wrinkle;
     occluded *= rayOpen(place, normal);
-    float3 around = ambientOf(normal);
+    float3 around = ambientAt(place, normal);
     float3 mirrored = skyAt(reflect(-toEye, normal), rough);
 #ifdef NX_RAYS
     // What is really there, where it is smooth enough to show it: the rougher, the more only the sky.

@@ -519,9 +519,9 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 }
             }
 
-            Texture createVolume(const u8* pixels, u32 size) override
+            Texture createVolume(const u8* pixels, u32 width, u32 height, u32 depth) override
             {
-                if (pixels == nullptr || size == 0 || size > 256 || (size & (size - 1)) != 0)
+                if (pixels == nullptr || width == 0 || height == 0 || depth == 0 || width > 2048 || height > 2048 || depth > 2048)
                 {
                     return {};
                 }
@@ -529,10 +529,10 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 {
                     TextureSlot t;
                     t.volume = true;
-                    t.fullWidth = t.fullHeight = size;
-                    t.info.width = t.info.height = size;
-                    t.info.bytes = static_cast<size_t>(size) * size * size * 4;
-                    t.texture = volume(pixels, size);
+                    t.fullWidth = t.info.width = width;
+                    t.fullHeight = t.info.height = height;
+                    t.info.bytes = static_cast<size_t>(width) * height * depth * 4;
+                    t.texture = volume(pixels, width, height, depth);
                     const Texture handle = t.texture ? m_textures.add(t) : Texture();
                     if (!handle)
                     {
@@ -2226,7 +2226,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 m_shadowSampler = [m_device newSamplerStateWithDescriptor:compare];
                 // A volume of one white pixel, for draws that have none.
                 const u8 white[4] = { 255, 255, 255, 255 };
-                m_volume = volume(white, 1);
+                m_volume = volume(white, 1, 1, 1);
                 if (m_shadowMap == nil || m_shadowSampler == nil || m_volume == nil)
                 {
                     return false;
@@ -2511,16 +2511,18 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 return [m_device newTextureWithDescriptor:d];
             }
 
-            id<MTLTexture> volume(const u8* pixels, u32 size)
+            id<MTLTexture> volume(const u8* pixels, u32 width, u32 height, u32 depth)
             {
                 MTLTextureDescriptor* d = [[MTLTextureDescriptor new] autorelease];
                 d.textureType = MTLTextureType3D;
                 d.pixelFormat = MTLPixelFormatRGBA8Unorm;
-                d.width = d.height = d.depth = size;
+                d.width = width;
+                d.height = height;
+                d.depth = depth;
                 d.usage = MTLTextureUsageShaderRead;
                 d.storageMode = MTLStorageModePrivate;
                 id<MTLTexture> t = [m_device newTextureWithDescriptor:d];
-                const size_t bytes = static_cast<size_t>(size) * size * size * 4;
+                const size_t bytes = static_cast<size_t>(width) * height * depth * 4;
                 id<MTLBuffer> staging = t ? [m_device newBufferWithBytes:pixels length:bytes options:MTLResourceStorageModeShared] : nil;
                 if (staging == nil)
                 {
@@ -2529,7 +2531,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 }
                 id<MTLCommandBuffer> once = [m_queue commandBuffer];
                 id<MTLBlitCommandEncoder> blit = [once blitCommandEncoder];
-                [blit copyFromBuffer:staging sourceOffset:0 sourceBytesPerRow:size * 4 sourceBytesPerImage:static_cast<size_t>(size) * size * 4 sourceSize:MTLSizeMake(size, size, size)
+                [blit copyFromBuffer:staging sourceOffset:0 sourceBytesPerRow:width * 4 sourceBytesPerImage:static_cast<size_t>(width) * height * 4 sourceSize:MTLSizeMake(width, height, depth)
                            toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
                 [blit endEncoding];
                 [once commit];

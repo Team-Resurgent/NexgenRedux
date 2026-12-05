@@ -2188,6 +2188,17 @@ NX_TEST(lightProbesBlendFoldAndKeep)
         probes.setBuried(p, probes.placeOf(p).y < 0);
     }
     NX_EXPECT(probes.at({ 0, 0, 0 }, six) && fabsf(six[0].r - 1) < 1e-4f);
+    // As a volume: two by two by twelve, the brightest 1; those buried take the light of those above them.
+    {
+        GrowArray<u8> pixels;
+        float most = 0;
+        NX_EXPECT(probes.volume(pixels, most) && pixels.count() == 2 * 2 * 12 * 4 && fabsf(most - 1) < 1e-6f);
+        NX_EXPECT(pixels[0] == 255 && pixels[3] == 255);                  // probe 0, buried, +x
+        NX_EXPECT(pixels[(1 * 2 * 2 * 2 + 0) * 4] == 0);                  // probe 0, -x: its slab, two deep further on
+        NX_EXPECT(pixels[(0 * 2 + 1) * 2 * 4 + 0] == 255);                // probe 2, above it, +x
+        LightProbes none;
+        NX_EXPECT(!none.volume(pixels, most) && most == 0);
+    }
 
     // Each view all one grey: every way that grey. Then white only ahead, +x: +x the most.
     constexpr u32 face = LightProbes::kFace, pitch = face * 6 * 4;

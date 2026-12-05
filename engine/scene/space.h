@@ -544,6 +544,12 @@ namespace nx
         // Off: things are lit by the sky and the ground as before, and the probes are kept.
         void setLightProbesOn(bool on) { m_probesOn = on; }
         bool lightProbesOn() const { return m_probesOn; }
+        // Where the GPU can (on Windows, Linux and macOS), each pixel is lit by the probes round it, not each thing by
+        // those round its middle. Off: each thing, as everywhere else. On at first.
+        void setLightProbesEachPixel(bool on) { m_probesEachPixel = on; }
+        bool lightProbesEachPixel() const { return m_probesEachPixel; }
+        // Whether the last view's pixels were lit so.
+        bool lightProbesByPixel() const { return m_probeVolume && m_probesEachPixel && m_probesOn; }
         // The light all round a place, as things there are lit: false where no probe reaches.
         bool lightAt(const Vec3& place, gpu::Color (&out)[6]) const { return m_probes.at(place, out); }
 
@@ -1259,6 +1265,11 @@ namespace nx
         bool m_probesOn = true, m_baking = false;
         u32 m_bakePass = 0, m_bakeNext = 0;
         gpu::Texture m_bakeTarget;
+        // The probes as a volume, for each pixel; remade when they change.
+        gpu::Texture m_probeVolume;
+        float m_probeMost = 0;
+        bool m_probesEachPixel = true, m_probeVolumeStale = false;
+        void makeProbeVolume(gpu::Device& device);
         u32 m_nudge = 0;
         gpu::Color m_hazeColor = { 1, 1, 1, 1 };
         u32 m_hazeSteps = 24;

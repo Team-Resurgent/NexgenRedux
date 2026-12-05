@@ -1353,11 +1353,14 @@ forgetting them; `forgetLight` forgets them; `lightAt(place, facing)` is the lig
 none, nothing is drawn differently.
 
 Every GPU uses them: Direct3D 11 and 12, Vulkan, Metal and OpenGL, and the 360, by which way each pixel faces; the
-original Xbox has a light from all round and one from above, made from them. They are per thing for now, not per pixel
-across a big one: a long wall is lit as its middle is. Finding them reads back what was drawn, which every GPU can but
-which is slow on the original Xbox (about 40 seconds for a room of 400): games for the Xboxes should ship them found. In
-the **Light Probes** showcase a room is lit by the sun through a window, and by what bounces off its red and green
-walls; Accept turns the probes off and on, and Up finds them again.
+original Xbox has a light from all round and one from above, made from them. On Windows, Linux and macOS each pixel is
+lit by the probes round that very pixel, from a volume made of them that the GPU blends between: a long wall is lit
+along its length, and the floor is redder only near the red wall. On the Xboxes each thing is lit by the probes round
+its middle. `Space::lightProbesEachPixel = false` lights each thing so everywhere, to compare; `lightProbesInPixels`
+says whether pixels are lit by them now. Finding them reads back what was drawn, which every GPU can but which is slow
+on the original Xbox (about 40 seconds for a room of 400): games for the Xboxes should ship them found. In the **Light
+Probes** showcase a room is lit by the sun through a window, and by what bounces off its red and green walls; Accept
+turns the probes off and on, Up finds them again, and Down lights each thing rather than each pixel.
 
 ### Shapes that melt
 

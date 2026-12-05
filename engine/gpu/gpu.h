@@ -308,6 +308,12 @@ namespace nx::gpu
         // sky and ground. Not probed: theirs.
         bool probed = false;
         Color probeLight[6];
+        // And where the GPU can, for each pixel: the probes as volume (in place of one of its own), six slabs deep, one
+        // a way, each light's square root over probeMost; their low corner, 1 / their spacing, and how many each way.
+        // probeMost 0: not.
+        Vec3 probeLow;
+        float probeStep = 0, probeMost = 0;
+        u32 probeAcross[3] = {};
         Texture normalMap, materialMap, emissiveMap, occlusionMap;
         // Where the GPU tessellates: each triangle cut into up to so many pieces an edge, the most nearer than
         // tessNear metres and none from tessFar; rounded between its corners' directions by tessRound (0 to 1); and
@@ -445,7 +451,17 @@ namespace nx::gpu
         virtual Texture createTexture(const TextureData& data) = 0;
         // A cube of pixels, r, g, b, a, size on each side (a power of two), that repeats. Destroyed as a texture. None
         // where there are none.
-        virtual Texture createVolume(const u8* pixels, u32 size) { (void)pixels; (void)size; return {}; }
+        virtual Texture createVolume(const u8* pixels, u32 size)
+        {
+            return size != 0 && (size & (size - 1)) == 0 && size <= 256 ? createVolume(pixels, size, size, size) : Texture{};
+        }
+        // As that, but any size up to 2048 each way, rows of width across, height of them a slice, depth slices. None
+        // where it can't (the Xboxes).
+        virtual Texture createVolume(const u8* pixels, u32 width, u32 height, u32 depth)
+        {
+            (void)pixels; (void)width; (void)height; (void)depth;
+            return {};
+        }
         // A table of what each colour becomes, size on each side (a power of two, up to 64): r, g, b, a, with red
         // changing fastest, then green, then blue; the first is for black and the last for white. Destroyed as a
         // texture. None where colours can't be graded.

@@ -45,6 +45,8 @@ namespace nx::gpu
         float materialMore[4];  // an eye's iris: its middle in its picture, how wide, how deep; skin's: 1 if its metal and
                                 // roughness map's red says where it is hair, then how deep its three areas of wrinkles
         float probeLight[6][4]; // light probes: the light from all round, +x, -x, +y, -y, +z, -z; [0][3] 1 if there are
+        float probeBox[2][4];   // light probes in the volume, for each pixel: their low corner, and 1 / their spacing; how
+                                // many each way, and the brightest; [1][3] 0 for none
     };
 
     struct FieldUniforms
@@ -221,6 +223,10 @@ namespace nx::gpu
         {
             put(u.probeLight[i], d.probeLight[i], i == 0 && d.probed ? 1.0f : 0.0f);
         }
+        const bool volume = d.probed && d.probeMost > 0;
+        put(u.probeBox[0], volume ? d.probeLow : Vec3(), volume ? d.probeStep : 0.0f);
+        put(u.probeBox[1], volume ? Vec3(static_cast<float>(d.probeAcross[0]), static_cast<float>(d.probeAcross[1]), static_cast<float>(d.probeAcross[2])) : Vec3(),
+            volume ? d.probeMost : 0.0f);
     }
 
     inline void fillField(FieldUniforms& u, const Field& f)

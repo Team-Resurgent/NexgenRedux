@@ -755,7 +755,7 @@ float4 effect(float2 uv, float4 color)
         m_cameraUp = { 0, 1, 0 };
         m_seenValid = m_keptValid = false;
         forgetLight();
-        m_probesOn = true;
+        m_probesOn = m_probesEachPixel = true;
     }
 
     void Space::setModel(u32 id, Asset* model)
@@ -2393,6 +2393,18 @@ float4 effect(float2 uv, float4 color)
         if (m_probesOn && m_probes.has() && !(m_baking && m_bakePass == 1))
         {
             draw.probed = m_probes.at(middle, draw.probeLight);
+            // And each pixel by those round it, in the volume, where it hasn't one of its own.
+            if (draw.probed && m_probeVolume && m_probesEachPixel && !draw.volume)
+            {
+                draw.volume = m_probeVolume;
+                draw.probeLow = m_probes.low();
+                draw.probeStep = 1.0f / m_probes.spacing();
+                draw.probeMost = m_probeMost;
+                for (u32 i = 0; i < 3; i++)
+                {
+                    draw.probeAcross[i] = m_probes.across(i);
+                }
+            }
         }
         // The strongest few that reach it: as many as the GPU lights a mesh with.
         const u32 most = m_solids && m_solids->device() ? std::min(m_solids->device()->lightsPerMesh(), gpu::kMeshLights) : 4;
@@ -2693,6 +2705,10 @@ float4 effect(float2 uv, float4 color)
         if (m_bakePass && !m_baking && !canvas.inTarget())
         {
             bakeStep(canvas);
+        }
+        if (m_probeVolumeStale)
+        {
+            makeProbeVolume(device);
         }
         if (w <= 0 || h <= 0)
         {

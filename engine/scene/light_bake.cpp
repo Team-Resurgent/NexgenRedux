@@ -48,7 +48,24 @@ namespace nx
     bool Space::setLightProbes(const std::string& text)
     {
         m_bakePass = 0;
+        m_probeVolumeStale = true;
         return m_probes.read(text);
+    }
+
+    void Space::makeProbeVolume(gpu::Device& device)
+    {
+        m_probeVolumeStale = false;
+        if (m_probeVolume)
+        {
+            device.destroyTexture(m_probeVolume);
+            m_probeVolume = {};
+        }
+        m_probeMost = 0;
+        GrowArray<u8> pixels;
+        if (m_probes.has() && m_probes.across(2) * 6 <= 2048 && m_probes.volume(pixels, m_probeMost))
+        {
+            m_probeVolume = device.createVolume(pixels.begin(), m_probes.across(0), m_probes.across(1), m_probes.across(2) * 6);
+        }
     }
 
     void Space::forgetLight()
@@ -61,6 +78,12 @@ namespace nx
             m_solids->device()->destroyTexture(m_bakeTarget);
         }
         m_bakeTarget = {};
+        if (m_probeVolume && m_solids)
+        {
+            m_solids->device()->destroyTexture(m_probeVolume);
+        }
+        m_probeVolume = {};
+        m_probeVolumeStale = false;
     }
 
     void Space::bakeStep(Canvas& canvas)
@@ -167,6 +190,7 @@ namespace nx
         {
             // A pass done: what it found lights the next, and then the game.
             m_probes.copyFrom(m_probesNext);
+            m_probeVolumeStale = true;
             m_bakeNext = 0;
             m_bakePass = m_bakePass == 1 ? 2 : 0;
         }

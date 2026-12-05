@@ -232,6 +232,95 @@ namespace nx
         }
     }
 
+    bool LightProbes::volume(GrowArray<u8>& pixels, float& most) const
+    {
+        most = 0;
+        if (m_count == 0)
+        {
+            return false;
+        }
+        GrowArray<float> light;
+        GrowArray<u8> known;
+        if (!light.reserve(m_count * 18) || !known.reserve(m_count) || !pixels.reserve(m_count * 24))
+        {
+            return false;
+        }
+        light.resize(m_count * 18);
+        known.resize(m_count);
+        memcpy(light.begin(), m_light.begin(), sizeof(float) * m_count * 18);
+        for (u32 p = 0; p < m_count; p++)
+        {
+            known[p] = m_buried[p] ? 0 : 1;
+        }
+        // Those buried, from the six beside them that have light, a step at a time, until none is left or none changes.
+        const u32 X = m_across[0], Y = m_across[1], Z = m_across[2];
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            for (u32 p = 0; p < m_count; p++)
+            {
+                if (known[p] == 1)
+                {
+                    continue;
+                }
+                const u32 x = p % X, y = p / X % Y, z = p / (X * Y);
+                const u32 beside[6] = { x > 0 ? p - 1 : p, x + 1 < X ? p + 1 : p, y > 0 ? p - X : p, y + 1 < Y ? p + X : p,
+                                        z > 0 ? p - X * Y : p, z + 1 < Z ? p + X * Y : p };
+                float sum[18] = {};
+                u32 count = 0;
+                for (u32 b : beside)
+                {
+                    if (b != p && known[b] == 1)
+                    {
+                        for (u32 k = 0; k < 18; k++)
+                        {
+                            sum[k] += light[b * 18 + k];
+                        }
+                        count++;
+                    }
+                }
+                if (count)
+                {
+                    for (u32 k = 0; k < 18; k++)
+                    {
+                        light[p * 18 + k] = sum[k] / static_cast<float>(count);
+                    }
+                    known[p] = 2;   // known from the next step on, so that each step reaches one further
+                    changed = true;
+                }
+            }
+            for (u32 p = 0; p < m_count; p++)
+            {
+                known[p] = known[p] ? 1 : 0;
+            }
+        }
+        for (u32 k = 0; k < m_count * 18; k++)
+        {
+            most = fmaxf(most, light[k]);
+        }
+        if (!(most > 1e-6f))
+        {
+            most = 0;
+            return false;
+        }
+        pixels.resize(m_count * 24);
+        for (u32 p = 0; p < m_count; p++)
+        {
+            const u32 x = p % X, y = p / X % Y, z = p / (X * Y);
+            for (u32 way = 0; way < 6; way++)
+            {
+                u8* out = &pixels[(((way * Z + z) * Y + y) * X + x) * 4];
+                for (u32 k = 0; k < 3; k++)
+                {
+                    const float v = squareRoot(fmaxf(light[p * 18 + way * 3 + k], 0.0f) / most) * 255.0f + 0.5f;
+                    out[k] = static_cast<u8>(v > 255 ? 255 : v);
+                }
+                out[3] = 255;
+            }
+        }
+        return true;
+    }
+
     std::string LightProbes::text() const
     {
         if (m_count == 0)

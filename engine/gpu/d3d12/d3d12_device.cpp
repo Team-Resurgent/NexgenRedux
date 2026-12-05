@@ -421,19 +421,19 @@ namespace nx::gpu
 
             // --- Textures ---
 
-            Texture createVolume(const u8* pixels, u32 size) override
+            Texture createVolume(const u8* pixels, u32 width, u32 height, u32 depth) override
             {
-                if (pixels == nullptr || size == 0 || size > 256 || (size & (size - 1)) != 0)
+                if (pixels == nullptr || width == 0 || height == 0 || depth == 0 || width > 2048 || height > 2048 || depth > 2048)
                 {
                     return {};
                 }
                 TextureSlot t;
                 t.volume = true;
-                t.fullWidth = t.fullHeight = size;
-                t.info.width = t.info.height = size;
-                t.info.bytes = static_cast<size_t>(size) * size * size * 4;
-                D3D12_RESOURCE_DESC desc = textureDesc(D3D12_RESOURCE_DIMENSION_TEXTURE3D, DXGI_FORMAT_R8G8B8A8_UNORM, size, size, 1);
-                desc.DepthOrArraySize = static_cast<UINT16>(size);
+                t.fullWidth = t.info.width = width;
+                t.fullHeight = t.info.height = height;
+                t.info.bytes = static_cast<size_t>(width) * height * depth * 4;
+                D3D12_RESOURCE_DESC desc = textureDesc(D3D12_RESOURCE_DIMENSION_TEXTURE3D, DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1);
+                desc.DepthOrArraySize = static_cast<UINT16>(depth);
                 const u8* levels[1] = { pixels };
                 if (!makeImage(t.image, desc, D3D12_RESOURCE_STATE_COPY_DEST) || !fill(t.image, levels, 1) || !makeSrv(t))
                 {

@@ -44,6 +44,12 @@ namespace nx
         // the average of what is seen, by how much it faces that way, times scale.
         static void fold(const u8* row, u32 pitch, const Vec3 (&rights)[6], const Vec3 (&ups)[6], const Vec3 (&aheads)[6], float scale, float (&out)[18]);
 
+        // As a volume for each pixel to find its light in: across[0] wide, across[1] high and six slabs of across[2] deep,
+        // one a way, each light's square root over the brightest, most, in r, g and b. Those buried take their
+        // neighbours' light, so that blending between them doesn't darken. False if there are none, or none is lit.
+        bool volume(GrowArray<u8>& pixels, float& most) const;
+        u32 across(u32 axis) const { return m_across[axis]; }
+
         // As JSON text, and back. False, and none, if it isn't theirs.
         std::string text() const;
         bool read(const std::string& text);

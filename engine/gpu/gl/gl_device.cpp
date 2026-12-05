@@ -466,22 +466,22 @@ void main()
                 }
             }
 
-            Texture createVolume(const u8* pixels, u32 size) override
+            Texture createVolume(const u8* pixels, u32 width, u32 height, u32 depth) override
             {
-                if (pixels == nullptr || size == 0 || size > 256 || (size & (size - 1)) != 0)
+                if (pixels == nullptr || width == 0 || height == 0 || depth == 0 || width > 2048 || height > 2048 || depth > 2048)
                 {
                     return {};
                 }
                 TextureSlot t = {};
-                t.info.width = t.info.height = size;
-                t.info.bytes = size * size * size * 4;
+                t.info.width = width;
+                t.info.height = height;
+                t.info.bytes = static_cast<size_t>(width) * height * depth * 4;
                 gl.GenTextures(1, &t.texture);
                 gl.ActiveTexture(GL_TEXTURE2);
                 gl.BindTexture(GL_TEXTURE_3D, t.texture);
                 gl.TexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAX_LEVEL, 0);
                 gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
-                const GLsizei n = static_cast<GLsizei>(size);
-                gl.TexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, n, n, n, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                gl.TexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, static_cast<GLsizei>(width), static_cast<GLsizei>(height), static_cast<GLsizei>(depth), 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
                 gl.ActiveTexture(GL_TEXTURE0);
                 const Texture handle = ok("volume") ? m_textures.add(t) : Texture();
                 if (!handle)

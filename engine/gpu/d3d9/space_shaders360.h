@@ -122,8 +122,45 @@ float4 occludePs(float2 at : TEXCOORD0) : COLOR0
     return float4(color * (sum / weight), 1.0);
 }
 
+// Wet ground: a number from 0 to 1 that changes smoothly over the world, for where puddles lie.
+float wetHash(float2 p)
+{
+    return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+
+float wetNoise(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(wetHash(i), wetHash(i + float2(1.0, 0.0)), f.x), lerp(wetHash(i + float2(0.0, 1.0)), wetHash(i + float2(1.0, 1.0)), f.x), f.y);
+}
+
+// Rings spreading from where drops fall, one in each square at a time: which way they tip the water, across x and z.
+float2 ripplesAt(float2 g, float seconds)
+{
+    float2 tip = float2(0.0, 0.0);
+    [unroll] for (int k = 0; k < 2; k++)
+    {
+        float fk = float(k);
+        float2 q = g * 3.0 + float2(fk * 0.5, fk * 0.37);
+        float2 cell = floor(q);
+        float seed = wetHash(cell + fk * 17.0);
+        float2 middle = cell + 0.25 + float2(seed, wetHash(cell + 7.3)) * 0.5;
+        float phase = frac(seconds * 0.9 + seed);
+        float2 d = q - middle;
+        float r = length(d);
+        float ring = r - phase * 0.45;
+        float wave = sin(ring * 50.0) * saturate(1.0 - abs(ring) * 14.0) * (1.0 - phase);
+        tip += r > 0.001 ? d / r * wave : float2(0.0, 0.0);
+    }
+    return tip;
+}
+
 // Reflections in what faces up: the reflected ray walked through how far things are until it goes behind something.
-// values[0]: strength.
+// values[0]: strength, the sky where nothing is found (0 to 1), puddles (0 for all of what faces up alike), rain;
+// values[1]: the sky's top, and metres across a puddle; values[2]: its horizon, and seconds; values[3]: where the eye is
+// in the world; values[4], [5], [6]: its right, up and ahead.
 float4 reflectPs(float2 at : TEXCOORD0) : COLOR0
 {
     float2 local = localOf(at);
@@ -139,6 +176,28 @@ float4 reflectPs(float2 at : TEXCOORD0) : COLOR0
     if (faces <= 0.0)
     {
         return float4(color, 1.0);
+    }
+    // Puddles where the ground is lower, darker and as still as a mirror; damp between them, and darker.
+    float strength = values[0].x;
+    float wet = 1.0;
+    float mirror = 0.0;
+    if (values[0].z > 0.0)
+    {
+        float3 world = values[3].xyz + values[4].xyz * p.x + values[5].xyz * p.y + values[6].xyz * p.z;
+        float2 g = world.xz / max(values[1].w, 0.01);
+        float lay = wetNoise(g) * 0.65 + wetNoise(g * 2.3 + 5.1) * 0.35;
+        float edge = 1.0 - values[0].z;
+        float puddle = smoothstep(edge - 0.04, edge + 0.04, lay);
+        wet = lerp(0.35, 1.0, puddle);
+        mirror = puddle;
+        color *= 1.0 - faces * (0.15 + 0.15 * puddle);
+        if (values[0].w > 0.0)
+        {
+            // Fading further off, where the rings would be finer than a pixel.
+            float2 tip = ripplesAt(world.xz, values[2].w) * values[0].w * 0.4 * puddle * saturate(1.4 - away / 6.0);
+            float3 tipWorld = float3(tip.x, 0.0, tip.y);
+            n = normalize(n + float3(dot(values[4].xyz, tipWorld), dot(values[5].xyz, tipWorld), dot(values[6].xyz, tipWorld)));
+        }
     }
     float3 view = normalize(p);
     float3 ray = reflect(view, n);
@@ -186,9 +245,13 @@ float4 reflectPs(float2 at : TEXCOORD0) : COLOR0
         float2 edge = min(hit, 1.0 - hit);
         found = saturate(min(edge.x, edge.y) * 8.0) * (1.0 - steps / 28.0);
     }
-    float fresnel = lerp(0.3, 1.0, pow(1.0 - saturate(dot(-view, n)), 3.0));
+    float fresnel = lerp(0.3 + 0.55 * mirror, 1.0, pow(1.0 - saturate(dot(-view, n)), 3.0));
     float3 seen = readImage(fullOf(hit)).rgb;
-    return float4(lerp(color, seen, saturate(values[0].x * faces * found * fresnel)), 1.0);
+    // Where nothing was found, the sky, as the ray goes up toward its top.
+    float3 sky = lerp(values[2].rgb, values[1].rgb, saturate(dot(ray, effectUp.xyz)));
+    seen = lerp(seen, lerp(sky, seen, found), values[0].y);
+    found = lerp(found, 1.0, values[0].y);
+    return float4(lerp(color, seen, saturate(strength * wet * faces * found * fresnel)), 1.0);
 }
 
 // Depth of field: nearer or further than the focus, a disc of the colours around, as big as each is out of focus; the

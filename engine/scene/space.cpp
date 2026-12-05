@@ -200,7 +200,8 @@ float4 effect(float2 uv, float4 color)
     // within the colours around it now so that what moved leaves no ghost. Or, the second time, each pixel blurred along
     // the way it moved across the screen since last frame. values[0..3]: what turns a point as the camera sees it (right,
     // up, away) into where the last frame's camera saw it; values[4]: what to do (0 smooth, 1 blur), how much of last
-    // frame is kept, the blur, and whether there is a last frame; values[5].xy: this frame's nudge.
+    // frame is kept, the blur, and whether there is a last frame; values[5].xy: this frame's nudge, z how many things moved
+    // by themselves; values[6].x: the metres their nearness is of.
     const char kTemporal[] = R"(
 float2 seenBefore(float2 uv)
 {
@@ -211,6 +212,51 @@ float2 seenBefore(float2 uv)
     float w = max(was.w, 0.001);
     float2 then = float2(0.5 + 0.5 * was.x / w, 0.5 - 0.5 * was.y / w);
     return was.w > 0.001 ? then : float2(-1.0, -1.0);
+}
+
+// What moved by itself, values[5].z of them in extra2, four pixels each along it: where its middle is as the camera
+// sees it (right, up and away), how far round it reaches across and up (all of values[6].x metres), and how far it moved
+// across the screen. A pixel whose place is in one, an upright ball stretched so, moved as it did; any other as the
+// camera moved.
+float moverWord(float2 t)
+{
+    return (floor(t.x * 255.0 + 0.5) * 256.0 + floor(t.y * 255.0 + 0.5)) / 65535.0;
+}
+
+float2 movedFrom(float2 uv)
+{
+    float2 before = seenBefore(uv);
+    if (values[5].z < 0.5)
+    {
+        return before;
+    }
+    float away = depthAt(uv);
+    float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    float3 p = float3(ndc.x / effectScene.x, ndc.y / effectScene.y, 1.0) * away;
+    bool found = false;
+    for (int i = 0; i < 16; i++)
+    {
+        float fi = float(i);
+        if (!found && fi < values[5].z)
+        {
+            float4 a = extra2(float2((fi * 4.0 + 0.5) / 64.0, 0.5));
+            float4 b = extra2(float2((fi * 4.0 + 1.5) / 64.0, 0.5));
+            float4 c = extra2(float2((fi * 4.0 + 2.5) / 64.0, 0.5));
+            float4 d = extra2(float2((fi * 4.0 + 3.5) / 64.0, 0.5));
+            float3 middle = float3(moverWord(a.xy) * 2.0 - 1.0, moverWord(a.zw) * 2.0 - 1.0, moverWord(b.xy)) * values[6].x;
+            float across = max(moverWord(b.zw) * values[6].x, 0.001);
+            float high = max(moverWord(d.xy) * values[6].x, 0.001);
+            float3 off = p - middle;
+            float up = dot(off, upward);
+            float3 level = off - upward * up;
+            if (dot(level, level) / (across * across) + up * up / (high * high) < 1.0)
+            {
+                found = true;
+                before = uv - (float2(moverWord(c.xy), moverWord(c.zw)) - 0.5) * 0.5;
+            }
+        }
+    }
+    return before;
 }
 
 float4 effect(float2 uv, float4 color)
@@ -247,7 +293,7 @@ float4 effect(float2 uv, float4 color)
             }
         }
         // Moved as the nearest thing about it moved, so that edges keep with what is in front.
-        float2 before = seenBefore(from);
+        float2 before = movedFrom(from);
         float2 then = uv + before - from;
         if (values[4].w > 0.5 && before.x > -0.5 && then.x >= 0.0 && then.y >= 0.0 && then.x <= 1.0 && then.y <= 1.0)
         {
@@ -261,7 +307,7 @@ float4 effect(float2 uv, float4 color)
     }
     else
     {
-        float2 before = seenBefore(uv);
+        float2 before = movedFrom(uv);
         if (values[4].w > 0.5 && before.x > -0.5)
         {
             float2 motion = (uv - before) * values[4].z;
@@ -312,6 +358,26 @@ float4 effect(float2 uv, float4 color)
         return m_history;
     }
 
+    gpu::Texture SolidMeshes::movers(const u8* rgba)
+    {
+        if (!m_moversTried && m_device)
+        {
+            m_moversTried = true;
+            gpu::TextureData data;
+            data.width = data.fullWidth = kMovers * 4;
+            data.height = data.fullHeight = 1;
+            data.pixels = rgba;
+            data.dynamic = true;
+            m_movers = m_device->createTexture(data);
+            return m_movers;
+        }
+        if (m_movers && !m_device->updateTexture(m_movers, rgba))
+        {
+            return {};
+        }
+        return m_movers;
+    }
+
     gpu::Effect SolidMeshes::fxaa()
     {
         if (!m_fxaaTried && m_device)
@@ -345,6 +411,12 @@ float4 effect(float2 uv, float4 color)
             m_device->destroyTexture(m_history);
         }
         m_history = {};
+        if (m_movers)
+        {
+            m_device->destroyTexture(m_movers);
+        }
+        m_movers = {};
+        m_moversTried = false;
         m_historyWidth = m_historyHeight = 0;
         m_keepFailed = false;
         for (auto& solid : m_meshes)
@@ -677,6 +749,8 @@ float4 effect(float2 uv, float4 color)
         m_fields.clear(device);
         m_haze = 0;
         m_motionBlur = 0;
+        m_objectMotion = false;
+        m_wasAt.clear();
         m_cameraUp = { 0, 1, 0 };
         m_seenValid = m_keptValid = false;
     }
@@ -1844,6 +1918,147 @@ float4 effect(float2 uv, float4 color)
         return m_lastView.eye + m_lastView.right * x + m_lastView.up * y - m_lastView.forward * m_far;
     }
 
+    // Where a point is on the screen, 0 to 1 down from the top, and how far ahead of the camera; false if behind it.
+    namespace
+    {
+        bool onScreen(const Mat4& seen, const Vec3& p, float& u, float& v, float& w)
+        {
+            const float* m = seen.m;
+            const float x = m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12];
+            const float y = m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13];
+            w = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15];
+            if (w < 0.01f)
+            {
+                return false;
+            }
+            u = 0.5f + 0.5f * x / w;
+            v = 0.5f - 0.5f * y / w;
+            return true;
+        }
+    }
+
+    // What moved by itself since last frame and is on the screen, the kMovers that show it most, written into the
+    // movers picture: their middles as the camera sees them and how far round they reach, of range metres, and how far
+    // they moved across the screen. How many; none where the picture can't be written.
+    u32 Space::moversFor(const Mat4& seen, const gpu::View& view, gpu::Texture& texture, float& range)
+    {
+        struct One
+        {
+            Vec3 middle;      // right, up and away from the camera
+            float across, high, du, dv, weight;
+        };
+        One found[kMovers];
+        u32 count = 0;
+        const u32 n = m_appearances.count();
+        if (!m_wasAt.reserve(n))
+        {
+            return 0;
+        }
+        while (m_wasAt.count() < n)
+        {
+            m_wasAt.push({ kNone, {} });
+        }
+        const float height = view.projection.m[5] * 0.5f;   // of a metre a metre away, as high as the screen is
+        const Vec3 right = view.right.normalized(), up = view.up.normalized(), ahead = view.forward.normalized();
+        for (u32 i = 0; i < n; i++)
+        {
+            const Appearance& a = m_appearances[i];
+            WasAt& was = m_wasAt[i];
+            const World::Entity& e = m_world.m_entities[a.owner];
+            if (!e.live || e.parts3[0] == kNone)
+            {
+                was.owner = kNone;
+                continue;
+            }
+            // An upright ball round it: from its box as it is placed, where it has one, or round all of it.
+            const Mat4& world = m_spatials[e.parts3[0]].world;
+            Vec3 middle;
+            float radius, across, high;
+            boundsOf(a, world, middle, radius);
+            across = high = radius;
+            if (a.copies == nullptr || a.copies->each.count() == 0)
+            {
+                Vec3 low(-0.5f, -0.5f, -0.5f), top(0.5f, 0.5f, 0.5f);
+                const bool boxed = (a.model && a.model->model) || (!a.model && !a.custom);
+                if (a.model && a.model->model)
+                {
+                    low = a.model->model->low;
+                    top = a.model->model->high;
+                }
+                if (boxed)
+                {
+                    const Vec3 half = (top - low) * 0.5f;
+                    middle = world.transformPoint((low + top) * 0.5f);
+                    float reach[3];
+                    for (u32 k = 0; k < 3; k++)
+                    {
+                        reach[k] = fabsf(world.m[k]) * half.x + fabsf(world.m[4 + k]) * half.y + fabsf(world.m[8 + k]) * half.z;
+                    }
+                    across = fmaxf(reach[0], reach[2]) * 1.15f;
+                    high = reach[1] * 1.15f;
+                    radius = fmaxf(across, high);
+                }
+            }
+            const bool same = was.owner == a.owner;
+            const Vec3 then = was.middle;
+            was = { a.owner, middle };
+            const Vec3 moved = middle - then;
+            float u, v, w, u0, v0, w0;
+            if (!same || moved.dot(moved) < 1e-8f || radius <= 0 || !onScreen(seen, middle, u, v, w) || !onScreen(m_seenBefore, then, u0, v0, w0))
+            {
+                continue;
+            }
+            const float reach = radius * height / w;
+            const float du = u - u0, dv = v - v0;
+            if (u + reach < 0 || u - reach > 1 || v + reach < 0 || v - reach > 1 || du * du + dv * dv < 1e-8f)
+            {
+                continue;
+            }
+            const Vec3 from = middle - view.eye;
+            const One one = { { from.dot(right), from.dot(up), from.dot(ahead) }, across, high, du, dv, reach * sqrtf(du * du + dv * dv) };
+            if (count < kMovers)
+            {
+                found[count++] = one;
+                continue;
+            }
+            u32 least = 0;
+            for (u32 k = 1; k < kMovers; k++)
+            {
+                least = found[k].weight < found[least].weight ? k : least;
+            }
+            if (one.weight > found[least].weight)
+            {
+                found[least] = one;
+            }
+        }
+        range = 1;
+        for (u32 k = 0; k < count; k++)
+        {
+            const Vec3& m = found[k].middle;
+            range = fmaxf(range, fmaxf(fmaxf(fabsf(m.x), fabsf(m.y)), fmaxf(m.z, fmaxf(found[k].across, found[k].high))));
+        }
+        u8 rgba[kMovers * 4 * 4] = {};
+        const auto word = [](float x) { return static_cast<u32>(fminf(fmaxf(x, 0.0f), 1.0f) * 65535 + 0.5f); };
+        const auto put = [&](u32 texel, float first, float second)
+        {
+            const u32 a = word(first), b = word(second);
+            rgba[texel * 4] = static_cast<u8>(a >> 8);
+            rgba[texel * 4 + 1] = static_cast<u8>(a & 255);
+            rgba[texel * 4 + 2] = static_cast<u8>(b >> 8);
+            rgba[texel * 4 + 3] = static_cast<u8>(b & 255);
+        };
+        for (u32 k = 0; k < count; k++)
+        {
+            const One& o = found[k];
+            put(k * 4, o.middle.x / range * 0.5f + 0.5f, o.middle.y / range * 0.5f + 0.5f);
+            put(k * 4 + 1, o.middle.z / range, o.across / range);
+            put(k * 4 + 2, o.du * 2 + 0.5f, o.dv * 2 + 0.5f);
+            put(k * 4 + 3, o.high / range, 0);
+        }
+        texture = m_solids->movers(rgba);
+        return texture ? count : 0;
+    }
+
     void Space::boundsOf(const Appearance& a, const Mat4& world, Vec3& middle, float& radius) const
     {
         Copies* c = a.copies;
@@ -2961,6 +3176,16 @@ float4 effect(float2 uv, float4 color)
         }
         if (m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0)
         {
+            // Puddles stay where they are in the world as the camera moves, and the sky is the view's.
+            const Vec3 right = view.right.normalized(), up = view.up.normalized(), ahead = view.forward.normalized();
+            const float axes[4][3] = { { view.eye.x, view.eye.y, view.eye.z }, { right.x, right.y, right.z }, { up.x, up.y, up.z }, { ahead.x, ahead.y, ahead.z } };
+            memcpy(m_look.eye, axes[0], sizeof(m_look.eye));
+            memcpy(m_look.right, axes[1], sizeof(m_look.right));
+            memcpy(m_look.up, axes[2], sizeof(m_look.up));
+            memcpy(m_look.ahead, axes[3], sizeof(m_look.ahead));
+            m_look.skyTop = view.skyTop;
+            m_look.skyHorizon = view.skyHorizon;
+            m_look.time = m_time;
             device.spaceLook(m_look, view.area);
         }
         m_planet.drawAir(device, view, m_time, view.area);
@@ -2971,6 +3196,15 @@ float4 effect(float2 uv, float4 color)
         // What turns a point as the camera sees it now into where the last frame's camera saw it.
         float values[gpu::kEffectValues] = {};
         const gpu::Effect effect = m_solids->temporal();
+        gpu::Texture movers;
+        if ((overTime || blurs) && m_objectMotion && m_seenValid)
+        {
+            values[22] = static_cast<float>(moversFor(seen, view, movers, values[24]));
+        }
+        else
+        {
+            m_wasAt.clear();
+        }
         if (overTime || blurs)
         {
             Mat4 then = m_seenBefore * view.view.inverse();
@@ -2996,7 +3230,7 @@ float4 effect(float2 uv, float4 color)
             bool fresh = false;
             const gpu::Texture history = m_solids->history(static_cast<u32>(view.area.width), static_cast<u32>(view.area.height), fresh);
             values[19] = m_seenValid && m_keptValid && !fresh ? 1.0f : 0.0f;
-            device.setEffectTextures(effect, history, {});
+            device.setEffectTextures(effect, history, movers);
             device.applyEffect(effect, values, 0, view.area);
             m_keptValid = device.keepPicture(history);
             if (!m_keptValid)
@@ -3013,6 +3247,7 @@ float4 effect(float2 uv, float4 color)
         {
             values[16] = 1;
             values[19] = m_seenValid ? 1.0f : 0.0f;
+            device.setEffectTextures(effect, {}, movers);
             device.applyEffect(effect, values, 0, view.area);
         }
         if (whole)

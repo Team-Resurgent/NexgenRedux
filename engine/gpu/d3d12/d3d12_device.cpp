@@ -1595,7 +1595,8 @@ namespace nx::gpu
                 }
                 if (look.reflections > 0)
                 {
-                    const float values[kEffectValues] = { look.reflections };
+                    float values[kEffectValues];
+                    look.reflectValues(values);
                     run(shaders12::reflectPs, sizeof(shaders12::reflectPs), values, nullptr);
                 }
                 if (look.focus > 0 && look.focusBlur > 0)

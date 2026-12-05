@@ -1370,7 +1370,8 @@ void main()
                 }
                 if (look.reflections > 0)
                 {
-                    const float values[kEffectValues] = { look.reflections };
+                    float values[kEffectValues];
+                    look.reflectValues(values);
                     run(2, values, 0);
                 }
                 if (look.focus > 0 && look.focusBlur > 0)

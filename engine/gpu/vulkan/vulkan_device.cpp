@@ -1001,7 +1001,8 @@ namespace nx::gpu
                 }
                 if (look.reflections > 0)
                 {
-                    const float values[kEffectValues] = { look.reflections };
+                    float values[kEffectValues];
+                    look.reflectValues(values);
                     run(Pass::Reflect, values, nullptr);
                 }
                 if (look.focus > 0 && look.focusBlur > 0)

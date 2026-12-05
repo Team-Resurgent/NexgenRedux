@@ -706,6 +706,8 @@ namespace nx
         void spaceSetHazeSteps(u32 v) { space().setHazeSteps(v); }
         float spaceHazeReach() { return space().hazeReach(); }
         float spaceMotionBlur() { return space().motionBlur(); }
+        bool spaceObjectMotion() { return space().objectMotion(); }
+        void spaceSetObjectMotion(bool on) { space().setObjectMotion(on); }
         void spacePlanet(u32 seed, float radius, float height, float sea) { space().makePlanet(seed, radius, height, sea); }
         void spaceClearPlanet() { space().clearPlanet(); }
         bool spaceHasPlanet() { return space().planet().has(); }
@@ -1000,7 +1002,18 @@ namespace nx
             space().look().occlusion = clampFloat(strength, 0, 1);
             space().look().occlusionRadius = radius > 0.05f ? radius : 0.05f;
         }
-        void spaceReflections(float strength) { space().look().reflections = clampFloat(strength, 0, 1); }
+        void spaceReflections(float strength, float sky)
+        {
+            space().look().reflections = clampFloat(strength, 0, 1);
+            space().look().reflectSky = clampFloat(sky, 0, 1);
+        }
+        void spacePuddles(float cover, float size, float rain)
+        {
+            gpu::SpaceLook& l = space().look();
+            l.puddles = clampFloat(cover, 0, 1);
+            l.puddleSize = size > 0.1f ? size : 0.1f;
+            l.rain = clampFloat(rain, 0, 1);
+        }
         void spaceFocus(float distance, float depth, float blur, float falloff, float bokeh)
         {
             gpu::SpaceLook& l = space().look();
@@ -1389,7 +1402,8 @@ namespace nx
         b.function("void ambient(const Color &in sky, const Color &in ground)", NX_FN(spaceAmbient), "Light from everywhere: on what faces up, and on what faces down.");
         b.function("void sky(const Color &in top, const Color &in horizon)", NX_FN(spaceSky), "Draws a sky, with the sun in it. Without one, what is on the canvas already is behind.");
         b.function("void occlusion(float strength = 1, float radius = 0.6)", NX_FN(spaceOcclusion), "Darkens corners, creases and what is under things, as light reaches them less: ambient occlusion, from how far away each pixel is, within so many metres. 0 for none. Where `depthEffects`.");
-        b.function("void reflections(float strength = 0.6)", NX_FN(spaceReflections), "Shows what is around in what faces up, wet floors and still water, where it is on the screen: screen-space reflections. 0 for none. Where `depthEffects`.");
+        b.function("void reflections(float strength = 0.6, float sky = 0)", NX_FN(spaceReflections), "Shows what is around in what faces up, wet floors and still water, where it is on the screen: screen-space reflections. 0 for none. sky, 0 to 1, shows the sky's colours where what would be reflected isn't on the screen. Where `depthEffects`.");
+        b.function("void puddles(float cover, float size = 3, float rain = 0)", NX_FN(spacePuddles), "With reflections: what faces up is wet, darker and reflecting a little, with puddles lying over cover of it (0 to 1; 0, the default, reflects all of it alike), about size metres across, that reflect as mirrors; rain, 0 to 1, rings spreading on them as drops fall.");
         b.function("void focus(float distance, float depth = 1, float blur = 10, float falloff = 6, float bokeh = 1)", NX_FN(spaceFocus), "Depth of field: sharp at so many metres and depth either side, blurred further from it, most so falloff metres on, by blur pixels across (at 720 high); the brightest spread into round bokeh, by bokeh. A distance of 0 for none. Where `depthEffects`.");
         b.function("void autoExposure(float brightness = 0.4, float range = 2.5, float speed = 2)", NX_FN(spaceExposure), "Makes the view brighter or darker, gradually, toward an average brightness (0 to 1), by as much as range times either way, as eyes adjust going in and out of the dark. 0 for none. Where `depthEffects`.");
         b.function("bool get_showShapes() property", NX_FN(spaceShowShapes), "Whether colliders are drawn.");
@@ -1437,6 +1451,8 @@ namespace nx
         b.function("uint get_planetWaiting() property", NX_FN(spacePlanetWaiting), "How many are being made.");
         b.function("float get_motionBlur() property", NX_FN(spaceMotionBlur), "How much everything is blurred along the way it moves across the screen as the camera moves: 1 as far as it moved in a frame, 0 (as at first) not at all, up to 4. Where the GPU sees depth, for a view of the whole screen in perspective; not with AntialiasMsaa.");
         b.function("void set_motionBlur(float) property", NX_FN(spaceSetMotionBlur), "Sets it.");
+        b.function("bool get_objectMotion() property", NX_FN(spaceObjectMotion), "Whether AntialiasTaa and motionBlur follow what moves by itself as well as the camera: a car, a ball, someone walking, each as it moves as a whole, up to 16 on the screen at once, those that show it most. Off at first.");
+        b.function("void set_objectMotion(bool) property", NX_FN(spaceSetObjectMotion), "Sets it.");
         b.function("void grass(Model@+ tuft, float perSquareMetre = 3, float distance = 30)", NX_FN(spaceGrass), "Grows tufts of a model over the land near the camera, where it is green, flat enough and dry, coloured as the land is there; they bend in the wind. null for none.");
         b.function("bool navigate(const Vec3 &in middle, float size, float cell = 1, float climb = 0.6f, uint groups = 0xFFFD)", NX_FN(spaceNavigate), "Works out where things can walk, in squares over a part of the world as it is now: what is under each square, of the groups given (all but group 1, those that walk, unless told otherwise), not too steep and not under water; a step from one to the next no higher than a climb. Up to 256 squares a side. Again if the world changes.");
         b.function("bool path(const Vec3 &in from, const Vec3 &in to, array<Vec3>@+ way)", NX_FN(spacePath), "The way from one place to another, round what is in the way, made as straight as it can be: the places to go through, the first where it starts. False if the end can't be reached, and then the way as near to it as can be got.");

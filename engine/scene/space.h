@@ -59,6 +59,9 @@ namespace nx
         // A picture as big as the screen, for what it showed last frame; made again when the screen's size changes, and
         // then fresh. None where there are none.
         gpu::Texture history(u32 width, u32 height, bool& fresh);
+        // A small picture of what moved by itself this frame, kMovers across and four down, written each frame; none
+        // where pictures can't be written over.
+        gpu::Texture movers(const u8* rgba);
         // When the screen can't be kept, it isn't tried again.
         bool keepFailed() const { return m_keepFailed; }
         void setKeepFailed() { m_keepFailed = true; }
@@ -67,7 +70,8 @@ namespace nx
         Antialias m_antialias = Antialias::Off;
         gpu::Effect m_fxaa, m_temporal;
         bool m_fxaaTried = false, m_temporalTried = false, m_keepFailed = false;
-        gpu::Texture m_history;
+        gpu::Texture m_history, m_movers;
+        bool m_moversTried = false;
         u32 m_historyWidth = 0, m_historyHeight = 0;
         gpu::Device* m_device = nullptr;
         bool m_made = false;
@@ -181,6 +185,8 @@ namespace nx
 
     struct Moves;
     struct SoftBody;
+    // Things moving by themselves that smoothing over time and motion blur follow at once.
+    inline constexpr u32 kMovers = 16;
     namespace touch
     {
         struct Touchable;
@@ -578,6 +584,10 @@ namespace nx
         // Everything blurred along the way it moves across the screen as the camera moves: 1 as much as it moved in a
         // frame, 0 (as at first) not at all. Where the GPU sees depth, for a view of the whole screen.
         void setMotionBlur(float amount) { m_motionBlur = amount < 0 ? 0 : amount > 4 ? 4 : amount; }
+        // Whether smoothing over time and motion blur follow what moves by itself, as well as the camera: up to
+        // kMovers things on the screen at once, each as it moved as a whole.
+        void setObjectMotion(bool on) { m_objectMotion = on; }
+        bool objectMotion() const { return m_objectMotion; }
         float motionBlur() const { return m_motionBlur; }
         // Only edges, to see how things are made.
         // Tufts of a model over the land near the camera, where it is green: so many to a square metre, out to a
@@ -1207,6 +1217,15 @@ namespace nx
         // Over time: how the last frame saw the world (unnudged), whether that is known and the screen was kept, and
         // which nudge is next.
         float m_motionBlur = 0;
+        bool m_objectMotion = false;
+        // Where each appearance's middle was last frame, by its index, for what moves by itself.
+        struct WasAt
+        {
+            u32 owner;
+            Vec3 middle;
+        };
+        GrowArray<WasAt> m_wasAt;
+        u32 moversFor(const Mat4& seen, const gpu::View& view, gpu::Texture& texture, float& range);
         Mat4 m_seenBefore;
         bool m_seenValid = false, m_keptValid = false;
         u32 m_nudge = 0;

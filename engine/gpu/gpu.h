@@ -382,6 +382,25 @@ namespace nx::gpu
         float exposure = 0;           // brightness that auto exposure aims for, 0 to 1; 0 for none
         float exposureRange = 2.5f;   // as much brighter or darker as it may make it
         float exposureAdapt = 0.05f;  // of the way there this frame
+        // With reflections: the sky where nothing on the screen is found, 0 to 1, its top and horizon; puddles over
+        // what faces up (0 for all of it alike, 1 for all puddle), so many metres across, and rain rippling them.
+        float reflectSky = 0;
+        Color skyTop = { 0.25f, 0.5f, 0.9f, 1 }, skyHorizon = { 0.75f, 0.85f, 0.95f, 1 };
+        float puddles = 0, puddleSize = 3, rain = 0, time = 0;
+        // Where the eye is in the world and its right, up and ahead, for where puddles are.
+        float eye[3] = {}, right[3] = { 1, 0, 0 }, up[3] = { 0, 1, 0 }, ahead[3] = { 0, 0, 1 };
+
+        // What reflectPs is given.
+        void reflectValues(float (&values)[kEffectValues]) const
+        {
+            const float all[28] = { reflections, reflectSky, puddles, rain, skyTop.r, skyTop.g, skyTop.b, puddleSize, skyHorizon.r, skyHorizon.g,
+                                    skyHorizon.b, time, eye[0], eye[1], eye[2], 0, right[0], right[1], right[2], 0, up[0], up[1], up[2], 0,
+                                    ahead[0], ahead[1], ahead[2], 0 };
+            for (u32 i = 0; i < kEffectValues; i++)
+            {
+                values[i] = i < 28 ? all[i] : 0;
+            }
+        }
     };
 
     // Vertices that stream() can take in one frame.

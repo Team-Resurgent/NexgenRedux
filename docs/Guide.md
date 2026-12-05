@@ -1520,6 +1520,18 @@ Each takes 0 for none. Reflections show only what is on the screen and in what f
 more it is blurred, and the brightest spread into round bokeh. The Lens demo has them all, god rays and decals too, behind a frosted
 panel.
 
+For a wet street, reflections can show the sky where what would be reflected isn't on the screen, and puddles:
+
+```cpp
+Space::reflections(0.8f, 1);        // and the sky's colours where nothing on the screen is found
+Space::puddles(0.45f, 2.5f, 1);     // puddles over 45% of the ground, 2.5 metres across, rain on them
+```
+
+With `puddles`, what faces up is damp, darker and reflecting a little, and puddles lie over `cover` of it, from 0 to 1,
+staying where they are in the world as the camera moves; they are darker still and reflect as mirrors. `rain`, from 0 to
+1, spreads rings on them where drops fall. `puddles(0)`, as at first, reflects all of what faces up alike. The **Wet
+street** showcase goes from dry to reflections, the sky in them, puddles and rain.
+
 ### Decals
 
 ```cpp
@@ -2192,14 +2204,21 @@ as by FXAA instead, and so is every view where the GPU can't. `AntialiasTaa` smo
 a different part of a pixel, and each pixel takes in what was at the same place in the world last frame, found from how
 far away it is and where the camera was, kept within the colours around it now so that what moves leaves little ghost. It
 is as clean as MSAA, works with every look, and is what wires, fences and painted lines need to stop crawling as the camera
-moves; what moves by itself is a little soft. It is for a view of the whole screen in perspective, on Windows, Linux,
+moves; what moves by itself is a little soft, unless `objectMotion` is on. It is for a view of the whole screen in perspective, on Windows, Linux,
 macOS and the Xbox 360; other views, and GPUs that can't, are smoothed as by FXAA. Text and the interface stay sharp
 whichever it is.
 
 `Space::motionBlur` blurs everything along the way it moves across the screen as the camera moves: 1 as far as it moved
 in a frame, 0 (as at first) not at all, up to 4. It needs what TAA needs, but not TAA itself, and isn't there with MSAA;
-it is gone when the screen changes. The **Smooth** showcase is a yard of fences, wires and a lattice tower, gone round
-with each of them in turn.
+it is gone when the screen changes.
+
+`Space::objectMotion = true` has both follow what moves by itself as well as the camera: a car, a ball, someone walking.
+Up to 16 things on the screen that moved since last frame, those that show it most, are each taken as an upright ball
+stretched round their box, as they are placed; a pixel whose place is inside one moved across the screen as its middle
+did. TAA takes in where such a pixel was, so what moves stays sharp, and motion blur blurs it along its way while what
+stands still stays sharp. A thing is followed as it moves as a whole, not its turning or its parts, and the blur stays
+within its own outline. Off at first, and gone when the screen changes. The **Smooth** showcase is a yard of fences,
+wires and a lattice tower, gone round with each of them in turn, and a ball rolling quickly past with the camera still.
 
 The engine remembers the window as the player left it, as any program does: its size and place, whether it was maximised or
 full-screen, and vsync. It opens so next time; a game that sets them as it starts sets them over that. Runs that are to be

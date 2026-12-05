@@ -379,10 +379,20 @@ jobs:
         cmake --preset android
         cmake --build --preset android --parallel 4 --target showcase
 
+    # Signed with the same key each time when the repository has one (its ANDROID_KEYSTORE secret, base64; store and
+    # key password "android", alias androiddebugkey), so a new package installs over the one before and keeps its
+    # saves; else with a key made for this build, which can't.
     - name: Package
+      env:
+        ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
       run: |
         mkdir -p dist
-        python3 engine/tools/make_apk.py engine/build/android/libnexgen.so NexgenRedux-Media/media dist/Nexgen-android-arm64.apk
+        key=()
+        if [ -n "$ANDROID_KEYSTORE" ]; then
+          echo "$ANDROID_KEYSTORE" | base64 -d > "$RUNNER_TEMP/nexgen.keystore"
+          key=(--keystore "$RUNNER_TEMP/nexgen.keystore")
+        fi
+        python3 engine/tools/make_apk.py engine/build/android/libnexgen.so NexgenRedux-Media/media dist/Nexgen-android-arm64.apk "${key[@]}"
         test "$(python3 -c "import zipfile; print(sum(1 for n in zipfile.ZipFile('dist/Nexgen-android-arm64.apk').namelist() if n.startswith('assets/media/showcase/') and n.endswith('/main.as')))")" -ge 20
 
     - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0

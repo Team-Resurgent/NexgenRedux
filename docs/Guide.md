@@ -2167,8 +2167,12 @@ edge shows them for a while. It is drawn with Vulkan: 1.3, or 1.1 with the exten
 render passes. The Back button is Escape, and a pad connected to the phone is a pad as anywhere else. A `field` tapped
 brings up the phone's own keyboard, and what is typed on it is typed into the field, as on keys; the page moves up while
 the field would be under it. A keyboard connected to the phone types too. While another app is
-in front, the game waits, and `onSleep` and `onWake` are called. Its media are in its package and its saves in the app's
-own storage. It starts on its side, either way up; `System::orientation` turns it upright (`OrientationPortrait`), or lets
+in front, the game waits, and `onSleep` and `onWake` are called. Its media are in its package. Its saves, and the
+player's `own` files, are in the app's folder on the phone's shared storage, `Android/data/com.teamresurgent.nexgen/files`:
+a computer sees it when the phone is plugged in over USB, and `adb pull` copies it, so nothing made on the phone is
+lost. Uninstalling asks whether to keep it. A game of your own plays there too: make and cook it on a computer, then copy
+its media folder, `game.json` and all, into that folder as `media`, and it is played in place of the package's.
+Take the folder away to play the package's again. It starts on its side, either way up; `System::orientation` turns it upright (`OrientationPortrait`), or lets
 it turn as the player turns it (`OrientationAny`), and the window's width and height follow once it has turned.
 
 ```cpp

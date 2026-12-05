@@ -20,8 +20,10 @@
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
+    <!-- hasFragileUserData: uninstalling asks whether to keep the app's data, saves and the player's own games -->
     <application
         android:label="Nexgen"
+        android:hasFragileUserData="true"
         android:icon="@mipmap/ic_launcher"
         android:hasCode="false"
         android:extractNativeLibs="true"

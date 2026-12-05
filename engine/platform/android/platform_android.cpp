@@ -1,8 +1,8 @@
 // Android: a native activity, through the NDK's glue (third_party/android_native_app_glue), which runs android_main on a
 // thread of its own and hands it the activity's events. The engine's main runs there as nxAppMain, as on UWP. Vulkan
 // draws into the activity's window, which Android takes away while the app is behind another and gives back after;
-// the media are in the package's assets, under media/, with media.index listing them (Android lists no folders there);
-// saves are in the app's own storage. The first finger on the screen is the mouse too, so that what is pressed with a
+// the media are in the package's assets, under media/, with media.index listing them (Android lists no folders there),
+// unless a game of the player's own is in the app's folder; saves are there too, where a computer can reach them. The first finger on the screen is the mouse too, so that what is pressed with a
 // mouse is pressed with a finger.
 
 #include "platform/posix/platform_posix.h"
@@ -19,7 +19,11 @@
 #include <android/native_window.h>
 #include <android/window.h>
 #include <android_native_app_glue.h>
+#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <jni.h>
 #include <stdlib.h>
@@ -144,9 +148,39 @@ namespace nx
                     NX_ERROR("the package has no media.index");
                 }
                 std::sort(m_index.begin(), m_index.end());
-                const char* own = g_app->activity->internalDataPath;
+                // Saves, the player's own files and a game of their own are in the app's folder on the phone's shared
+                // storage (Android/data/com.teamresurgent.nexgen/files), which a computer sees over USB and adb pulls,
+                // rather than the app's private storage, which nothing but the app can reach. What was kept there
+                // before is copied over once and left where it was.
+                const char* inside = g_app->activity->internalDataPath;
+                const char* outside = g_app->activity->externalDataPath;
+                std::string saves = inside ? inside : "/data/local/tmp";
+                if (outside && makeFolders(outside))
+                {
+                    if (inside && !exists(std::string(inside) + "/.copied-out") && copyFolder(inside, outside))
+                    {
+                        if (FILE* mark = fopen((std::string(inside) + "/.copied-out").c_str(), "wb"))
+                        {
+                            fputs("Copied to the app's folder in the phone's shared storage.\n", mark);
+                            fclose(mark);
+                        }
+                    }
+                    saves = outside;
+                }
+                else
+                {
+                    NX_WARN("no shared storage: saves are kept where only the app can reach them");
+                }
+                // A game of the player's own, made on a computer and copied over: a media folder with a game.json.
+                const std::string game = saves + "/media";
+                m_ownGame = exists(game + "/game.json");
+                if (m_ownGame)
+                {
+                    NX_INFO("playing the game in %s", game.c_str());
+                    return setFolders(game.c_str(), saves.c_str());
+                }
                 // The media folder is only a name here: the media come from the package, not the file system.
-                return setFolders("assets", own ? own : "/data/local/tmp");
+                return setFolders("assets", saves.c_str());
             }
 
             bool openWindow(const WindowDesc&) override
@@ -188,7 +222,7 @@ namespace nx
 
             bool readFile(const char* path, FileData& out, MemTag tag) override
             {
-                if (isOwn(path))
+                if (m_ownGame || isOwn(path))
                 {
                     return PlatformPosix::readFile(path, out, tag);
                 }
@@ -214,7 +248,7 @@ namespace nx
 
             u64 fileTime(const char* path) override
             {
-                if (isOwn(path))
+                if (m_ownGame || isOwn(path))
                 {
                     return PlatformPosix::fileTime(path);
                 }
@@ -224,7 +258,7 @@ namespace nx
 
             void list(const char* path, bool folders, FolderCallback callback, void* user) override
             {
-                if (isOwn(path))
+                if (m_ownGame || isOwn(path))
                 {
                     PlatformPosix::list(path, folders, callback, user);
                     return;
@@ -948,6 +982,76 @@ namespace nx
         private:
             static bool isOwn(const char* path) { return strncmp(path, "own", 3) == 0 && (path[3] == '/' || path[3] == 0); }
 
+            static bool exists(const std::string& path)
+            {
+                struct stat s;
+                return stat(path.c_str(), &s) == 0;
+            }
+
+            // A folder and those it is in, made where they aren't yet.
+            static bool makeFolders(const std::string& path)
+            {
+                for (size_t slash = path.find('/', 1); slash != std::string::npos; slash = path.find('/', slash + 1))
+                {
+                    mkdir(path.substr(0, slash).c_str(), 0700);
+                }
+                return mkdir(path.c_str(), 0700) == 0 || errno == EEXIST;
+            }
+
+            static bool copyFile(const std::string& from, const std::string& to)
+            {
+                FILE* in = fopen(from.c_str(), "rb");
+                FILE* out = in ? fopen((to + ".new").c_str(), "wb") : nullptr;
+                bool ok = out != nullptr;
+                char block[16384];
+                for (size_t got; ok && in && (got = fread(block, 1, sizeof(block), in)) > 0;)
+                {
+                    ok = fwrite(block, 1, got, out) == got;
+                }
+                ok = ok && in && !ferror(in);
+                if (in)
+                {
+                    fclose(in);
+                }
+                ok = out && fclose(out) == 0 && ok;
+                return ok ? rename((to + ".new").c_str(), to.c_str()) == 0 : (remove((to + ".new").c_str()), false);
+            }
+
+            // Each file and folder in one, copied into another; none already there is written over.
+            static bool copyFolder(const std::string& from, const std::string& to)
+            {
+                DIR* folder = opendir(from.c_str());
+                if (folder == nullptr)
+                {
+                    return false;
+                }
+                bool ok = true;
+                while (dirent* entry = readdir(folder))
+                {
+                    const std::string name = entry->d_name;
+                    if (name == "." || name == ".." || name == ".copied-out")
+                    {
+                        continue;
+                    }
+                    const std::string source = from + "/" + name, target = to + "/" + name;
+                    struct stat s;
+                    if (stat(source.c_str(), &s) != 0)
+                    {
+                        continue;
+                    }
+                    if (S_ISDIR(s.st_mode))
+                    {
+                        ok = makeFolders(target) && copyFolder(source, target) && ok;
+                    }
+                    else if (S_ISREG(s.st_mode) && !exists(target))
+                    {
+                        ok = copyFile(source, target) && ok;
+                    }
+                }
+                closedir(folder);
+                return ok;
+            }
+
             // A path as the index has it: no "./", no slash at either end.
             static std::string plain(const char* path)
             {
@@ -1231,6 +1335,7 @@ namespace nx
             AndroidWindow m_native;
             InputState m_input;
             std::vector<std::string> m_index;
+            bool m_ownGame = false;   // a game of the player's own in the app's folder, not the package's
             int32_t m_padDevices[kMaxPads] = {};
             u32 m_hats = 0;
             bool m_focused = true;

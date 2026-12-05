@@ -2240,7 +2240,12 @@ NX_TEST(lightProbesBlendFoldAndKeep)
     Place place;
     NX_EXPECT(place.space.setLightProbes(text) && place.space.lightProbeCount() == 8);
     NX_EXPECT(place.space.lightAt({ 0, 1, 0 }, six));
+    // Found again as the frames go: while there are some; stopped by 0, and by forgetting them.
+    NX_EXPECT(place.space.relight(2, 40) && place.space.relighting());
+    NX_EXPECT(place.space.relight(0) && !place.space.relighting());
+    NX_EXPECT(place.space.relight(1) && place.space.relighting());
     place.space.forgetLight();
+    NX_EXPECT(!place.space.relighting() && !place.space.relight(1) && !place.space.relighting());
     NX_EXPECT(place.space.lightProbeCount() == 0);
 
     // Six views each one colour, the way it looks, unfolded all round: straight up is +y's, round from -x is -x's,

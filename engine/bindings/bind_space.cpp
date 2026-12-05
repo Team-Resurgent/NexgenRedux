@@ -810,6 +810,8 @@ namespace nx
         bool spaceGetProbesEachPixel() { return space().lightProbesEachPixel(); }
         void spaceSetProbesEachPixel(bool on) { space().setLightProbesEachPixel(on); }
         bool spaceProbesInPixels() { return space().lightProbesByPixel(); }
+        bool spaceRelight(float seconds, u32 perFrame) { return space().relight(seconds, perFrame); }
+        bool spaceRelighting() { return space().relighting(); }
         int spaceReflectionBox(const Vec3& low, const Vec3& high, const Vec3& from, const Pixels* picture)
         {
             const u8* rgba = nullptr;
@@ -1567,6 +1569,8 @@ namespace nx
         b.function("bool get_canReflect() property", NX_FN(spaceCanReflect), "Whether this GPU shows reflection boxes: on Windows, Linux and macOS, not the Xboxes, where what shines shows the sky as before and no pictures are taken.");
         b.function("bool get_reflectionBoxes() property", NX_FN(spaceGetReflectionBoxes), "Whether reflection boxes are shown in what shines. On at first.");
         b.function("void set_reflectionBoxes(bool) property", NX_FN(spaceSetReflectionBoxes), "Off, what shines shows the sky as before, and the boxes are kept.");
+        b.function("bool relight(float seconds = 4, uint perFrame = 16)", NX_FN(spaceRelight), "Keeps finding the light probes' light again as the frames go, each where it is, once every `seconds`, lit by what was found before: for light that changes, the sun going round, a door opening, a lamp lit. No more than `perFrame` a frame (up to 16): each is six small views of the space, so fewer on the Xboxes. After each time round, every reflection box's picture is taken again too. False if there are no probes to find (`bakeLight` or `useLightProbes` first); 0 seconds stops.");
+        b.function("bool get_relighting() property", NX_FN(spaceRelighting), "Whether `relight` is going.");
         b.function("bool get_lightProbesInPixels() property", NX_FN(spaceProbesInPixels), "Whether pixels are lit by the light probes round them now: there are some, they and `lightProbesEachPixel` are on, and the GPU can.");
         b.function("Color lightAt(const Vec3 &in place, const Vec3 &in facing = Vec3(0, 1, 0))", NX_FN(spaceLightAt), "The light from all round on what faces that way there, as things are lit: from the light probes, or else `ambient`. For a sprite or a particle to be lit as what is beside it.");
         b.function("bool get_rayTracing() property", NX_FN(spaceGetRays), "Whether it is asked to be traced by rays.");

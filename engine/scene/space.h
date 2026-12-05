@@ -541,6 +541,12 @@ namespace nx
         bool setLightProbes(const std::string& text);
         void forgetLight();
         u32 lightProbeCount() const { return m_probes.count(); }
+        // Keeps finding it again as the frames go, in place, each probe once every seconds (no more than perFrame a frame,
+        // up to 16), lit by what was found before: for light that changes, the sun going round or a door opening. Each
+        // reflection box's picture is taken again after each time round. False, and none, if there are no probes; 0
+        // seconds stops.
+        bool relight(float seconds, u32 perFrame = 16);
+        bool relighting() const { return m_relightSeconds > 0; }
         // Off: things are lit by the sky and the ground as before, and the probes are kept.
         void setLightProbesOn(bool on) { m_probesOn = on; }
         bool lightProbesOn() const { return m_probesOn; }
@@ -1305,6 +1311,11 @@ namespace nx
         bool m_reflectionsOn = true;
         gpu::Texture m_reflectTarget;
         void reflectStep(Canvas& canvas);
+        // Those probes' light found as they are now, into those of into: false if this GPU can't.
+        bool findLight(Canvas& canvas, LightProbes& into, const u32* probes, u32 count, bool dark);
+        void relightStep(Canvas& canvas);
+        float m_relightSeconds = 0, m_relightOwed = 0;
+        u32 m_relightMost = 16, m_relightNext = 0;
         // Six views from each place, face pixels square, side by side, a row each, into a target face * 6 wide; with
         // no light from all round, if dark. False if it couldn't be drawn into.
         bool drawAround(Canvas& canvas, gpu::Texture target, u32 face, u32 high, const Vec3* places, u32 count, bool dark);

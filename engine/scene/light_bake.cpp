@@ -138,6 +138,8 @@ namespace nx
     void Space::forgetLight()
     {
         m_bakePass = 0;
+        m_relightSeconds = m_relightOwed = 0;
+        m_relightNext = 0;
         m_probes.clear();
         m_probesNext.clear();
         if (m_bakeTarget && m_solids)
@@ -153,7 +155,7 @@ namespace nx
         m_probeVolumeStale = false;
     }
 
-    void Space::bakeStep(Canvas& canvas)
+    bool Space::findLight(Canvas& canvas, LightProbes& into, const u32* probes, u32 count, bool dark)
     {
         gpu::Device& device = *m_solids->device();
         constexpr u32 face = LightProbes::kFace, wide = face * 6, high = face * kBakeRows;
@@ -161,6 +163,37 @@ namespace nx
         {
             m_bakeTarget = device.createTarget(wide, high);
         }
+        if (!m_bakeTarget)
+        {
+            return false;
+        }
+        Vec3 places[kBakeRows];
+        for (u32 k = 0; k < count; k++)
+        {
+            places[k] = into.placeOf(probes[k]);
+        }
+        const bool drawn = drawAround(canvas, m_bakeTarget, face, high, places, count, dark);
+        const size_t bytes = static_cast<size_t>(wide) * high * 4;
+        u8* pixels = drawn ? static_cast<u8*>(memAlloc(bytes, MemTag::Frame)) : nullptr;
+        if (pixels == nullptr || !device.readTarget(m_bakeTarget, pixels, bytes))
+        {
+            memFree(pixels);
+            return false;   // this GPU can't
+        }
+        Vec3 rights[6], ups[6];
+        viewAxes(rights, ups);
+        for (u32 k = 0; k < count; k++)
+        {
+            float light[18];
+            LightProbes::fold(pixels + static_cast<size_t>(k) * face * wide * 4, wide * 4, rights, ups, kWays, 1.0f, light);
+            into.setLight(probes[k], light);
+        }
+        memFree(pixels);
+        return true;
+    }
+
+    void Space::bakeStep(Canvas& canvas)
+    {
         // The next that aren't buried.
         u32 probes[kBakeRows];
         u32 count = 0;
@@ -172,35 +205,9 @@ namespace nx
             }
             m_bakeNext++;
         }
-        if (count && m_bakeTarget)
-        {
-            Vec3 places[kBakeRows];
-            for (u32 k = 0; k < count; k++)
-            {
-                places[k] = m_probesNext.placeOf(probes[k]);
-            }
-            // The first time, only what the sun, the lights and the sky light: no light from all round, as that is what
-            // is being found. The second, the probes' from the first.
-            const bool drawn = drawAround(canvas, m_bakeTarget, face, high, places, count, m_bakePass == 1);
-            const size_t bytes = static_cast<size_t>(wide) * high * 4;
-            u8* pixels = drawn ? static_cast<u8*>(memAlloc(bytes, MemTag::Frame)) : nullptr;
-            if (pixels == nullptr || !device.readTarget(m_bakeTarget, pixels, bytes))
-            {
-                memFree(pixels);
-                m_bakePass = 0;   // this GPU can't
-                return;
-            }
-            Vec3 rights[6], ups[6];
-            viewAxes(rights, ups);
-            for (u32 k = 0; k < count; k++)
-            {
-                float light[18];
-                LightProbes::fold(pixels + static_cast<size_t>(k) * face * wide * 4, wide * 4, rights, ups, kWays, 1.0f, light);
-                m_probesNext.setLight(probes[k], light);
-            }
-            memFree(pixels);
-        }
-        else if (!m_bakeTarget)
+        // The first time, only what the sun, the lights and the sky light: no light from all round, as that is what is
+        // being found. The second, the probes' from the first.
+        if (count && !findLight(canvas, m_probesNext, probes, count, m_bakePass == 1))
         {
             m_bakePass = 0;
             return;
@@ -212,6 +219,52 @@ namespace nx
             m_probeVolumeStale = true;
             m_bakeNext = 0;
             m_bakePass = m_bakePass == 1 ? 2 : 0;
+        }
+    }
+
+    bool Space::relight(float seconds, u32 perFrame)
+    {
+        m_relightOwed = 0;
+        if (!(seconds > 0) || !m_probes.has())
+        {
+            m_relightSeconds = 0;
+            return seconds <= 0;
+        }
+        m_relightSeconds = seconds;
+        m_relightMost = perFrame < 1 ? 1 : perFrame > kBakeRows ? kBakeRows : perFrame;
+        if (m_relightNext >= m_probes.count())
+        {
+            m_relightNext = 0;
+        }
+        return true;
+    }
+
+    void Space::relightStep(Canvas& canvas)
+    {
+        // As many as are owed by now, a few at most, each found where it is, lit by those found before.
+        u32 probes[kBakeRows];
+        u32 count = 0;
+        const u32 owed = static_cast<u32>(m_relightOwed);
+        while (count < owed && count < m_relightMost && m_relightNext < m_probes.count())
+        {
+            if (!m_probes.buried(m_relightNext))
+            {
+                probes[count++] = m_relightNext;
+            }
+            m_relightNext++;
+        }
+        m_relightOwed -= static_cast<float>(count);
+        if (count && !findLight(canvas, m_probes, probes, count, false))
+        {
+            m_relightSeconds = 0;   // this GPU can't
+            return;
+        }
+        if (m_relightNext >= m_probes.count())
+        {
+            // Round once: each pixel's volume made again, and each box's picture taken again.
+            m_relightNext = 0;
+            m_probeVolumeStale = true;
+            retakeReflections();
         }
     }
 }

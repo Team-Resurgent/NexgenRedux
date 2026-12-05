@@ -1387,6 +1387,26 @@ shines shows the sky as before, and no pictures are taken. The **Reflection Boxe
 with a polished floor, a chrome ball and a block of gold; Accept turns the box off and on, and Up takes its picture
 again.
 
+### Light that changes
+
+```cpp
+Space::useLightProbes(Assets::read("asset:light.json"));   // or bakeLight
+Space::relight(3);                    // each probe found again every three seconds, as the sun goes round
+Space::relight(30, 1);                // on the original Xbox: one a frame at most
+Space::relight(0);                    // stops: the light from all round stays as it is
+```
+
+Light probes and reflection boxes are found once, for light that stays. Where it changes (the sun going round, a door
+opening, a lamp lit) `Space::relight(seconds, perFrame)` keeps finding the probes' light again as the frames go, each
+where it is, every probe once every `seconds`, lit by what was found before, so light that bounces builds up as it
+did when they were first found. No more than `perFrame` are found a frame (up to 16), each six small views of the
+space; after each time round each pixel's volume is made again, and each reflection box's picture is taken again.
+`relighting` says whether it is going. On Windows, Linux and macOS three seconds for a room of 400 costs little; on
+the original Xbox `relight(30, 1)` keeps the **Daylight** showcase at about 48 frames a second rather than 65, and on
+the 360 `relight(8, 4)`. The **Daylight** showcase is the polished room as the sun goes round outside, from morning
+low on one side of the window to evening on the other; Accept stops it, to see the light from all round stay as it was
+while the sun moves on.
+
 ### Shapes that melt
 
 `Space::field` adds one of up to 24 shapes that are drawn by marching along rays, so that they join softly, cut each other and

@@ -1138,6 +1138,11 @@ float4 effect(float2 uv, float4 color)
     {
         m_look.exposureAdapt = 1 - expf(-dt * m_exposureSpeed);
         m_time += dt;
+        // Light probes being found again: so many more owed, each once every so many seconds; not piling up.
+        if (m_relightSeconds > 0 && m_probes.has())
+        {
+            m_relightOwed = std::min(m_relightOwed + static_cast<float>(m_probes.count()) * dt / m_relightSeconds, static_cast<float>(m_relightMost) * 2);
+        }
         if (m_debugOld)
         {
             m_debug.clear();
@@ -2707,6 +2712,10 @@ float4 effect(float2 uv, float4 color)
         if (m_bakePass && !m_baking && !canvas.inTarget())
         {
             bakeStep(canvas);
+        }
+        else if (m_relightSeconds > 0 && !m_baking && !canvas.inTarget())
+        {
+            relightStep(canvas);
         }
         if (m_probeVolumeStale)
         {

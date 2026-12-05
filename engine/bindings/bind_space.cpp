@@ -465,6 +465,7 @@ namespace nx
                 l->range = range > 0.01f ? range : 0.01f;
                 l->outer = l->inner = -2;
                 l->shadows = shadows;
+                l->width = l->height = 0;
             }
         }
         void entitySpotlight(const Color& color, float range, float angle, float softness, bool shadows, EntityRef* e)
@@ -482,6 +483,25 @@ namespace nx
                 l->outer = cosf(half);
                 l->inner = cosf(half * (1 - std::min(std::max(softness, 0.0f), 1.0f)) - 0.0001f);
                 l->shadows = shadows;
+                l->width = l->height = 0;
+            }
+        }
+        void entityPanelLight(const Color& color, float width, float height, float range, EntityRef* e)
+        {
+            if (e->world == nullptr)
+            {
+                return;
+            }
+            if (Light3* l = e->world->space().light(e->id))
+            {
+                // Lit whole where things are lit physically; elsewhere a spotlight of half all round, fading to its edge.
+                l->color = color;
+                l->range = range > 0.01f ? range : 0.01f;
+                l->outer = 0;
+                l->inner = 0.5f;
+                l->shadows = false;
+                l->width = std::max(width, 0.001f);
+                l->height = std::max(height, 0.001f);
             }
         }
         void entityEmit(const std::string& style, float rate, EntityRef* e)
@@ -1324,6 +1344,8 @@ namespace nx
         b.method("uint get_detail() const property", NX_OBJ_LAST(getDetail), "The level it was last drawn at: 0 is all of it, 2 the least.");
         b.method("void spotlight(const Color &in color, float range, float angle = 45, float softness = 0.3, bool shadows = false)", NX_OBJ_LAST(entitySpotlight),
                  "Lights what is ahead of it, the way it faces, in a cone so many degrees across, softening over so much of that from its edge (0 sharp, 1 all the way): a torch, a stage light, a car's lamps. In space; `light` lights all round. With shadows, the nearest such that is seen casts them, on Windows, Linux and macOS.");
+        b.method("void panelLight(const Color &in color, float width, float height, float range = 5)", NX_OBJ_LAST(entityPanelLight),
+                 "Makes it a panel of light, so many metres across it and up it, shining the way it faces and lighting what is within range metres in front: what is lit physically sees all of it, softly lit and with a highlight as wide as the panel, as from a softbox or a window; elsewhere it is a spotlight of half all round. Its colour is how bright it is a metre away. No shadows. light or spotlight make it a light of those kinds again.");
         b.method("void light(const Color &in color, float range, bool shadows = false)", NX_OBJ_LAST(entityLight), "Lights what is near it: in space, what is within so many metres, all round, and with shadows the nearest such that is seen casts them, as six faces of a cube, on Windows, UWP, Linux and macOS; on the plane, so many units round it, fading to nothing, with shadows behind solid tiles and occluders, while Scene::ambient isn't white. A range of 0 puts out a light on the plane.");
         b.method("bool attach(Entity@+ parent, const string &in bone)", NX_OBJ_LAST(entityAttachBone), "Moves with one of the parent's model's bones, by name, as a hand holds a sword or a head wears a hat: its place, turn and size are then from that bone, and it follows every animation. False if either isn't in space.");
         b.method("uint get_bones() const property", NX_OBJ_LAST(entityBones), "How many bones its model has, once it has come.");

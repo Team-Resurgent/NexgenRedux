@@ -35,6 +35,7 @@ cbuffer View : register(b0)
                                  // thins above, a metre; how much more of the light goes on ahead than back
     float4 hazeColor;            // its colour; steps
     float4 hazeMore;             // how far it is marched over the sky; 1 when skin is marked in alpha to scatter
+    float4 lightSide[kLights];   // a panel's: half its width along its side, and half its height; 0, not a panel
 };
 
 cbuffer Object : register(b1)
@@ -720,6 +721,68 @@ float3 shown(float3 f0, float rough, float nv)
 }
 
 
+// A panel of light (Entity::panelLight): a rectangle shining from its face, the way its aim says, half its width along
+// side.xyz and half its height in side.w. What it lights sees it whole: how much of a surface's sky it fills, by the
+// panel's outline (its form factor), and a highlight from the point on it nearest where the surface mirrors, as wide
+// as it is (Karis's representative point), rather than from a point.
+float panelEdge(float3 a, float3 b)
+{
+    float c = clamp(dot(a, b), -0.9999, 0.9999);
+    return acos(c) / max(sqrt(1.0 - c * c), 0.0001);
+}
+
+float3 panelLit(float4 lightAt, float3 color, float3 aim, float4 side, float3 albedo, float3 f0, float metal, float a2, float k,
+                float3 normal, float3 toEye, float nv, float3 place)
+{
+    float3 middle = lightAt.xyz;
+    float3 across = side.xyz;
+    float3 up = normalize(cross(aim, across)) * side.w;
+    float3 toMiddle = middle - place;
+    float window = saturate(1.0 - length(toMiddle) * lightAt.w);
+    window *= window;
+    if (dot(toMiddle, aim) >= 0.0 || window <= 0.0)
+    {
+        return float3(0.0, 0.0, 0.0);
+    }
+    float area = max(4.0 * length(across) * side.w, 0.0001);
+    // How much of what the surface sees the panel fills, cosine weighted: Lambert's sum over its edges.
+    // Its corners go round the way it aims, so the sum points away from it, seen from in front: hence the minus.
+    float3 first = normalize(toMiddle - across - up);
+    float3 c1 = normalize(toMiddle + across - up);
+    float sum = dot(cross(first, c1), normal) * panelEdge(first, c1);
+    float3 c2 = normalize(toMiddle + across + up);
+    sum += dot(cross(c1, c2), normal) * panelEdge(c1, c2);
+    c1 = normalize(toMiddle - across + up);
+    sum += dot(cross(c2, c1), normal) * panelEdge(c2, c1);
+    sum += dot(cross(c1, first), normal) * panelEdge(c1, first);
+    float filled = max(-sum, 0.0) / (2.0 * kPi);
+    float3 diffuse = albedo * (1.0 - metal) * (filled * kPi / area);
+    // The highlight: where the mirrored way meets the panel, kept on it.
+    float3 mirrored = reflect(-toEye, normal);
+    float meets = dot(mirrored, aim);
+    float3 hit = meets < -0.0001 ? place + mirrored * (dot(toMiddle, aim) / meets) : place + mirrored * length(toMiddle);
+    float3 off = hit - middle;
+    float3 nearest = middle + across * clamp(dot(off, across) / dot(across, across), -1.0, 1.0) + up * clamp(dot(off, up) / dot(up, up), -1.0, 1.0);
+    float3 toNearest = nearest - place;
+    float far = max(length(toNearest), 0.0001);
+    float3 way = toNearest / far;
+    float nl = saturate(dot(normal, way));
+    float alpha = sqrt(a2);
+    float wide = saturate(alpha + sqrt(area / kPi) / (2.0 * far));
+    float wide2 = wide * wide;
+    float3 h = normalize(way + toEye);
+    float nh = saturate(dot(normal, h));
+    float vh = saturate(dot(toEye, h));
+    float d = nh * nh * (wide2 - 1.0) + 1.0;
+    float spread = wide2 / (kPi * d * d) * (alpha * alpha) / wide2;
+    float seen = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    float3 shine = fresnel * (spread * seen / max(4.0 * nv * nl, 0.0001)) * kPi * nl;
+    float faces = saturate(dot(-way, aim));
+    shine *= faces / max(far * far, area / kPi);
+    return ((1.0 - fresnel) * diffuse + shine) * color * window;
+}
+
 float3 pointLit(float3 albedo, float3 f0, float metal, float a2, float k, float3 normal, float3 toEye, float nv, float3 place)
 {
     float3 color = float3(0.0, 0.0, 0.0);
@@ -728,7 +791,11 @@ float3 pointLit(float3 albedo, float3 f0, float metal, float a2, float k, float3
     [loop] for (int i = 0; i < 8; i++)
     {
         int index = lightAt(i);
-        if (index >= 0)
+        if (index >= 0 && lightSide[index].w > 0.0)
+        {
+            color += panelLit(lightPlace[index], lightColor[index].rgb, lightAim[index].xyz, lightSide[index], albedo, f0, metal, a2, k, normal, toEye, nv, place);
+        }
+        else if (index >= 0)
         {
             float3 way;
             float reach = reachOf(index, place, shadows, way);

@@ -27,6 +27,7 @@ namespace nx::gpu
                             // how much goes on ahead
         float hazeColor[4]; // its colour; steps
         float hazeMore[4];  // how far it is marched over the sky; 1 when skin is marked in alpha to scatter
+        float lightSide[kLights][4];  // a panel's: half its width along its side, and half its height; 0, not a panel
     };
 
     struct ObjectUniforms
@@ -96,6 +97,10 @@ namespace nx::gpu
             put(u.lightPlace[i], v.lights[i].place, v.lights[i].range > 0 ? 1 / v.lights[i].range : 1);
             put(u.lightColor[i], v.lights[i].color, v.lights[i].inner);
             put(u.lightAim[i], v.lights[i].aim, v.lights[i].outer);
+            if (v.lights[i].width > 0 && v.lights[i].height > 0)
+            {
+                put(u.lightSide[i], v.lights[i].side * (v.lights[i].width * 0.5f), v.lights[i].height * 0.5f);
+            }
         }
         u.shadowNear = half * v.shadowsNear;
         u.spotShadow = half * v.spotShadows;

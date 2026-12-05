@@ -594,7 +594,7 @@ Angles are easier to say; turns put together are better as quats.
 | A model | `model`, and `animate("walk")` to play one of its animations, changing smoothly from the last |
 | A simple shape | `shape(SolidBox, Red)`: a box, ball, cylinder, cone, ring, capsule or sheet |
 | A mesh of your own | `mesh`, with a `Mesh` built from boxes, balls and triangles |
-| A soft light | `glow`. `light` is what lights other things all round, `spotlight` what is ahead of it: the eight strongest reach each thing, four on the Xboxes |
+| A soft light | `glow`. `light` is what lights other things all round, `spotlight` what is ahead of it, `panelLight` a softbox: the eight strongest reach each thing, four on the Xboxes |
 
 A model is a glTF (`.glb` or `.gltf`), FBX, OBJ, STL or PLY file, with up to 128 bones and 65536 vertices, and the files it names in its
 own folder. Anything but a `.glb` is turned into one as it loads; the cook tool does it beforehand, and has to for an FBX on the
@@ -659,6 +659,19 @@ what is nearest the camera, and the nearest spotlight asked for them casts shado
 round: it sees six ways, as the faces of a cube, each drawn at half the size of the others. On UWP too. Spotlights are on
 every GPU, the original Xbox's own lights among them. The **Spotlights** showcase has them sweeping a stage, a lantern
 wandering among the dancers with its shadows falling every way, and by day the sun's shadows.
+
+`panelLight(color, width, height, range)` makes it a panel of light, so many metres across the entity and up it, shining
+the way it faces: a softbox, a window, a lit sign. What is lit physically sees all of it, softly lit by as much of it as
+it can see and with a highlight as wide as the panel, rather than a pinpoint; its colour is how bright it is a metre
+away, brighter nearer. It casts no shadows, so it suits fill light beside a spotlight that does. On the Xbox 360 it is lit
+from its middle, and where things aren't lit physically, the original Xbox among them, it is a spotlight of half all round.
+The **Face** has one, as fill on the side of her face the key light doesn't reach:
+
+```cpp
+Entity@ fill = Space::spawn(Vec3(-0.75f, 0.15f, 0.85f));
+fill.face(Vec3(0.75f, -0.15f, -0.85f));
+fill.panelLight(Color(0.5f, 0.5f, 0.53f), 0.6f, 0.9f, 4);
+```
 
 ### Copies
 

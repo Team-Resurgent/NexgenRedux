@@ -182,6 +182,10 @@ namespace nx::gpu
         Vec3 aim = { 0, 0, 1 };
         float outer = -2, inner = -2;
         bool shadows = false;    // cast where the GPU can: a spotlight's, or one all round, as six faces of a cube
+        // A panel's: so wide along its side and so high, shining from its face the way it aims, lit as the whole of it
+        // where things are lit physically, and as a spotlight of half all round elsewhere. 0 for none.
+        Vec3 side = { 1, 0, 0 };
+        float width = 0, height = 0;
     };
 
     // What everything in a picture has in common.

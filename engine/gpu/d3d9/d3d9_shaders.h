@@ -74,6 +74,7 @@ float4 material : register(c70);        // metal, rough, normal strength, physic
 float4 emissive : register(c71);        // its own light; w: occlusion strength
 float4 maps : register(c72);            // a normal map, metal and roughness, emissive, occlusion: 1 for each it has
 float4 skyInfo : register(c73);         // a sky picture, its mips, the sky's colours drawn; skin marked in alpha
+float4 objectLightSide[4] : register(c93); // a panel's: half its width along its side, and half its height (after effects' c80 to c92)
 float4 objectLightAim[4] : register(c74);  // a spotlight's way, and its outer cosine; -2, all round. Color w: inner
 
 sampler2D image : register(s0);
@@ -343,13 +344,66 @@ float3 shown(float3 f0, float rough, float nv)
 }
 
 
+// A panel of light (Entity::panelLight): a rectangle shining from its face, the way its aim says, half its width along
+// side.xyz and half its height in side.w: lit from its middle, softened as near as it is wide, with a highlight from
+// the point on it nearest where the surface mirrors, as wide as it is (Karis's representative point).
+float3 panelLit(float4 lightAt, float3 color, float3 aim, float4 side, float3 albedo, float3 f0, float metal, float a2, float k,
+                float3 normal, float3 toEye, float nv, float3 place)
+{
+    float3 middle = lightAt.xyz;
+    float3 across = side.xyz;
+    float3 up = normalize(cross(aim, across)) * side.w;
+    float3 toMiddle = middle - place;
+    float window = saturate(1.0 - length(toMiddle) * lightAt.w);
+    window *= window;
+    if (dot(toMiddle, aim) >= 0.0 || window <= 0.0)
+    {
+        return float3(0.0, 0.0, 0.0);
+    }
+    float area = max(4.0 * length(across) * side.w, 0.0001);
+    // How much of what the surface sees the panel fills, from its middle: the outline's sum other GPUs take has too
+    // many registers live here.
+    float midFar = length(toMiddle);
+    float3 toward = toMiddle / max(midFar, 0.0001);
+    float filled = saturate(dot(normal, toward)) * saturate(-dot(toward, aim)) / max(midFar * midFar, area / kPi);
+    float3 diffuse = albedo * (1.0 - metal) * filled;
+    // The highlight: where the mirrored way meets the panel, kept on it.
+    float3 mirrored = reflect(-toEye, normal);
+    float meets = dot(mirrored, aim);
+    float3 hit = meets < -0.0001 ? place + mirrored * (dot(toMiddle, aim) / meets) : place + mirrored * length(toMiddle);
+    float3 off = hit - middle;
+    float3 nearest = middle + across * clamp(dot(off, across) / dot(across, across), -1.0, 1.0) + up * clamp(dot(off, up) / dot(up, up), -1.0, 1.0);
+    float3 toNearest = nearest - place;
+    float far = max(length(toNearest), 0.0001);
+    float3 way = toNearest / far;
+    float nl = saturate(dot(normal, way));
+    float alpha = sqrt(a2);
+    float wide = saturate(alpha + sqrt(area / kPi) / (2.0 * far));
+    float wide2 = wide * wide;
+    float3 h = normalize(way + toEye);
+    float nh = saturate(dot(normal, h));
+    float vh = saturate(dot(toEye, h));
+    float d = nh * nh * (wide2 - 1.0) + 1.0;
+    float spread = wide2 / (kPi * d * d) * (alpha * alpha) / wide2;
+    float seen = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    float3 shine = fresnel * (spread * seen / max(4.0 * nv * nl, 0.0001)) * kPi * nl;
+    float faces = saturate(dot(-way, aim));
+    shine *= faces / max(far * far, area / kPi);
+    return ((1.0 - fresnel) * diffuse + shine) * color * window;
+}
+
 float3 pointLit(float3 albedo, float3 f0, float metal, float a2, float k, float3 normal, float3 toEye, float nv, float3 place)
 {
     float3 color = float3(0.0, 0.0, 0.0);
     for (int i = 0; i < 4; i++)
     {
         float4 lightPlace = objectLightPlace[i];
-        if (lightPlace.w > 0.0)
+        if (lightPlace.w > 0.0 && objectLightSide[i].w > 0.0)
+        {
+            color += panelLit(lightPlace, objectLightColor[i].rgb, objectLightAim[i].xyz, objectLightSide[i], albedo, f0, metal, a2, k, normal, toEye, nv, place);
+        }
+        else if (lightPlace.w > 0.0)
         {
             float3 to = lightPlace.xyz - place;
             float far = length(to);

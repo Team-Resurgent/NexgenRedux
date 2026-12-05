@@ -572,6 +572,7 @@ float4 effect(float2 uv, float4 color)
         fresh.range = 5;
         fresh.outer = fresh.inner = -2;
         fresh.shadows = false;
+        fresh.width = fresh.height = 0;
         spatial(id);
         return getOrAdd(m_lights, 2, id, fresh);
     }
@@ -2794,6 +2795,11 @@ float4 effect(float2 uv, float4 color)
             const Vec3 ahead(at.m[8], at.m[9], at.m[10]);
             const float length = ahead.length();
             out.aim = length > 0 ? ahead * (1 / length) : Vec3(0, 0, 1);
+            const Vec3 side(at.m[0], at.m[1], at.m[2]);
+            const float sideLength = side.length();
+            out.side = sideLength > 0 ? side * (1 / sideLength) : Vec3(1, 0, 0);
+            out.width = l.width;
+            out.height = l.height;
         }
 
         const Mat4 both = view.projection * view.view;

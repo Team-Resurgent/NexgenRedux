@@ -128,7 +128,7 @@ namespace nx::gpu
             float tessellation[4], tessMore[4];   // c78 and c79: how it is cut, where the tessellator cuts it
         };
         // The view is c0 to c51; its lights' aims and its sky go with each object's, from c73.
-        static_assert(sizeof(ViewUniforms) == 107 * 16, "the view is c0 to c51, then what only other GPUs read");
+        static_assert(sizeof(ViewUniforms) == 123 * 16, "the view is c0 to c51, then what only other GPUs read");
 
         class D3D9Device final : public Device
         {
@@ -597,6 +597,7 @@ namespace nx::gpu
                 o.wind[2] = draw.cutout;
                 const TextureSlot* volume = draw.volume ? m_textures.get(draw.volume) : nullptr;
                 put(o.volume, draw.volumeOffset, volume && volume->volume ? draw.volumeScale : 0.0f);
+                float sides[4][4] = {};   // c93 to c96: a panel's half width along its side, and half height
                 for (u32 i = 0; i < draw.lightCount && i < 4; i++)
                 {
                     const u32 index = draw.lights[i];
@@ -606,6 +607,10 @@ namespace nx::gpu
                         put(o.lightPlace[i], l.place, l.range > 0 ? 1 / l.range : 1);
                         put(o.lightColor[i], l.color, l.inner);
                         put(o.lightAim[i], l.aim, l.outer);
+                        if (l.width > 0 && l.height > 0)
+                        {
+                            put(sides[i], l.side * (l.width * 0.5f), l.height * 0.5f);
+                        }
                     }
                 }
                 // Lit physically: its material, and the sky it shows.
@@ -622,6 +627,7 @@ namespace nx::gpu
                 o.skyInfo[3] = m_view.skinMarked ? 1.0f : 0.0f;   // skin marked in alpha, to scatter
                 m_device->SetVertexShaderConstantF(52, o.world.m, sizeof(o) / 16);
                 m_device->SetPixelShaderConstantF(52, o.world.m, sizeof(o) / 16);
+                m_device->SetPixelShaderConstantF(93, sides[0], 4);
                 setBlend(draw.blend);
                 m_device->SetRenderState(D3DRS_CULLMODE, draw.cull == Cull::Back && !draw.lines ? D3DCULL_CW : D3DCULL_NONE);
                 m_device->SetRenderState(D3DRS_FILLMODE, draw.lines ? D3DFILL_WIREFRAME : D3DFILL_SOLID);

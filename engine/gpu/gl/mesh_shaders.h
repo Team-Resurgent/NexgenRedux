@@ -33,6 +33,7 @@ layout(std140) uniform View
     vec4 haze;      // how thick, a metre, at its height and below (0: none); that height; how fast it thins above; how much goes on ahead
     vec4 hazeColor; // its colour; steps
     vec4 hazeMore;  // how far it is marched over the sky; 1 when skin is marked in alpha to scatter
+    vec4 lightSide[16];   // a panel's: half its width along its side, and half its height; 0, not a panel
 };
 layout(std140) uniform Object
 {
@@ -816,6 +817,70 @@ vec3 shown(vec3 f0, float rough, float nv)
     return f0 * ab.x + ab.y;
 }
 
+)"  // split: MSVC takes no longer literal
+    R"(// A panel of light (Entity::panelLight): a rectangle shining from its face, the way its aim says, half its width along
+// side.xyz and half its height in side.w. What it lights sees it whole: how much of a surface's sky it fills, by the
+// panel's outline (its form factor), and a highlight from the point on it nearest where the surface mirrors, as wide
+// as it is (Karis's representative point), rather than from a point.
+float panelEdge(vec3 a, vec3 b)
+{
+    float c = clamp(dot(a, b), -0.9999, 0.9999);
+    return acos(c) / max(sqrt(1.0 - c * c), 0.0001);
+}
+
+vec3 panelLit(vec4 lightAt, vec3 color, vec3 aim, vec4 side, vec3 albedo, vec3 f0, float metal, float a2, float k,
+                vec3 normal, vec3 toEye, float nv, vec3 place)
+{
+    vec3 middle = lightAt.xyz;
+    vec3 across = side.xyz;
+    vec3 up = normalize(cross(aim, across)) * side.w;
+    vec3 toMiddle = middle - place;
+    float window = clamp(1.0 - length(toMiddle) * lightAt.w, 0.0, 1.0);
+    window *= window;
+    if (dot(toMiddle, aim) >= 0.0 || window <= 0.0)
+    {
+        return vec3(0.0, 0.0, 0.0);
+    }
+    float area = max(4.0 * length(across) * side.w, 0.0001);
+    // How much of what the surface sees the panel fills, cosine weighted: Lambert's sum over its edges.
+    // Its corners go round the way it aims, so the sum points away from it, seen from in front: hence the minus.
+    vec3 first = normalize(toMiddle - across - up);
+    vec3 c1 = normalize(toMiddle + across - up);
+    float sum = dot(cross(first, c1), normal) * panelEdge(first, c1);
+    vec3 c2 = normalize(toMiddle + across + up);
+    sum += dot(cross(c1, c2), normal) * panelEdge(c1, c2);
+    c1 = normalize(toMiddle - across + up);
+    sum += dot(cross(c2, c1), normal) * panelEdge(c2, c1);
+    sum += dot(cross(c1, first), normal) * panelEdge(c1, first);
+    float filled = max(-sum, 0.0) / (2.0 * kPi);
+    vec3 diffuse = albedo * (1.0 - metal) * (filled * kPi / area);
+    // The highlight: where the mirrored way meets the panel, kept on it.
+    vec3 mirrored = reflect(-toEye, normal);
+    float meets = dot(mirrored, aim);
+    vec3 hit = meets < -0.0001 ? place + mirrored * (dot(toMiddle, aim) / meets) : place + mirrored * length(toMiddle);
+    vec3 off = hit - middle;
+    vec3 nearest = middle + across * clamp(dot(off, across) / dot(across, across), -1.0, 1.0) + up * clamp(dot(off, up) / dot(up, up), -1.0, 1.0);
+    vec3 toNearest = nearest - place;
+    float far = max(length(toNearest), 0.0001);
+    vec3 way = toNearest / far;
+    float nl = clamp(dot(normal, way), 0.0, 1.0);
+    float alpha = sqrt(a2);
+    float wide = clamp(alpha + sqrt(area / kPi) / (2.0 * far), 0.0, 1.0);
+    float wide2 = wide * wide;
+    vec3 h = normalize(way + toEye);
+    float nh = clamp(dot(normal, h), 0.0, 1.0);
+    float vh = clamp(dot(toEye, h), 0.0, 1.0);
+    float d = nh * nh * (wide2 - 1.0) + 1.0;
+    float spread = wide2 / (kPi * d * d) * (alpha * alpha) / wide2;
+    float seen = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    vec3 shine = fresnel * (spread * seen / max(4.0 * nv * nl, 0.0001)) * kPi * nl;
+    float faces = clamp(dot(-way, aim), 0.0, 1.0);
+    shine *= faces / max(far * far, area / kPi);
+    return ((1.0 - fresnel) * diffuse + shine) * color * window;
+}
+
+
 #ifdef NX_RAYS
 // What a ray sees: what it hits, lit by the sun (by a ray of its own) and the lights; or else the sky.
 vec3 rayColor(vec3 from, vec3 way, float rough)
@@ -933,7 +998,11 @@ vec3 physical(vec3 albedo, vec3 normal, vec3 place, vec2 uv)
     for (int i = 0; i < 8; i++)
     {
         int index = lightAt(i);
-        if (index >= 0)
+        if (index >= 0 && lightSide[index].w > 0.0)
+        {
+            color += panelLit(lightPlace[index], lightColor[index].rgb, lightAim[index].xyz, lightSide[index], albedo, f0, metal, a2, k, normal, toEye, nv, place);
+        }
+        else if (index >= 0)
         {
             vec3 way;
             float reach = reachOf(index, place, shadows, way);

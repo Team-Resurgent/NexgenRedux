@@ -329,6 +329,7 @@ namespace nx
         // where it is full. -2 for both: all round.
         float outer, inner;
         bool shadows;            // a spotlight's, where the GPU can
+        float width, height;     // a panel's, across the entity and up it, shining the way it faces; 0 for none
     };
 
     struct Collider3

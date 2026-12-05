@@ -960,8 +960,8 @@ def rocketbox_face():
     wink = dict(smile, eyeBlink_R=1.0, mouthSmile_R=1.0)
     cheeky = {'jawOpen': 0.35, 'tongueOut': 1, 'eyeSquint_L': 0.4, 'eyeSquint_R': 0.4, 'browOuterUp_L': 0.5}
     # One brow up, the other down, the eye under it narrowed: doubt.
-    raised = {'browOuterUp_L': 1, 'browInnerUp': 0.25, 'eyeWide_L': 0.45, 'browDown_R': 0.85, 'eyeSquint_R': 0.55, 'cheekSquint_R': 0.2,
-              'mouthPress_L': 0.35, 'mouthPress_R': 0.35, 'mouthLeft': 0.2}
+    raised = {'browOuterUp_R': 1, 'browInnerUp': 0.25, 'eyeWide_R': 0.45, 'browDown_L': 0.85, 'eyeSquint_L': 0.55, 'cheekSquint_L': 0.2,
+              'mouthPress_L': 0.35, 'mouthPress_R': 0.35, 'mouthRight': 0.2}
     keys = [(0, {}), (0.8, smile), (1.6, smile), (2.2, surprise), (3.0, surprise), (3.6, angry), (4.4, angry), (5.0, sad), (5.8, sad),
             (6.4, kiss), (7.0, kiss), (7.5, wink), (8.1, wink), (8.7, cheeky), (9.3, cheeky), (9.9, raised), (11.1, raised), (11.7, {})]
     save_shapes('face', prims, shapes, {'expressions': keys}, images)

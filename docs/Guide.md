@@ -598,7 +598,8 @@ Angles are easier to say; turns put together are better as quats.
 
 A model is a glTF (`.glb` or `.gltf`), FBX, OBJ, STL or PLY file, with up to 128 bones and 65536 vertices, and the files it names in its
 own folder. Anything but a `.glb` is turned into one as it loads; the cook tool does it beforehand, and has to for an FBX on the
-original Xbox. FBX and glTF bring bones and animations; OBJ brings materials and pictures; STL and PLY are shapes. The engine makes two simpler versions as it loads,
+original Xbox. FBX and glTF bring bones, animations and blend shapes; OBJ brings materials and pictures; STL and PLY are shapes. `cook model info` says
+what the engine makes of one: its parts and how each is lit, its shapes, its animations and what may not work. The engine makes two simpler versions as it loads,
 and draws those when it is small on the screen. What can't be seen isn't drawn.
 
 `Space::sun`, `ambient`, `sky`, `fog` and `shadows` set the scene. Shadows are the shape of what casts them, on the original Xbox too,
@@ -749,7 +750,7 @@ moves.travel(jumping ? "leap" : speed > 0.1f ? "walk" : "idle");
 
 ### Morph targets
 
-A glTF model can carry shapes of itself, morph targets or blend shapes: a smile, a blink, a squash. Each vertex is
+A glTF or FBX model can carry shapes of itself, morph targets or blend shapes: a smile, a blink, a squash. Each vertex is
 pulled toward each shape by its weight, before the bones move it, so a face can talk while its head is carried by an
 animation. Its animations can set the weights over time, as they move bones, and they are mixed as bones are: changes,
 blends and layers (a layer sets only the shapes its animation moves).
@@ -768,6 +769,9 @@ apps name them (ARKit's 52) drive any face the same way. The **Morphs** screen m
 its own animation of weights; the **Face** screen has a head with all 52, Female_Adult_07 of Microsoft's
 [Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) people (MIT), who blinks, glances, follows the pointer,
 plays expressions from her file, wears a mood you mix and talks with what the microphone hears.
+
+A face recorded with Live Link Face on an iPhone is a CSV of those 52 over time; `cook model face face.glb take.csv`
+makes it an animation of the model's shapes, named for the take, to play as any other (Nexgen Cook's Model window does it too).
 
 ### Tessellation
 

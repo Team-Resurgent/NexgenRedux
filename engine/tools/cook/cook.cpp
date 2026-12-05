@@ -426,6 +426,7 @@ namespace
         "  cook sound \"<line>\" <out.wav>                 a sound from a line saying how it goes: cook sound --help\n"
         "  cook picture sheet|atlas|colours|scale|cut ...  pictures made ready for a game: cook picture --help\n"
         "  cook music render <song> <out.wav>            tracker music as the engine plays it: cook music --help\n"
+        "  cook model info|face ...                      what a model has; a captured face added: cook model --help\n"
         "\n"
         "  -p, --platform NAME   desktop, or xboxog for the original Xbox (desktop if not said)\n"
         "  -s, --skip WHAT       leave images, sounds or models as they are; can be given again\n"
@@ -448,6 +449,8 @@ namespace
         "               { \"match\": \"music/**\", \"sounds\": \"ogg\" } ] }\n"
         "  * is anything but /, ** anything at all; a pattern without / is a name in any folder. size is the most\n"
         "  pixels a side; compress false keeps pictures as they are; sounds is best, ogg, wav, adpcm or keep.\n"
+        "  Pictures named for heights, displacement or bumps (height, displace, bump, _disp) are kept as they are,\n"
+        "  as compressed a height rises in steps; a rule with compress true compresses them.\n"
         "0 if all went well, 1 if something failed, 2 if it was asked wrongly.\n";
 
     struct Options
@@ -596,6 +599,13 @@ namespace
     {
         FileSettings s;
         const std::string name = lower(path);
+        // A height or bump map stays as it is: compressed, a height rises in steps, which displacing it shows.
+        const size_t slash = name.find_last_of('/');
+        const std::string file = slash == std::string::npos ? name : name.substr(slash + 1);
+        for (const char* word : { "height", "displace", "bump", "_disp.", "-disp." })
+        {
+            s.compress = s.compress && file.find(word) == std::string::npos;
+        }
         for (const FileRule& r : rules)
         {
             if (matches(r.match.c_str(), name.c_str()))
@@ -1097,6 +1107,7 @@ int cookNew(int argc, char** argv);
 int cookSound(int argc, char** argv);
 int cookPicture(int argc, char** argv);
 int cookMusic(int argc, char** argv);
+int cookModel(int argc, char** argv);
 
 int main(int argc, char** argv)
 {
@@ -1119,6 +1130,10 @@ int main(int argc, char** argv)
     if (argc > 1 && strcmp(argv[1], "music") == 0)
     {
         return cookMusic(argc - 2, argv + 2);
+    }
+    if (argc > 1 && strcmp(argv[1], "model") == 0)
+    {
+        return cookModel(argc - 2, argv + 2);
     }
     Options& o = g_options;
     for (int i = 1; i < argc; i++)

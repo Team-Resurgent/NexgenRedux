@@ -33,6 +33,7 @@ namespace nx
         u8 color[4];
         u8 bones[4];
         u8 weights[4];
+        u32 point;                // which of the file's points it is, where shapes move them; else 0
     };
 
     struct ImportMaterial
@@ -40,7 +41,8 @@ namespace nx
         float color[4] = { 1, 1, 1, 1 };
         float glow = 0;
         bool twoSided = false, see = false;
-        int image = -1;
+        int image = -1, normals = -1;   // pictures: its colour, its normal map
+        std::string name;               // kept, as a name says how it is lit: skin..., eye..., hair...
     };
 
     struct ImportPart
@@ -49,6 +51,8 @@ namespace nx
         bool normals = true, colors = false, weights = false;
         std::vector<ImportVertex> vertices;
         std::vector<u32> indices;
+        // For each of its node's shapes, how far each vertex moves (three a vertex), or nothing if none does.
+        std::vector<std::vector<float>> shapes;
 
         // Each vertex that is the same as one before is that one.
         void corner(const ImportVertex& vertex);
@@ -70,12 +74,15 @@ namespace nx
         std::vector<ImportPart> parts;
         bool joint = false;
         Mat4 inverseBind;
+        // Its mesh's shapes (morph targets), by name, and how much of each it has at rest.
+        std::vector<std::string> shapes;
+        std::vector<float> shapeRest;
     };
 
     struct ImportChannel
     {
         u32 node;
-        u32 path;                 // 0 place, 1 turn, 2 size
+        u32 path;                 // 0 place, 1 turn, 2 size, 3 its shapes' weights (as many a time as it has)
         std::vector<float> times, values;
     };
 

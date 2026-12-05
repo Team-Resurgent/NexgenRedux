@@ -15,6 +15,7 @@
       <TextBlock x:Name="VersionText" Grid.Column="2" Classes="label" Margin="0,6,0,0" Opacity="0.7" />
       <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="10" Margin="10,0,0,0">
         <Button x:Name="NewGame" Content="New game…" ToolTip.Tip="A game to start from: the engine's own files, and a title screen and screens from a template" />
+        <Button x:Name="ShowModel" Content="Model…" ToolTip.Tip="What the engine makes of a model: its parts, shapes, animations and notes; and a face take made into an animation" />
         <Button x:Name="MakePictures" Content="Pictures…" ToolTip.Tip="Frames into a sheet, pictures into an atlas, fewer colours, or drawing pixel by pixel" />
         <Button x:Name="MakeMusic" Content="Music…" ToolTip.Tip="Tracker music, as XM: patterns of notes, samples, and MIDI made into it; heard as the engine plays it" />
         <Button x:Name="MakeSound" Content="Make a sound…" ToolTip.Tip="A sound from a line that says how it goes, to hear, save as a WAV or have the game's script make" />

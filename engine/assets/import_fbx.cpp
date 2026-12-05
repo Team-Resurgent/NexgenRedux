@@ -5,6 +5,8 @@
 
 #include "third_party/ufbx/ufbx.h"
 
+#include <algorithm>
+#include <map>
 #include <math.h>
 #include <string.h>
 
@@ -45,34 +47,45 @@ namespace nx
             return out;
         }
 
-        int readMaterial(const ufbx_material* m, ReadBeside read, void* user, ImportScene& out)
+        // A picture a material names: inside the file, or beside it. -1 if neither.
+        int pictureOf(const ufbx_texture* t, ReadBeside read, void* user, ImportScene& out)
         {
-            ImportMaterial to;
-            const ufbx_material_map& base = m->pbr.base_color.has_value || m->pbr.base_color.texture ? m->pbr.base_color : m->fbx.diffuse_color;
-            to.color[0] = f(base.value_vec3.x);
-            to.color[1] = f(base.value_vec3.y);
-            to.color[2] = f(base.value_vec3.z);
-            const ufbx_texture* t = base.texture_enabled || base.texture ? base.texture : nullptr;
+            int image = -1;
             if (t && t->file_textures.count)
             {
                 t = t->file_textures.data[0];
                 if (t->content.size)
                 {
                     const u8* bytes = static_cast<const u8*>(t->content.data);
-                    to.image = out.image(std::vector<u8>(bytes, bytes + t->content.size), text(t->filename) + "!" + std::to_string(t->file_index));
+                    image = out.image(std::vector<u8>(bytes, bytes + t->content.size), text(t->filename) + "!" + std::to_string(t->file_index));
                 }
                 for (const ufbx_string* name : { &t->relative_filename, &t->filename, &t->absolute_filename })
                 {
-                    if (to.image < 0 && name->length)
+                    if (image < 0 && name->length)
                     {
-                        to.image = out.image(text(*name).c_str(), read, user);
+                        image = out.image(text(*name).c_str(), read, user);
                     }
                 }
-                if (to.image >= 0)
-                {
-                    to.color[0] = to.color[1] = to.color[2] = 1;
-                }
             }
+            return image;
+        }
+
+        int readMaterial(const ufbx_material* m, ReadBeside read, void* user, ImportScene& out)
+        {
+            ImportMaterial to;
+            to.name = text(m->name);
+            const ufbx_material_map& base = m->pbr.base_color.has_value || m->pbr.base_color.texture ? m->pbr.base_color : m->fbx.diffuse_color;
+            to.color[0] = f(base.value_vec3.x);
+            to.color[1] = f(base.value_vec3.y);
+            to.color[2] = f(base.value_vec3.z);
+            to.image = pictureOf(base.texture_enabled || base.texture ? base.texture : nullptr, read, user, out);
+            if (to.image >= 0)
+            {
+                to.color[0] = to.color[1] = to.color[2] = 1;
+            }
+            // Its normal map: a bump map in the file is often one too.
+            const ufbx_texture* normals = m->pbr.normal_map.texture ? m->pbr.normal_map.texture : m->fbx.normal_map.texture ? m->fbx.normal_map.texture : m->fbx.bump.texture;
+            to.normals = pictureOf(normals, read, user, out);
             // "Opacity" means several things in what makes these, and is often left at 0.
             const float opacity = m->pbr.opacity.has_value ? f(m->pbr.opacity.value_vec3.x) : 1;
             if (opacity > 0.01f && opacity < 0.99f)
@@ -209,6 +222,8 @@ namespace nx
         }
 
         std::vector<int> materials(scene->materials.count, -1);
+        // A blend channel's element, to its node and which of its shapes it is, for animations of how much.
+        std::map<u32, std::pair<u32, u32>> shapeOf;
         std::vector<bool> bound(out.nodes.size(), false);
         for (size_t i = 0; i < scene->nodes.count; i++)
         {
@@ -244,6 +259,27 @@ namespace nx
                 }
             }
             skin = haveBind ? skin : nullptr;
+            // Its shapes (morph targets): one for each channel of its first blend deformer, at its last, full shape.
+            const ufbx_blend_deformer* blend = mesh->blend_deformers.count && mesh->blend_deformers.data[0]->channels.count ? mesh->blend_deformers.data[0] : nullptr;
+            if (blend)
+            {
+                ImportNode& to = out.nodes[static_cast<size_t>(number[n->typed_id])];
+                if (!to.shapes.empty())
+                {
+                    why = "two meshes with shapes in one node";
+                    return false;
+                }
+                for (size_t s = 0; s < blend->channels.count; s++)
+                {
+                    const ufbx_blend_channel* c = blend->channels.data[s];
+                    // Maya puts its deformer's name before each: "blendShape1.jawOpen" is jawOpen.
+                    std::string name = text(c->name);
+                    const std::string before = text(blend->name) + ".";
+                    to.shapes.push_back(name.size() > before.size() && name.compare(0, before.size(), before) == 0 ? name.substr(before.size()) : name);
+                    to.shapeRest.push_back(f(c->weight));
+                    shapeOf[c->element_id] = { static_cast<u32>(number[n->typed_id]), static_cast<u32>(s) };
+                }
+            }
             const ufbx_matrix forNormals = ufbx_matrix_for_normals(&toBind);
             std::vector<u32> corners(mesh->max_face_triangles * 3);
             for (size_t p = 0; p < mesh->material_parts.count; p++)
@@ -337,8 +373,33 @@ namespace nx
                             }
                             v.weights[0] = static_cast<u8>(v.weights[0] + left);
                         }
+                        if (blend)
+                        {
+                            v.point = mesh->vertex_indices.data[at];
+                        }
                         part.corner(v);
                     }
+                }
+                // How far each of the mesh's shapes moves each vertex, from the point it is; turned as the mesh is,
+                // into the place bones were bound to it.
+                for (size_t s = 0; blend && s < blend->channels.count; s++)
+                {
+                    const ufbx_blend_shape* shape = blend->channels.data[s]->target_shape;
+                    std::vector<float> moves(part.vertices.size() * 3, 0.0f);
+                    bool any = false;
+                    for (size_t k = 0; shape && k < part.vertices.size(); k++)
+                    {
+                        ufbx_vec3 d = ufbx_get_blend_shape_vertex_offset(shape, part.vertices[k].point);
+                        if (skin)
+                        {
+                            d = ufbx_transform_direction(&toBind, d);   // turned and sized, not moved
+                        }
+                        moves[k * 3] = f(d.x);
+                        moves[k * 3 + 1] = f(d.y);
+                        moves[k * 3 + 2] = f(d.z);
+                        any = any || d.x != 0 || d.y != 0 || d.z != 0;
+                    }
+                    part.shapes.push_back(any ? static_cast<std::vector<float>&&>(moves) : std::vector<float>());
                 }
                 out.nodes[static_cast<size_t>(number[n->typed_id])].parts.push_back(static_cast<ImportPart&&>(part));
             }
@@ -389,6 +450,61 @@ namespace nx
                 {
                     a.channels.push_back(c);
                 }
+            }
+            // How much of each shape, a node's together: a weight for every one of its shapes at every time any changes.
+            std::map<u32, std::vector<const ufbx_baked_prop*>> weighed;
+            for (size_t k = 0; k < baked[i]->elements.count; k++)
+            {
+                const ufbx_baked_element& e = baked[i]->elements.data[k];
+                const auto found = shapeOf.find(e.element_id);
+                for (size_t q = 0; found != shapeOf.end() && q < e.props.count; q++)
+                {
+                    if (text(e.props.data[q].name) == "DeformPercent" && e.props.data[q].keys.count)
+                    {
+                        std::vector<const ufbx_baked_prop*>& all = weighed[found->second.first];
+                        all.resize(out.nodes[found->second.first].shapes.size(), nullptr);
+                        all[found->second.second] = &e.props.data[q];
+                        moves = moves || !e.props.data[q].constant_value;
+                    }
+                }
+            }
+            for (const auto& w : weighed)
+            {
+                std::vector<float> times;
+                for (const ufbx_baked_prop* prop : w.second)
+                {
+                    for (size_t t = 0; prop && t < prop->keys.count; t++)
+                    {
+                        times.push_back(static_cast<float>(prop->keys.data[t].time));
+                    }
+                }
+                std::sort(times.begin(), times.end());
+                times.erase(std::unique(times.begin(), times.end()), times.end());
+                ImportChannel c = { w.first, 3, times, {} };
+                for (const float when : times)
+                {
+                    for (size_t s = 0; s < w.second.size(); s++)
+                    {
+                        // Baked keys are straight lines between them; percent in the file.
+                        const ufbx_baked_prop* prop = w.second[s];
+                        float value = out.nodes[w.first].shapeRest[s];
+                        if (prop)
+                        {
+                            size_t after = 0;
+                            while (after < prop->keys.count && prop->keys.data[after].time < when)
+                            {
+                                after++;
+                            }
+                            const ufbx_baked_vec3& to = prop->keys.data[after < prop->keys.count ? after : prop->keys.count - 1];
+                            const ufbx_baked_vec3& from = prop->keys.data[after ? after - 1 : 0];
+                            const double span = to.time - from.time;
+                            const double along = span > 0 ? (when - from.time) / span : 1;
+                            value = f((from.value.x + (to.value.x - from.value.x) * (along < 0 ? 0 : along > 1 ? 1 : along)) * 0.01);
+                        }
+                        c.values.push_back(value);
+                    }
+                }
+                a.channels.push_back(c);
             }
             if (moves && !a.channels.empty())
             {

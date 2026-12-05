@@ -1,0 +1,48 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:n="using:NexgenCook" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="NexgenCook.ModelWindow" Title="Nexgen Cook: a model" Icon="avares://nexgen-cook/cook.ico" Width="860" Height="640" MinWidth="620" MinHeight="460"
+        Background="#10141F" WindowStartupLocation="CenterOwner">
+  <Window.Styles>
+    <Style Selector="TextBlock.label"><Setter Property="Foreground" Value="#8A94AE" /><Setter Property="FontSize" Value="13" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
+    <Style Selector="TextBlock.head"><Setter Property="FontSize" Value="15" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Margin" Value="0,0,0,6" /></Style>
+    <Style Selector="Border.card"><Setter Property="Background" Value="#182032" /><Setter Property="CornerRadius" Value="10" /><Setter Property="Padding" Value="18" /></Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" Margin="20" RowSpacing="14">
+    <StackPanel Spacing="4">
+      <TextBlock Text="A model" FontSize="24" FontWeight="SemiBold" />
+      <TextBlock Classes="label" TextWrapping="Wrap"
+                 Text="What the engine makes of a model: its parts and how each is lit, its shapes and animations, and what may not work. A face take from Live Link Face becomes an animation of its shapes." />
+    </StackPanel>
+    <Border Grid.Row="1" Classes="card">
+      <Grid ColumnDefinitions="60,*,Auto" ColumnSpacing="10">
+        <TextBlock Classes="label" Text="Model" />
+        <TextBox x:Name="ModelFile" Grid.Column="1" PlaceholderText="A glTF, glb, FBX or OBJ model" />
+        <Button x:Name="ModelPick" Grid.Column="2" Content="File…" />
+      </Grid>
+    </Border>
+    <TextBlock x:Name="Summary" Grid.Row="2" TextWrapping="Wrap" FontSize="14" />
+    <Grid Grid.Row="3" ColumnDefinitions="3*,2*" ColumnSpacing="14">
+      <Border Classes="card">
+        <Grid RowDefinitions="Auto,*,Auto,Auto">
+          <TextBlock Classes="head" Text="Parts" />
+          <ListBox x:Name="Parts" Grid.Row="1" Background="Transparent" />
+          <TextBlock Grid.Row="2" Classes="head" Text="Notes" Margin="0,12,0,6" />
+          <SelectableTextBlock x:Name="Notes" Grid.Row="3" TextWrapping="Wrap" Foreground="#F2A65A" FontSize="13" />
+        </Grid>
+      </Border>
+      <Border Grid.Column="1" Classes="card">
+        <Grid RowDefinitions="Auto,*,Auto,Auto">
+          <TextBlock x:Name="ShapesHead" Classes="head" Text="Shapes" />
+          <ListBox x:Name="Shapes" Grid.Row="1" Background="Transparent" />
+          <TextBlock Grid.Row="2" Classes="head" Text="Animations" Margin="0,12,0,6" />
+          <SelectableTextBlock x:Name="Animations" Grid.Row="3" TextWrapping="Wrap" FontSize="13" />
+        </Grid>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+      <Button x:Name="Again" Grid.Column="1" Content="Look again" />
+      <Button x:Name="AddTake" Grid.Column="2" Content="Add a face take…" Classes="accent"
+              ToolTip.Tip="A Live Link Face (ARKit) CSV becomes an animation of the model's shapes, kept in a copy of the glb" />
+    </Grid>
+    <n:StatusBar x:Name="Status" Grid.Row="5" Margin="-20,0,-20,-20" />
+  </Grid>
+</Window>

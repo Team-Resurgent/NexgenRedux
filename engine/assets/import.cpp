@@ -61,7 +61,31 @@ namespace nx
             }
             const size_t slash = name.find_last_of("/:");
             const std::string last = slash == std::string::npos ? name : name.substr(slash + 1);
-            return last != name && !last.empty() && last != ".." && read(last.c_str(), out, user);
+            if (last.empty() || last == ".." || last.find("..") != std::string::npos)
+            {
+                return false;
+            }
+            if (last != name && read(last.c_str(), out, user))
+            {
+                return true;
+            }
+            // Pictures are often made into another kind after the model names them (a .tga it names, a .jpg beside
+            // it), and kept in a folder of their own.
+            const size_t dot = last.find_last_of('.');
+            const std::string stem = dot == std::string::npos ? last : last.substr(0, dot);
+            for (const char* folder : { "", "textures/", "Textures/" })
+            {
+                static const char* const kKinds[] = { "", ".png", ".jpg", ".jpeg", ".tga", ".PNG", ".JPG", ".TGA" };
+                for (const char* kind : kKinds)
+                {
+                    const std::string tried = folder + (*kind ? stem + kind : last);
+                    if (tried != name && tried != last && read(tried.c_str(), out, user))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
 
         // --- Text ---
@@ -953,6 +977,76 @@ namespace nx
             }
         };
 
+        // Only what moves, as glTF's sparse accessors have it, with the box round all of it; all of it still, nothing.
+        u32 sparseVec3(Writer& w, const std::vector<float>& all, size_t count, float least)
+        {
+            std::vector<u32> which;
+            std::vector<float> values;
+            float low[3] = { 0, 0, 0 }, high[3] = { 0, 0, 0 };
+            for (size_t i = 0; i < count && !all.empty(); i++)
+            {
+                const float* v = &all[i * 3];
+                if (fabsf(v[0]) > least || fabsf(v[1]) > least || fabsf(v[2]) > least)
+                {
+                    which.push_back(static_cast<u32>(i));
+                    values.insert(values.end(), v, v + 3);
+                    for (u32 k = 0; k < 3; k++)
+                    {
+                        low[k] = fminf(low[k], v[k]);
+                        high[k] = fmaxf(high[k], v[k]);
+                    }
+                }
+            }
+            std::string more = ",\"type\":\"VEC3\",\"min\":" + Writer::numbers(low, 3) + ",\"max\":" + Writer::numbers(high, 3);
+            if (!which.empty())
+            {
+                const u32 at = w.view(which.data(), which.size() * 4, 0, 4);
+                const u32 to = w.view(values.data(), values.size() * 4, 0, 4);
+                more += ",\"sparse\":{\"count\":" + std::to_string(which.size()) + ",\"indices\":{\"bufferView\":" + std::to_string(at) + ",\"componentType\":5125},\"values\":{\"bufferView\":" + std::to_string(to) + "}}";
+            }
+            w.accessors += (w.accessorCount ? "," : "") + std::string("{\"componentType\":5126,\"count\":") + std::to_string(count) + more + "}";
+            return w.accessorCount++;
+        }
+
+        // A part's targets, one for each of its node's shapes: how far its vertices move, and how their normals turn
+        // (from its normals made again, moved and not).
+        std::string shapeTargets(Writer& w, const ImportPart& p, size_t shapes)
+        {
+            ImportPart rest = p;
+            rest.makeNormals();
+            std::string out;
+            for (size_t s = 0; s < shapes; s++)
+            {
+                const std::vector<float> none;
+                const std::vector<float>& moves = s < p.shapes.size() ? p.shapes[s] : none;
+                std::vector<float> turns;
+                if (!moves.empty())
+                {
+                    ImportPart moved = p;
+                    for (size_t i = 0; i < moved.vertices.size(); i++)
+                    {
+                        for (u32 k = 0; k < 3; k++)
+                        {
+                            moved.vertices[i].place[k] += moves[i * 3 + k];
+                        }
+                    }
+                    moved.makeNormals();
+                    turns.resize(moves.size());
+                    for (size_t i = 0; i < moved.vertices.size(); i++)
+                    {
+                        for (u32 k = 0; k < 3; k++)
+                        {
+                            turns[i * 3 + k] = moved.vertices[i].normal[k] - rest.vertices[i].normal[k];
+                        }
+                    }
+                }
+                const u32 place = sparseVec3(w, moves, p.vertices.size(), 0);
+                const u32 normal = sparseVec3(w, turns, p.vertices.size(), 0.004f);
+                out += (s ? "," : "") + std::string("{\"POSITION\":") + std::to_string(place) + ",\"NORMAL\":" + std::to_string(normal) + "}";
+            }
+            return out;
+        }
+
         void writeScene(ImportScene& scene, std::vector<u8>& glb)
         {
             Writer w;
@@ -1018,7 +1112,8 @@ namespace nx
                         attributes += ",\"WEIGHTS_0\":" + std::to_string(w.accessor(view, 40, 5121, "VEC4", count, ",\"normalized\":true"));
                     }
                     const u32 indices = w.accessor(w.view(p.indices.data(), p.indices.size() * 4, 0, 4), 0, 5125, "SCALAR", p.indices.size());
-                    primitives += (primitives.empty() ? "" : ",") + std::string("{\"attributes\":{") + attributes + "},\"indices\":" + std::to_string(indices) + (p.material >= 0 ? ",\"material\":" + std::to_string(p.material) : "") + "}";
+                    const std::string targets = n.shapes.empty() ? std::string() : ",\"targets\":[" + shapeTargets(w, p, n.shapes.size()) + "]";
+                    primitives += (primitives.empty() ? "" : ",") + std::string("{\"attributes\":{") + attributes + "},\"indices\":" + std::to_string(indices) + (p.material >= 0 ? ",\"material\":" + std::to_string(p.material) : "") + targets + "}";
                 }
                 std::string children;
                 for (size_t k = 0; k < scene.nodes.size(); k++)
@@ -1033,7 +1128,13 @@ namespace nx
                 nodes += children.empty() ? "" : ",\"children\":[" + children + "]";
                 if (!primitives.empty())
                 {
-                    meshes += (meshCount ? "," : "") + std::string("{\"primitives\":[") + primitives + "]}";
+                    std::string names;
+                    for (const std::string& s : n.shapes)
+                    {
+                        names += (names.empty() ? "" : ",") + Writer::quoted(s);
+                    }
+                    const std::string shapes = n.shapes.empty() ? std::string() : ",\"weights\":" + Writer::numbers(n.shapeRest.data(), static_cast<u32>(n.shapeRest.size())) + ",\"extras\":{\"targetNames\":[" + names + "]}";
+                    meshes += (meshCount ? "," : "") + std::string("{\"primitives\":[") + primitives + "]" + shapes + "}";
                     nodes += ",\"mesh\":" + std::to_string(meshCount++) + (skinned && !joints.empty() ? ",\"skin\":0" : "");
                 }
                 nodes += "}";
@@ -1063,7 +1164,7 @@ namespace nx
             {
                 const ImportMaterial& m = scene.materials[i];
                 const float glow[3] = { m.glow, m.glow, m.glow };
-                materials += (i ? "," : "") + std::string("{\"pbrMetallicRoughness\":{\"baseColorFactor\":") + Writer::numbers(m.color, 4) + (m.image >= 0 ? ",\"baseColorTexture\":{\"index\":" + std::to_string(m.image) + "}" : "") + "}";
+                materials += (i ? "," : "") + std::string("{") + (m.name.empty() ? "" : "\"name\":" + Writer::quoted(m.name) + ",") + (m.normals >= 0 ? "\"normalTexture\":{\"index\":" + std::to_string(m.normals) + "}," : "") + "\"pbrMetallicRoughness\":{\"baseColorFactor\":" + Writer::numbers(m.color, 4) + (m.image >= 0 ? ",\"baseColorTexture\":{\"index\":" + std::to_string(m.image) + "}" : "") + "}";
                 materials += std::string(m.twoSided ? ",\"doubleSided\":true" : "") + (m.see ? ",\"alphaMode\":\"BLEND\"" : "") + (m.glow > 0 ? ",\"emissiveFactor\":" + Writer::numbers(glow, 3) : "") + "}";
             }
             for (const ImportAnimation& a : scene.animations)
@@ -1074,9 +1175,9 @@ namespace nx
                 {
                     const float last[1] = { c.times.back() }, first[1] = { c.times.front() };
                     const u32 times = w.accessor(w.view(c.times.data(), c.times.size() * 4, 0, 4), 0, 5126, "SCALAR", c.times.size(), ",\"min\":" + Writer::numbers(first, 1) + ",\"max\":" + Writer::numbers(last, 1));
-                    const u32 values = w.accessor(w.view(c.values.data(), c.values.size() * 4, 0, 4), 0, 5126, c.path == 1 ? "VEC4" : "VEC3", c.times.size());
+                    const u32 values = w.accessor(w.view(c.values.data(), c.values.size() * 4, 0, 4), 0, 5126, c.path == 1 ? "VEC4" : c.path == 3 ? "SCALAR" : "VEC3", c.path == 3 ? c.values.size() : c.times.size());
                     samplers += (count ? "," : "") + std::string("{\"input\":") + std::to_string(times) + ",\"output\":" + std::to_string(values) + "}";
-                    channels += (count ? "," : "") + std::string("{\"sampler\":") + std::to_string(count) + ",\"target\":{\"node\":" + std::to_string(c.node) + ",\"path\":\"" + (c.path == 0 ? "translation" : c.path == 1 ? "rotation" : "scale") + "\"}}";
+                    channels += (count ? "," : "") + std::string("{\"sampler\":") + std::to_string(count) + ",\"target\":{\"node\":" + std::to_string(c.node) + ",\"path\":\"" + (c.path == 0 ? "translation" : c.path == 1 ? "rotation" : c.path == 3 ? "weights" : "scale") + "\"}}";
                     count++;
                 }
                 if (count)

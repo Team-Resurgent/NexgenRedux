@@ -234,6 +234,54 @@ NX_TEST(fbxModels)
     damage("a.fbx", fbx, {});
 }
 
+NX_TEST(fbxShapes)
+{
+    if (!importsFbx())
+    {
+        return;
+    }
+    // A square with one shape, which lifts one corner a metre (100 of its centimetres, up its z, which is y here), at
+    // a quarter as it is; its material's name kept.
+    const std::string fbx =
+        "; FBX 7.4.0 project file\nFBXHeaderExtension:  {\n\tFBXHeaderVersion: 1003\n\tFBXVersion: 7400\n}\nGlobalSettings:  {\n\tVersion: 1000\n\tProperties70:  {\n"
+        "\t\tP: \"UpAxis\", \"int\", \"Integer\", \"\",2\n\t\tP: \"UpAxisSign\", \"int\", \"Integer\", \"\",1\n\t\tP: \"FrontAxis\", \"int\", \"Integer\", \"\",1\n\t\tP: \"FrontAxisSign\", \"int\", \"Integer\", \"\",-1\n"
+        "\t\tP: \"CoordAxis\", \"int\", \"Integer\", \"\",0\n\t\tP: \"CoordAxisSign\", \"int\", \"Integer\", \"\",1\n\t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",1\n\t}\n}\n"
+        "Objects:  {\n\tGeometry: 1, \"Geometry::g\", \"Mesh\" {\n\t\tVertices: *12 {\n\t\t\ta: 0,0,0,100,0,0,100,0,200,0,0,200\n\t\t}\n\t\tPolygonVertexIndex: *4 {\n\t\t\ta: 0,1,2,-4\n\t\t}\n"
+        "\t\tLayerElementMaterial: 0 {\n\t\t\tVersion: 101\n\t\t\tName: \"\"\n\t\t\tMappingInformationType: \"AllSame\"\n\t\t\tReferenceInformationType: \"IndexToDirect\"\n\t\t\tMaterials: *1 {\n\t\t\t\ta: 0\n\t\t\t}\n\t\t}\n"
+        "\t\tLayer: 0 {\n\t\t\tVersion: 100\n\t\t\tLayerElement:  {\n\t\t\t\tType: \"LayerElementMaterial\"\n\t\t\t\tTypedIndex: 0\n\t\t\t}\n\t\t}\n\t}\n"
+        "\tGeometry: 4, \"Geometry::lift\", \"Shape\" {\n\t\tVersion: 100\n\t\tIndexes: *1 {\n\t\t\ta: 2\n\t\t}\n\t\tVertices: *3 {\n\t\t\ta: 0,0,100\n\t\t}\n\t}\n"
+        "\tDeformer: 5, \"Deformer::shapes\", \"BlendShape\" {\n\t\tVersion: 100\n\t}\n"
+        "\tDeformer: 6, \"SubDeformer::lift\", \"BlendShapeChannel\" {\n\t\tVersion: 100\n\t\tDeformPercent: 25\n\t\tFullWeights: *1 {\n\t\t\ta: 100\n\t\t}\n\t}\n"
+        "\tModel: 2, \"Model::it\", \"Mesh\" {\n\t\tVersion: 232\n\t}\n"
+        "\tMaterial: 3, \"Material::skin face\", \"\" {\n\t\tVersion: 102\n\t\tShadingModel: \"lambert\"\n\t}\n}\n"
+        "Connections:  {\n\tC: \"OO\",2,0\n\tC: \"OO\",1,2\n\tC: \"OO\",3,2\n\tC: \"OO\",5,1\n\tC: \"OO\",6,5\n\tC: \"OO\",4,6\n}\n";
+    std::vector<u8> glb;
+    std::string why;
+    NX_EXPECT(importModel("a.fbx", reinterpret_cast<const u8*>(fbx.data()), fbx.size(), nullptr, nullptr, glb, why));
+    const std::string json(glb.begin(), glb.end());
+    NX_EXPECT(json.find("\"name\":\"skin face\"") != std::string::npos && json.find("\"targetNames\":[\"lift\"]") != std::string::npos);
+    Loaded l("a.fbx", fbx);
+    NX_EXPECT(l.model && l.model->morphs.count() == 1);
+    if (!l.model || l.model->morphs.count() != 1)
+    {
+        return;
+    }
+    const ModelData& m = *l.model;
+    NX_EXPECT(strcmp(m.morphs[0].name, "lift") == 0 && fabsf(m.morphs[0].rest - 0.25f) < 1e-4f && m.morphs[0].count == 1);
+    Mat4 bones[kModelBones];
+    m.pose(-1, 0, bones);
+    std::vector<gpu::MeshVertex> out(m.mesh.vertices.count());
+    const float full[1] = { 1 };
+    m.bend(bones, out.data(), full);
+    float highest = -1e9f;
+    for (const gpu::MeshVertex& v : out)
+    {
+        highest = fmaxf(highest, v.y);
+    }
+    NX_EXPECT(fabsf(highest - 3) < 0.01f);   // the corner two metres up, lifted one
+    damage("a.fbx", fbx, {});
+}
+
 NX_TEST(gltfMorphTargets)
 {
     // A triangle with two targets: "smile" lifts the second corner, "blink" pushes the third out. Half a smile at

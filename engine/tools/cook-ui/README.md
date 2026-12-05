@@ -5,8 +5,8 @@ work, and the two must stay together. Nothing needs to be installed.
 
 | From | What becomes of it |
 |---|---|
-| glTF (`.glb`, `.gltf`), FBX, OBJ, STL, PLY | A model that every platform reads, with its pictures inside |
-| PNG, JPEG, TGA, BMP, GIF | A compressed texture |
+| glTF (`.glb`, `.gltf`), FBX, OBJ, STL, PLY | A model that every platform reads, with its pictures inside; an FBX keeps its blend shapes, their animation, its materials' names and its normal maps |
+| PNG, JPEG, TGA, BMP, GIF | A compressed texture; one named as a height or bump map (`height`, `displace`, `bump`, `_disp`) is kept as it is, so its heights aren't made blocky |
 | WAV, Ogg, MP3, FLAC | A sound the engine plays: short ones ADPCM, which costs little to play, and long ones Ogg; or all Ogg, WAV or ADPCM, as chosen |
 
 Files keep their names, so scripts don't change; one file cooked on its own is named for what it has become, so `cook -a wav
@@ -31,6 +31,14 @@ Drop a folder or a file on it, choose the platform and press Cook. With "Again a
 | lantern | A whole small game to learn from: a garden puzzle of mirrors and lanterns, eight gardens, a title, garden list, options, credits, saves, sounds and its own tracker music |
 
 Every game has sounds made by script in `shared/sfx.as`, which its screens play until it has recordings of its own.
+
+"Model…", or a model cooked double-clicked in the list, opens the Model window: what the engine makes of a model, as `cook
+model info` says it. How big it is and how many vertices, triangles and bones; each part by its material's name, with how it
+is lit (skin, eye, hair, wrinkles and the rest), and whether it has a picture and a normal map; its shapes and its animations,
+and which of them move shapes; and notes on what may go wrong (too many vertices for the original Xbox to move its shapes
+quickly, a size that looks like the wrong units, pictures that will be made smaller). "Add a face take…" takes a CSV that
+Live Link Face recorded, or any CSV of ARKit's 52 by name, and makes it an animation of the model's shapes, named for the
+file, in the glb chosen to keep it in, as `cook model face` does.
 
 "Pictures…" opens the Pictures window. Sheet or atlas: add pictures (or drop them, or a folder) and see them made into a sheet
 of equal frames, for `Canvas.sprite`, or packed into an atlas with a `.json` of where each is, for `engine:atlas.as`; trim and
@@ -109,6 +117,8 @@ cook house.fbx                               one model, as house.glb
 cook --sounds-as ogg loop.wav                one sound, as loop.ogg
 cook font -r "Basic Latin" My.ttf my.sfn     an SSFN font of some characters of a TrueType font; cook font --help
 cook new 2d star-quest --title "Star Quest"  a game to start from, from a template; cook new --help
+cook model info house.fbx                    what the engine makes of a model: parts, shapes, animations, notes
+cook model face face.glb take.csv            a Live Link Face take as an animation of its shapes; cook model --help
 cook --help                                  everything else
 ```
 
@@ -129,4 +139,11 @@ in order, so the later ones win; the file itself isn't copied, and when it chang
 
 `*` is anything but a `/`, `**` anything at all, and a pattern without a `/` is a name in any folder. `skip` leaves files out,
 `size` makes pictures no more than so many pixels a side, `compress: false` keeps pictures as they are (made smaller if
-`size` says so), and `sounds` is `best`, `ogg`, `wav`, `adpcm` or `keep`, as `--sounds-as` is for all of them.
+`size` says so), and `sounds` is `best`, `ogg`, `wav`, `adpcm` or `keep`, as `--sounds-as` is for all of them. Height and bump maps, by their
+names, are kept as they are unless a rule says `compress: true`.
+
+`cook model face` matches the take's columns to the model's shapes by name, whatever their case and however left and right
+are written (`MouthSmileLeft` is `mouthSmile_L`). Live Link Face's timecode is read at 60 frames a second, or `--fps`; a
+`time` column in seconds is read as it is. Its head and eye turns are columns no shape has, and are said so; the model's
+shapes the take doesn't move keep their rest. `--name` names the animation (the file's name otherwise), an animation of that
+name is replaced, and `--out` writes another glb rather than the one given.

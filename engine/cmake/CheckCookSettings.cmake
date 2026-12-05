@@ -9,6 +9,8 @@ file(WRITE "${media}/readme.txt" "copied")
 configure_file("${PICTURE}" "${media}/a.png" COPYONLY)
 configure_file("${PICTURE}" "${media}/ui/b.png" COPYONLY)
 configure_file("${PICTURE}" "${media}/small/c.png" COPYONLY)
+# A height map, by its name: kept a PNG, its heights not made blocky.
+configure_file("${PICTURE}" "${media}/ground-height.png" COPYONLY)
 execute_process(COMMAND "${COOK}" sound --preset coin "${media}/music/kept.wav" RESULT_VARIABLE code OUTPUT_QUIET)
 execute_process(COMMAND "${COOK}" sound --preset coin "${media}/made.wav" RESULT_VARIABLE code2 OUTPUT_QUIET)
 if(NOT code EQUAL 0 OR NOT code2 EQUAL 0)
@@ -61,9 +63,13 @@ string(SUBSTRING "${head}" 32 16 size)
 if(NOT head MATCHES "^89504e47" OR NOT size STREQUAL "0000001000000010")
   message(FATAL_ERROR "small/c.png isn't a 16 by 16 PNG: ${head}")
 endif()
+file(READ "${made}/ground-height.png" head LIMIT 4 HEX)
+if(NOT head STREQUAL "89504e47")
+  message(FATAL_ERROR "ground-height.png was compressed: ${head}")
+endif()
 
 # The same again: nothing to do. Changed: everything again.
-cook_it("\"unchanged\":6")
+cook_it("\"unchanged\":7")
 file(APPEND "${media}/cook.json" " ")
 cook_it("\"unchanged\":0")
 

@@ -454,7 +454,7 @@ if(NOT CMAKE_CROSSCOMPILING AND NOT XBOXOG AND NOT XBOX360 AND NOT CMAKE_SYSTEM_
     COMMAND ${CMAKE_COMMAND} -DFROM=${CMAKE_CURRENT_SOURCE_DIR}/tools/cook/templates -DGLOBAL=${NX_MEDIA}/engine
             -DTO=${CMAKE_CURRENT_BINARY_DIR}/cook_templates.cpp -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedTemplates.cmake
     DEPENDS ${NX_TEMPLATES} ${NX_MEDIA}/engine/freesans.sfn ${NX_MEDIA}/engine/certificates.pem ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedTemplates.cmake)
-  add_executable(cook tools/cook/cook.cpp tools/cook/font.cpp tools/cook/font_bitmaps.cpp tools/cook/woff2.cpp tools/cook/new.cpp tools/cook/sound.cpp tools/cook/picture.cpp tools/cook/music.cpp tools/cook/midi.cpp tools/cook/sid.cpp tools/cook/xm.cpp tools/cook/sf2.cpp tools/cook/export.cpp tools/cook/play.cpp tools/cook/remake.cpp audio/tracker.cpp tools/cook/third_party.c
+  add_executable(cook tools/cook/cook.cpp tools/cook/font.cpp tools/cook/font_bitmaps.cpp tools/cook/woff2.cpp tools/cook/new.cpp tools/cook/sound.cpp tools/cook/picture.cpp tools/cook/music.cpp tools/cook/midi.cpp tools/cook/sid.cpp tools/cook/xm.cpp tools/cook/sf2.cpp tools/cook/export.cpp tools/cook/play.cpp tools/cook/remake.cpp tools/cook/model.cpp audio/tracker.cpp tools/cook/third_party.c
                       ${CMAKE_CURRENT_BINARY_DIR}/cook_templates.cpp)
   if(WIN32)
     target_include_directories(cook PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)   # for the .rc
@@ -473,6 +473,7 @@ if(NOT CMAKE_CROSSCOMPILING AND NOT XBOXOG AND NOT XBOX360 AND NOT CMAKE_SYSTEM_
   add_test(NAME cook_font COMMAND ${CMAKE_COMMAND} -DCOOK=$<TARGET_FILE:cook> -DFONT=${NX_MEDIA}/engine/freesans.sfn -DOUT=${CMAKE_BINARY_DIR}/cook_font -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckCookFont.cmake)
   add_test(NAME cook_settings COMMAND ${CMAKE_COMMAND} -DCOOK=$<TARGET_FILE:cook> -DPICTURE=${NX_MEDIA}/showcase/shared/picture/bricks.png -DOUT=${CMAKE_BINARY_DIR}/cook_settings -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckCookSettings.cmake)
   add_test(NAME cook_sound COMMAND ${CMAKE_COMMAND} -DCOOK=$<TARGET_FILE:cook> -DOUT=${CMAKE_BINARY_DIR}/cook_sound -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckCookSound.cmake)
+  add_test(NAME cook_model COMMAND ${CMAKE_COMMAND} -DCOOK=$<TARGET_FILE:cook> -DMODEL=${NX_MEDIA}/showcase/shared/model/face.glb -DOUT=${CMAKE_BINARY_DIR}/cook_model -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckCookModel.cmake)
   add_test(NAME cook_picture COMMAND ${CMAKE_COMMAND} -DCOOK=$<TARGET_FILE:cook> -DPICTURES=${NX_MEDIA}/showcase/shared/picture -DOUT=${CMAKE_BINARY_DIR}/cook_picture -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckCookPicture.cmake)
   add_test(NAME cook_music COMMAND ${CMAKE_COMMAND} -DCOOK=$<TARGET_FILE:cook> -DSONG=${CMAKE_CURRENT_SOURCE_DIR}/tools/cook/templates/lantern/shared/music/night.mod -DMIDI=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/song.mid -DSID=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/two-tunes.sid -DSF2=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/tiny.sf2 -DOUT=${CMAKE_BINARY_DIR}/cook_music -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckCookMusic.cmake)
   add_test(NAME self_contained COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckSelfContained.cmake)

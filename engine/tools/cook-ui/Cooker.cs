@@ -43,6 +43,9 @@ public sealed class Cooker
     public Action<Row>? OnRow;
     public string Error { get; private set; } = "";
 
+    // What cook model info can look at.
+    public static bool IsModel(string path) => Path.GetExtension(path).ToLowerInvariant() is ".glb" or ".gltf" or ".fbx" or ".obj" or ".stl" or ".ply";
+
     public static string? Find()
     {
         string name = OperatingSystem.IsWindows() ? "cook.exe" : "cook";

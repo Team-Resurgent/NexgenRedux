@@ -51,6 +51,16 @@ public partial class MainWindow : Window
         MakeMusic.Click += (_, _) => new MusicWindow().Show(this);
         MakePictures.Click += (_, _) => new PicturesWindow().Show(this);
         NewGame.Click += (_, _) => new NewGameWindow().Show(this);
+        ShowModel.Click += (_, _) => new ModelWindow(File.Exists(Source) && Cooker.IsModel(Source) ? Source : "").Show(this);
+        // A model cooked: what the engine makes of it.
+        Rows.DoubleTapped += (_, _) =>
+        {
+            if (Rows.SelectedItem is Row { What: "model" } row)
+            {
+                string from = File.Exists(Source) ? Source : Path.Combine(Source, row.File);
+                new ModelWindow(File.Exists(from) ? from : "").Show(this);
+            }
+        };
         VersionText.Text = Version();
         Watch.IsCheckedChanged += (_, _) => Rewatch();
         // Saving often writes a file more than once.

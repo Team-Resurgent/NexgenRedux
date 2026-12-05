@@ -87,8 +87,8 @@ namespace nx
         // What the sea does at a place: both tiles' height, push across and along, slopes and foam, added, each by
         // so much (where the squares are too far apart for a tile's waves, they go). While a new wind's sea comes in,
         // the one before is mixed in, less and less.
-        void seaAt(float x, float z, float* out, float large = 1, float small = 1) const;
-        void seaIn(const Sea& s, float x, float z, float* out, float large, float small) const;
+        void seaAt(float x, float z, float* out, float apart = 0) const;
+        void seaIn(const Sea& s, float x, float z, float* out, float apart) const;
         void trains(float time, float x, float z, float& y, float& slopeX, float& slopeZ) const;
         Sea m_seas[2];
         u32 m_now = 0;                       // which of m_seas the wind makes now; the other fades out after a change

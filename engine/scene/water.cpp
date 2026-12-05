@@ -295,9 +295,13 @@ namespace nx
         s.time = time;
     }
 
-    void Water::seaIn(const Sea& s, float x, float z, float* out, float large, float small) const
+    void Water::seaIn(const Sea& s, float x, float z, float* out, float apart) const
     {
         const u32 n = s.n;
+        // Waves too short for squares this far apart to show go (each sea by its own sizes, so a gale fading out
+        // keeps its long waves while a breeze comes in).
+        const float large = clampFloat(2 - apart / (s.tile[0] / static_cast<float>(n) * 2), 0, 1);
+        const float small = clampFloat(2 - apart / (s.tile[1] / static_cast<float>(n) * 2), 0, 1);
         for (u32 k = 0; k < kSea; k++)
         {
             out[k] = 0;
@@ -327,14 +331,14 @@ namespace nx
         out[kFoam] = clampFloat(out[kFoam], 0, 1);
     }
 
-    void Water::seaAt(float x, float z, float* out, float large, float small) const
+    void Water::seaAt(float x, float z, float* out, float apart) const
     {
-        seaIn(m_seas[m_now], x, z, out, large, small);
+        seaIn(m_seas[m_now], x, z, out, apart);
         const Sea& was = m_seas[m_now ^ 1];
         if (m_fade < 1 && was.n)
         {
             float before[kSea];
-            seaIn(was, x, z, before, large, small);
+            seaIn(was, x, z, before, apart);
             const float f = m_fade * m_fade * (3 - 2 * m_fade);
             for (u32 k = 0; k < kSea; k++)
             {
@@ -492,7 +496,6 @@ namespace nx
             m_depthLevel = m_level;
         }
         const Sea& sea = m_seas[m_now];
-        const float cell = ocean() && sea.n ? sea.tile[1] / static_cast<float>(sea.n) : 1;
         const float shoalLength = ocean() ? sea.tile[0] * 0.06f : m_waveLength * 0.25f;
         for (u32 i = 0; i < count; i++)
         {
@@ -512,11 +515,10 @@ namespace nx
             {
                 if (sea.n)
                 {
-                    // Waves too short for the squares here to show go, as do far ones, which would only shimmer.
-                    const float large = clampFloat(2 - apart / (cell * 6.73f * 2), 0, 1), small = clampFloat(2 - apart / (cell * 2), 0, 1);
+                    // Far waves go too, as they would only shimmer.
                     const float amount = calm * (0.35f + 0.65f * shoal);
                     float s[kSea];
-                    seaAt(wx, wz, s, large, small);
+                    seaAt(wx, wz, s, apart);
                     px = s[kAcross] * amount;
                     pz = s[kAlong] * amount;
                     py = s[kHeight] * amount;

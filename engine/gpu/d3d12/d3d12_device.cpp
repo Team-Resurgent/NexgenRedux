@@ -703,6 +703,15 @@ namespace nx::gpu
                 {
                     return false;
                 }
+                // A picture given it between frames, not yet copied in, is what it holds.
+                for (const Waiting& w : m_waiting)
+                {
+                    if (w.texture == handle && w.rgba.size() == static_cast<size_t>(t->info.width) * t->info.height * 4)
+                    {
+                        memcpy(pixels, w.rgba.data(), w.rgba.size());
+                        return true;
+                    }
+                }
                 return readBack(t->image, t->info.width, t->info.height, pixels);
             }
 
@@ -2939,11 +2948,10 @@ namespace nx::gpu
                 m_queue->ExecuteCommandLists(1, lists);
                 waitIdle();
                 Frame& f = m_frames[m_frame];
-                f.allocator->Reset();
-                m_list->Reset(f.allocator, nullptr);
+                const bool again = SUCCEEDED(f.allocator->Reset()) && SUCCEEDED(m_list->Reset(f.allocator, nullptr));
                 m_cmd = m_list;
                 startList();
-                return fine;
+                return fine && again;
             }
 
             // Fresh commands know nothing: the heaps, the root signature, and everything bound, again.
@@ -3022,7 +3030,8 @@ namespace nx::gpu
                     memcpy(room, data, bytes);
                     return at;
                 }
-                return m_flatCb;
+                // No room left in the frame's ring: 0, and what would be drawn with it is not, as on Vulkan and Metal.
+                return 0;
             }
 
             // --- What is bound, as Direct3D 11 has it ---
@@ -3163,9 +3172,14 @@ namespace nx::gpu
                     // Every table of samplers is taken, and this set has none: what is drawn so far is run and waited for,
                     // so no table is read any more, and they are made again from the start. Before anything is bound for
                     // this draw, as fresh commands know nothing.
-                    flush();
+                    const bool fine = flush();
                     m_tables.clear();
                     m_tablesUsed = 0;
+                    if (!fine)
+                    {
+                        NX_ERROR("d3d12: running what was drawn, to make room for samplers, failed");
+                        return false;
+                    }
                 }
                 for (Bound& b : m_srv)
                 {
@@ -3212,6 +3226,13 @@ namespace nx::gpu
                 if (m_cbDirty)
                 {
                     const D3D12_GPU_VIRTUAL_ADDRESS blocks[kCbs] = { m_mode == Mode::Flat ? m_flatCb : m_viewCb, m_objectCb, m_fieldCb, m_effectCb, m_swarmCb };
+                    for (u32 i = 0; i < kCbs; i++)
+                    {
+                        if (blocks[i] == 0)
+                        {
+                            return false;   // its values didn't fit in the frame's ring
+                        }
+                    }
                     for (u32 i = 0; i < kCbs; i++)
                     {
                         m_cmd->SetGraphicsRootConstantBufferView(i, blocks[i]);

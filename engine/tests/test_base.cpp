@@ -6,8 +6,10 @@
 #include "base/handle.h"
 #include "base/math.h"
 #include "base/memory.h"
+#include "base/utf8.h"
 
 #include <math.h>
+#include <string.h>
 
 using namespace nx;
 
@@ -202,4 +204,28 @@ NX_TEST(pathsGoThroughTheirPoints)
     const float round = p->length();
     NX_EXPECT(round > 30 && (p->at(round + 2) - p->at(2)).length() < 0.01f);
     p->release();
+}
+
+NX_TEST(utf8RefusesWhatIsNotUtf8)
+{
+    auto first = [](const char* s) { const char* p = s; return utf8Next(p, s + strlen(s)); };
+    NX_EXPECT(first("A") == 'A');
+    NX_EXPECT(first("\xC3\xA9") == 0xE9);
+    NX_EXPECT(first("\xE2\x82\xAC") == 0x20AC);
+    NX_EXPECT(first("\xF0\x9F\x98\x80") == 0x1F600);
+    NX_EXPECT(first("\xF4\x8F\xBF\xBF") == 0x10FFFF);
+    NX_EXPECT(first("\x80") == '?');                 // only follows
+    NX_EXPECT(first("\xC0\xAF") == '?');             // '/' written long
+    NX_EXPECT(first("\xE0\x80\xAF") == '?');
+    NX_EXPECT(first("\xF0\x80\x80\xAF") == '?');
+    NX_EXPECT(first("\xED\xA0\x80") == '?');         // half a UTF-16 pair
+    NX_EXPECT(first("\xF4\x90\x80\x80") == '?');     // past the last character
+    NX_EXPECT(first("\xF8\x88\x80\x80\x80") == '?');
+    NX_EXPECT(first("\xFF") == '?');
+    NX_EXPECT(first("\xE2\x82") == '?');             // cut short
+    // A bad start takes one byte, so what follows is still read.
+    const char* s = "\xFF" "A";
+    const char* p = s;
+    utf8Next(p, s + 2);
+    NX_EXPECT(utf8Next(p, s + 2) == 'A');
 }

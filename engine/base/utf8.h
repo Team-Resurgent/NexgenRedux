@@ -13,7 +13,13 @@ namespace nx
         {
             return first;
         }
-        const u32 extra = first >= 0xF0 ? 3 : first >= 0xE0 ? 2 : first >= 0xC0 ? 1 : 0;
+        // 0x80 to 0xBF only follow; 0xC0 and 0xC1 could only start what is shorter written shorter; past 0xF4 is past
+        // the last character.
+        if (first < 0xC2 || first > 0xF4)
+        {
+            return '?';
+        }
+        const u32 extra = first >= 0xF0 ? 3 : first >= 0xE0 ? 2 : 1;
         u32 code = first & (0x3F >> extra);
         for (u32 i = 0; i < extra; i++)
         {
@@ -23,7 +29,13 @@ namespace nx
             }
             code = (code << 6) | (static_cast<u8>(*p++) & 0x3F);
         }
-        return extra ? code : '?';
+        // Not written longer than it needs, not half of a UTF-16 pair, and not past the last character.
+        const u32 least = extra == 3 ? 0x10000 : extra == 2 ? 0x800 : 0x80;
+        if (code < least || (code >= 0xD800 && code <= 0xDFFF) || code > 0x10FFFF)
+        {
+            return '?';
+        }
+        return code;
     }
 
     // A character as UTF-8 into out, which has room for 4. Gives how many bytes it took; no zero is added.

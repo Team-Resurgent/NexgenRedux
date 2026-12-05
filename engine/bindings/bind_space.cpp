@@ -1023,6 +1023,12 @@ namespace nx
             l.focusFalloff = falloff > 0.01f ? falloff : 0.01f;
             l.bokeh = clampFloat(bokeh, 0, 4);
         }
+        void spaceSkinScatter(float strength, float width)
+        {
+            gpu::SpaceLook& l = space().look();
+            l.scatter = clampFloat(strength, 0, 1);
+            l.scatterWidth = clampFloat(width, 0.001f, 0.05f);
+        }
         void spaceExposure(float brightness, float range, float speed)
         {
             space().look().exposure = clampFloat(brightness, 0, 1);
@@ -1405,6 +1411,7 @@ namespace nx
         b.function("void reflections(float strength = 0.6, float sky = 0)", NX_FN(spaceReflections), "Shows what is around in what faces up, wet floors and still water, where it is on the screen: screen-space reflections. 0 for none. sky, 0 to 1, shows the sky's colours where what would be reflected isn't on the screen. Where `depthEffects`.");
         b.function("void puddles(float cover, float size = 3, float rain = 0)", NX_FN(spacePuddles), "With reflections: what faces up is wet, darker and reflecting a little, with puddles lying over cover of it (0 to 1; 0, the default, reflects all of it alike), about size metres across, that reflect as mirrors; rain, 0 to 1, rings spreading on them as drops fall.");
         b.function("void focus(float distance, float depth = 1, float blur = 10, float falloff = 6, float bokeh = 1)", NX_FN(spaceFocus), "Depth of field: sharp at so many metres and depth either side, blurred further from it, most so falloff metres on, by blur pixels across (at 720 high); the brightest spread into round bokeh, by bokeh. A distance of 0 for none. Where `depthEffects`.");
+        b.function("void skinScatter(float strength = 1, float width = 0.004f)", NX_FN(spaceSkinScatter), "Light spread under skin: on what is lit as skin, its light blurred a little across it, red furthest, as far as width metres on the skin, so its shadows' edges glow and it looks soft rather than painted. Strength 0 to 1, 0 for none. Where `depthEffects`; not into pictures.");
         b.function("void autoExposure(float brightness = 0.4, float range = 2.5, float speed = 2)", NX_FN(spaceExposure), "Makes the view brighter or darker, gradually, toward an average brightness (0 to 1), by as much as range times either way, as eyes adjust going in and out of the dark. 0 for none. Where `depthEffects`.");
         b.function("bool get_showShapes() property", NX_FN(spaceShowShapes), "Whether colliders are drawn.");
         b.function("void debugLine(const Vec3 &in from, const Vec3 &in to, const Color &in color = White)", NX_FN(spaceDebugLine), "A line in space, drawn by Space::draw until the script asks for others in a later update: ask for them each update, as things move. For seeing what a script does: where it aims, what it sees. Up to 20000 lines.");

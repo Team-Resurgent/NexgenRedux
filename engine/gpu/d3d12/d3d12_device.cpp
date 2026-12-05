@@ -1583,6 +1583,14 @@ namespace nx::gpu
                     pass(shader, size, m_copy, screenOut(), area, false);
                     unseeDepth();
                 };
+                // Light under skin, across and then up: the second gives skin its alpha back.
+                if (look.scatter > 0)
+                {
+                    const float across[kEffectValues] = { look.scatter, look.scatterWidth, 1, 0, 0 };
+                    const float up[kEffectValues] = { look.scatter, look.scatterWidth, 0, 1, 1 };
+                    run(shaders12::scatterPs, sizeof(shaders12::scatterPs), across, nullptr);
+                    run(shaders12::scatterPs, sizeof(shaders12::scatterPs), up, nullptr);
+                }
                 if (look.occlusion > 0)
                 {
                     const float values[kEffectValues] = { look.occlusion, look.occlusionRadius };

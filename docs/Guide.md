@@ -613,7 +613,9 @@ lights near it make highlights that spread as it roughens. Shapes and meshes of 
 
 A material whose name begins with `skin` is lit as skin: light goes in and comes out further round, red furthest, so
 the edge between lit and dark is soft and warm rather than a plastic's sharp line. Its highlight is as any other's.
-The **Face** screen's head is so lit.
+Where `Space::depthEffects`, `Space::skinScatter` spreads its light a little further, across it after it is drawn, red
+furthest: a few millimetres on the skin, not across an edge or onto what isn't skin. The skin's own freckles and pores
+stay, and its colour bleeds, warm into its shadows. The **Face** screen's head is so lit.
 
 A material whose name begins with `eye` is lit as an eye. Its iris lies deeper than its clear front, so it shifts as
 you look from the side. Its wet front bulges over the iris and catches each light as a small bright spot, and the
@@ -1534,6 +1536,7 @@ Space::occlusion(1, 0.6f);          // corners and creases darker, within 0.6 me
 Space::reflections(0.6f);           // wet floors and still water show what is around
 Space::focus(5, 1, 12);             // sharp at 5 metres, 1 either side; 12 pixels of blur, with bokeh
 Space::autoExposure(0.4f);          // brighter in the dark and darker in the light, gradually
+Space::skinScatter(1, 0.004f);      // light spread under skin, 4 mm across it
 ```
 
 Each takes 0 for none. Reflections show only what is on the screen and in what faces up; the further a pixel is from the focus, the

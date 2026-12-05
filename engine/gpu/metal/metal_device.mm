@@ -192,7 +192,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
         enum class Program : u8 { Mesh, MeshCopies, Shadow, ShadowCopies, Sky, Field, Count };
         constexpr u32 kPrograms = static_cast<u32>(Program::Count);
-        enum class Pass : u8 { Blur, Tonemap, Grade, Copy, Occlusion, Occlude, Reflect, Focus, Meter, Expose, Count };
+        enum class Pass : u8 { Blur, Tonemap, Grade, Copy, Occlusion, Occlude, Reflect, Focus, Meter, Expose, Scatter, Count };
         constexpr u32 kPasses = static_cast<u32>(Pass::Count);
 
         // What a pipeline reads of each vertex.
@@ -899,6 +899,14 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         seeDepth();
                         pass(shadersOf(which), spaceImages(extra), at, nullptr, area, kReplace);
                     };
+                    // Light under skin, across and then up: the second gives skin its alpha back.
+                    if (look.scatter > 0)
+                    {
+                        const float across[kEffectValues] = { look.scatter, look.scatterWidth, 1, 0, 0 };
+                        const float up[kEffectValues] = { look.scatter, look.scatterWidth, 0, 1, 1 };
+                        run(Pass::Scatter, across, nullptr);
+                        run(Pass::Scatter, up, nullptr);
+                    }
                     if (look.occlusion > 0)
                     {
                         const float values[kEffectValues] = { look.occlusion, look.occlusionRadius };
@@ -2253,7 +2261,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     return false;
                 }
                 m_passTried[p] = true;
-                static const char* const kEntries[] = { "occlusionPs", "occludePs", "reflectPs", "focusPs", "meterPs", "exposePs" };
+                static const char* const kEntries[] = { "occlusionPs", "occludePs", "reflectPs", "focusPs", "meterPs", "exposePs", "scatterPs" };
                 const char* vertex[2] = { kMeshCommon, kScreenVertex };
                 const char* fragment[4] = { "#version 330 core\n", "", "", "" };
                 std::string main;
@@ -2631,7 +2639,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 }
                 m_workTried = true;
                 m_workFine = true;
-                for (u32 p = static_cast<u32>(Pass::Occlusion); p <= static_cast<u32>(Pass::Expose) && m_workFine; p++)
+                for (u32 p = static_cast<u32>(Pass::Occlusion); p <= static_cast<u32>(Pass::Scatter) && m_workFine; p++)
                 {
                     m_workFine = passShaders(static_cast<Pass>(p));
                 }

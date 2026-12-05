@@ -17,7 +17,7 @@ FILES = {
     "mesh": [("meshVs", "meshVs", "vs_4_0"), ("meshPs", "meshPs", "ps_4_0"), ("shadowVs", "shadowVs", "vs_4_0"), ("meshCopiesVs", "meshCopiesVs", "vs_4_0"), ("shadowCopiesVs", "shadowCopiesVs", "vs_4_0"),
              ("screenVs", "screenVs", "vs_4_0"), ("skyPs", "skyPs", "ps_4_0"), ("fieldPs", "fieldPs", "ps_4_0")],
     "post": [("blurPs", "blurPs", "ps_4_0"), ("copyPs", "copyPs", "ps_4_0"), ("gradePs", "gradePs", "ps_4_0"), ("occlusionPs", "occlusionPs", "ps_4_0"), ("occludePs", "occludePs", "ps_4_0"),
-             ("reflectPs", "reflectPs", "ps_4_0"), ("focusPs", "focusPs", "ps_4_0"), ("meterPs", "meterPs", "ps_4_0"), ("exposePs", "exposePs", "ps_4_0"),
+             ("reflectPs", "reflectPs", "ps_4_0"), ("focusPs", "focusPs", "ps_4_0"), ("scatterPs", "scatterPs", "ps_4_0"), ("meterPs", "meterPs", "ps_4_0"), ("exposePs", "exposePs", "ps_4_0"),
              ("tonemapPs", "tonemapPs", "ps_4_0")],
     "swarm": [("swarmStepPs", "swarmStepPs", "ps_4_0"), ("swarmFreshVs", "swarmFreshVs", "vs_4_0"), ("swarmFreshPs", "swarmFreshPs", "ps_4_0"),
               ("swarmVs", "swarmVs", "vs_4_0"), ("swarmPs", "swarmPs", "ps_4_0")],

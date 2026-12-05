@@ -990,6 +990,14 @@ namespace nx::gpu
                     seeDepth();
                     pass(modules(which), spaceImages(extra), at, nullptr, area, kReplace);
                 };
+                // Light under skin, across and then up: the second gives skin its alpha back.
+                if (look.scatter > 0)
+                {
+                    const float across[kEffectValues] = { look.scatter, look.scatterWidth, 1, 0, 0 };
+                    const float up[kEffectValues] = { look.scatter, look.scatterWidth, 0, 1, 1 };
+                    run(Pass::Scatter, across, nullptr);
+                    run(Pass::Scatter, up, nullptr);
+                }
                 if (look.occlusion > 0)
                 {
                     const float values[kEffectValues] = { look.occlusion, look.occlusionRadius };
@@ -4468,7 +4476,7 @@ namespace nx::gpu
             }
 
             // OpenGL's passes over the screen, compiled when first wanted.
-            enum class Pass : u8 { Blur, Tonemap, Grade, Copy, Occlusion, Occlude, Reflect, Focus, Meter, Expose, Count };
+            enum class Pass : u8 { Blur, Tonemap, Grade, Copy, Occlusion, Occlude, Reflect, Focus, Meter, Expose, Scatter, Count };
             static constexpr u32 kPasses = static_cast<u32>(Pass::Count);
 
             bool passModules(Pass which)
@@ -4484,7 +4492,7 @@ namespace nx::gpu
                     return false;
                 }
                 m_passTried[p] = true;
-                static const char* const kEntries[] = { "occlusionPs", "occludePs", "reflectPs", "focusPs", "meterPs", "exposePs" };
+                static const char* const kEntries[] = { "occlusionPs", "occludePs", "reflectPs", "focusPs", "meterPs", "exposePs", "scatterPs" };
                 const char* vertex[2] = { kMeshCommon, kScreenVertex };
                 const char* fragment[4] = { "#version 330 core\n", "", "", "" };
                 std::string main;
@@ -4841,7 +4849,7 @@ namespace nx::gpu
                 }
                 m_workTried = true;
                 m_workFine = true;
-                for (u32 p = static_cast<u32>(Pass::Occlusion); p <= static_cast<u32>(Pass::Expose) && m_workFine; p++)
+                for (u32 p = static_cast<u32>(Pass::Occlusion); p <= static_cast<u32>(Pass::Scatter) && m_workFine; p++)
                 {
                     m_workFine = passModules(static_cast<Pass>(p));
                 }

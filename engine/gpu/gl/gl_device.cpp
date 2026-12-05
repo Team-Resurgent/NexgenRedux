@@ -1359,6 +1359,14 @@ void main()
                     seeDepth(extra);
                     pass(m_spacePrograms[which], m_copy, m_target, area, m_width, m_height, false);
                 };
+                // Light under skin, across and then up: the second gives skin its alpha back.
+                if (look.scatter > 0)
+                {
+                    const float across[kEffectValues] = { look.scatter, look.scatterWidth, 1, 0, 0 };
+                    const float up[kEffectValues] = { look.scatter, look.scatterWidth, 0, 1, 1 };
+                    run(6, across, 0);
+                    run(6, up, 0);
+                }
                 if (look.occlusion > 0)
                 {
                     const float values[kEffectValues] = { look.occlusion, look.occlusionRadius };
@@ -1406,8 +1414,8 @@ void main()
                     return m_workFine;
                 }
                 m_workTried = true;
-                static const char* const kEntries[] = { "occlusionPs", "occludePs", "reflectPs", "focusPs", "meterPs", "exposePs" };
-                for (u32 i = 0; i < 6 && m_spacePrograms[5] == 0; i++)
+                static const char* const kEntries[] = { "occlusionPs", "occludePs", "reflectPs", "focusPs", "meterPs", "exposePs", "scatterPs" };
+                for (u32 i = 0; i < 7 && m_spacePrograms[6] == 0; i++)
                 {
                     if (m_spacePrograms[i])
                     {
@@ -2693,7 +2701,7 @@ void main()
             Vec3 m_swarmRight, m_swarmUp;
             Smooth m_smooths[2] = {};   // the screen's, and a picture's
             Smooth* m_smoothing = nullptr;
-            GLuint m_spacePrograms[6] = {};
+            GLuint m_spacePrograms[7] = {};
             GLuint m_depthCopy = 0, m_depthCopyTarget = 0;
             Blur m_work = {}, m_meter = {};
             bool m_workFine = false, m_workTried = false, m_metered = false, m_viewDrawn = false;

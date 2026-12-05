@@ -32,7 +32,7 @@ layout(std140) uniform View
     vec4 rayMore;   // how wide the sun is (its radius at a distance of 1); a light's radius; how far occlusion reaches, 0 none
     vec4 haze;      // how thick, a metre, at its height and below (0: none); that height; how fast it thins above; how much goes on ahead
     vec4 hazeColor; // its colour; steps
-    vec4 hazeMore;  // how far it is marched over the sky
+    vec4 hazeMore;  // how far it is marched over the sky; 1 when skin is marked in alpha to scatter
 };
 layout(std140) uniform Object
 {
@@ -1002,7 +1002,13 @@ vec4 finish(vec4 base, float glow)
         color = mix(color, fogColor.rgb, fog);
         color = hazeOver(color, vertexPlace, gl_FragCoord.xy);
     }
-    return vec4(color, base.a);
+    // Skin, marked for the light under it to be spread after (Space::skinScatter): alpha one half, but not its hair.
+    float alpha = base.a;
+    if (hazeMore.y > 0.5 && surface.z > 0.5 && abs(material.w - 2.0) < 0.5 && hairHere < 0.5)
+    {
+        alpha = 0.5;
+    }
+    return vec4(color, alpha);
 }
 )";
 
@@ -1157,11 +1163,13 @@ layout(std140) uniform EffectValues
 };
 void main()
 {
-    vec3 color = texture(image, at * 0.5 + 0.5).rgb * values[0].x;
+    vec4 source = texture(image, at * 0.5 + 0.5);
+    vec3 color = source.rgb * values[0].x;
     const float knee = 0.6;
     vec3 over = max(color - knee, 0.0);
     color = min(color, vec3(knee)) + (1.0 - knee) * (1.0 - exp(-over / (1.0 - knee)));
-    result = vec4(color, 1.0);
+    // Skin marked to scatter stays marked.
+    result = vec4(color, abs(source.a - 0.5) < 0.04 ? 0.5 : 1.0);
 }
 )";
 

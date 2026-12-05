@@ -34,7 +34,7 @@ cbuffer View : register(b0)
     float4 haze;                 // how thick, a metre, at its height and below (0: none); that height; how fast it
                                  // thins above, a metre; how much more of the light goes on ahead than back
     float4 hazeColor;            // its colour; steps
-    float4 hazeMore;             // how far it is marched over the sky
+    float4 hazeMore;             // how far it is marched over the sky; 1 when skin is marked in alpha to scatter
 };
 
 cbuffer Object : register(b1)
@@ -919,7 +919,13 @@ float4 finish(MeshOut input, float4 base, float glow)
         color = lerp(color, fogColor.rgb, fog);
         color = hazeOver(color, input.place, input.position.xy);
     }
-    return float4(color, base.a);
+    // Skin, marked for the light under it to be spread after (Space::skinScatter): alpha one half, but not its hair.
+    float alpha = base.a;
+    if (hazeMore.y > 0.5 && surface.z > 0.5 && abs(material.w - 2.0) < 0.5 && hairHere < 0.5)
+    {
+        alpha = 0.5;
+    }
+    return float4(color, alpha);
 }
 
 float4 meshPs(MeshOut input) : SV_Target

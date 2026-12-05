@@ -619,6 +619,7 @@ namespace nx::gpu
                 o.skyInfo[0] = sky ? 1.0f : 0.0f;
                 o.skyInfo[1] = sky ? mipsOf(sky->info.width, sky->info.height) : 0.0f;
                 o.skyInfo[2] = m_view.skyDrawn ? 1.0f : 0.0f;
+                o.skyInfo[3] = m_view.skinMarked ? 1.0f : 0.0f;   // skin marked in alpha, to scatter
                 m_device->SetVertexShaderConstantF(52, o.world.m, sizeof(o) / 16);
                 m_device->SetPixelShaderConstantF(52, o.world.m, sizeof(o) / 16);
                 setBlend(draw.blend);
@@ -1130,6 +1131,14 @@ namespace nx::gpu
                     endPost();
                 };
                 const float scale = static_cast<float>(kHeight) / 720.0f;
+                // Light under skin, across and then up: the second gives skin its alpha back.
+                if (look.scatter > 0 && spaceShader(6))
+                {
+                    const float across[kEffectValues] = { look.scatter, look.scatterWidth, 1, 0, 0 };
+                    const float up[kEffectValues] = { look.scatter, look.scatterWidth, 0, 1, 1 };
+                    run(m_spacePs[6], across, nullptr, true);
+                    run(m_spacePs[6], up, nullptr, true);
+                }
                 if (look.occlusion > 0 && spaceShader(0) && spaceShader(1))
                 {
                     // Into the screen, kept, and then the screen as it was times that.
@@ -1217,7 +1226,7 @@ namespace nx::gpu
                 if (m_spacePs[which] == nullptr && !m_spaceFailed[which])
                 {
                     using namespace shaders360;
-                    static const char* const kEntries[] = { "occlusionPs", "occludePs", "reflectPs", "focusPs", "meterKeepPs", "exposePs" };
+                    static const char* const kEntries[] = { "occlusionPs", "occludePs", "reflectPs", "focusPs", "meterKeepPs", "exposePs", "scatterPs" };
                     const std::string text = std::string(kEffectWords) + kSpace;
                     char error[512];
                     m_spaceFailed[which] = !pixelFrom(text, kEntries[which], m_spacePs[which], error, sizeof(error));
@@ -1797,13 +1806,13 @@ namespace nx::gpu
             IDirect3DSurface9* m_screenDepth = nullptr;
             IDirect3DSurface9* m_small = nullptr;
             IDirect3DTexture9* m_bloom[2] = {};
-            IDirect3DPixelShader9* m_spacePs[6] = {};
+            IDirect3DPixelShader9* m_spacePs[7] = {};
             IDirect3DTexture9* m_depthCopy = nullptr;
             IDirect3DTexture9* m_work = nullptr;
             IDirect3DTexture9* m_meter[2] = {};
             u32 m_meterAt = 0;
             bool m_spaceTried = false, m_spaceFine = false, m_metered = false, m_viewDrawn = false;
-            bool m_spaceFailed[6] = {};
+            bool m_spaceFailed[7] = {};
             float m_scene[12] = {};
             bool m_postTried = false;
 

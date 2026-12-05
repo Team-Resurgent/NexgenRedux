@@ -216,6 +216,7 @@ namespace nx::gpu
                 release(m_occludePs);
                 release(m_reflectPs);
                 release(m_focusPs);
+                release(m_scatterPs);
                 release(m_meterPs);
                 release(m_exposePs);
                 release(m_tonemapPs);
@@ -1544,6 +1545,14 @@ namespace nx::gpu
                     pass(shader, m_copyView, m_colorView, area, m_width, m_height, false);
                     unseeDepth();
                 };
+                // Light under skin, across and then up: the second gives skin its alpha back.
+                if (look.scatter > 0)
+                {
+                    const float across[kEffectValues] = { look.scatter, look.scatterWidth, 1, 0, 0 };
+                    const float up[kEffectValues] = { look.scatter, look.scatterWidth, 0, 1, 1 };
+                    run(m_scatterPs, across, nullptr);
+                    run(m_scatterPs, up, nullptr);
+                }
                 if (look.occlusion > 0)
                 {
                     const float values[kEffectValues] = { look.occlusion, look.occlusionRadius };
@@ -2048,6 +2057,7 @@ namespace nx::gpu
                        ok(m_device->CreatePixelShader(occludePs, sizeof(occludePs), nullptr, &m_occludePs), "occlusion shader") &&
                        ok(m_device->CreatePixelShader(reflectPs, sizeof(reflectPs), nullptr, &m_reflectPs), "reflection shader") &&
                        ok(m_device->CreatePixelShader(focusPs, sizeof(focusPs), nullptr, &m_focusPs), "focus shader") &&
+                       ok(m_device->CreatePixelShader(scatterPs, sizeof(scatterPs), nullptr, &m_scatterPs), "skin shader") &&
                        ok(m_device->CreatePixelShader(meterPs, sizeof(meterPs), nullptr, &m_meterPs), "exposure shader") &&
                        ok(m_device->CreatePixelShader(exposePs, sizeof(exposePs), nullptr, &m_exposePs), "exposure shader") &&
                        ok(m_device->CreatePixelShader(tonemapPs, sizeof(tonemapPs), nullptr, &m_tonemapPs), "tone shader");
@@ -2339,6 +2349,7 @@ namespace nx::gpu
             ID3D11PixelShader* m_occludePs = nullptr;
             ID3D11PixelShader* m_reflectPs = nullptr;
             ID3D11PixelShader* m_focusPs = nullptr;
+            ID3D11PixelShader* m_scatterPs = nullptr;
             ID3D11PixelShader* m_meterPs = nullptr;
             ID3D11PixelShader* m_exposePs = nullptr;
             ID3D11PixelShader* m_tonemapPs = nullptr;

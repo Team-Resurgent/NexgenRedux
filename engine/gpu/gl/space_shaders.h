@@ -256,6 +256,51 @@ float4 reflectPs(float2 at)
     return float4(lerp(color, seen, saturate(strength * wet * faces * found * fresnel)), 1.0);
 }
 
+// Light under skin: where meshes marked skin in their alpha (one half, while Space::skinScatter is on), a blur along
+// values[0].zw, red reaching furthest and blue least as light does under skin, as many metres on the skin each side as
+// values[0].y, and not across an edge nor off the skin; how bright each pixel is stays mostly its own, so the skin's
+// detail stays and its colour spreads. values[0].x: how much; values[1].x: 1 on the last pass, which
+// gives skin back its alpha.
+float skinOf(float alpha)
+{
+    return saturate(1.0 - abs(alpha - 0.5) * 25.0);
+}
+
+float4 scatterPs(float2 at)
+{
+    float2 local = localOf(at);
+    float4 own = readImage(fullOf(local));
+    float skin = skinOf(own.a);
+    if (skin <= 0.0)
+    {
+        return own;
+    }
+    float away = distanceAt(local);
+    float2 step = values[0].zw * (0.5 * effectScene.xy / away) * (values[0].y / 6.0);
+    float3 spread = float3(0.5, 0.22, 0.12) * 6.0;
+    float3 sum = own.rgb;
+    float3 weight = float3(1.0, 1.0, 1.0);
+    for (int i = -6; i <= 6; i++)
+    {
+        if (i == 0)
+        {
+            continue;
+        }
+        float2 there = saturate(local + step * float(i));
+        float4 c = readImage(fullOf(there));
+        float follow = skinOf(c.a) * saturate(1.0 - abs(distanceAt(there) - away) / (values[0].y * 2.0));
+        float3 seen = lerp(own.rgb, c.rgb, follow);
+        float3 w = exp(-0.5 * float(i * i) / (spread * spread));
+        sum += seen * w;
+        weight += w;
+    }
+    float3 color = lerp(own.rgb, sum / weight, float3(0.9, 0.7, 0.5) * (skin * values[0].x));
+    // The skin's own detail, freckles and pores, kept in how bright it is; its colour is what bleeds, red into shadow.
+    float3 grey = float3(0.3, 0.59, 0.11);
+    color *= lerp(1.0, dot(own.rgb, grey) / max(dot(color, grey), 0.0001), 0.75 * skin);
+    return float4(color, values[1].x > 0.5 ? lerp(own.a, 1.0, skin) : own.a);
+}
+
 // Depth of field: nearer or further than the focus, a disc of the colours around, as big as each is out of focus; the
 // brightest weigh the most, so lights spread into round bokeh. values[0]: focus away, depth in focus, how far
 // beyond it is the most blurred, the most blur in pixels.

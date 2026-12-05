@@ -230,6 +230,8 @@ namespace nx::gpu
         float haze = 0, hazeHeight = 0, hazeThinning = 0, hazeAhead = 0.6f, hazeReach = 120;
         Color hazeColor = { 1, 1, 1, 1 };
         u32 hazeSteps = 24;
+        // Skin drawn with its alpha one half, for spaceLook to spread the light under it (SpaceLook::scatter).
+        bool skinMarked = false;
     };
 
     // One thing rays can hit: some of a mesh's triangles (count 0: all from first), where it is, and what it looks like
@@ -385,6 +387,8 @@ namespace nx::gpu
         float focusFalloff = 6;       // metres beyond those to the most blurred
         float focusBlur = 0;          // pixels across the most blurred, at 720 high
         float bokeh = 1;              // how much the brightest spread into discs
+        float scatter = 0;            // light spread under skin, 0 to 1, where the view marked it (skinMarked)
+        float scatterWidth = 0.004f;  // metres on the skin it reaches, red the furthest
         float exposure = 0;           // brightness that auto exposure aims for, 0 to 1; 0 for none
         float exposureRange = 2.5f;   // as much brighter or darker as it may make it
         float exposureAdapt = 0.05f;  // of the way there this frame

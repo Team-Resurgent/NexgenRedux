@@ -73,7 +73,7 @@ float4 shadowInfo : register(c69);      // whether there is a shadow map, and th
 float4 material : register(c70);        // metal, rough, normal strength, physical
 float4 emissive : register(c71);        // its own light; w: occlusion strength
 float4 maps : register(c72);            // a normal map, metal and roughness, emissive, occlusion: 1 for each it has
-float4 skyInfo : register(c73);         // a sky picture, its mips, the sky's colours drawn
+float4 skyInfo : register(c73);         // a sky picture, its mips, the sky's colours drawn; skin marked in alpha
 float4 objectLightAim[4] : register(c74);  // a spotlight's way, and its outer cosine; -2, all round. Color w: inner
 
 sampler2D image : register(s0);
@@ -482,7 +482,13 @@ float4 finish(MeshPixel input, float4 base, float glow)
         float fog = saturate((distance(eye.xyz, input.place) - fogRange.x) * fogRange.y);
         color = lerp(color, fogColor.rgb, fog);
     }
-    return float4(color, base.a);
+    // Skin, marked for the light under it to be spread after (Space::skinScatter): alpha one half, but not its hair.
+    float alpha = base.a;
+    if (skyInfo.w > 0.5 && surface.z > 0.5 && abs(material.w - 2.0) < 0.5 && hairHere < 0.5)
+    {
+        alpha = 0.5;
+    }
+    return float4(color, alpha);
 }
 )";
 

@@ -3045,10 +3045,12 @@ float4 effect(float2 uv, float4 color)
             view.projection.m[8] -= nudge[0];
             view.projection.m[9] -= nudge[1];
         }
+        // Skin marked in alpha for the light under it to be spread, on the screen where the GPU sees depth.
+        view.skinMarked = m_look.scatter > 0 && !canvas.inTarget() && device.seesDepth();
         // Light brighter than white, if it is asked for and the GPU can.
         const bool bright = m_hdr && device.beginHdr();
         // Many samples to a pixel, if they are chosen and nothing of this view's look reads its depth.
-        const bool readsDepth = m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0 || m_planet.airy(device);
+        const bool readsDepth = view.skinMarked || m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0 || m_planet.airy(device);
         const bool smooth = antialias == Antialias::Msaa && !readsDepth && device.beginSmooth(4);
         device.beginView(view);
         if (m_hasSky && !device.drawSky())
@@ -3198,7 +3200,7 @@ float4 effect(float2 uv, float4 color)
             }
             device.endHdr(m_hdrLook, view.area);
         }
-        if (m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0)
+        if (view.skinMarked || m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0)
         {
             // Puddles stay where they are in the world as the camera moves, and the sky is the view's.
             const Vec3 right = view.right.normalized(), up = view.up.normalized(), ahead = view.forward.normalized();

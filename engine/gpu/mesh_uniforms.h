@@ -26,7 +26,7 @@ namespace nx::gpu
         float haze[4];      // how thick, a metre, at its height and below (0: none); that height; how fast it thins above;
                             // how much goes on ahead
         float hazeColor[4]; // its colour; steps
-        float hazeMore[4];  // how far it is marched over the sky
+        float hazeMore[4];  // how far it is marched over the sky; 1 when skin is marked in alpha to scatter
     };
 
     struct ObjectUniforms
@@ -124,6 +124,7 @@ namespace nx::gpu
             put(u.hazeColor, v.hazeColor, static_cast<float>(v.hazeSteps < 4 ? 4 : v.hazeSteps > 64 ? 64 : v.hazeSteps));
             u.hazeMore[0] = v.hazeReach;
         }
+        u.hazeMore[1] = v.skinMarked ? 1.0f : 0.0f;
     }
 
     // What effects are told of a view (see EffectUniforms): the projection's scales across and up, and what turns depth

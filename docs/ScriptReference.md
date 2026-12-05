@@ -114,6 +114,7 @@ Triangles made by a script. Shared by every entity that shows it.
 | `void move(uint firstVertex, const Vec3 &in place, const Vec3 &in angles = Vec3(), const Vec3 &in size = Vec3(1, 1, 1))` | Moves everything from a vertex on: resized, then turned, then moved. |
 | `void smooth()` | Works out the normals from the triangles. |
 | `void clear()` | Takes everything out. |
+| `bool boxCell(const Vec3 &in half, const array<Vec3>@+ seeds, uint which, const Color &in outside, const Color &in inside, float gap, Vec3 &out middle, float &out volume)` | Adds one piece of a box broken around points: what of the box (half so big each way about its middle) is nearer seeds[which] than any other seed, flat-faced, the box's outside one colour and the broken faces another, shrunk toward its own middle by gap metres. It is added about that middle, which is given back with how big it is in cubic metres, as engine:fracture.as's shatter() uses it. False if nothing of the box is nearest that seed. |
 
 ## Font
 
@@ -1200,6 +1201,14 @@ Entities that move, collide and are drawn by the engine. Each screen has its own
 | `bool reach(const string &in bone, const Vec3 &in place, float amount = 1)` | Bends a bone and the one above it, over whatever the animation does, so that the bone's end touches a place: "hand.r" on a lever, "foot.l" on a step. Its end is where the bone below it starts, or as far again as it is from the one above. Up to four at once; amount 0 lets one go, smoothly, and it can be asked every update as the place moves. False if the bone isn't there. |
 | `bool ragdoll(bool limp, const Vec3 &in push = Vec3(), float change = 0.6f)` | Goes limp: a body for each bone of its model that moves some of its skin, pinned where the bones meet and swinging only so far, falls as it is pushed, sent off at a speed as well as how it was moving; its own collider isn't there meanwhile, and what hits a body hits it. `push` on it then pushes the body nearest the place. false gets it up again, into whatever it plays, over some seconds. False if its model doesn't bend. |
 | `bool get_ragdolled() const property` | Whether it is limp. |
+| `bool cloth(uint columns, uint rows, float width, float height, const string &in pins = "top", float weight = 0.3f)` | Makes it a sheet of cloth, so many metres wide and high, of columns by rows of points (2 to 64 each way): hanging down from where it is across its own x, facing its +z, it falls, blows in the wind, drapes over what has a collider and the land, and pushes what moves a little. pins holds its top edge, its left edge (a flag), its top corners, or none of it; moving the entity moves what is pinned to it. weight is kilograms a square metre: 0.3 a curtain, 0.1 silk, 1 a heavy canvas. Its texture and color work as a mesh's. False if there is no room. |
+| `bool pinCloth(uint column, uint row, Entity@ to = null)` | Holds one of its points where it is now, moving with another entity (a hand, a pole, a cart) or, with null, with the cloth's own entity. False if it isn't cloth or there is no such point. |
+| `bool unpinCloth(uint column, uint row)` | Lets one of its points go: it falls with the rest. |
+| `bool get_isCloth() const property` | Whether it is cloth. |
+| `bool softBody(const string &in shape = "ball", const Vec3 &in size = Vec3(1, 1, 1), float mass = 1, float stiffness = 0.5f, float pressure = 1, uint detail = 6)` | Makes it soft: a ball or a box so many metres across each way, of mass kilograms, its skin points held together by springs and filled as a balloon is. It falls, bounces, wobbles and settles, kept out of what has a collider, the land and other soft things, pushing what moves. stiffness is 0 to 1: 0.1 a water balloon, 0.4 a jelly, 0.9 a rubber ball. pressure is how full it is kept, 1 as it was made; more blows it up. detail is squares along each edge, 2 to 12. It moves and turns its entity as it goes, and moving the entity moves it. Its texture and color work as a mesh's. False if there is no room. |
+| `bool softPush(const Vec3 &in motion)` | Adds to how all of a soft body moves, metres a second: a jump, a throw. False if it isn't soft. |
+| `bool softPoke(const Vec3 &in place, const Vec3 &in motion, float reach = 0.3f)` | Adds to how the soft body's skin moves near a place, metres a second, less further out to reach: a finger, a blow. False if it isn't soft. |
+| `bool get_isSoft() const property` | Whether it is a soft body. |
 | `Vec3 get_motion() const property` | Metres a second. |
 | `void set_motion(const Vec3 &in) property` | Sets it going. |
 | `Vec3 get_turning() const property` | Degrees a second about each axis. |
@@ -1263,8 +1272,10 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::ambient(const Color &in sky, const Color &in ground)` | Light from everywhere: on what faces up, and on what faces down. |
 | `void Space::sky(const Color &in top, const Color &in horizon)` | Draws a sky, with the sun in it. Without one, what is on the canvas already is behind. |
 | `void Space::occlusion(float strength = 1, float radius = 0.6)` | Darkens corners, creases and what is under things, as light reaches them less: ambient occlusion, from how far away each pixel is, within so many metres. 0 for none. Where `depthEffects`. |
-| `void Space::reflections(float strength = 0.6)` | Shows what is around in what faces up, wet floors and still water, where it is on the screen: screen-space reflections. 0 for none. Where `depthEffects`. |
+| `void Space::reflections(float strength = 0.6, float sky = 0)` | Shows what is around in what faces up, wet floors and still water, where it is on the screen: screen-space reflections. 0 for none. sky, 0 to 1, shows the sky's colours where what would be reflected isn't on the screen. Where `depthEffects`. |
+| `void Space::puddles(float cover, float size = 3, float rain = 0)` | With reflections: what faces up is wet, darker and reflecting a little, with puddles lying over cover of it (0 to 1; 0, the default, reflects all of it alike), about size metres across, that reflect as mirrors; rain, 0 to 1, rings spreading on them as drops fall. |
 | `void Space::focus(float distance, float depth = 1, float blur = 10, float falloff = 6, float bokeh = 1)` | Depth of field: sharp at so many metres and depth either side, blurred further from it, most so falloff metres on, by blur pixels across (at 720 high); the brightest spread into round bokeh, by bokeh. A distance of 0 for none. Where `depthEffects`. |
+| `void Space::skinScatter(float strength = 1, float width = 0.004f)` | Light spread under skin: on what is lit as skin, its light blurred a little across it, red furthest, as far as width metres on the skin, so its shadows' edges glow and it looks soft rather than painted. Strength 0 to 1, 0 for none. Where `depthEffects`; not into pictures. |
 | `void Space::autoExposure(float brightness = 0.4, float range = 2.5, float speed = 2)` | Makes the view brighter or darker, gradually, toward an average brightness (0 to 1), by as much as range times either way, as eyes adjust going in and out of the dark. 0 for none. Where `depthEffects`. |
 | `bool Space::get_showShapes() property` | Whether colliders are drawn. |
 | `void Space::debugLine(const Vec3 &in from, const Vec3 &in to, const Color &in color = White)` | A line in space, drawn by Space::draw until the script asks for others in a later update: ask for them each update, as things move. For seeing what a script does: where it aims, what it sees. Up to 20000 lines. |
@@ -1283,6 +1294,36 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `bool Space::get_tessellates() property` | Whether this GPU cuts triangles into more as it draws them, for Entity.tessellate: Direct3D 11 and 12, Vulkan where the GPU has tessellationShader, OpenGL 4, Metal and the Xbox 360 (a whole draw cut evenly, up to 15). |
 | `bool Space::get_depthEffects() property` | Whether this GPU can do occlusion, reflections, focus and autoExposure, and depthAt in picture effects: everywhere but the original Xbox. |
 | `void Space::fog(const Color &in color, float start, float end)` | Hides what is far away. |
+| `void Space::haze(float thickness, const Color &in color = White, float height = 0, float thinning = 0)` | Air that light shows in: the sun's in shafts where shadows fall across it, and each light's, a spotlight's as a cone. How thick it is, how much of the light a metre of it scatters (0.01 a haze, 0.1 a thick smoke; 0 for none); the colour it scatters; and above a height, how fast it thins, a metre (0: not at all). Where the GPU can't (hazes), fog of its colour, if there is no other fog. Gone when the screen changes. |
+| `bool Space::get_hazes() property` | Whether this GPU draws haze as it is, light in it: everywhere but the original Xbox and the Xbox 360, where it is fog. |
+| `float Space::get_hazeAhead() property` | How much more of the light haze sends on ahead than back, 0 (as much every way) to 0.95; 0.6 at first, so it shines most looking toward the light. |
+| `void Space::set_hazeAhead(float) property` | Sets it. |
+| `uint Space::get_hazeSteps() property` | How many steps haze is worked out in along the way to each pixel, 4 to 64: 24 at first; fewer is faster and grainier. |
+| `void Space::set_hazeSteps(uint) property` | Sets them. |
+| `float Space::get_hazeReach() property` | How far, in metres, haze is worked out over the sky: 120 at first. |
+| `void Space::set_hazeReach(float) property` | Sets it. |
+| `void Space::planet(uint seed, float radius, float height, float sea = 0)` | A whole planet, round: land and sea over a ball of so many metres, its land up to about height above and below that, the sea at sea metres. Seen from orbit to a few metres up, finer where the camera is near; the same land at every distance. Its middle is at planetPlace, 0, 0, 0 at first. Gone when the screen changes. |
+| `void Space::clearPlanet()` | Takes it away. |
+| `bool Space::get_hasPlanet() property` | Whether there is one. |
+| `Vec3 Space::get_planetPlace() property` | Where its middle is. |
+| `void Space::set_planetPlace(const Vec3 &in) property` | Moves it: to keep the camera near 0, 0, 0 and the planet moving instead, as is best far from the middle. |
+| `Quat Space::get_planetTurn() property` | How it is turned about its middle. |
+| `void Space::set_planetTurn(const Quat &in) property` | Turns it: to spin it through its day. |
+| `float Space::get_planetRadius() property` | Metres from its middle to 0 height. |
+| `float Space::get_planetSea() property` | How high the sea is, from the radius. |
+| `float Space::planetHeight(const Vec3 &in direction)` | How high the land is toward a direction from its middle, in its own frame (before its turn): metres from the radius, below the sea too. The same as is drawn: for land made around a landing place with endlessLand, so that it matches. |
+| `float Space::planetAltitude(const Vec3 &in at)` | How high a place is above the land or the sea under it. |
+| `void Space::planetColors(const Color &in sand, const Color &in grass, const Color &in rock, const Color &in snow, const Color &in shallow, const Color &in deep)` | Its colours: sand by the sea, grass above, rock high up and where it is steep, snow on the tops and toward the poles, and the sea shallow and deep. Made again. |
+| `float Space::get_planetDetail() property` | How fine it is near the camera: 1 at first, 2 twice as fine, from 0.25 to 4. |
+| `void Space::set_planetDetail(float) property` | Sets it. |
+| `void Space::planetAir(float thickness, const Color &in scatter = Color(0.175, 0.41, 1), float haze = 1)` | Air around it, so many metres thick (0 for none): the sky blue from the ground and a blue rim from orbit, red at sunset, and the land faded with distance. scatter is how much of each colour it scatters (Earth's, blue first, to begin with); haze is the dust that whitens it toward the sun. Where the GPU sees depth. |
+| `void Space::planetClouds(float cover, float height, float speed = 10)` | Clouds in its air: how much of the sky they cover, 0 (none) to 1, how many metres up, and how fast they go, metres a second. Lit by the sun through the air, with their shadows on the land. |
+| `uint Space::get_planetPieces() property` | How many pieces of it were drawn last frame. |
+| `uint Space::get_planetWaiting() property` | How many are being made. |
+| `float Space::get_motionBlur() property` | How much everything is blurred along the way it moves across the screen as the camera moves: 1 as far as it moved in a frame, 0 (as at first) not at all, up to 4. Where the GPU sees depth, for a view of the whole screen in perspective; not with AntialiasMsaa. |
+| `void Space::set_motionBlur(float) property` | Sets it. |
+| `bool Space::get_objectMotion() property` | Whether AntialiasTaa and motionBlur follow what moves by itself as well as the camera: a car, a ball, someone walking, each as it moves as a whole, up to 16 on the screen at once, those that show it most. Off at first. |
+| `void Space::set_objectMotion(bool) property` | Sets it. |
 | `void Space::grass(Model@+ tuft, float perSquareMetre = 3, float distance = 30)` | Grows tufts of a model over the land near the camera, where it is green, flat enough and dry, coloured as the land is there; they bend in the wind. null for none. |
 | `bool Space::navigate(const Vec3 &in middle, float size, float cell = 1, float climb = 0.6f, uint groups = 0xFFFD)` | Works out where things can walk, in squares over a part of the world as it is now: what is under each square, of the groups given (all but group 1, those that walk, unless told otherwise), not too steep and not under water; a step from one to the next no higher than a climb. Up to 256 squares a side. Again if the world changes. |
 | `bool Space::path(const Vec3 &in from, const Vec3 &in to, array<Vec3>@+ way)` | The way from one place to another, round what is in the way, made as straight as it can be: the places to go through, the first where it starts. False if the end can't be reached, and then the way as near to it as can be got. |
@@ -1338,10 +1379,13 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `bool Space::voxelRay(const Vec3 &in from, const Vec3 &in to, Vec3 &out cell, Vec3 &out face, Vec3 &out hit)` | The first block on a line, which way the face it meets looks, and where: cell plus face is where a new block would go. |
 | `uint Space::voxelChunks()` | How many chunks of 16 blocks each way have anything in them. |
 | `uint Space::voxelsWaiting()` | How many chunks are still to be made into triangles: a few are, each frame. |
-| `void Space::waterStyle(const string &in style)` | How the water moves and looks: calm, sea, choppy, storm or cartoon. |
+| `void Space::waterStyle(const string &in style)` | How the water moves and looks: calm, sea, choppy, storm, cartoon, or ocean: open sea, waves of every length a wind makes. |
 | `void Space::waterWaves(float height = 0.18f, float length = 9, float speed = 1, float choppy = 0.2f)` | How high the waves are, how long from one to the next, how fast as waves that long go, and how sharp their crests: 0 round, 1 pointed. |
 | `void Space::waterColors(const Color &in shallow, const Color &in deep)` | Its colour where it is shallow and where it is deep; alpha is how much it hides. |
 | `void Space::waterFoam(float shore = 1, float crests = 0)` | How much foam where it meets the land, and on the tops of waves. |
+| `void Space::waterOcean(float wind = 11, float direction = 25, float choppy = 1)` | An open ocean: waves of every length a wind this strong (metres a second) makes, blowing toward a direction (degrees about y, 0 toward +z), their crests as sharp as choppy (0 round, about 1 as the sea has them), with foam where they break. Another wind's sea comes in over a second as the one before fades out. A wind of 0 goes back to waterWaves' four trains. On the CPU, the same everywhere. |
+| `float Space::waterHeight(float x, float z)` | The water's surface at a place, waves and all, as it was last drawn (in open water; shallows aren't taken in). Below -900000 if there is no water. To float things on it. |
+| `Vec3 Space::waterNormal(float x, float z)` | Which way the water's surface faces at a place, as it was last drawn: up, tipped by the waves. |
 | `void Space::land(uint seed, uint squares, float spacing, float height, float roughness = 0.5, bool island = false)` | Makes hills: so many squares each way (a multiple of 64, up to 256), metres to a square, and about how high. An island goes down all round, to below 0. |
 | `void Space::landFrom(const Pixels@+ heights, float spacing = 1, float height = 20)` | Makes land as a picture says: the brighter, the higher, from 0 to so many metres. A pixel to each square, up to 256 each way, its middle at 0, 0. Raise, flatten and paint it as any land. |
 | `void Space::endlessLand(uint seed, float spacing, float height, float roughness = 0.5, uint reach = 5)` | The same without end: regions of 32 squares are made in the background as the camera comes near, up to so many away, and go when it leaves. |
@@ -1394,6 +1438,8 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::set_orthographic(float) property` | Sets it; 0 for perspective. Looks that read depth (occlusion, reflections, focus, exposure, depthAt) are for perspective. |
 | `float Space::get_roll() property` | Degrees the camera is rolled about the way it looks, clockwise as it sees: a plane banking, a car leaning into a bend. |
 | `void Space::set_roll(float) property` | Rolls it; 0, as at first, keeps it level. |
+| `Vec3 Space::get_cameraUp() property` | Which way is up for the camera before it is rolled: Vec3(0, 1, 0) at first. |
+| `void Space::set_cameraUp(const Vec3 &in) property` | Sets it: on a planet, away from its middle, so that the horizon is level wherever on it the camera is. |
 | `uint Space::get_drawn() property` | How many entities were drawn last. |
 | `uint Space::drawnAt(uint level)` | How many at a level of detail: 0 is all of it, 2 the least. |
 | `uint Space::get_hidden() property` | How many were out of sight or too small. |
@@ -2061,6 +2107,7 @@ How the edges of things in space are smoothed.
 | `AntialiasOff` | Not at all: the sharpest, and the quickest. |
 | `AntialiasFxaa` | By a pass over each view once it is drawn: cheap, on every GPU with effects, and with every look. A little softer. |
 | `AntialiasMsaa` | With four samples to a pixel, on Windows, Linux and macOS: the cleanest. Where a view's look reads its depth (occlusion, reflections, focus, exposure), or the GPU can't, that view is smoothed as by AntialiasFxaa instead. A screen effect after it that asks depthAt sees the sky. |
+| `AntialiasTaa` | Over time: each frame nudged by part of a pixel, and what each pixel showed last frame taken in, on Windows, Linux and macOS. As clean as AntialiasMsaa and works with every look, but what moves fast is a little soft. For a view of the whole screen in perspective; elsewhere, and where the GPU can't, as AntialiasFxaa. |
 
 ## Orientation
 

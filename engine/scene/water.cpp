@@ -105,14 +105,42 @@ namespace nx
 
     void Water::setOcean(float wind, float direction, float choppy)
     {
-        m_wind = wind < 0 ? 0 : wind;
-        m_windWay = direction;
-        m_oceanChop = choppy < 0 ? 0 : choppy;
-        m_spectrum.clear();
-        m_oceanTime = -1;
+        wind = wind < 0 ? 0 : wind;
+        choppy = choppy < 0 ? 0 : choppy;
+        const Sea& was = m_seas[m_now];
+        if (wind == was.wind && direction == was.way && choppy == was.chop)
+        {
+            return;
+        }
+        // The sea there was stays, fading out, while the new one comes in; to calm water or from it, at once.
+        const bool fade = was.wind > 0 && was.n && wind > 0;
+        m_now ^= fade ? 1 : 0;
+        m_fade = fade ? 0.0f : 1.0f;
+        m_changed = -1;
+        Sea& s = m_seas[m_now];
+        s.wind = wind;
+        s.way = direction;
+        s.chop = choppy;
+        s.spectrum.clear();
+        s.time = -1;
     }
 
     void Water::oceanAt(float time)
+    {
+        constexpr float kFade = 1.0f;   // seconds
+        seaOf(m_seas[m_now], time);
+        if (m_fade < 1)
+        {
+            m_changed = m_changed < 0 || time < m_changed ? time : m_changed;
+            m_fade = clampFloat((time - m_changed) / kFade, 0, 1);
+            if (m_fade < 1)
+            {
+                seaOf(m_seas[m_now ^ 1], time);
+            }
+        }
+    }
+
+    void Water::seaOf(Sea& s, float time)
     {
 #if defined(NX_GPU_D3D8)
         constexpr u32 n = 32;   // the original Xbox's processor
@@ -120,25 +148,25 @@ namespace nx
         constexpr u32 n = 64;
 #endif
         constexpr u32 cells = n * n;
-        if (m_spectrum.count() == 0)
+        if (s.spectrum.count() == 0)
         {
-            if (!m_spectrum.reserve(cells * 4) || !m_turns.reserve(cells * 2) || !m_sea.reserve(cells * kSea * 2) || !m_work.reserve(cells * 6))
+            if (!s.spectrum.reserve(cells * 4) || !s.turns.reserve(cells * 2) || !s.sea.reserve(cells * kSea * 2) || !m_work.reserve(cells * 6))
             {
                 return;
             }
-            m_spectrum.resize(cells * 4);
-            m_turns.resize(cells * 2);
-            m_sea.resize(cells * kSea * 2);
+            s.spectrum.resize(cells * 4);
+            s.turns.resize(cells * 2);
+            s.sea.resize(cells * kSea * 2);
             m_work.resize(cells * 6);
-            m_n = n;
+            s.n = n;
             // Phillips' spectrum: the longest waves a wind this strong makes are its speed squared over g long; the
             // large tile holds the longest of them a few times, so it doesn't show as it repeats. The small tile has
             // the waves too short for the large one's points.
-            const float g = 9.81f, longest = m_wind * m_wind / g;
-            m_tile[0] = clampFloat(longest * 6.2832f * 1.8f, 24, 600);
-            m_tile[1] = m_tile[0] / 6.73f;
-            const float split = 3.14159f * static_cast<float>(n) / m_tile[0] * 0.5f;
-            const float wx = sinf(m_windWay * 0.0174533f), wz = cosf(m_windWay * 0.0174533f);
+            const float g = 9.81f, longest = s.wind * s.wind / g;
+            s.tile[0] = clampFloat(longest * 6.2832f * 1.8f, 24, 600);
+            s.tile[1] = s.tile[0] / 6.73f;
+            const float split = 3.14159f * static_cast<float>(n) / s.tile[0] * 0.5f;
+            const float wx = sinf(s.way * 0.0174533f), wz = cosf(s.way * 0.0174533f);
             u32 seed = 0x2545F491u;
             const auto random = [&seed]() {
                 seed = seed * 1664525u + 1013904223u;
@@ -149,8 +177,8 @@ namespace nx
                 for (u32 i = 0; i < cells; i++)
                 {
                     const int column = static_cast<int>(i % n), row = static_cast<int>(i / n);
-                    const float kx = 6.2832f * static_cast<float>(column < static_cast<int>(n / 2) ? column : column - static_cast<int>(n)) / m_tile[c];
-                    const float kz = 6.2832f * static_cast<float>(row < static_cast<int>(n / 2) ? row : row - static_cast<int>(n)) / m_tile[c];
+                    const float kx = 6.2832f * static_cast<float>(column < static_cast<int>(n / 2) ? column : column - static_cast<int>(n)) / s.tile[c];
+                    const float kz = 6.2832f * static_cast<float>(row < static_cast<int>(n / 2) ? row : row - static_cast<int>(n)) / s.tile[c];
                     const float k = squareRoot(kx * kx + kz * kz);
                     // Two numbers from a bell curve (Box and Muller), whatever the wave, so the sea is always the same one.
                     const float r = squareRoot(-2 * logf(random())), a = 6.2832f * random();
@@ -162,24 +190,24 @@ namespace nx
                         power *= along < 0 ? 0.07f : 1.0f;                                  // few run against the wind
                         power *= expf(-k * k * 0.0004f);                                   // and the smallest go
                         // A wave's power is by its length; the tiles' sizes count its share of each.
-                        power *= (6.2832f / m_tile[c]) * (6.2832f / m_tile[c]);
+                        power *= (6.2832f / s.tile[c]) * (6.2832f / s.tile[c]);
                     }
                     const float amount = squareRoot(power * 0.5f);
-                    m_spectrum[(c * cells + i) * 2] = r * cosf(a) * amount;
-                    m_spectrum[(c * cells + i) * 2 + 1] = r * sinf(a) * amount;
-                    m_turns[c * cells + i] = squareRoot(g * k);
+                    s.spectrum[(c * cells + i) * 2] = r * cosf(a) * amount;
+                    s.spectrum[(c * cells + i) * 2 + 1] = r * sinf(a) * amount;
+                    s.turns[c * cells + i] = squareRoot(g * k);
                 }
             }
             // As high as a sea that wind has made over open water: the highest third of its waves about 0.22 times
             // its speed squared over g, from trough to crest.
-            m_oceanTime = -1;
-            oceanAt(0);
+            s.time = -1;
+            seaOf(s, 0);
             float sum = 0;
             for (u32 c = 0; c < 2; c++)
             {
                 for (u32 i = 0; i < cells; i++)
                 {
-                    const float h = m_sea[(c * cells + i) * kSea + kHeight];
+                    const float h = s.sea[(c * cells + i) * kSea + kHeight];
                     sum += h * h;
                 }
             }
@@ -187,26 +215,26 @@ namespace nx
             const float scale = rms > 0 ? 0.22f * longest / (4 * rms) : 0;
             for (u32 i = 0; i < cells * 4; i++)
             {
-                m_spectrum[i] *= scale;
+                s.spectrum[i] *= scale;
             }
             for (u32 i = 0; i < cells * 2; i++)
             {
-                m_sea[i * kSea + kFoam] = 0;
+                s.sea[i * kSea + kFoam] = 0;
             }
-            m_oceanTime = -1;
+            s.time = -1;
         }
-        if (time == m_oceanTime || m_n == 0)
+        if (time == s.time || s.n == 0)
         {
             return;
         }
-        const float fade = m_oceanTime < 0 ? 0 : expf(-clampFloat(time - m_oceanTime, 0, 0.5f) * 0.7f);
+        const float fade = s.time < 0 ? 0 : expf(-clampFloat(time - s.time, 0, 0.5f) * 0.7f);
         for (u32 tile = 0; tile < 2; tile++)
         {
             // Each wave at this time, and from it what moves the surface: up, across and along, and its slopes. Each
             // is real once back from the FFT, so two go in one: the first as the real part, the second as the imaginary.
-            const float* spectrum = &m_spectrum[tile * cells * 2];
-            const float* turns = &m_turns[tile * cells];
-            float* sea = &m_sea[tile * cells * kSea];
+            const float* spectrum = &s.spectrum[tile * cells * 2];
+            const float* turns = &s.turns[tile * cells];
+            float* sea = &s.sea[tile * cells * kSea];
             float* a = m_work.begin();
             float* b = a + cells * 2;
             float* c = b + cells * 2;
@@ -220,8 +248,8 @@ namespace nx
                 const float hRe = h0Re * cs - h0Im * sn + mRe * cs + mIm * sn;
                 const float hIm = h0Re * sn + h0Im * cs - mRe * sn + mIm * cs;
                 const int ci = static_cast<int>(column), ri = static_cast<int>(row);
-                const float kx = 6.2832f * static_cast<float>(ci < static_cast<int>(n / 2) ? ci : ci - static_cast<int>(n)) / m_tile[tile];
-                const float kz = 6.2832f * static_cast<float>(ri < static_cast<int>(n / 2) ? ri : ri - static_cast<int>(n)) / m_tile[tile];
+                const float kx = 6.2832f * static_cast<float>(ci < static_cast<int>(n / 2) ? ci : ci - static_cast<int>(n)) / s.tile[tile];
+                const float kz = 6.2832f * static_cast<float>(ri < static_cast<int>(n / 2) ? ri : ri - static_cast<int>(n)) / s.tile[tile];
                 const float k = squareRoot(kx * kx + kz * kz), ux = k > 0 ? kx / k : 0, uz = k > 0 ? kz / k : 0;
                 // Across: -i kx/k h. Along: -i kz/k h. Slopes: i kx h and i kz h.
                 const float acrossRe = ux * hIm, acrossIm = -ux * hRe;
@@ -240,15 +268,15 @@ namespace nx
             inverseFft2(c, n);
             for (u32 i = 0; i < cells; i++)
             {
-                float* s = &sea[i * kSea];
-                s[kHeight] = a[i * 2];
-                s[kAcross] = a[i * 2 + 1] * m_oceanChop;
-                s[kAlong] = b[i * 2] * m_oceanChop;
-                s[kSlopeX] = b[i * 2 + 1];
-                s[kSlopeZ] = c[i * 2];
+                float* point = &sea[i * kSea];
+                point[kHeight] = a[i * 2];
+                point[kAcross] = a[i * 2 + 1] * s.chop;
+                point[kAlong] = b[i * 2] * s.chop;
+                point[kSlopeX] = b[i * 2 + 1];
+                point[kSlopeZ] = c[i * 2];
             }
             // Foam where the surface folds over itself (where its Jacobian falls): it stays a while and fades.
-            const float cell = m_tile[tile] / static_cast<float>(n);
+            const float cell = s.tile[tile] / static_cast<float>(n);
             for (u32 i = 0; i < cells; i++)
             {
                 const u32 column = i % n, row = i / n;
@@ -264,12 +292,12 @@ namespace nx
                 foam = fmaxf(fresh, foam * fade);
             }
         }
-        m_oceanTime = time;
+        s.time = time;
     }
 
-    void Water::seaAt(float x, float z, float* out, float large, float small) const
+    void Water::seaIn(const Sea& s, float x, float z, float* out, float large, float small) const
     {
-        const u32 n = m_n;
+        const u32 n = s.n;
         for (u32 k = 0; k < kSea; k++)
         {
             out[k] = 0;
@@ -281,8 +309,8 @@ namespace nx
             {
                 continue;
             }
-            const float* sea = &m_sea[tile * n * n * kSea];
-            const float u = x / m_tile[tile] * static_cast<float>(n), w = z / m_tile[tile] * static_cast<float>(n);
+            const float* sea = &s.sea[tile * n * n * kSea];
+            const float u = x / s.tile[tile] * static_cast<float>(n), w = z / s.tile[tile] * static_cast<float>(n);
             const float fu = floorf(u), fw = floorf(w), tu = u - fu, tw = w - fw;
             const u32 c0 = static_cast<u32>(static_cast<int>(fu) & static_cast<int>(n - 1)), r0 = static_cast<u32>(static_cast<int>(fw) & static_cast<int>(n - 1));
             const u32 c1 = (c0 + 1) & (n - 1), r1 = (r0 + 1) & (n - 1);
@@ -297,6 +325,22 @@ namespace nx
             }
         }
         out[kFoam] = clampFloat(out[kFoam], 0, 1);
+    }
+
+    void Water::seaAt(float x, float z, float* out, float large, float small) const
+    {
+        seaIn(m_seas[m_now], x, z, out, large, small);
+        const Sea& was = m_seas[m_now ^ 1];
+        if (m_fade < 1 && was.n)
+        {
+            float before[kSea];
+            seaIn(was, x, z, before, large, small);
+            const float f = m_fade * m_fade * (3 - 2 * m_fade);
+            for (u32 k = 0; k < kSea; k++)
+            {
+                out[k] = before[k] + (out[k] - before[k]) * f;
+            }
+        }
     }
 
     void Water::trains(float time, float x, float z, float& y, float& slopeX, float& slopeZ) const
@@ -321,7 +365,7 @@ namespace nx
             return -1e6f;
         }
         float y = 0, sx = 0, sz = 0;
-        if (ocean() && m_n)
+        if (ocean() && m_seas[m_now].n)
         {
             // The point pushed here: found by going back by what pushes it, twice.
             float sea[kSea], px = x, pz = z;
@@ -447,8 +491,9 @@ namespace nx
             m_depthChanges = landChanges;
             m_depthLevel = m_level;
         }
-        const float cell = ocean() && m_n ? m_tile[1] / static_cast<float>(m_n) : 1;
-        const float shoalLength = ocean() ? m_tile[0] * 0.06f : m_waveLength * 0.25f;
+        const Sea& sea = m_seas[m_now];
+        const float cell = ocean() && sea.n ? sea.tile[1] / static_cast<float>(sea.n) : 1;
+        const float shoalLength = ocean() ? sea.tile[0] * 0.06f : m_waveLength * 0.25f;
         for (u32 i = 0; i < count; i++)
         {
             gpu::MeshVertex& v = d.vertices[i];
@@ -465,7 +510,7 @@ namespace nx
             float px = 0, pz = 0, py = 0, nx = 0, nz = 0, crest = 0;
             if (ocean())
             {
-                if (m_n)
+                if (sea.n)
                 {
                     // Waves too short for the squares here to show go, as do far ones, which would only shimmer.
                     const float large = clampFloat(2 - apart / (cell * 6.73f * 2), 0, 1), small = clampFloat(2 - apart / (cell * 2), 0, 1);

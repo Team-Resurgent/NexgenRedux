@@ -1080,7 +1080,8 @@ the Sky tab. The **Water** showcase goes round an island in each style.
 `ocean` is the open sea instead: `Space::waterOcean(wind, direction, choppy)` makes waves of every length a wind of so many
 metres a second raises (a Tessendorf spectrum, made into a sea each frame by FFT), sharp-crested by choppy, with foam where
 they fold. It is two tiles that repeat, a large one for the swell and a small one for the chop, worked out on the CPU like
-the rest: 64 by 64 points each, 32 on the original Xbox. A wind of 0 goes back to the trains of waves. To float things on
+the rest: 64 by 64 points each, 32 on the original Xbox. Another wind's sea comes in over a second, the one before fading
+out as it still moves. A wind of 0 goes back to the trains of waves. To float things on
 it, `Space::waterHeight(x, z)` and `waterNormal(x, z)` say where the surface is, as it was drawn. The **Ocean** showcase is
 boats riding a breeze, a fresh wind and a gale.
 

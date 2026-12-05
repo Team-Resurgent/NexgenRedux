@@ -120,7 +120,7 @@ namespace nx::gpu
         struct ObjectConstants
         {
             Mat4 world;
-            float tint[4], surface[4], unused[4], wind[4], volume[4];
+            float tint[4], surface[4], materialMore[4], wind[4], volume[4];   // c56 to c60
             float lightPlace[4][4], lightColor[4][4];   // c61 to c68: four lights, as many as it lights a mesh with
             float shadowInfo[4];
             float material[4], emissive[4], maps[4], skyInfo[4];   // c70 to c73: lit physically
@@ -614,6 +614,7 @@ namespace nx::gpu
                 memcpy(o.material, physical.material, sizeof(o.material));
                 memcpy(o.emissive, physical.emissive, sizeof(o.emissive));
                 memcpy(o.maps, physical.maps, sizeof(o.maps));
+                memcpy(o.materialMore, physical.materialMore, sizeof(o.materialMore));
                 const TextureSlot* sky = m_view.skyPicture ? m_textures.get(m_view.skyPicture) : nullptr;
                 o.skyInfo[0] = sky ? 1.0f : 0.0f;
                 o.skyInfo[1] = sky ? mipsOf(sky->info.width, sky->info.height) : 0.0f;

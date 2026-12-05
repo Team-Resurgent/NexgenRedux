@@ -48,6 +48,8 @@ layout(std140) uniform Object
     vec4 maps;
     vec4 tessellation;   // most pieces an edge, metres at which it is most, and at which none; depth
     vec4 tessMore;       // how much it is rounded; 1 with a height map
+    vec4 materialMore;   // an eye's iris: its middle in its picture, how wide, how deep; skin's: 1 if its metal
+                         // and roughness map's red says where it is hair
 };
 )";
 
@@ -680,6 +682,54 @@ vec3 mapped(vec3 normal, vec3 place, vec2 uv)
     return normalize(across * (m.x * scale) - along * (m.y * scale) + normal * m.z);
 }
 
+// Which ways its picture runs over a surface, across it and down it, each of length 1.
+void pictureWays(vec3 normal, vec3 place, vec2 uv, out vec3 across, out vec3 along)
+{
+    vec3 dx = dFdx(place);
+    vec3 dy = dFdy(place);
+    vec2 tx = dFdx(uv);
+    vec2 ty = dFdy(uv);
+    vec3 px = cross(dy, normal);
+    vec3 py = cross(normal, dx);
+    float side = dot(dx, px) < 0.0 ? -1.0 : 1.0;
+    across = (px * tx.x + py * ty.x) * side;
+    along = (px * tx.y + py * ty.y) * side;
+    across *= inversesqrt(max(dot(across, across), 1e-20));
+    along *= inversesqrt(max(dot(along, along), 1e-20));
+}
+
+// An eye's iris lies deeper than its clear front: where in its picture is seen through the front, from where the eye is.
+vec2 irisSeen(vec3 normal, vec3 place, vec2 uv)
+{
+    vec3 across, along;
+    pictureWays(normal, place, uv, across, along);
+    vec3 toEye = normalize(eye.xyz - place);
+    float inside = 1.0 - smoothstep(0.85, 1.15, length(uv - materialMore.xy) / materialMore.z);
+    vec2 way = vec2(dot(toEye, across), dot(toEye, along));
+    return uv - way / max(dot(normal, toEye), 0.3) * (materialMore.w * inside);
+}
+
+// An eye's clear front, rounder than the eye, so it bulges over the iris: the way it faces here.
+vec3 corneaWay = vec3(0.0, 0.0, 1.0);
+
+// How much light an eye's lids let reach it: less away from the iris, least from above.
+float lidShade(vec2 uv)
+{
+    vec2 d = (uv - materialMore.xy) / materialMore.z;
+    d.y *= d.y < 0.0 ? 1.5 : 1.0;
+    return mix(1.0, 0.45, smoothstep(1.3, 3.2, length(d)));
+}
+
+// Hair: the way its strands run here, and how much light they catch from a way, the most where it falls across them
+// (Kajiya and Kay's).
+vec3 hairWay = vec3(0.0, 1.0, 0.0);
+float hairHere = 0.0;   // skin: how much of it is hair here
+float strandShine(vec3 t, vec3 h, float sharp)
+{
+    float th = dot(t, h);
+    return pow(sqrt(clamp(1.0 - th * th, 0.0, 1.0)), sharp) * smoothstep(-1.0, 0.0, th);
+}
+
 // Where a way is in a sky picture: round it across, top to bottom down it.
 vec2 skyPlace(vec3 way)
 {
@@ -733,12 +783,28 @@ vec3 litBy(vec3 albedo, vec3 f0, float metal, float a2, float k, vec3 normal, ve
     vec3 specular = fresnel * (spread * seen / max(4.0 * nv * nl, 0.0001));
     // Skin: light goes in and comes out further round, red furthest, so its edge between lit and not is soft and warm.
     vec3 diffuse = vec3(nl);
-    if (material.w > 1.5)
+    vec3 shine = specular * kPi * nl;
+    if (abs(material.w - 2.0) < 0.5)
     {
         vec3 wrap = vec3(0.5, 0.22, 0.12);
         diffuse = clamp((dot(normal, way) + wrap) / (1.0 + wrap), 0.0, 1.0) / (1.0 + wrap * 0.5);
     }
-    return ((1.0 - fresnel) * (1.0 - metal) * albedo * diffuse + specular * kPi * nl) * light;
+    else if (abs(material.w - 3.0) < 0.5)
+    {
+        // An eye's wet front: a small sharp highlight over what is under it.
+        float wh = clamp(dot(corneaWay, h), 0.0, 1.0);
+        float wd = wh * wh * (0.0039 - 1.0) + 1.0;   // as rough as 0.25
+        shine += (0.04 + 0.96 * pow(1.0 - vh, 5.0)) * (0.0039 / (kPi * wd * wd)) * 0.25 * kPi * clamp(dot(corneaWay, way), 0.0, 1.0);
+    }
+    float hair = abs(material.w - 4.0) < 0.5 ? 1.0 : hairHere;
+    if (hair > 0.0)
+    {
+        // Hair: light comes round it, and its strands shine across, white, and further down them in their own colour.
+        float wrapped = clamp((dot(normal, way) + 0.5) / 1.5, 0.0, 1.0);
+        diffuse = mix(diffuse, vec3(wrapped) * 0.85, hair);
+        shine = mix(shine, (strandShine(normalize(hairWay + normal * 0.1), h, 90.0) * 0.2 + albedo * strandShine(normalize(hairWay - normal * 0.15), h, 20.0) * 0.5) * wrapped, hair);
+    }
+    return ((1.0 - fresnel) * (1.0 - metal) * albedo * diffuse + shine) * light;
 }
 
 // How much of the sky a surface shows, all ways at once: Karis's fit.
@@ -814,6 +880,22 @@ vec3 physical(vec3 albedo, vec3 normal, vec3 place, vec2 uv)
     {
         normal = mapped(normal, place, uv);
     }
+    float lid = 1.0;
+    if (abs(material.w - 3.0) < 0.5)
+    {
+        lid = lidShade(uv);
+        albedo *= lid;
+        vec3 across, along;
+        pictureWays(normal, place, uv, across, along);
+        vec2 d = (uv - materialMore.xy) / materialMore.z;
+        corneaWay = normalize(normal + (across * d.x + along * d.y) * (0.55 * (1.0 - smoothstep(0.9, 1.3, length(d)))));
+    }
+    // Over all of it, not only where it is hair: how the picture runs is found from neighbouring pixels.
+    if (abs(material.w - 4.0) < 0.5 || (abs(material.w - 2.0) < 0.5 && materialMore.x > 0.5))
+    {
+        vec3 across;
+        pictureWays(normal, place, uv, across, hairWay);
+    }
     float metal = material.x;
     float rough = material.y;
     if (maps.y > 0.5)
@@ -821,6 +903,7 @@ vec3 physical(vec3 albedo, vec3 normal, vec3 place, vec2 uv)
         vec4 m = texture(materialMap, uv);
         metal *= m.b;
         rough *= m.g;
+        hairHere = abs(material.w - 2.0) < 0.5 && materialMore.x > 0.5 ? m.r : 0.0;
     }
     rough = clamp(rough, 0.045, 1.0);
     float a = rough * rough;
@@ -859,6 +942,11 @@ vec3 physical(vec3 albedo, vec3 normal, vec3 place, vec2 uv)
     }
 #endif
     color += (albedo * (1.0 - metal) * around + mirrored * shown(f0, rough, nv)) * occluded;
+    if (abs(material.w - 3.0) < 0.5)
+    {
+        // And the sky in its wet front.
+        color += skyAt(reflect(-toEye, corneaWay), 0.1) * ((0.04 + 0.96 * pow(1.0 - clamp(dot(corneaWay, toEye), 0.0, 1.0), 5.0)) * occluded * lid);
+    }
     vec3 own = emissive.rgb;
     if (maps.z > 0.5)
     {
@@ -906,7 +994,12 @@ vec4 finish(vec4 base, float glow)
     inline const char kMeshFragment[] = R"(
 void main()
 {
-    vec4 base = volume.w > 0.0 ? texture(volumeImage, vertexPlace * volume.w + volume.xyz) * vertexColor : texture(image, vertexUv) * vertexColor;
+    vec2 uv = vertexUv;
+    if (surface.z > 0.5 && abs(material.w - 3.0) < 0.5)
+    {
+        uv = irisSeen(normalize(vertexNormal), vertexPlace, uv);
+    }
+    vec4 base = volume.w > 0.0 ? texture(volumeImage, vertexPlace * volume.w + volume.xyz) * vertexColor : texture(image, uv) * vertexColor;
     if (base.a < wind.z)
     {
         discard;

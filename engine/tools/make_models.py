@@ -802,7 +802,7 @@ def rocketbox_face():
     hair and the 52 shapes capture apps name (ARKit's), made for Rocketbox by Fang Ma and Matias Volonte. Metres; she
     faces +z, her left is +x."""
     import io
-    from PIL import Image
+    from PIL import Image, ImageFilter
     source = os.path.join(SCANS, 'rocketbox-female-adult-07')
     objects = read_fbx(os.path.join(source, 'Female_Adult_07_facial.fbx')).find('Objects')
     mesh = next(k for k in objects.kids if k.name == 'Geometry' and k.props[2] == 'Mesh')
@@ -840,9 +840,14 @@ def rocketbox_face():
     nose = place(corners[head_points])[:, 2].max()
     shift = np.array([-eyes[0], 0.018 - eyes[1], 0.1 - nose])
 
+    # Her eyes apart from her head (what turns as she looks), to be lit as eyes; the same pictures.
+    turning = np.zeros(len(corners), bool)
+    for name in ('eyeLookIn_L', 'eyeLookIn_R'):
+        turning |= np.abs(shapes_in[name]).max(1) > 0.05
+    eyeball = (material_of == 1) & turning[tris].all(1)
     prims_at, prims = [], []
-    for material in (1, 0, 2):
-        faces = np.nonzero(keep & (material_of == material))[0]
+    for material, also in ((1, ~eyeball), (0, True), (2, True), (1, eyeball)):
+        faces = np.nonzero(keep & (material_of == material) & also)[0]
         corner_ids = (faces[:, None] * 3 + np.arange(3)).reshape(-1)
         key = point[corner_ids].astype(np.int64) * (len(uvs) + 1) + uv_at[corner_ids]
         unique, first, index = np.unique(key, return_index=True, return_inverse=True)
@@ -854,11 +859,25 @@ def rocketbox_face():
         v = corners[at] if delta is None else corners[at] + delta[at]
         return (place(v) + shift).tolist()
 
-    def roughness(name):
+    def roughness(name, colour=None):
         spec = np.asarray(Image.open(os.path.join(source, name)).convert('L')) / 255.0
         rough = np.clip(0.85 - 0.9 * spec, 0.15, 0.9)
+        hair = np.zeros_like(rough)
+        if colour:
+            # Where her picture is hair, in red, which glTF leaves unused: brown and darker than her skin, and not her
+            # nostrils, lips or eyes.
+            c = np.asarray(Image.open(os.path.join(source, colour)).convert('RGB')).astype(np.float32)
+            light = c.mean(2)
+            brown = (c[..., 0] > c[..., 2] + 12) & (c[..., 0] >= c[..., 1])
+            hair = np.clip((125 - light) / 35, 0, 1) * brown
+            v, u = np.mgrid[0:hair.shape[0], 0:hair.shape[1]] / hair.shape[0]
+            hair[(u > 0.36) & (u < 0.64) & (v > 0.262) & (v < 0.5)] = 0
+            hair[(np.abs(np.abs(u - 0.5) - 0.25) < 0.045) & (v > 0.29) & (v < 0.43)] = 0   # her ears
+            hair[v > 0.62] *= (u[v > 0.62] > 0.45)   # below her neck only the bun, not her eyes' corner
+            hair = Image.fromarray((hair * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.5))
+            hair = np.asarray(hair.resize(rough.shape[::-1], Image.BILINEAR)) / 255.0
         out = io.BytesIO()
-        Image.fromarray((np.stack([np.zeros_like(rough), rough, np.zeros_like(rough)], 2) * 255 + 0.5).astype(np.uint8)).save(out, 'JPEG', quality=90)
+        Image.fromarray((np.stack([hair, rough, np.zeros_like(rough)], 2) * 255 + 0.5).astype(np.uint8)).save(out, 'JPEG', quality=90)
         return out.getvalue()
 
     def normal_map(name):
@@ -869,15 +888,33 @@ def rocketbox_face():
         return out.getvalue()
 
     raw = lambda name: open(os.path.join(source, name), 'rb').read()
-    images = [raw('f007_head_color.jpg'), normal_map('f007_head_normal.jpg'), roughness('f007_head_specular.jpg'),
+
+    # Both eyes share one place in her picture, the iris in its middle (17 of its 1024 pixels across, from the middle).
+    eye_uv = prims_at[3][1]
+    iris = [*eye_uv.mean(0).tolist(), 17 / 1024]
+
+    def head_colour():
+        # The highlight painted in each iris goes: the shader puts a real one where the light is.
+        picture = np.asarray(Image.open(os.path.join(source, 'f007_head_color.jpg')).convert('RGB')).astype(np.float32)
+        y, x = np.mgrid[0:picture.shape[0], 0:picture.shape[1]]
+        far = np.hypot(x + 0.5 - iris[0] * picture.shape[1], y + 0.5 - iris[1] * picture.shape[0]) / (iris[2] * picture.shape[1])
+        inside = (far > 0.4) & (far < 0.95)
+        bright = inside & (picture.mean(2) > np.percentile(picture[inside].mean(1), 75) * 1.25)
+        picture[bright] = np.median(picture[inside & ~bright], 0)
+        out = io.BytesIO()
+        Image.fromarray(picture.clip(0, 255).astype(np.uint8)).save(out, 'JPEG', quality=92)
+        return out.getvalue()
+
+    images = [head_colour(), normal_map('f007_head_normal.jpg'), roughness('f007_head_specular.jpg', 'f007_head_color.jpg'),
               raw('f007_body_color.jpg'), normal_map('f007_body_normal.jpg'), roughness('f007_body_specular.jpg'),
               raw('f007_opacity_color.png')]
     textured = lambda name, colour, normal, rough, **more: dict({'name': name, 'pbrMetallicRoughness': {
         'baseColorFactor': [1, 1, 1, 1], 'baseColorTexture': {'index': colour}, 'metallicFactor': 1, 'roughnessFactor': 1,
         'metallicRoughnessTexture': {'index': rough}}, 'normalTexture': {'index': normal, 'scale': 1}}, **more)
-    materials = [textured('skin', 0, 1, 2), textured('skin neck', 3, 4, 5),
+    materials = [textured('skin', 0, 1, 2, extras={'hair': 'red'}), textured('skin neck', 3, 4, 5),
                  {'name': 'hair', 'alphaMode': 'BLEND', 'doubleSided': True,
-                  'pbrMetallicRoughness': {'baseColorFactor': [1, 1, 1, 1], 'baseColorTexture': {'index': 6}, 'metallicFactor': 0, 'roughnessFactor': 0.6}}]
+                  'pbrMetallicRoughness': {'baseColorFactor': [1, 1, 1, 1], 'baseColorTexture': {'index': 6}, 'metallicFactor': 0, 'roughnessFactor': 0.6}},
+                 textured('eye', 0, 1, 2, extras={'iris': [round(v, 5) for v in iris]})]
     for (at, uv, tr), material in zip(prims_at, materials):
         rest = places(at)
         prims.append((rest, smooth(rest, tr, True), None, tr, material, uv.tolist()))

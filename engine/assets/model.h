@@ -17,6 +17,9 @@ namespace nx
         bool twoSided;
         bool indoors;       // of a material whose name begins so: the sun doesn't reach it
         bool skin;          // of a material whose name begins so: lit as skin
+        bool eye, hair;     // of a material whose name begins so: lit as an eye is, or hair
+        float iris[3];      // an eye's: the middle of its iris in its picture, and how wide it is there (its extras' "iris")
+        bool hairInRed;     // skin's: its metal and roughness map's red says where it is hair (its extras' "hair": "red")
         bool see;           // through: drawn after everything solid
         float glow;
         // As glTF's metal and roughness: lit physically where the GPU can. Maps in the model, or -1.

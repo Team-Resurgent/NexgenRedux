@@ -57,6 +57,8 @@ cbuffer Object : register(b1)
     float4 maps;                 // a normal map, metal and roughness, emissive, occlusion: 1 for each it has
     float4 tessellation;         // most pieces an edge is cut into, metres at which it is most, and at which none; depth
     float4 tessMore;             // how much it is rounded; 1 with a height map
+    float4 materialMore;         // an eye's iris: its middle in its picture, how wide, how deep; skin's: 1 if its
+                                 // metal and roughness map's red says where it is hair
 };
 
 cbuffer Field : register(b2)
@@ -326,7 +328,8 @@ float spotShadowAt(float3 place)
 
 // The shadow of the light all round that casts them: from the face of the cube around it that sees the place, each a
 // quarter of a layer, four in the fourth and two in the fifth.
-float pointShadowAt(float3 place)
+)"
+        R"(float pointShadowAt(float3 place)
 {
     if (shadowMore.z < -0.5)
     {
@@ -334,8 +337,7 @@ float pointShadowAt(float3 place)
     }
     float3 d = place - lightPlace[int(shadowMore.z)].xyz;
     float3 a = abs(d);
-)"
-        R"(    uint face = a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0u : 1u) : a.y >= a.z ? (d.y > 0.0 ? 2u : 3u) : (d.z > 0.0 ? 4u : 5u);
+    uint face = a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0u : 1u) : a.y >= a.z ? (d.y > 0.0 ? 2u : 3u) : (d.z > 0.0 ? 4u : 5u);
     float4 seen = mul(pointShadow[face], float4(place, 1.0));
     float3 at = seen.xyz / max(seen.w, 0.0001);
     if (seen.w <= 0.0 || at.z < 0.0 || at.z > 1.0)
@@ -590,10 +592,59 @@ float3 mapped(float3 normal, float3 place, float2 uv)
     return normalize(across * (m.x * scale) - along * (m.y * scale) + normal * m.z);
 }
 
+// Which ways its picture runs over a surface, across it and down it, each of length 1.
+void pictureWays(float3 normal, float3 place, float2 uv, out float3 across, out float3 along)
+{
+    float3 dx = ddx(place);
+    float3 dy = ddy(place);
+    float2 tx = ddx(uv);
+    float2 ty = ddy(uv);
+    float3 px = cross(dy, normal);
+    float3 py = cross(normal, dx);
+    float side = dot(dx, px) < 0.0 ? -1.0 : 1.0;
+    across = (px * tx.x + py * ty.x) * side;
+    along = (px * tx.y + py * ty.y) * side;
+    across *= rsqrt(max(dot(across, across), 1e-20));
+    along *= rsqrt(max(dot(along, along), 1e-20));
+}
+
+// An eye's iris lies deeper than its clear front: where in its picture is seen through the front, from where the eye is.
+float2 irisSeen(float3 normal, float3 place, float2 uv)
+{
+    float3 across, along;
+    pictureWays(normal, place, uv, across, along);
+    float3 toEye = normalize(eye.xyz - place);
+    float inside = 1.0 - smoothstep(0.85, 1.15, length(uv - materialMore.xy) / materialMore.z);
+    float2 way = float2(dot(toEye, across), dot(toEye, along));
+    return uv - way / max(dot(normal, toEye), 0.3) * (materialMore.w * inside);
+}
+
+// An eye's clear front, rounder than the eye, so it bulges over the iris: the way it faces here.
+static float3 corneaWay = float3(0.0, 0.0, 1.0);
+
+// How much light an eye's lids let reach it: less away from the iris, least from above.
+float lidShade(float2 uv)
+{
+    float2 d = (uv - materialMore.xy) / materialMore.z;
+    d.y *= d.y < 0.0 ? 1.5 : 1.0;
+    return lerp(1.0, 0.45, smoothstep(1.3, 3.2, length(d)));
+}
+
+// Hair: the way its strands run here, and how much light they catch from a way, the most where it falls across them
+// (Kajiya and Kay's).
+static float3 hairWay = float3(0.0, 1.0, 0.0);
+static float hairHere = 0.0;   // skin: how much of it is hair here
+float strandShine(float3 t, float3 h, float sharp)
+{
+    float th = dot(t, h);
+    return pow(sqrt(saturate(1.0 - th * th)), sharp) * smoothstep(-1.0, 0.0, th);
+}
+
 // Where a way is in a sky picture: round it across, top to bottom down it.
 float2 skyPlace(float3 way)
 {
-    return float2(frac(atan2(-way.z, -way.x) / (2.0 * kPi)), acos(clamp(way.y, -1.0, 1.0)) / kPi);
+)"
+        R"(    return float2(frac(atan2(-way.z, -way.x) / (2.0 * kPi)), acos(clamp(way.y, -1.0, 1.0)) / kPi);
 }
 
 // What is seen of the sky a way: its picture, blurred the rougher; its colours; or else the light around.
@@ -642,14 +693,29 @@ float3 litBy(float3 albedo, float3 f0, float metal, float a2, float k, float3 no
     float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
     float3 specular = fresnel * (spread * seen / max(4.0 * nv * nl, 0.0001));
     // Skin: light goes in and comes out further round, red furthest, so its edge between lit and not is soft and warm.
-)"
-        R"(    float3 diffuse = float3(nl, nl, nl);
-    if (material.w > 1.5)
+    float3 diffuse = float3(nl, nl, nl);
+    float3 shine = specular * kPi * nl;
+    if (abs(material.w - 2.0) < 0.5)
     {
         float3 wrap = float3(0.5, 0.22, 0.12);
         diffuse = saturate((dot(normal, way) + wrap) / (1.0 + wrap)) / (1.0 + wrap * 0.5);
     }
-    return ((1.0 - fresnel) * (1.0 - metal) * albedo * diffuse + specular * kPi * nl) * light;
+    else if (abs(material.w - 3.0) < 0.5)
+    {
+        // An eye's wet front: a small sharp highlight over what is under it.
+        float wh = saturate(dot(corneaWay, h));
+        float wd = wh * wh * (0.0039 - 1.0) + 1.0;   // as rough as 0.25
+        shine += (0.04 + 0.96 * pow(1.0 - vh, 5.0)) * (0.0039 / (kPi * wd * wd)) * 0.25 * kPi * saturate(dot(corneaWay, way));
+    }
+    float hair = abs(material.w - 4.0) < 0.5 ? 1.0 : hairHere;
+    if (hair > 0.0)
+    {
+        // Hair: light comes round it, and its strands shine across, white, and further down them in their own colour.
+        float wrapped = saturate((dot(normal, way) + 0.5) / 1.5);
+        diffuse = lerp(diffuse, float3(wrapped, wrapped, wrapped) * 0.85, hair);
+        shine = lerp(shine, (strandShine(normalize(hairWay + normal * 0.1), h, 90.0) * 0.2 + albedo * strandShine(normalize(hairWay - normal * 0.15), h, 20.0) * 0.5) * wrapped, hair);
+    }
+    return ((1.0 - fresnel) * (1.0 - metal) * albedo * diffuse + shine) * light;
 }
 
 // How much of the sky a surface shows, all ways at once: Karis's fit.
@@ -746,6 +812,22 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
     {
         normal = mapped(normal, place, uv);
     }
+    float lid = 1.0;
+    if (abs(material.w - 3.0) < 0.5)
+    {
+        lid = lidShade(uv);
+        albedo *= lid;
+        float3 across, along;
+        pictureWays(normal, place, uv, across, along);
+        float2 d = (uv - materialMore.xy) / materialMore.z;
+        corneaWay = normalize(normal + (across * d.x + along * d.y) * (0.55 * (1.0 - smoothstep(0.9, 1.3, length(d)))));
+    }
+    // Over all of it, not only where it is hair: how the picture runs is found from neighbouring pixels.
+    if (abs(material.w - 4.0) < 0.5 || (abs(material.w - 2.0) < 0.5 && materialMore.x > 0.5))
+    {
+        float3 across;
+        pictureWays(normal, place, uv, across, hairWay);
+    }
     float metal = material.x;
     float rough = material.y;
     if (maps.y > 0.5)
@@ -753,6 +835,7 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
         float4 m = readMaterial(uv);
         metal *= m.b;
         rough *= m.g;
+        hairHere = abs(material.w - 2.0) < 0.5 && materialMore.x > 0.5 ? m.r : 0.0;
     }
     rough = clamp(rough, 0.045, 1.0);
     float a = rough * rough;
@@ -781,6 +864,11 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
     }
 #endif
     color += (albedo * (1.0 - metal) * around + mirrored * shown(f0, rough, nv)) * occluded;
+    if (abs(material.w - 3.0) < 0.5)
+    {
+        // And the sky in its wet front.
+        color += skyAt(reflect(-toEye, corneaWay), 0.1) * ((0.04 + 0.96 * pow(1.0 - saturate(dot(corneaWay, toEye)), 5.0)) * occluded * lid);
+    }
     float3 own = emissive.rgb;
     if (maps.z > 0.5)
     {
@@ -829,7 +917,12 @@ float4 finish(MeshOut input, float4 base, float glow)
 
 float4 meshPs(MeshOut input) : SV_Target
 {
-    float4 base = volume.w > 0 ? volumeImage.Sample(volumeSampler, input.place * volume.w + volume.xyz) * input.color : image.Sample(imageSampler, input.uv) * input.color;
+    float2 uv = input.uv;
+    if (surface.z > 0.5 && abs(material.w - 3.0) < 0.5)
+    {
+        uv = irisSeen(normalize(input.normal), input.place, uv);
+    }
+    float4 base = volume.w > 0 ? volumeImage.Sample(volumeSampler, input.place * volume.w + volume.xyz) * input.color : image.Sample(imageSampler, uv) * input.color;
     if (base.a < wind.z)
     {
         discard;

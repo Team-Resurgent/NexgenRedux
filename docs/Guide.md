@@ -615,6 +615,17 @@ A material whose name begins with `skin` is lit as skin: light goes in and comes
 the edge between lit and dark is soft and warm rather than a plastic's sharp line. Its highlight is as any other's.
 The **Face** screen's head is so lit.
 
+A material whose name begins with `eye` is lit as an eye. Its iris lies deeper than its clear front, so it shifts as
+you look from the side. Its wet front bulges over the iris and catches each light as a small bright spot, and the
+sky too. Its lids shade it away from the iris, most from above. The material's glTF extras say where the iris is in
+its picture, as its middle and its radius, from 0 to 1 across the picture: `"extras": {"iris": [0.263, 0.932, 0.017]}`.
+
+A material whose name begins with `hair` is lit as hair, its strands running down its picture. Light comes round it,
+and its strands shine where the light falls across them (Kajiya and Kay's way). The shine is white, and a second one
+further down the strands takes the hair's own colour. Hair painted on a skin picture can be lit so too: give the
+skin material `"extras": {"hair": "red"}`. The red of its metal and roughness map, which glTF leaves unused, then says
+how much of it is hair at each pixel. The **Face** screen's eyes, hair cards and painted hair are so lit.
+
 It is on Windows, Linux, macOS and the Xbox 360. The original Xbox has no shaders for it, nor room for the maps: its models
 are lit as before, and a part with light of its own glows. The **Materials** showcase has plastics and metals from polished
 to rough, and each of the maps.

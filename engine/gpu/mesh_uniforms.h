@@ -41,6 +41,8 @@ namespace nx::gpu
         float maps[4];      // a normal map, metal and roughness, emissive, occlusion: 1 for each it has
         float tessellation[4];  // most pieces an edge, metres at which it is most, and at which none; depth
         float tessMore[4];      // how much it is rounded; 1 with a height map
+        float materialMore[4];  // an eye's iris: its middle in its picture, how wide, how deep; skin's: 1 if its metal and
+                                // roughness map's red says where it is hair
     };
 
     struct FieldUniforms
@@ -182,7 +184,7 @@ namespace nx::gpu
         u.material[0] = d.metal;
         u.material[1] = d.rough;
         u.material[2] = d.normalStrength;
-        u.material[3] = d.physical ? (d.skin ? 2.0f : 1.0f) : 0.0f;
+        u.material[3] = !d.physical ? 0.0f : d.skin ? 2.0f : d.eye ? 3.0f : d.hair ? 4.0f : 1.0f;
         put(u.emissive, d.emissive, d.occlusionStrength);
         u.maps[0] = d.normalMap ? 1.0f : 0.0f;
         u.maps[1] = d.materialMap ? 1.0f : 0.0f;
@@ -194,6 +196,10 @@ namespace nx::gpu
         u.tessellation[3] = d.tessDepth;
         u.tessMore[0] = d.tessRound;
         u.tessMore[1] = d.heightMap ? 1.0f : 0.0f;
+        u.materialMore[0] = d.eye ? d.iris[0] : d.hairInRed ? 1.0f : 0.0f;
+        u.materialMore[1] = d.iris[1];
+        u.materialMore[2] = d.iris[2];
+        u.materialMore[3] = d.iris[2] * 0.35f;
     }
 
     inline void fillField(FieldUniforms& u, const Field& f)

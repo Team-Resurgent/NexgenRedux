@@ -296,6 +296,16 @@ namespace nx
                 part.twoSided = m->double_sided;
                 part.indoors = m->name && strncmp(m->name, "indoors", 7) == 0;
                 part.skin = m->name && strncmp(m->name, "skin", 4) == 0;
+                part.eye = m->name && strncmp(m->name, "eye", 3) == 0;
+                part.hair = m->name && strncmp(m->name, "hair", 4) == 0;
+                part.iris[0] = part.iris[1] = 0.5f;
+                part.iris[2] = 0.1f;
+                const char* iris = m->extras.data ? strstr(m->extras.data, "\"iris\"") : nullptr;
+                if (iris)
+                {
+                    sscanf(iris, "\"iris\" : [ %f , %f , %f", &part.iris[0], &part.iris[1], &part.iris[2]);
+                }
+                part.hairInRed = m->extras.data && strstr(m->extras.data, "\"hair\"") && strstr(m->extras.data, "\"red\"");
                 part.see = m->alpha_mode == cgltf_alpha_mode_blend;
                 part.glow = m->emissive_factor[0] + m->emissive_factor[1] + m->emissive_factor[2] > 0.1f ? 1.0f : 0.0f;
             }

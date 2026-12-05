@@ -289,6 +289,10 @@ namespace nx::gpu
         // green, light of its own, and how much light reaches it in red; none for those it hasn't.
         bool physical = false;
         bool skin = false;       // lit as skin is, light coming out round its edges: a material named "skin..."
+        bool eye = false;        // lit as an eye: its iris deeper than its wet front, shadowed by the lids ("eye...")
+        bool hair = false;       // lit as hair, along its strands, which run down its picture ("hair...")
+        float iris[3] = { 0.5f, 0.5f, 0.1f };   // an eye's: the middle of its iris in its picture, and how wide
+        bool hairInRed = false;  // skin's: its metal and roughness map's red, which glTF leaves unused, says where it is hair
         float metal = 0, rough = 1;
         float normalStrength = 1, occlusionStrength = 1;
         Color emissive = { 0, 0, 0, 0 };

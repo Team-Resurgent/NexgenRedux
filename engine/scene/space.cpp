@@ -2522,6 +2522,10 @@ float4 effect(float2 uv, float4 color)
                 // Its own material, lit physically; its maps repeated, as glTF's are unless it says.
                 d.physical = true;
                 d.skin = part.skin;
+                d.eye = part.eye;
+                d.hair = part.hair;
+                memcpy(d.iris, part.iris, sizeof(d.iris));
+                d.hairInRed = part.hairInRed;
                 d.repeat = true;
                 d.metal = part.metal;
                 d.rough = part.rough;

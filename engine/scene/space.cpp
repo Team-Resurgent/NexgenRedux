@@ -755,7 +755,8 @@ float4 effect(float2 uv, float4 color)
         m_cameraUp = { 0, 1, 0 };
         m_seenValid = m_keptValid = false;
         forgetLight();
-        m_probesOn = m_probesEachPixel = true;
+        forgetReflections();
+        m_probesOn = m_probesEachPixel = m_reflectionsOn = true;
     }
 
     void Space::setModel(u32 id, Asset* model)
@@ -2406,6 +2407,7 @@ float4 effect(float2 uv, float4 color)
                 }
             }
         }
+        pickReflection(middle, draw);
         // The strongest few that reach it: as many as the GPU lights a mesh with.
         const u32 most = m_solids && m_solids->device() ? std::min(m_solids->device()->lightsPerMesh(), gpu::kMeshLights) : 4;
         float strengths[gpu::kMeshLights] = {};
@@ -2710,6 +2712,12 @@ float4 effect(float2 uv, float4 color)
         {
             makeProbeVolume(device);
         }
+        // Reflection boxes' pictures: one more taken, once the light is found; and those new made into textures.
+        if (m_reflectionCount && !m_bakePass && !m_baking && !canvas.inTarget() && device.reflectionBoxes())
+        {
+            reflectStep(canvas);
+        }
+        makeReflections(device);
         if (w <= 0 || h <= 0)
         {
             x = y = 0;

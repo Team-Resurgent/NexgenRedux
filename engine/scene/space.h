@@ -553,6 +553,27 @@ namespace nx
         // The light all round a place, as things there are lit: false where no probe reaches.
         bool lightAt(const Vec3& place, gpu::Color (&out)[6]) const { return m_probes.at(place, out); }
 
+        // --- Reflection boxes: what shines inside a box shows a picture all round, taken from a place in it ---
+        // Where the GPU shows them (canReflect: not the Xboxes), things lit physically within the box from low to high show
+        // the box's picture in place of the sky, as if on its walls, so a room is seen where it is. Without a picture,
+        // it is taken from from, of the space as drawn, in a frame soon (after any light being found). Up to
+        // kReflectionBoxes; -1 if there are already that many, or the box is empty. Where boxes overlap, the smallest.
+        static constexpr u32 kReflectionBoxes = 16;
+        static constexpr u32 kReflectionWidth = 256;   // a picture taken: twice as wide as high
+        int addReflectionBox(const Vec3& low, const Vec3& high, const Vec3& from, const u8* rgba = nullptr, u32 width = 0, u32 height = 0);
+        // Every box's picture taken again, but those given.
+        void retakeReflections();
+        bool reflectionsTaking() const;
+        void forgetReflections();
+        u32 reflectionBoxCount() const { return m_reflectionCount; }
+        // A box's picture, to keep: false if there is none yet.
+        bool reflectionPixels(u32 box, const u8*& rgba, u32& width, u32& height) const;
+        // Off: what shines shows the sky as before, and the boxes are kept.
+        void setReflectionBoxesOn(bool on) { m_reflectionsOn = on; }
+        bool reflectionBoxesOn() const { return m_reflectionsOn; }
+        // Whether this GPU shows them; where it doesn't, no pictures are taken.
+        bool canReflect() const { return m_solids && m_solids->device() && m_solids->device()->reflectionBoxes(); }
+
         // --- Sound ---
 
         // A voice that gets quieter with distance and comes from where it is: from an entity, or a place.
@@ -1270,6 +1291,25 @@ namespace nx
         float m_probeMost = 0;
         bool m_probesEachPixel = true, m_probeVolumeStale = false;
         void makeProbeVolume(gpu::Device& device);
+        struct ReflectionBox
+        {
+            Vec3 low, high, from;
+            GrowArray<u8> rgba;       // its picture, top row first; none until taken
+            u32 width = 0, height = 0;
+            gpu::Texture picture;     // made from rgba when it is drawn
+            float mips = 0;
+            bool given = false, wanted = false, stale = false;
+        };
+        ReflectionBox m_reflections[kReflectionBoxes];
+        u32 m_reflectionCount = 0;
+        bool m_reflectionsOn = true;
+        gpu::Texture m_reflectTarget;
+        void reflectStep(Canvas& canvas);
+        // Six views from each place, face pixels square, side by side, a row each, into a target face * 6 wide; with
+        // no light from all round, if dark. False if it couldn't be drawn into.
+        bool drawAround(Canvas& canvas, gpu::Texture target, u32 face, u32 high, const Vec3* places, u32 count, bool dark);
+        void makeReflections(gpu::Device& device);
+        void pickReflection(const Vec3& middle, gpu::MeshDraw& draw) const;
         u32 m_nudge = 0;
         gpu::Color m_hazeColor = { 1, 1, 1, 1 };
         u32 m_hazeSteps = 24;

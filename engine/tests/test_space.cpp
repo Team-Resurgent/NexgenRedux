@@ -2242,4 +2242,50 @@ NX_TEST(lightProbesBlendFoldAndKeep)
     NX_EXPECT(place.space.lightAt({ 0, 1, 0 }, six));
     place.space.forgetLight();
     NX_EXPECT(place.space.lightProbeCount() == 0);
+
+    // Six views each one colour, the way it looks, unfolded all round: straight up is +y's, round from -x is -x's,
+    // a quarter further round -z's, and straight down -y's.
+    {
+        constexpr u32 size = 8, across = size * 6 * 4, width = 32;
+        static u8 views[size * across];
+        for (u32 y = 0; y < size; y++)
+        {
+            for (u32 x = 0; x < size * 6; x++)
+            {
+                u8* p = views + y * across + x * 4;
+                p[0] = static_cast<u8>((x / size) * 40);
+                p[1] = p[2] = 0;
+                p[3] = 255;
+            }
+        }
+        static u8 round[width * width / 2 * 4];
+        LightProbes::unfold(views, across, size, rights, ups, ways, round, width);
+        const auto at = [&](u32 x, u32 y) { return round[(y * width + x) * 4]; };
+        NX_EXPECT(at(0, 0) == 80 && at(width / 2, 0) == 80);         // +y
+        NX_EXPECT(at(0, width / 4) == 40);                           // -x
+        NX_EXPECT(at(width / 4, width / 4) == 200);                  // -z
+        NX_EXPECT(at(width / 2, width / 4) == 0);                    // +x
+        NX_EXPECT(at(width / 4, width / 2 - 1) == 120 && round[3] == 255);   // -y
+    }
+
+    // Reflection boxes: one given a picture, one to be taken; none that are empty, nor more than sixteen.
+    {
+        static u8 picture[4 * 2 * 4];
+        memset(picture, 90, sizeof(picture));
+        NX_EXPECT(place.space.addReflectionBox({ 0, 0, 0 }, { 4, 3, 4 }, { 2, 1, 2 }, picture, 4, 2) == 0);
+        NX_EXPECT(place.space.addReflectionBox({ 5, 0, 0 }, { 1, 3, 4 }, { 3, 1, 2 }) == 1);   // its corners either way round
+        NX_EXPECT(place.space.addReflectionBox({ 0, 0, 0 }, { 0, 3, 4 }, { 0, 1, 2 }) == -1);
+        NX_EXPECT(place.space.reflectionBoxCount() == 2 && place.space.reflectionsTaking());
+        const u8* rgba = nullptr;
+        u32 w = 0, h = 0;
+        NX_EXPECT(place.space.reflectionPixels(0, rgba, w, h) && w == 4 && h == 2 && rgba[5] == 90);
+        NX_EXPECT(!place.space.reflectionPixels(1, rgba, w, h) && !place.space.reflectionPixels(2, rgba, w, h));
+        for (u32 i = 2; i < Space::kReflectionBoxes; i++)
+        {
+            place.space.addReflectionBox({ 0, 0, 0 }, { 1, 1, 1 }, { 0.5f, 0.5f, 0.5f });
+        }
+        NX_EXPECT(place.space.addReflectionBox({ 0, 0, 0 }, { 1, 1, 1 }, { 0.5f, 0.5f, 0.5f }) == -1);
+        place.space.forgetReflections();
+        NX_EXPECT(place.space.reflectionBoxCount() == 0 && !place.space.reflectionsTaking());
+    }
 }

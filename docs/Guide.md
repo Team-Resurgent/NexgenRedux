@@ -1362,6 +1362,31 @@ on the original Xbox (about 40 seconds for a room of 400): games for the Xboxes 
 Probes** showcase a room is lit by the sun through a window, and by what bounces off its red and green walls; Accept
 turns the probes off and on, Up finds them again, and Down lights each thing rather than each pixel.
 
+### Reflection boxes
+
+```cpp
+floor.material(0, 0.03f);             // polished: it shows what is round it
+ball.material(1, 0.04f);              // chrome
+// The room, from just under its floor to its ceiling; its picture taken from its middle.
+Space::reflectionBox(Vec3(-5, -0.2f, -5), Vec3(5, 4, 5), Vec3(0, 1.6f, 0));
+```
+
+What shines (lit physically, by `Entity::material` or a model's own) shows the sky all round it, which is right outdoors
+but not in a room: a polished floor indoors would show a blue sky. A reflection box is a box of the world with a picture
+all round, taken from a place in it: what shines inside the box shows that picture in place of the sky. The way each
+pixel sees is followed to the box's walls and that place is looked up from where the picture was taken, so the room
+is seen where it is, and moves as the camera does, not as if far off. The rougher, the more blurred. A thing is in the
+box its middle is in; where boxes overlap, the smallest. Up to 16.
+
+Without a picture, `reflectionBox` takes one of the space as drawn, in a frame soon after any light probes have been
+found, six small views from that place; `reflectionsTaking` says whether any are left, and `retakeReflections` takes
+them all again after the room has changed. `reflectionPicture(box)` gives a picture to keep, and
+`reflectionBox(low, high, from, Assets::pixels("asset:hall.png"))` uses it, so a game ships it. `reflectionBoxes =
+false` shows the sky again, to compare. They are shown on Windows, Linux and macOS (`canReflect`); on the Xboxes what
+shines shows the sky as before, and no pictures are taken. The **Reflection Boxes** showcase is the Light Probes room
+with a polished floor, a chrome ball and a block of gold; Accept turns the box off and on, and Up takes its picture
+again.
+
 ### Shapes that melt
 
 `Space::field` adds one of up to 24 shapes that are drawn by marching along rays, so that they join softly, cut each other and

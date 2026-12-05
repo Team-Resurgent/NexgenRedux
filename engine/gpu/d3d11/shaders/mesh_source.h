@@ -63,6 +63,8 @@ cbuffer Object : register(b1)
     float4 probeLight[6];        // light probes: the light from all round, +x, -x, +y, -y, +z, -z; [0].w 1 if there are
     float4 probeBox[2];          // light probes in the volume, for each pixel: their low corner, and 1 / their spacing; how
                                  // many each way, and the brightest; [1].w 0 for none
+    float4 reflectBox[3];        // a reflection box it is in, its picture in skyPicture's place: its low corner, and that
+                                 // picture's mips; its high corner, and 1 if there is one; where the picture was seen from
 };
 
 cbuffer Field : register(b2)
@@ -309,14 +311,14 @@ float shadowAt(float3 place, float facing)
         return 1.0;
     }
     // Fading out at the edge of the map, so its end isn't a line.
-    float2 edge = abs(at.xy * 2.0 - 1.0);
+)"
+        R"(    float2 edge = abs(at.xy * 2.0 - 1.0);
     float fade = saturate((max(edge.x, edge.y) - 0.85) / 0.15);
     return lerp(1.0 - sunDirection.w, 1.0, max(shadowIn(at, 0.0, bias), fade));
 }
 
 // The shadow of the spotlight that casts them, seen from it.
-)"
-        R"(float spotShadowAt(float3 place)
+float spotShadowAt(float3 place)
 {
     if (shadowMore.y < -0.5)
     {
@@ -626,14 +628,14 @@ float3 mapped(float3 normal, float3 place, float2 uv)
     float scale = most > 1e-20 ? rsqrt(most) : 0.0;
     float3 m = readNormal(uv).xyz * 2.0 - 1.0;
     m.xy *= material.z * step(1e-20, most);
-    return normalize(across * (m.x * scale) - along * (m.y * scale) + normal * m.z);
+)"
+        R"(    return normalize(across * (m.x * scale) - along * (m.y * scale) + normal * m.z);
 }
 
 // Which ways its picture runs over a surface, across it and down it, each of length 1.
 void pictureWays(float3 normal, float3 place, float2 uv, out float3 across, out float3 along)
 {
-)"
-        R"(    float3 dx = ddx(place);
+    float3 dx = ddx(place);
     float3 dy = ddy(place);
     float2 tx = ddx(uv);
     float2 ty = ddy(uv);
@@ -713,6 +715,25 @@ float3 skyAt(float3 way, float rough)
         float3 clear = lerp(skyHorizon.rgb, skyTop.rgb, 1.0 - exp(-3.6 * up * up / (up + 0.2)));
         clear = way.y < -0.05 ? around : clear;
         seen = lerp(clear, around, rough);
+    }
+    return seen;
+}
+
+// What shines in a reflection box shows its picture: the way it looks, from where it is, to the box's walls, and that
+// place seen from where the picture was taken, so that the room is where it is rather than far off. Elsewhere, the sky.
+float3 mirroredAt(float3 place, float3 way, float rough)
+{
+    float3 seen;
+    if (reflectBox[1].w > 0.5)
+    {
+        float3 w = lerp(float3(1e-5, 1e-5, 1e-5), way, step(1e-5, abs(way)));
+        float3 far = max((reflectBox[1].xyz - place) / w, (reflectBox[0].xyz - place) / w);
+        float t = max(min(min(far.x, far.y), far.z), 0.0);
+        seen = readSky(skyPlace(normalize(place + way * t - reflectBox[2].xyz)), rough * reflectBox[0].w);
+    }
+    else
+    {
+        seen = skyAt(way, rough);
     }
     return seen;
 }
@@ -874,7 +895,8 @@ float3 rayColor(float3 from, float3 way, float rough)
     // Its three corners: each a vertex of 36 bytes, read through its indices, two to a word.
     [unroll] for (int k = 0; k < 3; k++)
     {
-        uint i = first + uint(k);
+)"
+        R"(        uint i = first + uint(k);
         uint pair = rayBuffers[NonUniformResourceIndex(thing.where.y)].Load((i >> 1) * 4);
         uint v = thing.where.z + ((i & 1) == 0 ? pair & 0xFFFF : pair >> 16) * 36;
         normal += asfloat(rayBuffers[NonUniformResourceIndex(thing.where.x)].Load3(v + 12)) * weights[k];
@@ -889,8 +911,7 @@ float3 rayColor(float3 from, float3 way, float rough)
     float facing = max(dot(normal, sunDirection.xyz), 0.0);
     if (facing > 0.0)
     {
-)"
-        R"(        light += sunColor.rgb * facing * lerp(1.0 - max(sunDirection.w, 0.0), 1.0, rayClear(place + normal * 0.03, place + sunDirection.xyz * rayInfo.w));
+        light += sunColor.rgb * facing * lerp(1.0 - max(sunDirection.w, 0.0), 1.0, rayClear(place + normal * 0.03, place + sunDirection.xyz * rayInfo.w));
     }
     [loop] for (int l = 0; l < 16; l++)
     {
@@ -974,7 +995,7 @@ float3 physical(float3 albedo, float3 normal, float3 place, float2 uv)
     occluded *= 1.0 - 0.35 * wrinkle;
     occluded *= rayOpen(place, normal);
     float3 around = ambientAt(place, normal);
-    float3 mirrored = skyAt(reflect(-toEye, normal), rough);
+    float3 mirrored = mirroredAt(place, reflect(-toEye, normal), rough);
 #ifdef NX_RAYS
     // What is really there, where it is smooth enough to show it: the rougher, the more only the sky.
     if (rayInfo.y > 0.5 && rough < 0.7)

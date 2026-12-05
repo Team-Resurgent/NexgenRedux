@@ -314,6 +314,11 @@ namespace nx::gpu
         Vec3 probeLow;
         float probeStep = 0, probeMost = 0;
         u32 probeAcross[3] = {};
+        // A reflection box it is in, where the GPU has shaders: what shines shows its picture, all round as the sky's
+        // is, in the sky's place, seen from reflectFrom, as if on the walls of the box from reflectLow to reflectHigh.
+        Texture reflection;
+        Vec3 reflectLow, reflectHigh, reflectFrom;
+        float reflectMips = 0;
         Texture normalMap, materialMap, emissiveMap, occlusionMap;
         // Where the GPU tessellates: each triangle cut into up to so many pieces an edge, the most nearer than
         // tessNear metres and none from tessFar; rounded between its corners' directions by tessRound (0 to 1); and
@@ -521,6 +526,8 @@ namespace nx::gpu
         virtual bool copiesAtOnce() const { return false; }
         // Whether what it draws is seen through View::haze.
         virtual bool hazes() const { return false; }
+        // Whether what shines shows MeshDraw::reflection, a reflection box's picture, in place of the sky's.
+        virtual bool reflectionBoxes() const { return false; }
         // Whether it cuts triangles into more as it draws them (MeshDraw::tessellate): hull and domain shaders.
         virtual bool tessellates() const { return false; }
         virtual void drawCopies(const MeshDraw& draw, const MeshCopy* copies, u32 count)

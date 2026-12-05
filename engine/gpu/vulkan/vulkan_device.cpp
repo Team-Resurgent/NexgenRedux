@@ -1809,7 +1809,14 @@ namespace nx::gpu
                 fillObject(u, draw);
                 const u32 object = uniforms(&u, sizeof(u));
                 const Texture maps[4] = { draw.normalMap, draw.materialMap, draw.emissiveMap, draw.occlusionMap };
+                // A reflection box's picture in the sky's place.
+                const Texture viewSky = m_skyPicture;
+                if (draw.reflection && m_textures.get(draw.reflection))
+                {
+                    m_skyPicture = draw.reflection;
+                }
                 VkDescriptorSet set = spaceSet(*texture, draw.repeat, draw.physical ? maps : nullptr, draw.volume, effect, tess ? (draw.heightMap ? draw.heightMap : m_white) : Texture{});
+                m_skyPicture = viewSky;
                 if (set == VK_NULL_HANDLE)
                 {
                     m_current.rejected++;
@@ -1865,6 +1872,7 @@ namespace nx::gpu
 
             bool copiesAtOnce() const override { return true; }
             bool hazes() const override { return true; }
+            bool reflectionBoxes() const override { return true; }
             u32 lightsPerMesh() const override { return 8; }
 
             bool drawSky() override

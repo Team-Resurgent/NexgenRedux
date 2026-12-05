@@ -232,6 +232,50 @@ namespace nx
         }
     }
 
+    void LightProbes::unfold(const u8* row, u32 pitch, u32 size, const Vec3 (&rights)[6], const Vec3 (&ups)[6], const Vec3 (&aheads)[6], u8* out, u32 width)
+    {
+        const u32 height = width / 2;
+        constexpr float kPi = 3.14159265f;
+        for (u32 py = 0; py < height; py++)
+        {
+            const float down = (static_cast<float>(py) + 0.5f) / static_cast<float>(height) * kPi;
+            const float y = cosf(down), around = sinf(down);
+            for (u32 px = 0; px < width; px++)
+            {
+                // As the shaders' skyPlace has it: across is atan2(-z, -x) over a turn.
+                const float turn = (static_cast<float>(px) + 0.5f) / static_cast<float>(width) * 2 * kPi;
+                const Vec3 way(-cosf(turn) * around, y, -sinf(turn) * around);
+                u32 face = 0;
+                float most = -1;
+                for (u32 f = 0; f < 6; f++)
+                {
+                    const float d = way.dot(aheads[f]);
+                    if (d > most)
+                    {
+                        most = d;
+                        face = f;
+                    }
+                }
+                // Where on that view, and the four pixels round it, blended.
+                const Vec3 on = way * (1 / most);
+                const float half = static_cast<float>(size) * 0.5f;
+                const float fx = fminf(fmaxf((on.dot(rights[face]) + 1) * half - 0.5f, 0.0f), static_cast<float>(size - 1));
+                const float fy = fminf(fmaxf((1 - on.dot(ups[face])) * half - 0.5f, 0.0f), static_cast<float>(size - 1));
+                const u32 x0 = static_cast<u32>(fx), y0 = static_cast<u32>(fy);
+                const u32 x1 = x0 + 1 < size ? x0 + 1 : x0, y1 = y0 + 1 < size ? y0 + 1 : y0;
+                const float tx = fx - static_cast<float>(x0), ty = fy - static_cast<float>(y0);
+                const u8* base = row + face * size * 4;
+                u8* to = out + (static_cast<size_t>(py) * width + px) * 4;
+                for (u32 k = 0; k < 4; k++)
+                {
+                    const float a = base[y0 * pitch + x0 * 4 + k] * (1 - tx) + base[y0 * pitch + x1 * 4 + k] * tx;
+                    const float b = base[y1 * pitch + x0 * 4 + k] * (1 - tx) + base[y1 * pitch + x1 * 4 + k] * tx;
+                    to[k] = k == 3 ? 255 : static_cast<u8>(a * (1 - ty) + b * ty + 0.5f);
+                }
+            }
+        }
+    }
+
     bool LightProbes::volume(GrowArray<u8>& pixels, float& most) const
     {
         most = 0;

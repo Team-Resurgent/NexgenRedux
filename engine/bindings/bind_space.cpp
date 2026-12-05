@@ -810,6 +810,29 @@ namespace nx
         bool spaceGetProbesEachPixel() { return space().lightProbesEachPixel(); }
         void spaceSetProbesEachPixel(bool on) { space().setLightProbesEachPixel(on); }
         bool spaceProbesInPixels() { return space().lightProbesByPixel(); }
+        int spaceReflectionBox(const Vec3& low, const Vec3& high, const Vec3& from, const Pixels* picture)
+        {
+            const u8* rgba = nullptr;
+            u32 width = 0, height = 0;
+            if (picture && !pixelsOf(picture, rgba, width, height))
+            {
+                return -1;
+            }
+            return space().addReflectionBox(low, high, from, rgba, width, height);
+        }
+        void spaceRetakeReflections() { space().retakeReflections(); }
+        bool spaceReflectionsTaking() { return space().reflectionsTaking(); }
+        void spaceForgetReflections() { space().forgetReflections(); }
+        u32 spaceReflectionBoxCount() { return space().reflectionBoxCount(); }
+        Pixels* spaceReflectionPicture(int box)
+        {
+            const u8* rgba = nullptr;
+            u32 width = 0, height = 0;
+            return box >= 0 && space().reflectionPixels(static_cast<u32>(box), rgba, width, height) ? pixelsFromRgba(rgba, width, height) : nullptr;
+        }
+        bool spaceGetReflectionBoxes() { return space().reflectionBoxesOn(); }
+        bool spaceCanReflect() { return space().canReflect(); }
+        void spaceSetReflectionBoxes(bool on) { space().setReflectionBoxesOn(on); }
         // As a thing facing that way there is lit from all round: the probes' light, or else the sky's and the ground's.
         Color spaceLightAt(const Vec3& place, const Vec3& facing)
         {
@@ -1535,6 +1558,15 @@ namespace nx
         b.function("uint get_lightProbeCount() property", NX_FN(spaceLightProbeCount), "How many light probes there are.");
         b.function("bool get_lightProbesEachPixel() property", NX_FN(spaceGetProbesEachPixel), "Whether each pixel is lit by the light probes round it, where the GPU can (Windows, Linux and macOS), rather than each thing by those round its middle: a long wall lit along its length, the floor redder only near a red wall. On at first.");
         b.function("void set_lightProbesEachPixel(bool) property", NX_FN(spaceSetProbesEachPixel), "Off, each thing is lit by the light probes round its middle, as on the Xboxes.");
+        b.function("int reflectionBox(const Vec3 &in low, const Vec3 &in high, const Vec3 &in from, Pixels@+ picture = null)", NX_FN(spaceReflectionBox), "A box of the world, from low to high, in which what shines (lit physically, by `Entity::material`) shows a picture all round, seen from `from`, in place of the sky, as if on the box's walls: a polished floor shows the room it is in, where it is. Without a picture, one is taken of the space as drawn, from `from`, in a frame soon, after any light probes being found (`reflectionsTaking`); or give one kept before, `Assets::pixels(\"asset:hall.png\")`. Where the GPU shows them (`canReflect`): not the Xboxes. Up to 16; where boxes overlap, the smallest that a thing's middle is in. Its number, or -1 if there are 16, or the box is empty.");
+        b.function("void retakeReflections()", NX_FN(spaceRetakeReflections), "Every box's picture taken again, but those given: after the room has changed.");
+        b.function("bool get_reflectionsTaking() property", NX_FN(spaceReflectionsTaking), "Whether boxes' pictures are still to be taken: one a frame.");
+        b.function("void forgetReflections()", NX_FN(spaceForgetReflections), "No more reflection boxes: what shines shows the sky again. They go when the screen changes, too.");
+        b.function("uint get_reflectionBoxCount() property", NX_FN(spaceReflectionBoxCount), "How many reflection boxes there are.");
+        b.function("Pixels@ reflectionPicture(int box)", NX_FN(spaceReflectionPicture), "A box's picture, to keep: `Space::reflectionPicture(0).save(\"saved:hall.png\")`, then put with the screen's files to give to `reflectionBox`. Null until it is taken, or where the GPU can't read one back.");
+        b.function("bool get_canReflect() property", NX_FN(spaceCanReflect), "Whether this GPU shows reflection boxes: on Windows, Linux and macOS, not the Xboxes, where what shines shows the sky as before and no pictures are taken.");
+        b.function("bool get_reflectionBoxes() property", NX_FN(spaceGetReflectionBoxes), "Whether reflection boxes are shown in what shines. On at first.");
+        b.function("void set_reflectionBoxes(bool) property", NX_FN(spaceSetReflectionBoxes), "Off, what shines shows the sky as before, and the boxes are kept.");
         b.function("bool get_lightProbesInPixels() property", NX_FN(spaceProbesInPixels), "Whether pixels are lit by the light probes round them now: there are some, they and `lightProbesEachPixel` are on, and the GPU can.");
         b.function("Color lightAt(const Vec3 &in place, const Vec3 &in facing = Vec3(0, 1, 0))", NX_FN(spaceLightAt), "The light from all round on what faces that way there, as things are lit: from the light probes, or else `ambient`. For a sprite or a particle to be lit as what is beside it.");
         b.function("bool get_rayTracing() property", NX_FN(spaceGetRays), "Whether it is asked to be traced by rays.");

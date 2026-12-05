@@ -47,6 +47,8 @@ namespace nx::gpu
         float probeLight[6][4]; // light probes: the light from all round, +x, -x, +y, -y, +z, -z; [0][3] 1 if there are
         float probeBox[2][4];   // light probes in the volume, for each pixel: their low corner, and 1 / their spacing; how
                                 // many each way, and the brightest; [1][3] 0 for none
+        float reflectBox[3][4]; // a reflection box it is in: its low corner, and its picture's mips; its high corner, and 1
+                                // if there is one; where the picture was seen from
     };
 
     struct FieldUniforms
@@ -227,6 +229,10 @@ namespace nx::gpu
         put(u.probeBox[0], volume ? d.probeLow : Vec3(), volume ? d.probeStep : 0.0f);
         put(u.probeBox[1], volume ? Vec3(static_cast<float>(d.probeAcross[0]), static_cast<float>(d.probeAcross[1]), static_cast<float>(d.probeAcross[2])) : Vec3(),
             volume ? d.probeMost : 0.0f);
+        const bool box = static_cast<bool>(d.reflection);
+        put(u.reflectBox[0], box ? d.reflectLow : Vec3(), box ? d.reflectMips : 0.0f);
+        put(u.reflectBox[1], box ? d.reflectHigh : Vec3(), box ? 1.0f : 0.0f);
+        put(u.reflectBox[2], box ? d.reflectFrom : Vec3(), 0.0f);
     }
 
     inline void fillField(FieldUniforms& u, const Field& f)

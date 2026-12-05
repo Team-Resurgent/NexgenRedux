@@ -1584,7 +1584,14 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         return;
                     }
                     const Texture maps[4] = { draw.normalMap, draw.materialMap, draw.emissiveMap, draw.occlusionMap };
+                    // A reflection box's picture in the sky's place.
+                    const Texture viewSky = m_skyPicture;
+                    if (draw.reflection && m_textures.get(draw.reflection))
+                    {
+                        m_skyPicture = draw.reflection;
+                    }
                     Images images = spaceImagesFor(*texture, draw.repeat, draw.physical ? maps : nullptr, draw.volume, effect);
+                    m_skyPicture = viewSky;
                     if (tess)
                     {
                         // Tessellation's height map, where particles' places are in theirs.
@@ -1686,6 +1693,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
             bool copiesAtOnce() const override { return true; }
             bool hazes() const override { return true; }
+            bool reflectionBoxes() const override { return true; }
             u32 lightsPerMesh() const override { return 8; }
 
             bool drawSky() override

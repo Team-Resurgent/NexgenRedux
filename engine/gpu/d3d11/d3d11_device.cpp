@@ -820,6 +820,8 @@ namespace nx::gpu
                     m_context->PSSetShaderResources(9, 1, &sky->view);
                     m_context->PSSetSamplers(6, 1, &m_wrap);
                 }
+                m_viewSky = sky ? view.skyPicture : Texture();
+                m_skyAside = false;
                 upload(m_viewUniforms, &u, sizeof(u));
                 m_viewTime = view.time;
                 fillScene(view, m_scene);
@@ -875,6 +877,16 @@ namespace nx::gpu
                     {
                         m_context->PSSetShaderResources(2, 1, &volume->view);
                         m_context->PSSetSamplers(2, 1, &m_wrap);
+                    }
+                    // A reflection box's picture in the sky's place, and the sky's again after it.
+                    if (draw.reflection || m_skyAside)
+                    {
+                        if (const TextureSlot* sky = m_textures.get(draw.reflection ? draw.reflection : m_viewSky))
+                        {
+                            m_context->PSSetShaderResources(9, 1, &sky->view);
+                            m_context->PSSetSamplers(6, 1, &m_wrap);
+                        }
+                        m_skyAside = static_cast<bool>(draw.reflection);
                     }
                     // Its material's maps, lit physically: normals on 3, metal and roughness on 4, its own light on
                     // 7 and occlusion on 8; white where it hasn't one, though the shader doesn't look.
@@ -972,6 +984,7 @@ namespace nx::gpu
 
             bool copiesAtOnce() const override { return m_meshCopiesVs != nullptr && m_copiesLayout != nullptr; }
             bool hazes() const override { return true; }
+            bool reflectionBoxes() const override { return true; }
             u32 lightsPerMesh() const override { return 8; }
 
             // Room in the copies' buffer for so many, made larger if it must be.
@@ -2468,6 +2481,8 @@ namespace nx::gpu
             Texture m_white;
             Pipeline m_bound;
             Texture m_boundTexture;
+            Texture m_viewSky;        // the view's sky picture, on 9 unless a reflection box's is
+            bool m_skyAside = false;
             Stats m_current;
             Stats m_last;
             size_t m_bufferBytes = 0;

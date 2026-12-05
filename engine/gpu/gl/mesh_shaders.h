@@ -54,6 +54,8 @@ layout(std140) uniform Object
     vec4 probeLight[6];  // light probes: the light from all round, +x, -x, +y, -y, +z, -z; [0].w 1 if there are
     vec4 probeBox[2];    // light probes in the volume, for each pixel: their low corner, and 1 / their spacing; how many
                          // each way, and the brightest; [1].w 0 for none
+    vec4 reflectBox[3];  // a reflection box it is in, its picture in skyPicture's place: its low corner, and that
+                         // picture's mips; its high corner, and 1 if there is one; where the picture was seen from
 };
 )";
 
@@ -805,6 +807,20 @@ vec3 skyAt(vec3 way, float rough)
     return seen;
 }
 
+// What shines in a reflection box shows its picture: the way it looks, from where it is, to the box's walls, and that
+// place seen from where the picture was taken, so that the room is where it is rather than far off. Elsewhere, the sky.
+vec3 mirroredAt(vec3 place, vec3 way, float rough)
+{
+    if (reflectBox[1].w > 0.5)
+    {
+        vec3 w = mix(vec3(1e-5), way, step(vec3(1e-5), abs(way)));
+        vec3 far = max((reflectBox[1].xyz - place) / w, (reflectBox[0].xyz - place) / w);
+        float t = max(min(min(far.x, far.y), far.z), 0.0);
+        return textureLod(skyPicture, skyPlace(normalize(place + way * t - reflectBox[2].xyz)), rough * reflectBox[0].w).rgb;
+    }
+    return skyAt(way, rough);
+}
+
 // One light, from a way: what it gives, spread and caught as a surface so rough and so metal does.
 vec3 litBy(vec3 albedo, vec3 f0, float metal, float a2, float k, vec3 normal, vec3 toEye, float nv, vec3 way, vec3 light)
 {
@@ -1052,7 +1068,7 @@ vec3 physical(vec3 albedo, vec3 normal, vec3 place, vec2 uv)
     occluded *= 1.0 - 0.35 * wrinkle;
     occluded *= rayOpen(place, normal);
     vec3 around = ambientAt(place, normal);
-    vec3 mirrored = skyAt(reflect(-toEye, normal), rough);
+    vec3 mirrored = mirroredAt(place, reflect(-toEye, normal), rough);
 #ifdef NX_RAYS
     // What is really there, where it is smooth enough to show it: the rougher, the more only the sky.
     if (rayInfo.y > 0.5 && rough < 0.7)

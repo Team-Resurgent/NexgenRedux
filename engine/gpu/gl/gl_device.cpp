@@ -967,6 +967,8 @@ void main()
                     gl.BindSampler(14, m_samplers[2]);
                     gl.ActiveTexture(GL_TEXTURE0);
                 }
+                m_viewSky = sky ? view.skyPicture : Texture();
+                m_skyAside = false;
                 upload(0, &u, sizeof(u));
                 m_viewTime = view.time;
                 fillScene(view, m_scene);
@@ -1039,6 +1041,18 @@ void main()
                         gl.BindTexture(GL_TEXTURE_3D, volume->texture);
                         gl.BindSampler(2, m_volumeSampler);
                         gl.ActiveTexture(GL_TEXTURE0);
+                    }
+                    // A reflection box's picture in the sky's place, and the sky's again after it.
+                    if (draw.reflection || m_skyAside)
+                    {
+                        if (const TextureSlot* sky = m_textures.get(draw.reflection ? draw.reflection : m_viewSky))
+                        {
+                            gl.ActiveTexture(GL_TEXTURE0 + 14);
+                            gl.BindTexture(GL_TEXTURE_2D, sky->texture);
+                            gl.BindSampler(14, m_samplers[2]);
+                            gl.ActiveTexture(GL_TEXTURE0);
+                        }
+                        m_skyAside = static_cast<bool>(draw.reflection);
                     }
                 }
                 if (m_boundArray != m->array)
@@ -1123,6 +1137,7 @@ void main()
 
             bool copiesAtOnce() const override { return m_programs[kMeshCopies] != 0; }
             bool hazes() const override { return true; }
+            bool reflectionBoxes() const override { return true; }
             bool tessellates() const override { return m_tessProgram != 0; }
             u32 lightsPerMesh() const override { return 8; }
 
@@ -2737,6 +2752,8 @@ void main()
             Texture m_white;
             Pipeline m_bound;
             Texture m_boundTexture;
+            Texture m_viewSky;        // the view's sky picture, on 14 unless a reflection box's is
+            bool m_skyAside = false;
             Stats m_current;
             Stats m_last;
             size_t m_bufferBytes = 0;

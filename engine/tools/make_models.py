@@ -853,15 +853,54 @@ def rocketbox_face():
         unique, first, index = np.unique(key, return_index=True, return_inverse=True)
         at = point[corner_ids[first]]
         uv = uvs[uv_at[corner_ids[first]]] * [1, -1] + [0, 1]     # its uvs run from the bottom; glTF's from the top
-        prims_at.append((at, uv, index.reshape(-1, 3).tolist()))
+        prims_at.append((at, uv, index.reshape(-1, 3).tolist(), None))
 
-    def places(at, delta=None):
+    # Her tear lines: along each lower lid's inner rim, from the inner corner out, a thin wet film up onto the eye, as
+    # glassy as tears; made of the rim's own points, moved onto her eye, so it moves as her lids do. Each eye is a ball.
+    rims = [[4032, 4053, 4051, 4052, 4045, 4046, 4044, 4039], [3535, 3543, 3542, 3591, 3540, 3541, 3539, 3537]]
+    ball = np.unique(tris[eyeball])
+    tear_at, tear_to, tear_tris = [], [], []
+    for rim in rims:
+        side = np.sign(corners[rim[0], 0])
+        p = corners[ball[corners[ball][:, 0] * side > 0]]
+        fit = np.linalg.lstsq(np.c_[2 * p, np.ones(len(p))], (p ** 2).sum(1), rcond=None)[0]
+        centre, first = fit[:3], len(tear_at)
+        radius = np.sqrt(fit[3] + centre @ centre)
+        for k, v in enumerate(rim):
+            out = (corners[v] - centre) / np.linalg.norm(corners[v] - centre)
+            up = np.array([0, 0, 1.0]) - out * out[2]      # z is up in its file
+            up /= np.linalg.norm(up)
+            rise = 0 if k in (0, len(rim) - 1) else 0.05   # centimetres: half a millimetre, none at the corners
+            for along, lift in ((-0.015, 0.003), (rise, 0.006)):
+                way = out + up * (along / radius)
+                tear_at.append(v)
+                tear_to.append(centre + way / np.linalg.norm(way) * (radius + lift) - corners[v])
+        for k in range(len(rim) - 1):
+            a = first + 2 * k
+            for tri in ([a, a + 2, a + 1], [a + 1, a + 2, a + 3]):
+                q = np.array(tear_to)[tri] + corners[np.array(tear_at)[tri]]
+                facing = np.cross(q[1] - q[0], q[2] - q[0]) @ (q.mean(0) - centre)
+                tear_tris.append(tri if facing > 0 else [tri[0], tri[2], tri[1]])
+    prims_at.append((np.array(tear_at), np.zeros((len(tear_at), 2)), tear_tris, np.array(tear_to)))
+    # Where the pink of her eyes' inner corners goes in her picture (her face's picture is the same both sides).
+    corner_uv = dict(zip(prims_at[0][0].tolist(), prims_at[0][1].tolist()))
+    caruncle = np.mean([corner_uv[v] for v in (4032, 4053, 4055)], 0)
+
+    def places(at, delta=None, moved=None):
         v = corners[at] if delta is None else corners[at] + delta[at]
-        return (place(v) + shift).tolist()
+        return (place(v if moved is None else v + moved) + shift).tolist()
+
+    def pink(size):
+        # How much of each pixel of a picture so big is the pink inside her eyes' inner corners (their caruncles).
+        y, x = (np.mgrid[0:size, 0:size] + 0.5) / size
+        spot = lambda u: np.exp(-((x - u) / 0.0026) ** 2 - ((y - caruncle[1]) / 0.0042) ** 2)
+        return 0.85 * np.maximum(spot(caruncle[0]), spot(1 - caruncle[0]))
 
     def roughness(name, colour=None):
         spec = np.asarray(Image.open(os.path.join(source, name)).convert('L')) / 255.0
         rough = np.clip(0.85 - 0.9 * spec, 0.15, 0.9)
+        if colour:
+            rough += (0.25 - rough) * pink(rough.shape[0])     # wet
         hair = np.zeros_like(rough)
         if colour:
             # Where her picture is hair, in red, which glTF leaves unused: brown and darker than her skin, and not her
@@ -901,6 +940,8 @@ def rocketbox_face():
         inside = (far > 0.4) & (far < 0.95)
         bright = inside & (picture.mean(2) > np.percentile(picture[inside].mean(1), 75) * 1.25)
         picture[bright] = np.median(picture[inside & ~bright], 0)
+        amount = pink(picture.shape[0])[..., None]
+        picture += (np.array([214.0, 132, 128]) - picture) * amount
         out = io.BytesIO()
         Image.fromarray(picture.clip(0, 255).astype(np.uint8)).save(out, 'JPEG', quality=92)
         return out.getvalue()
@@ -947,11 +988,14 @@ def rocketbox_face():
     materials = [textured('skin', 0, 1, 2, occlusionTexture={'index': 7}, extras={'hair': 'red', 'wrinkles': creases}), textured('skin neck', 3, 4, 5),
                  {'name': 'hair', 'alphaMode': 'BLEND', 'doubleSided': True,
                   'pbrMetallicRoughness': {'baseColorFactor': [1, 1, 1, 1], 'baseColorTexture': {'index': 6}, 'metallicFactor': 0, 'roughnessFactor': 0.6}},
-                 textured('eye', 0, 1, 2, extras={'iris': [round(v, 5) for v in iris]})]
-    for (at, uv, tr), material in zip(prims_at, materials):
-        rest = places(at)
+                 textured('eye', 0, 1, 2, extras={'iris': [round(v, 5) for v in iris]}),
+                 {'name': 'tear', 'alphaMode': 'BLEND',
+                  'pbrMetallicRoughness': {'baseColorFactor': [1, 0.9, 0.88, 0.4], 'metallicFactor': 0, 'roughnessFactor': 0.06}}]
+    for (at, uv, tr, moved), material in zip(prims_at, materials):
+        rest = places(at, None, moved)
         prims.append((rest, smooth(rest, tr, True), None, tr, material, uv.tolist()))
-    shapes = {name: [places(at, delta) if np.abs(delta[at]).max() > 0 else None for at, _, _ in prims_at] for name, delta in sorted(shapes_in.items())}
+    shapes = {name: [places(at, delta, moved) if np.abs(delta[at]).max() > 0 else None for at, _, _, moved in prims_at]
+              for name, delta in sorted(shapes_in.items())}
     smile = {'mouthSmile_L': 0.9, 'mouthSmile_R': 0.9, 'cheekSquint_L': 0.5, 'cheekSquint_R': 0.5, 'eyeSquint_L': 0.3, 'eyeSquint_R': 0.3}
     surprise = {'jawOpen': 0.55, 'browInnerUp': 1, 'browOuterUp_L': 1, 'browOuterUp_R': 1, 'eyeWide_L': 1, 'eyeWide_R': 1, 'mouthFunnel': 0.3}
     angry = {'browDown_L': 1, 'browDown_R': 1, 'noseSneer_L': 0.6, 'noseSneer_R': 0.6, 'mouthFrown_L': 0.5, 'mouthFrown_R': 0.5, 'eyeSquint_L': 0.5, 'eyeSquint_R': 0.5, 'jawForward': 0.4}

@@ -621,6 +621,8 @@ A material whose name begins with `eye` is lit as an eye. Its iris lies deeper t
 you look from the side. Its wet front bulges over the iris and catches each light as a small bright spot, and the
 sky too. Its lids shade it away from the iris, most from above. The material's glTF extras say where the iris is in
 its picture, as its middle and its radius, from 0 to 1 across the picture: `"extras": {"iris": [0.263, 0.932, 0.017]}`.
+The **Face** finishes hers as eyes are: a thin film of tears along each lower lid where it meets the eye, a strip of
+glassy, see-through stuff that moves with her lids, and the pink, wet corners inside them, both made by `make_models.py`.
 
 A material whose name begins with `hair` is lit as hair, its strands running down its picture. Light comes round it,
 and its strands shine where the light falls across them (Kajiya and Kay's way). The shine is white, and a second one

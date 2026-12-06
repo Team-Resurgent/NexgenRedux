@@ -1350,7 +1350,9 @@ namespace nx
             updateEditing(dt);
         }
         const bool typingKeys = m_editing && m_keyboardFor == nullptr;
-        if (!typingKeys)
+        // Off, the pad is the game's, until something is in front.
+        const bool keys = navigate || m_layerCount > 0;
+        if (!typingKeys && keys)
         {
             for (const Action way : { Action::Up, Action::Down, Action::Left, Action::Right })
             {
@@ -1381,7 +1383,7 @@ namespace nx
         const u32 fresh = pads & ~m_padBefore;
         m_padBefore = pads;
         const u32 leftBit = 1u << static_cast<u32>(Button::LeftShoulder), rightBit = 1u << static_cast<u32>(Button::RightShoulder);
-        if ((fresh & (leftBit | rightBit)) && m_keyboardFor == nullptr)
+        if ((fresh & (leftBit | rightBit)) && m_keyboardFor == nullptr && keys)
         {
             const int way = fresh & rightBit ? 1 : -1;
             bool done = false;

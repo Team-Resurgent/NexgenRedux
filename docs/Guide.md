@@ -731,7 +731,7 @@ The Moves demo has one of each, and the robot's "stride" is a walk that goes for
 `animationSpeed = 0` it stays, to scrub through an animation or pose it by hand. `robot.animationLength`, and the model's
 `animationLength("wave")`, say how long one lasts.
 `robot.animationPhase` is how far through it is, 0 to 1, and of a blend how far through its steps: a foot comes down at the
-same phase whatever the speed.
+same phase whatever the speed. Setting it goes there at once, in a blend too, to scrub through one.
 
 `robot.reach("hand.r", place)` bends a limb's two bones, over whatever it plays, so that its end touches a place: a hand on a lever,
 a foot on a step. Up to four at once; amount 0 lets one go. In the Moves demo, Fire makes the robots reach for the drone.
@@ -776,6 +776,13 @@ if (moves.happened("step")) footstep.play();
 Conditions compare a value with `>`, `<`, `>=`, `<=`, `==` or `!=`; `when("grounded")` and `whenNot("grounded")` are true and
 false. `@moves.heard = AnimationHeard(this.onMark)` is told each mark with its state. The Animation graph demo walks a robot round
 a drone like this, its steps heard, and the robot model has "back", "left" and "right" for it.
+
+A graph can be kept as a file: `moves.text()` is its JSON (states, blends, marks, links and their conditions, and where each
+box sits), `moves.read(text)` builds it again from that, and `moves.load("asset:robot-moves.json")` from a file. `start()` with
+no name goes to the state it starts in. The **Animation editor** showcase makes one by hand: choose a model (yours too, dropped
+on the window), add states and blends, drag a blend's points and the graph's boxes, link them with conditions, scrub the
+timeline and put marks on it, then run the graph with the stick and buttons and save it as `own:` JSON for your game to load.
+`nexgen --screen animator -- mine.glb mine-moves.json` opens your own files from the start.
 
 ### Morph targets
 
@@ -1267,7 +1274,8 @@ shown follows from where the camera is and which way it faces. In a scene file i
 ### Files that players bring
 
 `Assets::list("own:")` has the names of the player's own files, and `Assets::dropped()` those that were just dropped on the window. They
-are loaded like any others: `Assets::model("own:chair.obj")`.
+are loaded like any others: `Assets::model("own:chair.obj")`. A tool may write one of its own there too, a JSON file:
+`Assets::write("own:chair-moves.json", text)`, beside the others in `<saves>/own`.
 
 ### Particles and sounds in space
 
@@ -1481,6 +1489,8 @@ A `list` may have any number of rows: it makes those that can be seen and uses t
 be a view of `Space`. With a gamepad, a `field` brings up a keyboard on the screen.
 
 `Ui::dialog` asks something, `Ui::toast` says something, and `Ui::popup` is a page in front of the page.
+`Ui::navigate = false` leaves the pad and arrow keys to the game, while the mouse still works the page: as the Animation
+editor does while its graph runs. Something in front still takes them.
 
 ### Pages, themes and languages from files
 
@@ -2796,7 +2806,7 @@ j.set("score", 40);                                  // text, flags, places, col
 Assets::write("asset:level.json", j.write());
 ```
 
-`Assets::write` writes only a screen's own `asset:` files that end in `.json`. With `--dev` it is the file in the media; otherwise
+`Assets::write` writes only a screen's own `asset:` files that end in `.json`, or an `own:` one of its own name. With `--dev` it is the file in the media; otherwise
 it is kept with the saves, on consoles too, and `Assets::read` and `Space::load` read that one from then on. `Assets::forget` goes
 back to the one that came with the screen.
 

@@ -341,6 +341,11 @@ namespace nx
         {
             return false;
         }
+        if (strncmp(path, "own/", 4) == 0)
+        {
+            snprintf(fresh, sizeof(fresh), "%s/own", m_saves);
+            mkdir(fresh, 0755);   // the first written before any was dropped; there already, it fails as it may
+        }
         snprintf(fresh, sizeof(fresh), "%s.new", full);
         return swapIn(full, fresh, path, data, size);
     }

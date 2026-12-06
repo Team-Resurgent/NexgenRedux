@@ -405,6 +405,8 @@ namespace nx
         Widget* uiFocused() { return held(ui().focused()); }
         bool uiBusy() { return ui().busy(); }
         bool uiTyping() { return ui().typing(); }
+        bool getNavigate() { return ui().navigate; }
+        void setNavigate(bool v) { ui().navigate = v; }
         float getSafe() { return ui().safeArea; }
         void setSafe(float v)
         {
@@ -560,6 +562,8 @@ namespace nx
         b.function("bool get_typing() property", NX_FN(uiTyping), "Whether someone is typing. Keys aren't actions then.");
         b.function("float get_safeArea() property", NX_FN(getSafe), "What part of the screen's height is kept clear at its edges, as some televisions hide them.");
         b.function("void set_safeArea(float) property", NX_FN(setSafe), "Changes it.");
+        b.function("bool get_navigate() property", NX_FN(getNavigate), "Whether the pad and arrow keys go between widgets and press them. On at first; off, they are the game's while the mouse still works, until something is in front.");
+        b.function("void set_navigate(bool) property", NX_FN(setNavigate), "Changes it.");
         b.names("");
     }
 }

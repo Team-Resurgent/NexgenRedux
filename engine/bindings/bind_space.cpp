@@ -691,6 +691,25 @@ namespace nx
             a->bentReady = false;
         }
 
+        // A point of its animation, 0 to 1, or of a blend's steps, which go round.
+        void setAnimationPhase(float v, EntityRef* e)
+        {
+            Appearance* a = lookOf(e);
+            if (a && a->animation == -2)
+            {
+                v -= floorf(v);
+                a->time = v;
+                a->change = 0;
+                a->bentReady = false;
+                return;
+            }
+            const ModelAnimation* m = playing(a);
+            if (m != nullptr)
+            {
+                setAnimationTime(v * m->length, e);
+            }
+        }
+
         void collide(EntityRef* e, Shape3 shape, const Vec3& half, u32 group, u32 hits)
         {
             Collider3* c = e->world ? e->world->space().collider(e->id) : nullptr;
@@ -1452,6 +1471,7 @@ namespace nx
         b.method("float get_animationSpeed() const property", NX_OBJ_LAST(getAnimationSpeed), "How fast its animation plays.");
         b.method("void set_animationSpeed(float) property", NX_OBJ_LAST(setAnimationSpeed), "1 is normal.");
         b.method("float get_animationPhase() const property", NX_OBJ_LAST(getAnimationPhase), "How far through its animation it is, 0 to 1: of a blend, how far through its steps. For things to happen at a point of it, a foot coming down.");
+        b.method("void set_animationPhase(float) property", NX_OBJ_LAST(setAnimationPhase), "Goes to a point of its animation, 0 to 1, or of a blend's steps, at once, as animationTime does: to scrub through either with animationSpeed 0.");
         b.method("float get_animationTime() const property", NX_OBJ_LAST(getAnimationTime), "How many seconds into its animation it is; 0 if none plays, or a blend does.");
         b.method("void set_animationTime(float) property", NX_OBJ_LAST(setAnimationTime), "Goes to a moment of its animation, at once: wrapped round if it loops, else kept within it. With animationSpeed 0 it stays there, to scrub through one or pose it.");
         b.method("float get_animationLength() const property", NX_OBJ_LAST(getAnimationLength), "How many seconds its animation lasts; 0 if none plays, or a blend does.");

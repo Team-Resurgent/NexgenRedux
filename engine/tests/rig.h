@@ -144,9 +144,13 @@ namespace nx::test
 
         void removeSave(const char* name) override { kept.erase(name); }
 
-        bool writeFile(const char* path, const void*, size_t) override
+        bool writeFile(const char* path, const void* data, size_t size) override
         {
             written = path;
+            if (strncmp(path, "own/", 4) == 0)
+            {
+                files[path].assign(static_cast<const char*>(data), size);   // read back as written
+            }
             return true;
         }
 

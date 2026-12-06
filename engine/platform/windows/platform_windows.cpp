@@ -308,6 +308,10 @@ namespace nx
     {
         wchar_t full[kMaxPath];
         wchar_t fresh[kMaxPath];
+        if (strncmp(path, "own/", 4) == 0 && swprintf(full, kMaxPath, L"%ls\\own", m_saves) > 0)
+        {
+            makeFolders(full);   // the first written before any was dropped
+        }
         return mediaPath(path, L"", full) && mediaPath(path, L".new", fresh) && swapIn(full, fresh, path, data, size);
     }
 

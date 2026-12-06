@@ -145,6 +145,7 @@ namespace nx
         bool busy() const { return m_layerCount > 0; }
 
         float safeArea = 0;   // part of the screen's height kept clear at its edges
+        bool navigate = true; // whether the pad and arrow keys move between widgets and press them, when nothing is in front
 
         // --- For widgets ---
 

@@ -1541,6 +1541,61 @@ NX_TEST(animationStatesByThemselves)
     NX_EXPECT(!r.screens.failed() && r.screens.depth() == 1);
 }
 
+NX_TEST(animationStatesKept)
+{
+    Rig r;
+    NX_EXPECT(r.ok);
+    r.platform.extraPath = "showcase/shapes/main.as";
+    r.platform.extraText = std::string("#") + R"(include "engine:states.as"
+        class A : Screen
+        {
+            void check(bool good) { if (!good) { array<int> nope; nope[1] = 0; } }
+            void onEnter()
+            {
+                Entity@ robot = Space::spawn(Vec3());
+                robot.model(Assets::model("shared:model/robot.glb"));
+                AnimationStates moves(robot);
+                moves.addBlend("move", array<string> = { "idle", "walk", "left" }, array<Vec2> = { Vec2(0, 0), Vec2(0, 1.5f), Vec2(-1.5f, 0) }, "side", "ahead");
+                moves.addBlend("run", array<string> = { "walk", "run" }, array<float> = { 1.5f, 4 }, "speed");
+                moves.add("leap", "jump", false, "move");
+                moves.mark("move", 0.25f, "step");
+                moves.mark("move", 0.75f, "step");
+                moves.link("*", "leap", 0.1f).when("jump");
+                moves.link("move", "run", 0.3f, false, true).when("speed", ">", 2).whenNot("tired");
+                moves.find("leap").place = Vec2(120, 40);
+                moves.start("move");
+                string text = moves.text();
+
+                // Read again it is the same graph, and its file the same text.
+                AnimationStates again(robot);
+                check(again.read(text) && again.text() == text);
+                check(again.first == "move" && again.states.length() == 3 && again.links.length() == 2);
+                check(again.find("move").atPlane.length() == 3 && again.find("move").byY == "ahead" && again.find("move").markNames[1] == "step");
+                check(again.find("run").at[1] == 4 && again.find("leap").animation == "jump" && !again.find("leap").loop && again.find("leap").place.x == 120);
+                check(again.links[1].atEnd && again.links[1].conditions.length() == 2 && again.links[1].conditions[0].than == 2);
+                check(!again.read("not a graph") && again.states.length() == 3);
+
+                // Kept beside the files dropped on the window, for a tool to take.
+                check(Assets::write("own:test-moves.json", text) && Assets::read("own:test-moves.json") == text);
+                AnimationStates loaded(robot);
+                check(loaded.load("own:test-moves.json") && loaded.text() == text);
+                loaded.start();
+                check(loaded.state == "move");
+                Screens::home();
+            }
+            void draw(Canvas@ c) { Space::draw(c); }
+        }
+    )";
+    NX_EXPECT(r.screens.init(r.services, "showcase", "main"));
+    r.step(2);
+    r.screens.push("shapes");
+    for (int i = 0; i < 20 && (i < 5 || r.screens.depth() > 1); i++)
+    {
+        r.step();
+    }
+    NX_EXPECT(!r.screens.failed() && r.screens.depth() == 1);
+}
+
 NX_TEST(scriptsDrawIntoPictures)
 {
     Rig r;

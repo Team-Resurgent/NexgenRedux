@@ -73,6 +73,22 @@ NX_TEST(uiFocusGoesWhereItIsPushed)
     NX_EXPECT(ui.focused() == named(w, "s"));
 }
 
+NX_TEST(uiCanLeaveThePadToTheGame)
+{
+    Rig w;
+    NX_EXPECT(openPage(w, "Widget@ p = Ui::root; Widget@ r = p.row(10); r.button(\"1\", WidgetEvent(this.hit)).id = \"1\"; r.button(\"2\").id = \"2\"; Ui::navigate = false;",
+        "void hit(Widget@ x) { note(\"hit\", x.id); }"));
+    Ui& ui = *w.services.ui;
+    w.press(Action::Right);
+    w.press(Action::Accept);
+    NX_EXPECT(ui.focused() == named(w, "1") && !is(w, "hit", "1"));
+    ui.navigate = true;
+    w.press(Action::Accept);
+    NX_EXPECT(is(w, "hit", "1"));
+    w.press(Action::Right);
+    NX_EXPECT(ui.focused() == named(w, "2"));
+}
+
 NX_TEST(uiMouseWorksToo)
 {
     Rig w;

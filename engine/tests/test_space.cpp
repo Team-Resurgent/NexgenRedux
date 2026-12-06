@@ -1165,17 +1165,40 @@ NX_TEST(animationsBlendLayerTravelAndLook)
     const u32 mixed = robot({ 0, 0, 0 }), ran = robot(apart);
     NX_EXPECT(!p.space.blend(mixed, wrong, points, 2, 0));
     NX_EXPECT(p.space.blend(mixed, names, points, 3, 0));
-    p.space.moves(mixed)->blendBy = 4;
+    p.space.moves(mixed)->blends.by = 4;
     NX_EXPECT(p.space.play(ran, "run", true, 0));
     const u32 mixedHand = holder(mixed, "hand.r"), ranHand = holder(ran, "hand.r");
     p.step(20);
     NX_EXPECT(close(where(mixedHand) + apart, where(ranHand), 0.01f));
     NX_EXPECT(!p.space.played(mixed));
     // Between two it is neither, and still moves.
-    p.space.moves(mixed)->blendBy = 2.75f;
+    p.space.moves(mixed)->blends.by = 2.75f;
     const Vec3 between = where(mixedHand);
     p.step(7);
     NX_EXPECT(!close(where(mixedHand) + apart, where(ranHand), 0.01f) && !close(where(mixedHand), between, 0.01f));
+
+    // On a plane, at one of its points it is that animation alone; between, a mix.
+    const float xs[] = { 0, 0, 1 }, ys[] = { 0, 1, 0 };
+    const Vec3 far(0, 0, 20);
+    const u32 flat = robot(far), walked = robot(far + apart);
+    NX_EXPECT(p.space.blend(flat, names, xs, 3, 0, ys));
+    NX_EXPECT(p.space.moves(flat)->blends.plane && p.space.moves(flat)->blends.count == 3);
+    p.space.moves(flat)->blends.by = 0;
+    p.space.moves(flat)->blends.byY = 1;
+    NX_EXPECT(p.space.play(walked, "walk", true, 0));
+    const u32 flatHand = holder(flat, "hand.r"), walkedHand = holder(walked, "hand.r");
+    p.step(20);
+    NX_EXPECT(close(where(flatHand) + apart, where(walkedHand), 0.01f));
+    p.space.moves(flat)->blends.by = 0.4f;
+    p.space.moves(flat)->blends.byY = 0.4f;
+    p.step(3);
+    NX_EXPECT(!close(where(flatHand) + apart, where(walkedHand), 0.01f));
+    // Asked for other animations, it changes from the blend there was; for the same ones, only the points move.
+    NX_EXPECT(p.space.blend(flat, names, points, 3, 0.5f));
+    NX_EXPECT(p.space.moves(flat)->was.count == 3 && p.space.moves(flat)->was.plane && !p.space.moves(flat)->blends.plane);
+    p.step(3);
+    NX_EXPECT(p.space.blend(flat, names, points, 3, 0.5f));
+    NX_EXPECT(p.space.moves(flat)->blends.count == 3);
 
     // A layer moves only the bones under it.
     const u32 waving = robot({ 10, 0, 0 }), walking = robot(Vec3(10, 0, 0) + apart);
@@ -1435,6 +1458,83 @@ NX_TEST(animationStatesTravel)
     r.step(2);
     r.screens.push("shapes");
     for (int i = 0; i < 200 && (i < 5 || r.screens.depth() > 1); i++)
+    {
+        r.step();
+    }
+    NX_EXPECT(!r.screens.failed() && r.screens.depth() == 1);
+}
+
+NX_TEST(animationStatesByThemselves)
+{
+    Rig r;
+    NX_EXPECT(r.ok);
+    r.platform.extraPath = "showcase/shapes/main.as";
+    r.platform.extraText = std::string("#") + R"(include "engine:states.as"
+        class A : Screen
+        {
+            Entity@ robot;
+            AnimationStates@ moves;
+            array<string> been;
+            int frames = 0, heard = 0, happened = 0;
+            void check(bool good) { if (!good) { array<int> nope; nope[1] = 0; } }
+            void came(const string &in state) { been.insertLast(state); }
+            void step(const string &in state, const string &in mark) { check(state == "move" && mark == "step"); heard++; }
+            void onEnter()
+            {
+                @robot = Space::spawn(Vec3());
+                robot.model(Assets::model("shared:model/robot.glb"));
+                @moves = AnimationStates(robot);
+                @moves.entered = AnimationEntered(this.came);
+                @moves.heard = AnimationHeard(this.step);
+                moves.addBlend("move", array<string> = { "idle", "walk", "left", "right" }, array<Vec2> = { Vec2(0, 0), Vec2(0, 1.5f), Vec2(-1.5f, 0), Vec2(1.5f, 0) }, "side", "ahead");
+                moves.add("jump", "jump", false, "move");
+                moves.add("wave", "wave", false, "move");
+                moves.link("*", "jump", 0.1f).when("jump");
+                moves.link("move", "wave", 0.2f).when("wave").when("speed", "<", 0.4f);
+                moves.mark("move", 0.25f, "step");
+                moves.mark("move", 0.75f, "step");
+                moves.start("move");
+                moves.set("ahead", 1.5f);
+                moves.set("speed", 1.5f);
+            }
+            void update(float dt)
+            {
+                frames++;
+                if (frames == 20)
+                    moves.trigger("wave");
+                if (frames == 50)
+                    moves.set("speed", 0.0f);
+                if (frames == 56)
+                    moves.trigger("jump");
+                moves.update(dt);
+                if (moves.happened("step"))
+                    happened++;
+                if (frames == 30)
+                {
+                    // A blend follows its values; a trigger waits while the rest of its link doesn't hold.
+                    check(abs(robot.blendAt.y - 1.5f) < 0.001f && robot.animationPhase > 0 && robot.animationPhase < 1);
+                    check(moves.state == "move" && moves.get("wave") == 1);
+                }
+                if (frames == 50)
+                    check(heard >= 1 && heard == happened);
+                if (frames == 52)
+                    check(moves.state == "wave" && moves.get("wave") == 0);
+                if (frames == 57)
+                    check(moves.state == "jump" && moves.get("jump") == 0);
+                if (frames == 130)
+                {
+                    // From any state to the jump, and on to what comes after it.
+                    check(been.length() == 4 && been[0] == "move" && been[1] == "wave" && been[2] == "jump" && been[3] == "move");
+                    Screens::home();
+                }
+            }
+            void draw(Canvas@ c) { Space::draw(c); }
+        }
+    )";
+    NX_EXPECT(r.screens.init(r.services, "showcase", "main"));
+    r.step(2);
+    r.screens.push("shapes");
+    for (int i = 0; i < 220 && (i < 5 || r.screens.depth() > 1); i++)
     {
         r.step();
     }
@@ -2008,7 +2108,7 @@ NX_TEST(everyModelCanBeUsed)
         p.space.setModel(id, asset);
         if (strcmp(name, "robot") == 0)
         {
-            NX_EXPECT(asset->model->animations.count() == 7 && asset->model->weights.count() > 0);
+            NX_EXPECT(asset->model->animations.count() == 10 && asset->model->weights.count() > 0);
             NX_EXPECT(p.space.play(id, "walk", true, 0.2f));
             p.step(10);
             NX_EXPECT(p.space.play(id, "jump", false, 0.2f));

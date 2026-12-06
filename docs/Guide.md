@@ -716,6 +716,9 @@ robot.lookAway();
 
 - **Blends** mix animations by a number, usually speed: idle at 0, walk at 1.5 metres a second, run at 4. Between two points the
   robot is some of each, and both are kept at the same point of their steps, so the feet don't stumble. `animate` changes back.
+  Given `Vec2` points they are on a plane, mixed by `blendAt`: speed sideways and ahead, as idle at (0, 0), walk at (0, 1.5),
+  backing off at (0, -1.5) and stepping left and right at (-1.5, 0) and (1.5, 0), so one facing a foe walks round it. Asking for
+  other animations changes from the blend there was over some seconds; asking for the same ones only moves their points.
 - **A layer** plays an animation over one bone and every bone that hangs from it: waving with `"chest"` while the legs keep
   walking. It comes in and goes over a quarter of a second; `layerPlayed` says when one that doesn't loop has finished.
 - **Root motion** moves the whole thing as far as the animation carries its highest moving bone along the ground, which way it faces,
@@ -727,6 +730,8 @@ The Moves demo has one of each, and the robot's "stride" is a walk that goes for
 `robot.animationTime` is how many seconds into its one animation it is, and setting it goes there at once: with
 `animationSpeed = 0` it stays, to scrub through an animation or pose it by hand. `robot.animationLength`, and the model's
 `animationLength("wave")`, say how long one lasts.
+`robot.animationPhase` is how far through it is, 0 to 1, and of a blend how far through its steps: a foot comes down at the
+same phase whatever the speed.
 
 `robot.reach("hand.r", place)` bends a limb's two bones, over whatever it plays, so that its end touches a place: a hand on a lever,
 a foot on a step. Up to four at once; amount 0 lets one go. In the Moves demo, Fire makes the robots reach for the drone.
@@ -747,6 +752,30 @@ moves.start("idle");
 moves.update(dt);
 moves.travel(jumping ? "leap" : speed > 0.1f ? "walk" : "idle");
 ```
+
+Or the graph goes by itself, from values the game sets each update. A link given conditions goes when they all hold, from its
+state or, from `"*"`, from any; a trigger stays set until a change uses it. A blend state follows its values, on a line or a
+plane, and marks at phases of a state are heard as they are passed, each update or by a callback:
+
+```cpp
+moves.addBlend("move", array<string> = { "idle", "walk", "run", "back", "left", "right" },
+               array<Vec2> = { Vec2(0, 0), Vec2(0, 1.5f), Vec2(0, 4), Vec2(0, -1.5f), Vec2(-1.5f, 0), Vec2(1.5f, 0) }, "side", "ahead");
+moves.add("jump", "jump", false, "move");
+moves.add("wave", "wave", false, "move");
+moves.link("*", "jump", 0.1f).when("jump");                           // from anywhere, when asked
+moves.link("move", "wave", 0.3f).when("wave").when("speed", "<", 0.4f);   // only standing
+moves.mark("move", 0.25f, "step");                                     // a foot down
+moves.mark("move", 0.75f, "step");
+// each update:
+moves.set("side", sideways);  moves.set("ahead", forwards);  moves.set("speed", speed);
+if (Input::pressed("accept")) moves.trigger("jump");
+moves.update(dt);
+if (moves.happened("step")) footstep.play();
+```
+
+Conditions compare a value with `>`, `<`, `>=`, `<=`, `==` or `!=`; `when("grounded")` and `whenNot("grounded")` are true and
+false. `@moves.heard = AnimationHeard(this.onMark)` is told each mark with its state. The Animation graph demo walks a robot round
+a drone like this, its steps heard, and the robot model has "back", "left" and "right" for it.
 
 ### Morph targets
 

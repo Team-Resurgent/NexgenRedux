@@ -638,8 +638,28 @@ def robot(far=False):
     # A walk that goes somewhere: the hips travel forward, for root motion.
     stride = gait(0.86, 32, 50, 28, 16, 3, 0.05, 7)
     stride['hips']['translation'] = [(t, (x, y, 1.3 * t / 0.86)) for t, (x, y, _) in stride['hips']['translation']]
+    walk = gait(0.86, 32, 50, 28, 16, 3, 0.05, 7)
+    # Backward: the walk played the other way.
+    back = {bone: {kind: [(0.86 - t, v) for t, v in reversed(keys)] for kind, keys in track.items()} for bone, track in walk.items()}
+
+    def sidestep(length, way):
+        # Steps to its left (way 1) or right (-1): the leading leg out and lifted, the other following it in.
+        lead, follow = ('l', 'r') if way > 0 else ('r', 'l')
+        k = 16
+        tracks = rest(length, {
+            'hips': {'translation': rise(length, k, lambda a: 0.035 * (math.cos(2 * a) - 1) * 0.5), 'rotation': cycle(length, k, lambda a: dict(z=way * 3 * math.sin(a)))},
+            'chest': {'rotation': cycle(length, k, lambda a: dict(x=2, z=-way * 4 * math.sin(a)))},
+            'head': {'rotation': cycle(length, k, lambda a: dict(z=way * 2 * math.sin(a), y=way * 10))},
+        })
+        tracks['leg.' + lead] = {'rotation': cycle(length, k, lambda a: dict(z=way * 22 * max(0, math.sin(a))))}
+        tracks['foot.' + lead] = {'rotation': cycle(length, k, lambda a: dict(x=30 * max(0, math.sin(a + 0.5)) + 4))}
+        tracks['leg.' + follow] = {'rotation': cycle(length, k, lambda a: dict(z=way * 14 * max(0, math.sin(a - 1.4))))}
+        tracks['foot.' + follow] = {'rotation': cycle(length, k, lambda a: dict(x=22 * max(0, math.sin(a - 0.9)) + 4))}
+        return tracks
+
     save('robot-far' if far else 'robot', [(body, matter()), (glow, matter(glow=True))], bones, {
-        'idle': rest(2.6), 'walk': gait(0.86, 32, 50, 28, 16, 3, 0.05, 7), 'run': gait(0.56, 50, 82, 52, 42, 12, 0.08, 10), 'jump': air, 'wave': wave, 'dance': dance, 'stride': stride})
+        'idle': rest(2.6), 'walk': walk, 'run': gait(0.56, 50, 82, 52, 42, 12, 0.08, 10), 'jump': air, 'wave': wave, 'dance': dance, 'stride': stride,
+        'back': back, 'left': sidestep(0.86, 1), 'right': sidestep(0.86, -1)})
 
 
 # --- Morph targets: shapes a mesh's vertices are moved toward by weights ---

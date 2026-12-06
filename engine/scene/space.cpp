@@ -10,6 +10,8 @@ namespace nx
 {
     // An animation that is several mixed by a number: its time then is how far through a step it is.
     constexpr int kBlended = -2;
+    constexpr int kWasBlended = -3;   // a blend being changed from, kept in Moves::was
+    bool isBlend(int animation) { return animation == kBlended || animation == kWasBlended; }
 
     namespace
     {
@@ -782,7 +784,7 @@ float4 effect(float2 uv, float4 color)
             }
             if (a->moves)
             {
-                a->moves->blendCount = 0;
+                a->moves->blends.count = a->moves->was.count = 0;
                 a->moves->layer = a->moves->lookBone = -1;
                 for (int& bone : a->moves->reachBone)
                 {
@@ -1264,7 +1266,7 @@ float4 effect(float2 uv, float4 color)
     void Space::advance(const Appearance& a, int animation, float& time, float dt, bool loop) const
     {
         const float length = trackLength(a, animation);
-        if (animation == kBlended)
+        if (isBlend(animation))
         {
             // Its time is how far through a step it is, 0 to 1.
             time += length > 0 ? dt * a.speed / length : 0;
@@ -1285,45 +1287,102 @@ float4 effect(float2 uv, float4 color)
 
     namespace
     {
-        // Where `blendBy` falls among the points of a blend: which two, and how far from the first.
-        void between(const Moves& m, u32& low, u32& high, float& part)
+        const Moves::Blends* blendsOf(const Appearance& a, int animation)
         {
-            low = high = 0;
-            part = 0;
-            if (m.blendCount < 2 || m.blendBy <= m.blendAt[0])
+            if (a.moves == nullptr || !isBlend(animation))
             {
-                return;
+                return nullptr;
             }
-            low = high = m.blendCount - 1;
-            for (u32 i = 0; i + 1 < m.blendCount; i++)
+            const Moves::Blends& b = animation == kBlended ? a.moves->blends : a.moves->was;
+            return b.count ? &b : nullptr;
+        }
+
+        // How much of each animation of a blend there is, where it is: the two either side of it along a line; or on a
+        // plane, each by how far it is toward it from every other (gradient bands), so that at a point it is all that
+        // one. Those that count, and their parts, which come to 1.
+        u32 weightsOf(const Moves::Blends& b, u8 (&which)[Moves::kBlends], float (&parts)[Moves::kBlends])
+        {
+            if (!b.plane)
             {
-                if (m.blendBy < m.blendAt[i + 1])
+                u32 low = 0, high = 0;
+                float part = 0;
+                if (b.count >= 2 && b.by > b.at[0])
                 {
-                    low = i;
-                    high = i + 1;
-                    const float span = m.blendAt[high] - m.blendAt[low];
-                    part = span > 0 ? (m.blendBy - m.blendAt[low]) / span : 0;
-                    return;
+                    low = high = b.count - 1;
+                    for (u32 i = 0; i + 1 < b.count; i++)
+                    {
+                        if (b.by < b.at[i + 1])
+                        {
+                            low = i;
+                            high = i + 1;
+                            const float span = b.at[high] - b.at[low];
+                            part = span > 0 ? (b.by - b.at[low]) / span : 0;
+                            break;
+                        }
+                    }
+                }
+                which[0] = b.blend[low];
+                parts[0] = 1 - part;
+                if (high == low || part <= 0)
+                {
+                    parts[0] = 1;
+                    return 1;
+                }
+                which[1] = b.blend[high];
+                parts[1] = part;
+                return 2;
+            }
+            float sum = 0;
+            float w[Moves::kBlends];
+            for (u32 i = 0; i < b.count; i++)
+            {
+                w[i] = 1;
+                const float px = b.by - b.at[i], py = b.byY - b.atY[i];
+                for (u32 j = 0; j < b.count && w[i] > 0; j++)
+                {
+                    const float ex = b.at[j] - b.at[i], ey = b.atY[j] - b.atY[i];
+                    const float length2 = ex * ex + ey * ey;
+                    if (j == i || length2 < 1e-12f)
+                    {
+                        continue;
+                    }
+                    const float t = 1 - (px * ex + py * ey) / length2;
+                    w[i] = fminf(w[i], t < 0 ? 0 : t > 1 ? 1 : t);
+                }
+                sum += w[i];
+            }
+            u32 count = 0;
+            for (u32 i = 0; i < b.count; i++)
+            {
+                if (sum > 0 ? w[i] > 0 : i == 0)
+                {
+                    which[count] = b.blend[i];
+                    parts[count++] = sum > 0 ? w[i] / sum : 1;
                 }
             }
+            return count;
         }
     }
 
     float Space::trackLength(const Appearance& a, int animation) const
     {
         const ModelData& model = *a.model->model;
-        if (animation == kBlended)
+        if (isBlend(animation))
         {
-            if (a.moves == nullptr || a.moves->blendCount == 0)
+            const Moves::Blends* b = blendsOf(a, animation);
+            if (b == nullptr)
             {
                 return 0;
             }
-            u32 low, high;
-            float part;
-            between(*a.moves, low, high, part);
-            const float x = model.animations[static_cast<u32>(a.moves->blend[low])].length;
-            const float y = model.animations[static_cast<u32>(a.moves->blend[high])].length;
-            return x + (y - x) * part;
+            u8 which[Moves::kBlends];
+            float parts[Moves::kBlends];
+            const u32 count = weightsOf(*b, which, parts);
+            float length = 0;
+            for (u32 i = 0; i < count; i++)
+            {
+                length += model.animations[which[i]].length * parts[i];
+            }
+            return length;
         }
         return animation >= 0 && static_cast<u32>(animation) < model.animations.count() ? model.animations[static_cast<u32>(animation)].length : 0;
     }
@@ -1331,36 +1390,39 @@ float4 effect(float2 uv, float4 color)
     void Space::sampleTrack(const Appearance& a, int animation, float time, BonePose* out) const
     {
         const ModelData& model = *a.model->model;
-        if (animation != kBlended)
+        if (!isBlend(animation))
         {
             model.sample(animation, time, out);
             return;
         }
-        if (a.moves == nullptr || a.moves->blendCount == 0)
+        const Moves::Blends* b = blendsOf(a, animation);
+        if (b == nullptr)
         {
             model.sample(-1, 0, out);
             return;
         }
-        // Both at the same point of their steps.
-        u32 low, high;
-        float part;
-        between(*a.moves, low, high, part);
-        const int x = a.moves->blend[low], y = a.moves->blend[high];
-        model.sample(x, time * model.animations[static_cast<u32>(x)].length, out);
-        if (high != low && part > 0)
+        // All at the same point of their steps, each mixed in by its part of what there is so far.
+        u8 which[Moves::kBlends];
+        float parts[Moves::kBlends];
+        const u32 count = weightsOf(*b, which, parts);
+        model.sample(which[0], time * model.animations[which[0]].length, out);
+        float sofar = parts[0];
+        for (u32 i = 1; i < count; i++)
         {
             BonePose other[kModelBones];
-            model.sample(y, time * model.animations[static_cast<u32>(y)].length, other);
-            model.mix(out, other, part);
+            model.sample(which[i], time * model.animations[which[i]].length, other);
+            sofar += parts[i];
+            model.mix(out, other, sofar > 0 ? parts[i] / sofar : 0);
         }
     }
 
     int Space::rootOf(const Appearance& a, int animation) const
     {
         const ModelData& model = *a.model->model;
-        if (animation == kBlended)
+        if (isBlend(animation))
         {
-            animation = a.moves && a.moves->blendCount ? a.moves->blend[0] : -1;
+            const Moves::Blends* b = blendsOf(a, animation);
+            animation = b ? b->blend[0] : -1;
         }
         return animation >= 0 && static_cast<u32>(animation) < model.animations.count() ? model.animations[static_cast<u32>(animation)].root : -1;
     }
@@ -1379,7 +1441,7 @@ float4 effect(float2 uv, float4 color)
         if (wrapped)
         {
             // Round the end of the loop: to the end, then on from the start.
-            const float end = animation == kBlended ? 1 : trackLength(a, animation);
+            const float end = isBlend(animation) ? 1 : trackLength(a, animation);
             by = by + at(end) - at(0);
         }
         // Into the model's space, along the ground only.
@@ -1397,35 +1459,35 @@ float4 effect(float2 uv, float4 color)
     void Space::sampleTrackShapes(const Appearance& a, int animation, float time, float* out, bool* touched) const
     {
         const ModelData& model = *a.model->model;
-        if (animation != kBlended)
+        if (!isBlend(animation))
         {
             model.sampleShapes(animation, time, out, touched);
             return;
         }
-        if (a.moves == nullptr || a.moves->blendCount == 0)
+        const Moves::Blends* b = blendsOf(a, animation);
+        if (b == nullptr)
         {
             model.sampleShapes(-1, 0, out, touched);
             return;
         }
-        u32 low, high;
-        float part;
-        between(*a.moves, low, high, part);
-        const int x = a.moves->blend[low], y = a.moves->blend[high];
-        model.sampleShapes(x, time * model.animations[static_cast<u32>(x)].length, out, touched);
-        if (high != low && part > 0)
+        u8 which[Moves::kBlends];
+        float parts[Moves::kBlends];
+        const u32 count = weightsOf(*b, which, parts);
+        model.sampleShapes(which[0], time * model.animations[which[0]].length, out, touched);
+        const u32 shapes = model.morphs.count();
+        float* other = count > 1 && shapes ? static_cast<float*>(memAlloc(shapes * sizeof(float), MemTag::Frame)) : nullptr;
+        float sofar = parts[0];
+        for (u32 i = 1; i < count && other; i++)
         {
-            const u32 count = model.morphs.count();
-            float* other = static_cast<float*>(memAlloc(count * sizeof(float), MemTag::Frame));
-            if (other)
+            model.sampleShapes(which[i], time * model.animations[which[i]].length, other);
+            sofar += parts[i];
+            const float part = sofar > 0 ? parts[i] / sofar : 0;
+            for (u32 k = 0; k < shapes; k++)
             {
-                model.sampleShapes(y, time * model.animations[static_cast<u32>(y)].length, other);
-                for (u32 i = 0; i < count; i++)
-                {
-                    out[i] += (other[i] - out[i]) * part;
-                }
-                memFree(other);
+                out[k] += (other[k] - out[k]) * part;
             }
         }
+        memFree(other);
     }
 
     void Space::shapesOf(const Appearance& a, float* out) const
@@ -1622,7 +1684,7 @@ float4 effect(float2 uv, float4 color)
         return a->moves;
     }
 
-    bool Space::blend(u32 id, const char* const* names, const float* at, u32 count, float change)
+    bool Space::blend(u32 id, const char* const* names, const float* at, u32 count, float change, const float* atY)
     {
         Appearance* a = getAppearance(id);
         if (a == nullptr || a->model == nullptr || a->model->model == nullptr || count == 0 || count > Moves::kBlends)
@@ -1644,22 +1706,39 @@ float4 effect(float2 uv, float4 color)
         {
             return false;
         }
-        // Kept in order of where they are.
+        Moves::Blends next = {};
+        next.plane = atY != nullptr;
+        next.count = count;
+        next.by = m->blends.by;
+        next.byY = m->blends.byY;
+        // Along a line, kept in order of where they are.
         for (u32 i = 0; i < count; i++)
         {
-            m->blend[i] = found[i];
-            m->blendAt[i] = at[i];
-            for (u32 j = i; j > 0 && m->blendAt[j] < m->blendAt[j - 1]; j--)
+            next.blend[i] = found[i];
+            next.at[i] = at[i];
+            next.atY[i] = atY ? atY[i] : 0;
+            for (u32 j = i; !next.plane && j > 0 && next.at[j] < next.at[j - 1]; j--)
             {
-                const u8 x = m->blend[j];
-                m->blend[j] = m->blend[j - 1];
-                m->blend[j - 1] = x;
-                const float y = m->blendAt[j];
-                m->blendAt[j] = m->blendAt[j - 1];
-                m->blendAt[j - 1] = y;
+                const u8 x = next.blend[j];
+                next.blend[j] = next.blend[j - 1];
+                next.blend[j - 1] = x;
+                const float y = next.at[j];
+                next.at[j] = next.at[j - 1];
+                next.at[j - 1] = y;
             }
         }
-        m->blendCount = count;
+        // Playing a blend of other animations, or leaving one: that one is kept to change from, not this.
+        bool same = m->blends.count == count && m->blends.plane == next.plane;
+        for (u32 i = 0; same && i < count; i++)
+        {
+            same = m->blends.blend[i] == next.blend[i];
+        }
+        if (a->before == kBlended || (a->animation == kBlended && !same))
+        {
+            m->was = m->blends;
+            a->before = a->before == kBlended ? kWasBlended : a->before;
+        }
+        m->blends = next;
         if (a->animation != kBlended)
         {
             a->before = a->animation;
@@ -1668,6 +1747,13 @@ float4 effect(float2 uv, float4 color)
             a->animation = kBlended;
             a->time = 0;
             a->loop = true;
+        }
+        else if (!same)
+        {
+            // From the blend that was to this one, their steps where they were.
+            a->before = kWasBlended;
+            a->beforeTime = a->time;
+            a->change = a->changeFor = change;
         }
         return true;
     }

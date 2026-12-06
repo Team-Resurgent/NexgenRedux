@@ -559,9 +559,35 @@ namespace nx
             }
             return e->world->space().blend(e->id, list, points, names->GetSize(), change);
         }
+        bool entityBlendPlane(CScriptArray* names, CScriptArray* at, float change, EntityRef* e)
+        {
+            if (e->world == nullptr || names == nullptr || at == nullptr || names->GetSize() != at->GetSize() || names->GetSize() > Moves::kBlends)
+            {
+                return false;
+            }
+            const char* list[Moves::kBlends];
+            float xs[Moves::kBlends], ys[Moves::kBlends];
+            for (u32 i = 0; i < names->GetSize(); i++)
+            {
+                list[i] = static_cast<const std::string*>(names->At(i))->c_str();
+                const Vec2& p = *static_cast<const Vec2*>(at->At(i));
+                xs[i] = p.x;
+                ys[i] = p.y;
+            }
+            return e->world->space().blend(e->id, list, xs, names->GetSize(), change, ys);
+        }
         Moves* movesOf(const EntityRef* e) { return e->world ? e->world->space().moves(e->id) : nullptr; }
-        float getBlendBy(const EntityRef* e) { const Appearance* a = someLook(e); return a && a->moves ? a->moves->blendBy : 0; }
-        void setBlendBy(float v, EntityRef* e) { if (Moves* m = movesOf(e)) m->blendBy = v; }
+        float getBlendBy(const EntityRef* e) { const Appearance* a = someLook(e); return a && a->moves ? a->moves->blends.by : 0; }
+        void setBlendBy(float v, EntityRef* e) { if (Moves* m = movesOf(e)) m->blends.by = v; }
+        Vec2 getBlendAt(const EntityRef* e) { const Appearance* a = someLook(e); return a && a->moves ? Vec2(a->moves->blends.by, a->moves->blends.byY) : Vec2(); }
+        void setBlendAt(const Vec2& v, EntityRef* e)
+        {
+            if (Moves* m = movesOf(e))
+            {
+                m->blends.by = v.x;
+                m->blends.byY = v.y;
+            }
+        }
         bool getRootMotion(const EntityRef* e) { const Appearance* a = someLook(e); return a && a->moves && a->moves->root; }
         void setRootMotion(bool v, EntityRef* e) { if (Moves* m = movesOf(e)) m->root = v; }
         bool entityAnimateLayer(const std::string& name, const std::string& bone, bool loop, float change, EntityRef* e)
@@ -634,6 +660,17 @@ namespace nx
                 ? &a->model->model->animations[static_cast<u32>(a->animation)] : nullptr;
         }
         float getAnimationTime(const EntityRef* e) { const Appearance* a = someLook(e); return playing(a) ? a->time : 0; }
+        // How far through: a blend's time is already that.
+        float getAnimationPhase(const EntityRef* e)
+        {
+            const Appearance* a = someLook(e);
+            if (a && a->animation == -2)
+            {
+                return a->time;
+            }
+            const ModelAnimation* m = playing(a);
+            return m && m->length > 0 ? a->time / m->length : 0;
+        }
         float getAnimationLength(const EntityRef* e) { const ModelAnimation* m = playing(someLook(e)); return m ? m->length : 0; }
         void setAnimationTime(float v, EntityRef* e)
         {
@@ -1414,10 +1451,14 @@ namespace nx
         b.method("bool get_animated() const property", NX_OBJ_LAST(getAnimated), "Whether an animation that doesn't loop has finished.");
         b.method("float get_animationSpeed() const property", NX_OBJ_LAST(getAnimationSpeed), "How fast its animation plays.");
         b.method("void set_animationSpeed(float) property", NX_OBJ_LAST(setAnimationSpeed), "1 is normal.");
+        b.method("float get_animationPhase() const property", NX_OBJ_LAST(getAnimationPhase), "How far through its animation it is, 0 to 1: of a blend, how far through its steps. For things to happen at a point of it, a foot coming down.");
         b.method("float get_animationTime() const property", NX_OBJ_LAST(getAnimationTime), "How many seconds into its animation it is; 0 if none plays, or a blend does.");
         b.method("void set_animationTime(float) property", NX_OBJ_LAST(setAnimationTime), "Goes to a moment of its animation, at once: wrapped round if it loops, else kept within it. With animationSpeed 0 it stays there, to scrub through one or pose it.");
         b.method("float get_animationLength() const property", NX_OBJ_LAST(getAnimationLength), "How many seconds its animation lasts; 0 if none plays, or a blend does.");
-        b.method("bool animateBlend(array<string>@+ names, array<float>@+ at, float change = 0.25)", NX_OBJ_LAST(entityBlend), "Plays several of its model's animations at once, mixed by `blendBy`: each is at a point along a line, as idle at 0, walk at 1.5 and run at 4 for its speed, and between two points it is some of each, their steps kept together. Changes to it over some seconds; asking again only changes the points. Up to 8. False if any isn't there, or the model hasn't arrived.");
+        b.method("bool animateBlend(array<string>@+ names, array<float>@+ at, float change = 0.25)", NX_OBJ_LAST(entityBlend), "Plays several of its model's animations at once, mixed by `blendBy`: each is at a point along a line, as idle at 0, walk at 1.5 and run at 4 for its speed, and between two points it is some of each, their steps kept together. Changes to it over some seconds; asking again with the same animations only changes the points, and with others changes from the blend there was. Up to 8. False if any isn't there, or the model hasn't arrived.");
+        b.method("bool animateBlend(array<string>@+ names, array<Vec2>@+ at, float change = 0.25)", NX_OBJ_LAST(entityBlendPlane), "The same with each at a point on a plane, mixed by where `blendAt` is among them: a blend space of speed sideways and ahead, say, as idle at (0, 0), walk at (0, 1.5), run at (0, 4), stepping left at (-1.5, 0) and right at (1.5, 0). At a point it is all that one; between, each by how far it is toward it from each of the others. Changing to other animations, or from a line to a plane, changes over some seconds from the blend there was. Up to 8.");
+        b.method("Vec2 get_blendAt() const property", NX_OBJ_LAST(getBlendAt), "Where among the points of a plane's `animateBlend` it is.");
+        b.method("void set_blendAt(const Vec2 &in) property", NX_OBJ_LAST(setBlendAt), "Where among the points of a plane's `animateBlend` it is: its speed sideways and ahead, say.");
         b.method("float get_blendBy() const property", NX_OBJ_LAST(getBlendBy), "Where along the line of `animateBlend` it is.");
         b.method("void set_blendBy(float) property", NX_OBJ_LAST(setBlendBy), "Where along the line of `animateBlend` it is: its speed, say.");
         b.method("bool animateLayer(const string &in name, const string &in bone, bool loop = true, float change = 0.25)", NX_OBJ_LAST(entityAnimateLayer), "Plays an animation over one bone and those that hang from it, on top of the rest, as waving while walking: \"chest\" for the top half. Comes in over some seconds. Asking again for what is playing does nothing. False if either isn't there.");

@@ -280,11 +280,18 @@ namespace nx
     struct Moves
     {
         static constexpr u32 kBlends = 8;
-        // Animations at points along a line, mixed by where `blendBy` is between them, their steps kept together.
-        u8 blend[kBlends];
-        float blendAt[kBlends];
-        u32 blendCount;
-        float blendBy;
+        // Animations at points along a line, mixed by where `by` is between them; or at points on a plane, by where
+        // (by, byY) is among them. Their steps kept together.
+        struct Blends
+        {
+            u8 blend[kBlends];
+            float at[kBlends], atY[kBlends];
+            u32 count;
+            bool plane;
+            float by, byY;
+        };
+        Blends blends;
+        Blends was;   // one being changed from, to another
         // One played over some bones, and what hangs from them, on top of the rest.
         int layer, layerBone;
         float layerTime, layerWeight, layerRate;   // how much of it there is, and how fast that changes a second
@@ -431,7 +438,8 @@ namespace nx
         bool play(u32 id, const char* animation, bool loop, float change);
         bool played(u32 id) const;
         // Several animations mixed by a number, as idle, walk and run by speed. False if any isn't there.
-        bool blend(u32 id, const char* const* names, const float* at, u32 count, float change);
+        // With atY, at points on a plane rather than along a line: by speed ahead and sideways, say.
+        bool blend(u32 id, const char* const* names, const float* at, u32 count, float change, const float* atY = nullptr);
         // One over a bone and those under it, as a wave while walking. False if either isn't there.
         bool playLayer(u32 id, const char* animation, const char* bone, bool loop, float change);
         void stopLayer(u32 id, float change);

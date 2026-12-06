@@ -149,7 +149,7 @@ namespace nx
             {
                 // The sea's floor, the water over it drawn for each pixel where depth can tell it is in front: sand in
                 // the first metres, then the sea's own colours, as seen from far off, where depth can't.
-                return mixed(mixed(c[0], c[4], (s.sea - h) / 3), c[5], (s.sea - h) / (s.height * 0.25f + 1));
+                return mixed(mixed(c[0], c[4], (s.sea - h) / 3), c[5], (s.sea - h) / 80);   // as the water drawn over it
             }
             if (h < s.sea)
             {
@@ -807,20 +807,29 @@ float4 effect(float2 uv, float4 color)
     // The sea, for each pixel where the land goes on down under it: its surface in front of the land, so that the
     // shore is exactly where the land comes out of it however coarse the land is there, and the water clear where
     // it is shallow.
-    // Only where depth can tell the land is behind it, by more than its steps that far away: where it can't (far off,
-    // just under the sea) the land's own colours there are the sea's, so that nothing flickers.
+    // Only where depth can tell how far the land is behind it: by more than depth's steps there, which grow with the
+    // square of the distance (24 bits of it, from the near plane). Where it can't (far off, over shallows) the land's
+    // own colours under the sea are the water's, by the same depth, and the two fade into each other there, so that
+    // nothing jumps from one frame to the next.
     bool wet = false;
-    if (values[6].w < 0.0 && !sky && ground && ball.x < tScene - tScene * 0.0008)
+    if (values[6].w < 0.0 && !sky && ground && ball.x < tScene)
     {
-        float3 p = d * ball.x;
-        float3 n = normalize(p - c);
-        float deep = (tScene - ball.x) * max(dot(-d, n), 0.05);
-        float3 water = lerp(unpacked(values[2].w), unpacked(values[3].y), saturate(deep / 80.0));
-        float3 lit = water * (sun * saturate(dot(n, s)) + float3(0.12, 0.14, 0.18));
-        result = lerp(result, lit, 1.0 - exp(-deep / 5.0));
-        result += sun * pow(saturate(dot(n, normalize(s - d))), 400.0) * 1.5;
-        tScene = ball.x;
-        wet = true;
+        float nearest = abs(effectScene.w / effectScene.z);
+        float step = tScene * tScene / max(nearest, 0.01) * 1.2e-7 + tScene * 1e-5;
+        float gap = tScene - ball.x;
+        float sure = saturate((gap - step * 2.0) / (step * 2.0 + 0.001));
+        if (sure > 0.0)
+        {
+            float3 p = d * ball.x;
+            float3 n = normalize(p - c);
+            float deep = gap * max(dot(-d, n), 0.05);
+            float3 water = lerp(unpacked(values[2].w), unpacked(values[3].y), saturate(deep / 80.0));
+            float3 lit = water * (sun * saturate(dot(n, s)) + float3(0.12, 0.14, 0.18));
+            float3 shown = lerp(result, lit, 1.0 - exp(-deep / 5.0)) + sun * pow(saturate(dot(n, normalize(s - d))), 400.0) * 1.5;
+            result = lerp(result, shown, sure);
+            tScene = lerp(tScene, ball.x, sure);
+            wet = sure > 0.5;
+        }
     }
     // Grain over the land: bumps lit by the sun and a little colour, in layers as fine as a few pixels wherever it
     // is seen, so finer nearer, the finest fading in and the widest out as the camera comes down.

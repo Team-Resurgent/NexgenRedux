@@ -52,7 +52,7 @@ namespace nx::gpu
         constexpr MTLPixelFormat kShadowFormat = MTLPixelFormatDepth32Float;
         constexpr MTLPixelFormat kStateFormat = MTLPixelFormatRGBA32Float;    // particles' places and speeds
         constexpr size_t kUniformBytes = 8u * 1024 * 1024;   // a frame's blocks of uniforms
-        constexpr size_t kBlockBytes = 2048;                 // room for the largest block
+        constexpr size_t kBlockBytes = 2048;                 // room for most blocks; a view's takes more
         constexpr u32 kNoBlock = 0xFFFFFFFFu;                // no room left in the frame's ring
         constexpr size_t kAlign = 256;                       // where each block may start
         constexpr size_t kCopyBytes = 4u * 1024 * 1024;      // a frame's copies, and particles' fresh
@@ -71,7 +71,7 @@ namespace nx::gpu
             }
             return static_cast<u16>(sign | (static_cast<u32>(exponent) << 10) | ((bits >> 13) & 0x3FFu));
         }
-        constexpr u32 kShadowSlices = 5;
+        constexpr u32 kShadowSlices = 6;   // the sun far, the sun near, a spotlight, a light all round in two, more lights' tiles
         constexpr u32 kSwarms = 16;
         constexpr u32 kFreshMost = 65536;
         constexpr u32 kImages = kSpaceBindings - kBlocks;   // pictures 4 to 18
@@ -1531,6 +1531,9 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         u.rayInfo[0] = u.rayInfo[1] = 0;   // nothing to trace this frame
                     }
                     m_skyPicture = sky ? view.skyPicture : Texture();
+                    const TextureSlot* clusters = view.clusters ? m_textures.get(view.clusters) : nullptr;
+                    m_clusterMap = clusters && !clusters->volume ? view.clusters : Texture();
+                    u.clusters[0] = m_clusterMap ? 1.0f : 0.0f;
                     m_viewOffset = uniforms(&u, sizeof(u));
                     // Nearer than all that was drawn before it: drawing begins again, its depth cleared.
                     endScreen();
@@ -1710,6 +1713,8 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
             u32 shadowLayers() const override { return 3; }
             bool pointShadows() const override { return true; }
+            u32 viewLights() const override { return kLights; }
+            u32 shadowTiles() const override { return kShadowTiles; }
             bool rayTracing() const override { return m_rays; }
             bool tessellates() const override { return m_tessVs != nil; }
 
@@ -1736,16 +1741,18 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             bool beginShadows(const Mat4& viewProjection, u32 layer) override
             {
                 NX_ASSERT(m_inFrame && !m_shadowing);
-                if (layer >= 9 || m_shadowMap == nil)
+                if (layer >= 9 + kShadowTiles || m_shadowMap == nil)
                 {
                     return false;
                 }
                 @autoreleasepool
                 {
-                    const u32 face = layer >= 3 ? layer - 3 : 0;
-                    const int tile = layer >= 3 ? static_cast<int>(face % 4) : -1;
-                    const bool clear = layer < 3 || face % 4 == 0;
-                    const u32 slice = layer >= 3 ? 3 + face / 4 : layer;
+                    // From 9, more lights' tiles, each a sixteenth of the sixth.
+                    const u32 face = layer >= 3 && layer < 9 ? layer - 3 : 0;
+                    const int tile = layer >= 9 ? static_cast<int>(layer - 9) : layer >= 3 ? static_cast<int>(face % 4) : -1;
+                    const int split = layer >= 9 ? 4 : 2;
+                    const bool clear = layer < 3 || (layer < 9 && face % 4 == 0) || (layer >= 9 && tile == 0);
+                    const u32 slice = layer >= 9 ? 5 : layer >= 3 ? 3 + face / 4 : layer;
                     ViewUniforms u;
                     memset(static_cast<void*>(&u), 0, sizeof(u));
                     u.viewProjection = viewProjection;
@@ -1760,9 +1767,9 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     m_encoder = [[m_commands renderCommandEncoderWithDescriptor:d] retain];
                     m_bound = nil;
                     m_raysBound = false;
-                    const double size = tile < 0 ? kShadowSize : kShadowSize / 2;
-                    const double x = tile < 0 ? 0.0 : (tile % 2) * (kShadowSize / 2);
-                    const double y = tile < 0 ? 0.0 : (tile / 2) * (kShadowSize / 2);
+                    const double size = tile < 0 ? kShadowSize : kShadowSize / split;
+                    const double x = tile < 0 ? 0.0 : (tile % split) * (kShadowSize / split);
+                    const double y = tile < 0 ? 0.0 : (tile / split) * (kShadowSize / split);
                     m_shadowViewport = (MTLViewport){ x, y, size, size, 0, 1 };
                     m_shadowing = true;
                     return true;
@@ -2823,7 +2830,10 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             {
                 Frame& f = m_frames[m_frame];
                 const size_t at = (f.used + kAlign - 1) / kAlign * kAlign;
-                if (at + kBlockBytes > kUniformBytes)
+                // Most blocks fit in kBlockBytes; a view's, with all its lights, takes more. Whatever is bound where the
+                // view's block goes can be read as far as a view's, so that much is left free at the end.
+                const size_t room = size > kBlockBytes ? (size + kAlign - 1) / kAlign * kAlign : kBlockBytes;
+                if (at + room + sizeof(ViewUniforms) > kUniformBytes)
                 {
                     if (f.used < kUniformBytes)
                     {
@@ -2833,9 +2843,9 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     return kNoBlock;
                 }
                 u8* to = static_cast<u8*>([f.uniforms contents]) + at;
-                memset(to, 0, kBlockBytes);
+                memset(to, 0, room);
                 memcpy(to, data, size);
-                f.used = at + kBlockBytes;
+                f.used = at + room;
                 return static_cast<u32>(at);
             }
 
@@ -2914,6 +2924,11 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 if (effect)
                 {
                     extras(images, *effect);
+                }
+                // Each part of the view's lights, where particles' speeds are in theirs: read pixel by pixel.
+                if (const TextureSlot* c = m_clusterMap ? m_textures.get(m_clusterMap) : nullptr)
+                {
+                    images.set(17, c->texture, sampler(Filter::Nearest, Wrap::Clamp, 0, false));
                 }
                 return images;
             }
@@ -3183,6 +3198,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             MTLViewport m_shadowViewport = {};
             u32 m_viewOffset = 0;
             Texture m_skyPicture;
+            Texture m_clusterMap;   // each part of the view's lights, where there are many
             Scissor m_area;
             bool m_shadowing = false;
             const MeshCopy* m_copies = nullptr;

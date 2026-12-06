@@ -714,6 +714,11 @@ float4 effect(float2 uv, float4 color)
             m_solids->device()->destroyMesh(m_debugMesh);
             m_debugMesh = {};
         }
+        if (m_clusterMap && m_solids)
+        {
+            m_solids->device()->destroyTexture(m_clusterMap);
+            m_clusterMap = {};
+        }
         m_debug.clear();
         freeCards();
         clearMists();
@@ -752,6 +757,8 @@ float4 effect(float2 uv, float4 color)
         m_fields.clear(device);
         m_haze = 0;
         m_motionBlur = 0;
+        m_manyLights = false;
+        m_moreShadows = 0;
         m_objectMotion = false;
         m_wasAt.clear();
         m_cameraUp = { 0, 1, 0 };
@@ -2479,6 +2486,124 @@ float4 effect(float2 uv, float4 color)
         return static_cast<bool>(a.bent);
     }
 
+    // Which of the view's lights reach each part of it: for each light, the parts its ball of light could touch, from
+    // the corners of a box round it as the camera sees them, and the slices deep it spans. The strongest first, so that
+    // where a part has more than it can hold, those that go are the faintest.
+    void Space::buildClusters(gpu::View& view)
+    {
+        gpu::Device& device = *m_solids->device();
+        const u32 width = gpu::kClusterX * (gpu::kClusterLights / 4), height = gpu::kClusterY * gpu::kClusterZ;
+        if (!m_clusterMap)
+        {
+            if (!m_clusterBytes.reserve(width * height * 4))
+            {
+                return;
+            }
+            m_clusterBytes.resize(width * height * 4);
+            gpu::TextureData data;
+            data.width = data.fullWidth = width;
+            data.height = data.fullHeight = height;
+            data.dynamic = true;
+            memset(m_clusterBytes.begin(), 255, m_clusterBytes.count());
+            data.pixels = m_clusterBytes.begin();
+            m_clusterMap = device.createTexture(data);
+            if (!m_clusterMap)
+            {
+                return;
+            }
+        }
+        u8* bytes = m_clusterBytes.begin();
+        memset(bytes, 255, m_clusterBytes.count());
+        u8 counts[gpu::kClusterX * gpu::kClusterY * gpu::kClusterZ] = {};
+        // Slices as deep as the furthest light reaches, no further: thinner where there are lights to sort.
+        const float near = 0.5f;
+        float far = near * 4;
+        for (u32 i = 0; i < view.lightCount; i++)
+        {
+            far = fmaxf(far, (view.lights[i].place - view.eye).dot(view.forward) + view.lights[i].range);
+        }
+        far = fminf(far, m_far > near * 4 ? m_far : near * 4);
+        const float scale = static_cast<float>(gpu::kClusterZ) / logf(far / near);
+        // Across and up as the shaders find them, from the camera's ways.
+        const float rr = view.right.dot(view.right), uu = view.up.dot(view.up);
+        u8 order[gpu::kLights];
+        float strength[gpu::kLights];
+        for (u32 i = 0; i < view.lightCount; i++)
+        {
+            order[i] = static_cast<u8>(i);
+            const gpu::Color& c = view.lights[i].color;
+            strength[i] = (c.r + c.g + c.b) * view.lights[i].range;
+        }
+        std::sort(order, order + view.lightCount, [&](u8 a, u8 b) { return strength[a] > strength[b]; });
+        for (u32 k = 0; k < view.lightCount; k++)
+        {
+            const u32 i = order[k];
+            const gpu::PointLight& l = view.lights[i];
+            const float r = l.range;
+            const Vec3 to = l.place - view.eye;
+            const float depth = to.dot(view.forward);
+            if (depth + r < 0 || rr <= 0 || uu <= 0)
+            {
+                continue;   // behind the camera
+            }
+            // Across and up from the middle of the view, in metres; then, slice by slice, the part of the ball in it,
+            // seen from that slice's nearest and furthest.
+            const float wide = sqrtf(rr), high = sqrtf(uu);
+            const float lx = to.dot(view.right) / wide, ly = to.dot(view.up) / high;
+            const auto across = [](float v, u32 count) { const int at = static_cast<int>(floorf((v * 0.5f + 0.5f) * static_cast<float>(count))); return at < 0 ? 0 : at >= static_cast<int>(count) ? static_cast<int>(count) - 1 : at; };
+            const auto slice = [&](float d) { const int at = d <= near ? 0 : static_cast<int>(logf(d / near) * scale); return at < 0 ? 0u : at >= static_cast<int>(gpu::kClusterZ) ? gpu::kClusterZ - 1 : static_cast<u32>(at); };
+            const u32 cz0 = slice(depth - r), cz1 = slice(depth + r);
+            for (u32 z = cz0; z <= cz1; z++)
+            {
+                const float a = z == 0 ? 0.0f : near * expf(static_cast<float>(z) / scale);
+                const float b = z + 1 >= gpu::kClusterZ ? 1e9f : near * expf(static_cast<float>(z + 1) / scale);
+                const float from = fmaxf(fmaxf(a, depth - r), 0.01f), till = fminf(b, depth + r);
+                if (till < from)
+                {
+                    continue;
+                }
+                // The widest the ball is within the slice, and from how near and far it is seen.
+                const float off = depth < from ? from - depth : depth > till ? depth - till : 0.0f;
+                const float round = sqrtf(fmaxf(r * r - off * off, 0.0f));
+                float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+                for (const float d : { from, till })
+                {
+                    x0 = fminf(x0, (lx - round) / (d * wide));
+                    x1 = fmaxf(x1, (lx + round) / (d * wide));
+                    y0 = fminf(y0, (ly - round) / (d * high));
+                    y1 = fmaxf(y1, (ly + round) / (d * high));
+                }
+                if (x1 < -1 || x0 > 1 || y1 < -1 || y0 > 1)
+                {
+                    continue;
+                }
+                const int cx0 = across(x0, gpu::kClusterX), cx1 = across(x1, gpu::kClusterX);
+                // Rows from the top: y goes up.
+                const int cy0 = static_cast<int>(gpu::kClusterY) - 1 - across(y1, gpu::kClusterY), cy1 = static_cast<int>(gpu::kClusterY) - 1 - across(y0, gpu::kClusterY);
+                for (int y = cy0; y <= cy1; y++)
+                {
+                    for (int x = cx0; x <= cx1; x++)
+                    {
+                        const u32 cluster = (z * gpu::kClusterY + static_cast<u32>(y)) * gpu::kClusterX + static_cast<u32>(x);
+                        if (counts[cluster] >= gpu::kClusterLights)
+                        {
+                            continue;
+                        }
+                        const u32 slot = counts[cluster]++;
+                        // Its pixels across, four lights to a pixel.
+                        bytes[((z * gpu::kClusterY + static_cast<u32>(y)) * width + static_cast<u32>(x) * (gpu::kClusterLights / 4) + slot / 4) * 4 + slot % 4] = static_cast<u8>(i);
+                    }
+                }
+            }
+        }
+        if (device.updateTexture(m_clusterMap, bytes))
+        {
+            view.clusters = m_clusterMap;
+            view.clusterNear = near;
+            view.clusterScale = scale;
+        }
+    }
+
     void Space::pickLights(const gpu::View& view, const Vec3& middle, float radius, gpu::MeshDraw& draw) const
     {
         // The light all round it, from the probes near its middle: not while they are first being found.
@@ -2912,7 +3037,8 @@ float4 effect(float2 uv, float4 color)
             }
         }
         std::sort(m_items.begin(), m_items.end(), [](const Item& a, const Item& b) { return a.key < b.key; });
-        for (u32 i = 0; i < m_items.count() && view.lightCount < gpu::kLights; i++)
+        const u32 mostLights = m_manyLights && m_solids && m_solids->device()->viewLights() >= gpu::kLights ? gpu::kLights : gpu::kFewLights;
+        for (u32 i = 0; i < m_items.count() && view.lightCount < mostLights; i++)
         {
             const Light3& l = m_lights[m_items[i].index];
             const Mat4& at = m_spatials[m_world.m_entities[l.owner].parts3[0]].world;
@@ -2933,6 +3059,10 @@ float4 effect(float2 uv, float4 color)
             out.height = l.height;
         }
 
+        if (mostLights > gpu::kFewLights)
+        {
+            buildClusters(view);
+        }
         const Mat4 both = view.projection * view.view;
         Frustum frustum;
         for (u32 i = 0; i < 6; i++)
@@ -3151,6 +3281,55 @@ float4 effect(float2 uv, float4 color)
             }
             view.pointShadowLight = drawn ? static_cast<int>(i) : -1;
             break;
+        }
+        // More of them, nearest first, each in tiles of their own: a spotlight's one, a light all round's six.
+        u32 tiles = 0, more = 0;
+        const u32 room = device.shadowTiles() < gpu::kShadowTiles ? device.shadowTiles() : gpu::kShadowTiles;
+        for (u32 i = 0; i < view.lightCount && more < m_moreShadows && !rays; i++)
+        {
+            gpu::PointLight& l = view.lights[i];
+            if (!l.shadows || static_cast<int>(i) == view.spotShadowLight || static_cast<int>(i) == view.pointShadowLight)
+            {
+                continue;
+            }
+            const bool round = l.outer < -1.5f;
+            if (tiles + (round ? 6 : 1) > room)
+            {
+                continue;
+            }
+            bool drawn = true;
+            if (round)
+            {
+                static const Vec3 ways[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+                static const Vec3 ups[6] = { { 0, 1, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 0, 0, 1 }, { 0, 1, 0 }, { 0, 1, 0 } };
+                for (u32 f = 0; f < 6 && drawn; f++)
+                {
+                    view.tileShadows[tiles + f] = Mat4::perspective(1.64f, 1, 0.05f, l.range) * Mat4::lookAt(l.place, l.place + ways[f], ups[f]);
+                    drawn = device.beginShadows(view.tileShadows[tiles + f], 9 + tiles + f);
+                    if (drawn)
+                    {
+                        cast(l.place, l.range, false);
+                    }
+                }
+            }
+            else
+            {
+                const Vec3 up = fabsf(l.aim.y) > 0.95f ? Vec3(1, 0, 0) : Vec3(0, 1, 0);
+                const float cone = 2 * acosf(l.outer) + 0.1f;
+                view.tileShadows[tiles] = Mat4::perspective(cone < 3 ? cone : 3.0f, 1, 0.05f, l.range) * Mat4::lookAt(l.place, l.place + l.aim, up);
+                drawn = device.beginShadows(view.tileShadows[tiles], 9 + tiles);
+                if (drawn)
+                {
+                    cast(l.place, l.range, false);
+                }
+            }
+            if (!drawn)
+            {
+                break;
+            }
+            l.tile = static_cast<int>(tiles);
+            tiles += round ? 6 : 1;
+            more++;
         }
 
         if (!m_baking)

@@ -1762,6 +1762,9 @@ namespace nx::gpu
                 u.skyInfo[0] = sky ? 1.0f : 0.0f;
                 u.skyInfo[1] = sky ? mipsOf(sky->info.width, sky->info.height) : 0.0f;
                 m_skyPicture = sky ? view.skyPicture : Texture();
+                const TextureSlot* clusters = view.clusters ? m_textures.get(view.clusters) : nullptr;
+                m_clusterMap = clusters && !clusters->volume ? view.clusters : Texture();
+                u.clusters[0] = m_clusterMap ? 1.0f : 0.0f;
                 m_viewOffset = uniforms(&u, sizeof(u));
                 // Nearer than all that was drawn before it.
                 VkClearAttachment all = {};
@@ -1889,6 +1892,8 @@ namespace nx::gpu
 
             u32 shadowLayers() const override { return 3; }
             bool pointShadows() const override { return true; }
+            u32 viewLights() const override { return kLights; }
+            u32 shadowTiles() const override { return kShadowTiles; }
             bool rayTracing() const override { return m_rays; }
             bool tessellates() const override { return m_tess; }
 
@@ -2003,14 +2008,16 @@ namespace nx::gpu
             bool beginShadows(const Mat4& viewProjection, u32 layer) override
             {
                 NX_ASSERT(m_inFrame && !m_shadowing);
-                if (layer >= 9 || m_shadowImage == VK_NULL_HANDLE)
+                if (layer >= 9 + kShadowTiles || m_shadowImage == VK_NULL_HANDLE)
                 {
                     return false;
                 }
-                const u32 face = layer >= 3 ? layer - 3 : 0;
-                const int tile = layer >= 3 ? static_cast<int>(face % 4) : -1;
-                const bool clear = layer < 3 || face % 4 == 0;
-                const u32 slice = layer >= 3 ? 3 + face / 4 : layer;
+                // From 9, more lights' tiles, each a sixteenth of the sixth.
+                const u32 face = layer >= 3 && layer < 9 ? layer - 3 : 0;
+                const int tile = layer >= 9 ? static_cast<int>(layer - 9) : layer >= 3 ? static_cast<int>(face % 4) : -1;
+                const int split = layer >= 9 ? 4 : 2;
+                const bool clear = layer < 3 || (layer < 9 && face % 4 == 0) || (layer >= 9 && tile == 0);
+                const u32 slice = layer >= 9 ? 5 : layer >= 3 ? 3 + face / 4 : layer;
                 ViewUniforms u;
                 memset(static_cast<void*>(&u), 0, sizeof(u));
                 u.viewProjection = viewProjection;
@@ -2029,9 +2036,9 @@ namespace nx::gpu
                 rendering.pDepthAttachment = &depth;
                 beginRendering(rendering, nullptr, VK_FORMAT_D32_SFLOAT, 1);
                 m_rendering = true;
-                const float size = static_cast<float>(tile < 0 ? kShadowSize : kShadowSize / 2);
-                const float x = tile < 0 ? 0.0f : static_cast<float>((tile % 2) * (kShadowSize / 2));
-                const float y = tile < 0 ? 0.0f : static_cast<float>((tile / 2) * (kShadowSize / 2));
+                const float size = static_cast<float>(tile < 0 ? kShadowSize : kShadowSize / split);
+                const float x = tile < 0 ? 0.0f : static_cast<float>((tile % split) * (kShadowSize / split));
+                const float y = tile < 0 ? 0.0f : static_cast<float>((tile / split) * (kShadowSize / split));
                 const VkViewport viewport = { x, y + size, size, -size, 0, 1 };
                 vkCmdSetViewport(m_commands, 0, 1, &viewport);
                 const VkRect2D all = { { 0, 0 }, { kShadowSize, kShadowSize } };
@@ -3548,7 +3555,10 @@ namespace nx::gpu
                 Frame& f = m_frames[m_frame];
                 const VkDeviceSize align = m_properties.limits.minUniformBufferOffsetAlignment ? m_properties.limits.minUniformBufferOffsetAlignment : 256;
                 const VkDeviceSize at = (f.used + align - 1) / align * align;
-                if (at + kBlockBytes > f.uniforms.size)
+                // Most blocks fit in kBlockBytes; a view's, with all its lights, takes more. Whatever is bound where the
+                // view's block goes can be read as far as a view's, so that much is left free at the end.
+                const VkDeviceSize room = size > kBlockBytes ? (size + align - 1) / align * align : kBlockBytes;
+                if (at + room + sizeof(ViewUniforms) > f.uniforms.size)
                 {
                     if (f.used < f.uniforms.size)
                     {
@@ -3557,9 +3567,9 @@ namespace nx::gpu
                     }
                     return kNoBlock;
                 }
-                memset(static_cast<u8*>(f.uniforms.mapped) + at, 0, kBlockBytes);
+                memset(static_cast<u8*>(f.uniforms.mapped) + at, 0, static_cast<size_t>(room));
                 memcpy(static_cast<u8*>(f.uniforms.mapped) + at, data, size);
-                f.used = at + kBlockBytes;
+                f.used = at + room;
                 return static_cast<u32>(at);
             }
 
@@ -3595,7 +3605,7 @@ namespace nx::gpu
                 VkDescriptorBufferInfo blocks[kBlocks];
                 for (u32 b = 0; b < kBlocks; b++)
                 {
-                    blocks[b] = { m_frames[m_frame].uniforms.buffer, 0, kBlockBytes };
+                    blocks[b] = { m_frames[m_frame].uniforms.buffer, 0, b == 0 ? sizeof(ViewUniforms) : kBlockBytes };
                 }
                 VkWriteDescriptorSet writes[2] = { { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
                 writes[0].dstSet = set;
@@ -3679,6 +3689,11 @@ namespace nx::gpu
                 if (effect)
                 {
                     extras(images, *effect);
+                }
+                // Each part of the view's lights, where particles' speeds are in theirs: read pixel by pixel.
+                if (const TextureSlot* c = m_clusterMap ? m_textures.get(m_clusterMap) : nullptr)
+                {
+                    images[17] = { sampler(Filter::Nearest, Wrap::Clamp, 0, false), c->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
                 }
                 // Tessellation's height map, where particles' places are in theirs.
                 if (const TextureSlot* h = heights ? m_textures.get(heights) : nullptr)
@@ -5015,10 +5030,10 @@ namespace nx::gpu
 
             // Space.
             static constexpr VkDeviceSize kUniformBytes = 8u * 1024 * 1024;   // a frame's blocks of uniforms
-            static constexpr VkDeviceSize kBlockBytes = 2048;                  // room for the largest block
+            static constexpr VkDeviceSize kBlockBytes = 2048;                  // room for most blocks; a view's takes more
             static constexpr u32 kNoBlock = 0xFFFFFFFFu;                       // no room left in the frame's ring
             static constexpr VkDeviceSize kCopyBytes = 4u * 1024 * 1024;       // a frame's copies
-            static constexpr u32 kShadowSlices = 5;
+            static constexpr u32 kShadowSlices = 6;   // the sun far, the sun near, a spotlight, a light all round in two, more lights' tiles
             static constexpr u32 kSpacePipelines = static_cast<u32>(Program::Count) * static_cast<u32>(Blend::Count) * 4 * 8;
             VkShaderModule m_spaceModules[kPrograms * 2] = {};
             VkDescriptorSetLayout m_spaceSetLayout = VK_NULL_HANDLE;
@@ -5036,6 +5051,7 @@ namespace nx::gpu
             VkImageView m_volumeView = VK_NULL_HANDLE;
             u32 m_viewOffset = 0;
             Texture m_skyPicture;
+            Texture m_clusterMap;   // each part of the view's lights, where there are many
             Scissor m_area;
             bool m_space = false;       // the viewport is space's, not the whole screen's
             bool m_shadowing = false;

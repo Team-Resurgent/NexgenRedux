@@ -167,7 +167,18 @@ namespace nx::gpu
 
     // --- Three dimensions: y up, right-handed, depth 0 near to 1 far, front faces counter-clockwise ---
 
-    constexpr u32 kLights = 16;        // in a view
+#if defined(NX_GPU_D3D8) || defined(NX_GPU_D3D9)
+    constexpr u32 kLights = 16;        // in a view: the old consoles light each thing by its own few
+#else
+    constexpr u32 kLights = 128;       // in a view, where the GPU takes so many (Device::viewLights)
+#endif
+    constexpr u32 kFewLights = 16;     // in a view, elsewhere, or unless Space is asked for many
+    // Which lights reach each part of a view: kClusterX across, kClusterY down and kClusterZ deep, each with up to
+    // kClusterLights. A picture kClusterX * kClusterLights / 4 wide and kClusterY * kClusterZ high, four lights to a pixel, by their place in
+    // the view's list, 255 none; the slices deep from clusterNear, log(distance / near) * clusterScale.
+    constexpr u32 kClusterX = 16, kClusterY = 9, kClusterZ = 24, kClusterLights = 32;
+    // More lights' shadows, in tiles a quarter of a layer: a spotlight's one, a light all round six.
+    constexpr u32 kShadowTiles = 16;
     constexpr u32 kMeshLights = 8;     // on a mesh, at most: Device::lightsPerMesh says how many
     constexpr u32 kFieldShapes = 24;
     constexpr u32 kShadowSize = 2048;
@@ -186,6 +197,7 @@ namespace nx::gpu
         // where things are lit physically, and as a spotlight of half all round elsewhere. 0 for none.
         Vec3 side = { 1, 0, 0 };
         float width = 0, height = 0;
+        int tile = -1;           // its shadows, in View::tileShadows from this one: a spotlight's one, all round six
     };
 
     // What everything in a picture has in common.
@@ -212,6 +224,11 @@ namespace nx::gpu
         // -z), and the light in the view's list, or -1.
         Mat4 pointShadows[6];
         int pointShadowLight = -1;
+        // What each tile of more lights' shadows sees (see PointLight::tile), where the GPU has them (Device::shadowTiles).
+        Mat4 tileShadows[kShadowTiles];
+        // Which lights reach each part of the view, where the GPU takes many (see kClusterX); none: each thing's own few.
+        Texture clusters;
+        float clusterNear = 0.5f, clusterScale = 0;
         Scissor area;            // where on the screen; not enabled: all of it
         // What shiny things lit physically show of the sky: a picture all round, twice as wide as high; or the sky's
         // colours, where they are drawn; or else the ambient light.
@@ -522,6 +539,10 @@ namespace nx::gpu
         // one after another where it can't.
         // How many of the lights that reach a mesh light it.
         virtual u32 lightsPerMesh() const { return 4; }
+        // How many lights a view may have, and whether each pixel can be lit by those of View::clusters.
+        virtual u32 viewLights() const { return kFewLights; }
+        // How many tiles of more lights' shadows it has: beginShadows' layers 9 on are those tiles.
+        virtual u32 shadowTiles() const { return 0; }
         // Whether drawCopies draws them at once.
         virtual bool copiesAtOnce() const { return false; }
         // Whether what it draws is seen through View::haze.

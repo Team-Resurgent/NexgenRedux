@@ -2667,3 +2667,73 @@ NX_TEST(lightProbesBlendFoldAndKeep)
         NX_EXPECT(place.space.reflectionBoxCount() == 0 && !place.space.reflectionsTaking());
     }
 }
+
+NX_TEST(manyLightsAndMoreShadows)
+{
+    Place p;
+    p.space.setGround(0);
+    p.space.setCamera({ 0, 8, 20 }, { 0, 0, 0 }, 45);
+    // Forty little lights in a row, a spotlight and two lights all round that cast shadows.
+    const auto light = [&](const Vec3& at, float range, bool round, bool shadows)
+    {
+        const u32 id = p.world.spawn({});
+        p.space.spatial(id)->place = at;
+        Light3* l = p.space.light(id);
+        l->color = { 1, 0.5f, 0.25f, 1 };
+        l->range = range;
+        l->outer = l->inner = round ? -2.0f : 0.8f;
+        l->shadows = shadows;
+        p.space.transform(id & 0xFFFF);
+    };
+    for (int i = 0; i < 40; i++)
+    {
+        light({ static_cast<float>(i - 20) * 0.8f, 1, 0 }, 3, true, false);
+    }
+    light({ 0, 6, 2 }, 12, false, true);
+    light({ -4, 2, 3 }, 8, true, true);
+    light({ 4, 2, 3 }, 8, true, true);
+    p.step();
+    // At first, as ever: the 16 nearest, no parts, nothing in tiles.
+    p.draw();
+    const gpu::View& seen = p.space.lastView();
+    NX_EXPECT(seen.lightCount == gpu::kFewLights && !seen.clusters);
+    for (u32 i = 0; i < seen.lightCount; i++)
+    {
+        NX_EXPECT(seen.lights[i].tile < 0);
+    }
+    // Many: all of them, and each part of the view told which reach it.
+    p.space.setManyLights(true);
+    p.draw();
+    NX_EXPECT(seen.lightCount == 43 && seen.clusters && seen.clusterScale > 0);
+    // More shadows: here every one that casts them, as this GPU has no spotlight's or light all round's own; a spotlight
+    // in one tile, each light all round in six, none over another.
+    p.space.setMoreShadows(4);
+    p.draw();
+    u32 tiled = 0, tiles = 0;
+    bool overlap = false;
+    u32 used = 0;
+    for (u32 i = 0; i < seen.lightCount; i++)
+    {
+        const gpu::PointLight& l = seen.lights[i];
+        if (l.tile < 0)
+        {
+            continue;
+        }
+        const u32 n = l.outer < -1.5f ? 6 : 1;
+        for (u32 t = static_cast<u32>(l.tile); t < static_cast<u32>(l.tile) + n; t++)
+        {
+            overlap = overlap || (used & (1u << t)) != 0;
+            used |= 1u << t;
+        }
+        tiled++;
+        tiles += n;
+    }
+    NX_EXPECT(tiled == 3 && tiles == 13 && !overlap && tiles <= gpu::kShadowTiles);
+    // Asked for more than there are tiles: no more than there is room for.
+    p.space.setMoreShadows(100);
+    NX_EXPECT(p.space.moreShadows() == gpu::kShadowTiles);
+    // Cleared: back as at first.
+    p.space.clear();
+    NX_EXPECT(!p.space.manyLights() && p.space.moreShadows() == 0);
+    NX_EXPECT(p.rig.device->stats().rejected == 0);
+}

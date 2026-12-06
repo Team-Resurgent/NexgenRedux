@@ -28,6 +28,9 @@ namespace nx::gpu
         float hazeColor[4]; // its colour; steps
         float hazeMore[4];  // how far it is marched over the sky; 1 when skin is marked in alpha to scatter
         float lightSide[kLights][4];  // a panel's: half its width along its side, and half its height; 0, not a panel
+        float clusters[4];  // 1 when each pixel is lit by the lights of its part of the view; its near; its scale; how many
+        float lightTile[kLights][4];  // the first tile of its shadows, -1 none; 1 a spotlight's, 6 all round
+        Mat4 tileShadow[kShadowTiles];
     };
 
     struct ObjectUniforms
@@ -135,6 +138,19 @@ namespace nx::gpu
             u.hazeMore[0] = v.hazeReach;
         }
         u.hazeMore[1] = v.skinMarked ? 1.0f : 0.0f;
+        u.clusters[0] = v.clusters ? 1.0f : 0.0f;
+        u.clusters[1] = v.clusterNear;
+        u.clusters[2] = v.clusterScale;
+        u.clusters[3] = static_cast<float>(v.lightCount);
+        for (u32 i = 0; i < kLights; i++)
+        {
+            u.lightTile[i][0] = i < v.lightCount ? static_cast<float>(v.lights[i].tile) : -1.0f;
+            u.lightTile[i][1] = i < v.lightCount && v.lights[i].outer < -1.5f ? 6.0f : 1.0f;
+        }
+        for (u32 t = 0; t < kShadowTiles; t++)
+        {
+            u.tileShadow[t] = half * v.tileShadows[t];
+        }
     }
 
     // What effects are told of a view (see EffectUniforms): the projection's scales across and up, and what turns depth

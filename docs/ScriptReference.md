@@ -55,6 +55,7 @@ A 3D model. Loaded once and shared by everyone who asks for it.
 | `uint get_animations() const property` | How many it has. |
 | `string animation(uint index) const` | The name of one. |
 | `float animationLength(const string &in name) const` | How many seconds one lasts; 0 if it isn't there. |
+| `uint borrow(const Model@+ from, const string &in only = "", const string &in prefix = "", const array<string>@+ pairs = null)` | Takes another model's animations, or the one called `only`, fitted to its own bones: retargeting. Bones are matched by name, the same or the same part of a body ("mixamorig:LeftForeArm" is "forearm.L"), and each turns as much as its match does from how it stands at rest, so both should rest the same way, in a T or an A. Steps are scaled by how high the hips are. `pairs` say which of its bones some of ours are, as "ours=theirs", before the rest are matched. Each is added as prefix and its name, for all who use this model. How many were added; 0 if too few bones match. |
 | `uint get_bones() const property` | How many bones it bends by, which things can be attached to. |
 | `string bone(uint index) const` | The name of one, such as "hand.r". |
 
@@ -677,7 +678,7 @@ Numbers, text and flags, in lists and by name: for files, and for what comes fro
 | `array<string>@ Assets::list(const string &in folder)` | The names of the files in a folder: `own:`, or `asset:`, `shared:` or `engine:` and a name. |
 | `array<string>@ Assets::dropped()` | The names of files that were dropped on the window since it last asked. They are in `own:`, which is kept from one time to the next. |
 | `void Assets::forget(const string &in name)` | Goes back to the file that came with the screen, and loses what was written over it. While developing it is the only one, and nothing is done. |
-| `bool Assets::write(const string &in name, const string &in text)` | Writes one of the screen's own files: `asset:` something `.json`. While developing it is the file itself; otherwise it is kept with the saves, and read from there from then on. False if it couldn't be. |
+| `bool Assets::write(const string &in name, const string &in text)` | Writes one of the screen's own files: `asset:` something `.json`. While developing it is the file itself; otherwise it is kept with the saves, and read from there from then on. Or `own:` something `.json`, a file of its own beside those dropped on the window, for another program to take: what a tool makes. False if it couldn't be. |
 
 ## Files
 
@@ -1187,6 +1188,7 @@ Entities that move, collide and are drawn by the engine. Each screen has its own
 | `float get_animationSpeed() const property` | How fast its animation plays. |
 | `void set_animationSpeed(float) property` | 1 is normal. |
 | `float get_animationPhase() const property` | How far through its animation it is, 0 to 1: of a blend, how far through its steps. For things to happen at a point of it, a foot coming down. |
+| `void set_animationPhase(float) property` | Goes to a point of its animation, 0 to 1, or of a blend's steps, at once, as animationTime does: to scrub through either with animationSpeed 0. |
 | `float get_animationTime() const property` | How many seconds into its animation it is; 0 if none plays, or a blend does. |
 | `void set_animationTime(float) property` | Goes to a moment of its animation, at once: wrapped round if it loops, else kept within it. With animationSpeed 0 it stays there, to scrub through one or pose it. |
 | `float get_animationLength() const property` | How many seconds its animation lasts; 0 if none plays, or a blend does. |
@@ -1282,6 +1284,10 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::focus(float distance, float depth = 1, float blur = 10, float falloff = 6, float bokeh = 1)` | Depth of field: sharp at so many metres and depth either side, blurred further from it, most so falloff metres on, by blur pixels across (at 720 high); the brightest spread into round bokeh, by bokeh. A distance of 0 for none. Where `depthEffects`. |
 | `void Space::skinScatter(float strength = 1, float width = 0.004f)` | Light spread under skin: on what is lit as skin, its light blurred a little across it, red furthest, as far as width metres on the skin, so its shadows' edges glow and it looks soft rather than painted. Strength 0 to 1, 0 for none. Where `depthEffects`; not into pictures. |
 | `void Space::autoExposure(float brightness = 0.4, float range = 2.5, float speed = 2)` | Makes the view brighter or darker, gradually, toward an average brightness (0 to 1), by as much as range times either way, as eyes adjust going in and out of the dark. 0 for none. Where `depthEffects`. |
+| `bool Space::get_manyLights() property` | Whether a view may have many lights. |
+| `void Space::set_manyLights(bool) property` | Many lights: up to 128 in a view, each part of the picture lit by as many as 32 of those that reach it, where the GPU can (Direct3D 11 and 12, Vulkan, Metal, OpenGL). Off at first, and elsewhere: the 16 nearest, each thing lit by its 8 strongest. |
+| `uint Space::get_moreShadows() property` | How many more lights cast shadows. |
+| `void Space::set_moreShadows(uint) property` | More lights' shadows: besides the nearest spotlight and light all round that cast them, as many more of the nearest lights that cast shadows (Entity::light's shadows), each in tiles of a map of their own: a spotlight takes 1, a light all round 6, of 16. 0 at first; where the GPU has them, as manyLights. |
 | `bool Space::get_showShapes() property` | Whether colliders are drawn. |
 | `void Space::debugLine(const Vec3 &in from, const Vec3 &in to, const Color &in color = White)` | A line in space, drawn by Space::draw until the script asks for others in a later update: ask for them each update, as things move. For seeing what a script does: where it aims, what it sees. Up to 20000 lines. |
 | `void Space::debugRay(const Vec3 &in from, const Vec3 &in way, const Color &in color = White)` | An arrow from a place along a direction, as long as it is. |
@@ -1331,6 +1337,7 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::set_objectMotion(bool) property` | Sets it. |
 | `void Space::grass(Model@+ tuft, float perSquareMetre = 3, float distance = 30)` | Grows tufts of a model over the land near the camera, where it is green, flat enough and dry, coloured as the land is there; they bend in the wind. null for none. |
 | `bool Space::navigate(const Vec3 &in middle, float size, float cell = 1, float climb = 0.6f, uint groups = 0xFFFD)` | Works out where things can walk, in squares over a part of the world as it is now: what is under each square, of the groups given (all but group 1, those that walk, unless told otherwise), not too steep and not under water; a step from one to the next no higher than a climb. Up to 256 squares a side. Again if the world changes. |
+| `bool Space::navigate(const Vec3 &in middle, float size, float cell, float climb, uint groups, uint floors, float headroom = 1.8f)` | The same with up to `floors` floors over each square (8 at most), one above another: a building's storeys, a bridge over a road, a balcony. Each must have headroom over it, up to what is above it. Ways go between them where they meet within a climb, by ramps and stairs, and `findPath` and `walkable` go by the floor nearest the height of the place given. Each floor more takes as much room again. |
 | `bool Space::path(const Vec3 &in from, const Vec3 &in to, array<Vec3>@+ way)` | The way from one place to another, round what is in the way, made as straight as it can be: the places to go through, the first where it starts. False if the end can't be reached, and then the way as near to it as can be got. |
 | `bool Space::walkable(const Vec3 &in at)` | Whether something can walk there, as `navigate` worked it out. |
 | `Vec3 Space::nearestWalkable(const Vec3 &in at)` | The nearest place that can be walked on, or the place itself if there is none. |
@@ -1657,6 +1664,8 @@ Pages of widgets, for gamepad, keyboard and mouse alike. Add to `Ui::root`, and 
 | `bool Ui::get_typing() property` | Whether someone is typing. Keys aren't actions then. |
 | `float Ui::get_safeArea() property` | What part of the screen's height is kept clear at its edges, as some televisions hide them. |
 | `void Ui::set_safeArea(float) property` | Changes it. |
+| `bool Ui::get_navigate() property` | Whether the pad and arrow keys go between widgets and press them. On at first; off, they are the game's while the mouse still works, until something is in front. |
+| `void Ui::set_navigate(bool) property` | Changes it. |
 
 ## Message
 

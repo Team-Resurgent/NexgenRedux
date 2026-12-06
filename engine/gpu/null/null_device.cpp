@@ -262,10 +262,14 @@ namespace nx::gpu
             bool drawSky() override { return false; }
             bool drawField(const Field&) override { return false; }
 
+            // Many lights, and more lights' shadows in tiles, but no spotlight's or light all round's of their own.
+            u32 viewLights() const override { return kLights; }
+            u32 shadowTiles() const override { return kShadowTiles; }
+
             bool beginShadows(const Mat4&, u32 layer) override
             {
                 NX_ASSERT(m_inFrame && !m_shadows);
-                if (layer != 0)
+                if (layer != 0 && (layer < 9 || layer >= 9 + kShadowTiles))
                 {
                     return false;
                 }

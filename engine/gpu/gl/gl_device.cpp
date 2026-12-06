@@ -969,6 +969,12 @@ void main()
                 }
                 m_viewSky = sky ? view.skyPicture : Texture();
                 m_skyAside = false;
+                // Each part of the view's lights, on 7, where there are many: read pixel by pixel.
+                const TextureSlot* clusters = view.clusters ? m_textures.get(view.clusters) : nullptr;
+                gl.ActiveTexture(GL_TEXTURE0 + 7);
+                gl.BindTexture(GL_TEXTURE_2D, clusters ? clusters->texture : 0);
+                gl.ActiveTexture(GL_TEXTURE0);
+                u.clusters[0] = clusters ? 1.0f : 0.0f;
                 upload(0, &u, sizeof(u));
                 m_viewTime = view.time;
                 fillScene(view, m_scene);
@@ -1158,19 +1164,24 @@ void main()
 
             u32 shadowLayers() const override { return 3; }
             bool pointShadows() const override { return true; }
+            u32 viewLights() const override { return kLights; }
+            u32 shadowTiles() const override { return kShadowTiles; }
 
             bool beginShadows(const Mat4& sunViewProjection, u32 layer) override
             {
                 NX_ASSERT(m_inFrame && !m_shadowing);
-                if (layer >= 9)
+                if (layer >= 9 + kShadowTiles)
                 {
                     return false;
                 }
-                // Layers 3 to 8 are the faces of a light all round, each a quarter of the fourth and fifth.
-                const u32 face = layer >= 3 ? layer - 3 : 0;
-                m_shadowTile = layer >= 3 ? static_cast<int>(face % 4) : -1;
-                const bool clear = layer < 3 || face % 4 == 0;
-                layer = layer >= 3 ? 3 + face / 4 : layer;
+                // Layers 3 to 8 are the faces of a light all round, each a quarter of the fourth and fifth; from 9, more
+                // lights' tiles, each a sixteenth of the sixth.
+                const u32 face = layer >= 3 && layer < 9 ? layer - 3 : 0;
+                const u32 tile = layer >= 9 ? layer - 9 : 0;
+                m_shadowTile = layer >= 9 ? static_cast<int>(tile) : layer >= 3 ? static_cast<int>(face % 4) : -1;
+                m_shadowSplit = layer >= 9 ? 4 : 2;
+                const bool clear = layer < 3 || (layer < 9 && face % 4 == 0) || (layer >= 9 && tile == 0);
+                layer = layer >= 9 ? 5 : layer >= 3 ? 3 + face / 4 : layer;
                 m_shadowing = true;
                 m_mode = Mode::None;
                 ViewUniforms u;
@@ -2094,7 +2105,8 @@ void main()
                     }
                     else
                     {
-                        gl.Viewport((m_shadowTile % 2) * (kShadowSize / 2), (m_shadowTile / 2) * (kShadowSize / 2), kShadowSize / 2, kShadowSize / 2);
+                        const int split = m_shadowSplit, size = static_cast<int>(kShadowSize) / split;
+                        gl.Viewport((m_shadowTile % split) * size, (m_shadowTile / split) * size, size, size);
                     }
                     gl.UseProgram(m_programs[kShadow]);
                     gl.Enable(GL_DEPTH_TEST);
@@ -2194,6 +2206,12 @@ void main()
                     {
                         gl.Uniform1i(at, 10 + k);
                     }
+                }
+                // Each part of the view's lights, where there are many: unit 7.
+                const GLint clusterMap = gl.GetUniformLocation(program, "clusterMap");
+                if (clusterMap >= 0)
+                {
+                    gl.Uniform1i(clusterMap, 7);
                 }
                 // Effects' own pictures: how far away each pixel is, and one more.
                 const GLint depth = gl.GetUniformLocation(program, "depthImage") >= 0 ? gl.GetUniformLocation(program, "depthImage") : gl.GetUniformLocation(program, "effectDepth");
@@ -2411,6 +2429,12 @@ void main()
                     {
                         gl.Uniform1i(at, 10 + k);
                     }
+                }
+                // Each part of the view's lights, where there are many: unit 7.
+                const GLint clusterMap = gl.GetUniformLocation(program, "clusterMap");
+                if (clusterMap >= 0)
+                {
+                    gl.Uniform1i(clusterMap, 7);
                 }
                 // Effects' own pictures: how far away each pixel is, and one more.
                 const GLint depth = gl.GetUniformLocation(program, "depthImage") >= 0 ? gl.GetUniformLocation(program, "depthImage") : gl.GetUniformLocation(program, "effectDepth");
@@ -2734,7 +2758,8 @@ void main()
             u32 m_copyCount = 0;
             GLuint m_blocks[4] = {};
             GLuint m_empty = 0;
-            static constexpr u32 kShadowLayers = 5;   // the sun far, the sun near, a spotlight, a light all round in two
+            static constexpr u32 kShadowLayers = 6;   // the sun far, the sun near, a spotlight, a light all round in two, more lights' tiles
+            int m_shadowSplit = 2;                    // tiles across a layer: 2 for a light all round's, 4 for more lights'
             int m_shadowTile = -1;                    // the quarter of a layer a face of the cube is drawn in, or -1
 #ifdef __EMSCRIPTEN__
             static constexpr bool kDepthClamp = false;   // WebGL 2 has none: asking for it is an error every shadow pass

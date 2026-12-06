@@ -26,6 +26,7 @@ namespace nx::gpu::spirv
             { "emissiveMap", 9 }, { "occlusionMap", 10 }, { "skyPicture", 11 }, { "effectExtra1", 12 }, { "effectExtra2", 13 },
             { "effectDepth", 14 }, { "depthImage", 14 }, { "extraImage", 15 }, { "places", 16 }, { "speeds", 17 }, { "picture", 18 },
             { "heightMap", 16 },   // tessellation's, in space's own draws, where particles' places never are
+            { "clusterMap", 17 },  // each part of the view's lights, in space's own draws, where particles' speeds never are
             { "Swarm", 2 },
         };
 

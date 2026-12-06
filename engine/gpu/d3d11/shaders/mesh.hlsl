@@ -1,7 +1,7 @@
 // Lit meshes, the shadows they cast, the sky, and shapes drawn by marching along rays.
 #pragma pack_matrix(column_major)
 
-static const int kLights = 16;
+static const int kLights = 128;   // gpu::kLights; with fewer, only the first are filled
 static const int kShapes = 24;
 
 cbuffer View : register(b0)
@@ -36,6 +36,10 @@ cbuffer View : register(b0)
     float4 hazeColor;            // its colour; steps
     float4 hazeMore;             // how far it is marched over the sky; 1 when skin is marked in alpha to scatter
     float4 lightSide[kLights];   // a panel's: half its width along its side, and half its height; 0, not a panel
+    float4 clusters;             // 1 if each part of the view has its own lights in clusterMap; the nearest depth of its
+                                 // slices, and slices for each step of depth's log; how many lights there are
+    float4 lightTile[kLights];   // the first tile of a light's shadows in the sixth layer, -1 none; 6 if all round
+    float4x4 tileShadow[16];     // world to each tile, a quarter of the layer across and down
 };
 
 cbuffer Object : register(b1)
@@ -74,6 +78,7 @@ cbuffer Field : register(b2)
 Texture2D image : register(t0);
 Texture2DArray shadowMap : register(t1);   // the sun far, the sun near, a spotlight, and a light all round in two
 Texture3D volumeImage : register(t2);
+Texture2D clusterMap : register(t13);      // each part of the view's lights: eight pixels across, four lights each, 255 none
 SamplerState volumeSampler : register(s2);
 SamplerState imageSampler : register(s0);
 SamplerState shadowSampler : register(s1);       // the nearest pixel, its edges stretched
@@ -361,11 +366,70 @@ float2 lightShadows(float3 place)
     return float2(spotShadowAt(place), pointShadowAt(place));
 }
 
-// The light at a mesh's place in its list, -1 for none.
+// The part of the view a pixel is in, its lights' row in clusterMap: -1 when a mesh's own list of lights is used.
+static int2 clusterCell = int2(-1, -1);
+
+// Finds it for a place: 16 across, 9 down and 24 deep, slices deeper further away.
+void lightsHere(float3 place)
+{
+    clusterCell = int2(-1, -1);
+    if (clusters.x < 0.5)
+    {
+        return;
+    }
+    float3 d = place - eye.xyz;
+    float depth = dot(d, cameraForward.xyz);
+    float2 seen = float2(dot(d, cameraRight.xyz) / dot(cameraRight.xyz, cameraRight.xyz), dot(d, cameraUp.xyz) / dot(cameraUp.xyz, cameraUp.xyz)) / max(depth, 0.01);
+    int x = clamp(int(floor((seen.x * 0.5 + 0.5) * 16.0)), 0, 15);
+    int y = 8 - clamp(int(floor((seen.y * 0.5 + 0.5) * 9.0)), 0, 8);
+    int z = depth <= clusters.y ? 0 : clamp(int(log(depth / clusters.y) * clusters.z), 0, 23);
+    clusterCell = int2(x * 8, z * 9 + y);
+}
+
+// How many lights a pixel may have: 32 in a part of the view, or a mesh's 8.
+int lightSlots()
+{
+    return clusterCell.x >= 0 ? 32 : 8;
+}
+
+// The light at a place in a pixel's list, -1 for none.
 int lightAt(int i)
 {
-    int4 four = i < 4 ? lights : moreLights;
-    return four[i & 3];
+    int index;
+    [branch] if (clusterCell.x >= 0)
+    {
+        float4 four = clusterMap.Load(int3(clusterCell.x + (i >> 2), clusterCell.y, 0));
+        index = int(four[i & 3] * 255.0 + 0.5);
+        index = index >= 255 ? -1 : index;
+    }
+    else
+    {
+        int4 eight = i < 4 ? lights : moreLights;
+        index = eight[i & 3];
+    }
+    return index;
+}
+
+// The shadow of a light with tiles of its own: a spotlight's one, or the one of six faces round a light that sees the
+// place. Sixteen tiles of 512 in the sixth layer.
+float tileShadowAt(int index, float3 place)
+{
+    int t = int(lightTile[index].x);
+    if (lightTile[index].y > 1.5)
+    {
+        float3 d = place - lightPlace[index].xyz;
+        float3 a = abs(d);
+        t += a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0 : 1) : a.y >= a.z ? (d.y > 0.0 ? 2 : 3) : (d.z > 0.0 ? 4 : 5);
+    }
+    t = clamp(t, 0, 15);
+    float4 seen = mul(tileShadow[t], float4(place, 1.0));
+    float3 at = seen.xyz / max(seen.w, 0.0001);
+    if (seen.w <= 0.0 || at.z < 0.0 || at.z > 1.0 || (lightTile[index].y < 1.5 && (any(at.xy < 0.0) || any(at.xy > 1.0))))
+    {
+        return 1.0;
+    }
+    at.xy = clamp(at.xy, 2.0 / 512.0, 1.0 - 2.0 / 512.0) * 0.25 + float2(float(t & 3), float(t >> 2)) * 0.25;
+    return shadowIn(at, 5.0, 0.00012);
 }
 
 // How much of a light reaches a place, and the way to it: less the further it is, and, from a spotlight, nothing
@@ -390,6 +454,10 @@ float reachOf(int index, float3 place, float2 shadows, out float3 way)
     }
 #endif
     reach *= index == int(shadowMore.y) ? shadows.x : index == int(shadowMore.z) ? shadows.y : 1.0;
+    if (lightTile[index].x >= 0.0 && reach > 0.001)
+    {
+        reach *= tileShadowAt(index, place);
+    }
     return reach;
 }
 
@@ -511,7 +579,8 @@ float hazeLightShadow(int index, float3 p)
         return rayClear(p, lightPlace[index].xyz - normalize(lightPlace[index].xyz - p) * 0.05);
     }
 #endif
-    return index == int(shadowMore.y) ? spotShadowAt(p) : index == int(shadowMore.z) ? pointShadowAt(p) : 1.0;
+    return index == int(shadowMore.y) ? spotShadowAt(p) : index == int(shadowMore.z) ? pointShadowAt(p) :
+           lightTile[index].x >= 0.0 ? tileShadowAt(index, p) : 1.0;
 }
 
 float3 hazeOver(float3 color, float3 place, float2 pixel)
@@ -538,7 +607,8 @@ float3 hazeOver(float3 color, float3 place, float2 pixel)
             through *= exp(-thick);
         }
         // Each light, only along the part of the way within its reach.
-        [loop] for (int k = 0; k < kLights; k++)
+        int lightCount = min(int(clusters.w), kLights);
+        [loop] for (int k = 0; k < lightCount; k++)
         {
             float4 at = lightPlace[k];
             float3 c = lightColor[k].rgb;
@@ -844,10 +914,16 @@ float3 pointLit(float3 albedo, float3 f0, float metal, float a2, float k, float3
 {
     float3 color = float3(0.0, 0.0, 0.0);
     float2 shadows = lightShadows(place);
+    lightsHere(place);
+    int slots = lightSlots();
     // A loop as it is: unrolled, NVIDIA's drivers lit what is drawn physically outside a spotlight's cone.
-    [loop] for (int i = 0; i < 8; i++)
+    [loop] for (int i = 0; i < slots; i++)
     {
         int index = lightAt(i);
+        if (index < 0 && clusterCell.x >= 0)
+        {
+            break;   // the rest of a part's are empty
+        }
         if (index >= 0 && lightSide[index].w > 0.0)
         {
             color += panelLit(lightPlace[index], lightColor[index].rgb, lightAim[index].xyz, lightSide[index], albedo, f0, metal, a2, k, normal, toEye, nv, place);
@@ -1025,9 +1101,15 @@ float4 finish(MeshOut input, float4 base, float glow)
         shadow = surface.z > 1.5 ? 0.0 : shadow;
         color = shade(base.rgb, normal, input.place, surface.y, shadow);
         float2 shadows = lightShadows(input.place);
-        [unroll] for (int i = 0; i < 8; i++)
+        lightsHere(input.place);
+        int slots = lightSlots();
+        [loop] for (int i = 0; i < slots; i++)
         {
             int index = lightAt(i);
+            if (index < 0 && clusterCell.x >= 0)
+            {
+                break;   // the rest of a part's are empty
+            }
             if (index >= 0)
             {
                 float3 way;

@@ -822,6 +822,11 @@ namespace nx::gpu
                 }
                 m_viewSky = sky ? view.skyPicture : Texture();
                 m_skyAside = false;
+                // Each part of the view's lights, on 13, where there are many.
+                const TextureSlot* clusters = view.clusters ? m_textures.get(view.clusters) : nullptr;
+                ID3D11ShaderResourceView* clusterView = clusters ? clusters->view : nullptr;
+                m_context->PSSetShaderResources(13, 1, &clusterView);
+                u.clusters[0] = clusters ? 1.0f : 0.0f;
                 upload(m_viewUniforms, &u, sizeof(u));
                 m_viewTime = view.time;
                 fillScene(view, m_scene);
@@ -1043,19 +1048,24 @@ namespace nx::gpu
 
             u32 shadowLayers() const override { return 3; }
             bool pointShadows() const override { return true; }
+            u32 viewLights() const override { return kLights; }
+            u32 shadowTiles() const override { return kShadowTiles; }
 
             bool beginShadows(const Mat4& sunViewProjection, u32 layer) override
             {
                 NX_ASSERT(m_inFrame && !m_shadowing);
-                if (layer >= 9)
+                if (layer >= 9 + kShadowTiles)
                 {
                     return false;
                 }
-                // Layers 3 to 8 are the faces of a light all round, each a quarter of the fourth and fifth.
-                const u32 face = layer >= 3 ? layer - 3 : 0;
-                m_shadowTile = layer >= 3 ? static_cast<int>(face % 4) : -1;
-                const bool clear = layer < 3 || face % 4 == 0;
-                layer = layer >= 3 ? 3 + face / 4 : layer;
+                // Layers 3 to 8 are the faces of a light all round, each a quarter of the fourth and fifth; from 9, more
+                // lights' tiles, each a sixteenth of the sixth.
+                const u32 face = layer >= 3 && layer < 9 ? layer - 3 : 0;
+                const u32 tile = layer >= 9 ? layer - 9 : 0;
+                m_shadowTile = layer >= 9 ? static_cast<int>(tile) : layer >= 3 ? static_cast<int>(face % 4) : -1;
+                m_shadowSplit = layer >= 9 ? 4 : 2;
+                const bool clear = layer < 3 || (layer < 9 && face % 4 == 0) || (layer >= 9 && tile == 0);
+                layer = layer >= 9 ? 5 : layer >= 3 ? 3 + face / 4 : layer;
                 m_shadowing = true;
                 m_mode = Mode::None;
                 ViewUniforms u;
@@ -1971,9 +1981,10 @@ namespace nx::gpu
                 D3D11_VIEWPORT viewport = { 0, 0, static_cast<float>(m_width), static_cast<float>(m_height), 0, 1 };
                 if (mode == Mode::Shadow)
                 {
-                    viewport.Width = viewport.Height = static_cast<float>(m_shadowTile < 0 ? kShadowSize : kShadowSize / 2);
-                    viewport.TopLeftX = m_shadowTile < 0 ? 0.0f : static_cast<float>((m_shadowTile % 2) * (kShadowSize / 2));
-                    viewport.TopLeftY = m_shadowTile < 0 ? 0.0f : static_cast<float>((m_shadowTile / 2) * (kShadowSize / 2));
+                    const int split = m_shadowTile < 0 ? 1 : m_shadowSplit;
+                    viewport.Width = viewport.Height = static_cast<float>(kShadowSize / split);
+                    viewport.TopLeftX = static_cast<float>((m_shadowTile < 0 ? 0 : m_shadowTile % split) * (kShadowSize / split));
+                    viewport.TopLeftY = static_cast<float>((m_shadowTile < 0 ? 0 : m_shadowTile / split) * (kShadowSize / split));
                 }
                 else if (mode != Mode::Flat && m_area.enabled)
                 {
@@ -2461,7 +2472,8 @@ namespace nx::gpu
             ID3D11RasterizerState* m_meshRaster[3] = {};  // the last, of lines
             ID3D11RasterizerState* m_shadowRaster = nullptr;
             ID3D11Texture2D* m_shadowMap = nullptr;
-            static constexpr u32 kShadowLayers = 5;   // the sun far, the sun near, a spotlight, a light all round in two
+            static constexpr u32 kShadowLayers = 6;   // the sun far, the sun near, a spotlight, a light all round in two, more lights' tiles
+            int m_shadowSplit = 2;                    // tiles across a layer: 2 for a light all round's, 4 for more lights'
             int m_shadowTile = -1;                    // the quarter of a layer a face of the cube is drawn in, or -1
             ID3D11DepthStencilView* m_shadowTargets[kShadowLayers] = {};
             ID3D11ShaderResourceView* m_shadowView = nullptr;

@@ -20,9 +20,9 @@ layout(std140) uniform View
     vec4 cameraForward;
     vec4 skyTop;
     vec4 skyHorizon;
-    vec4 lightPlace[16];
-    vec4 lightColor[16];
-    vec4 lightAim[16];
+    vec4 lightPlace[128];   // gpu::kLights; with fewer, only the first are filled
+    vec4 lightColor[128];
+    vec4 lightAim[128];
     vec4 skyInfo;
     mat4 shadowNear;
     mat4 spotShadow;
@@ -33,7 +33,11 @@ layout(std140) uniform View
     vec4 haze;      // how thick, a metre, at its height and below (0: none); that height; how fast it thins above; how much goes on ahead
     vec4 hazeColor; // its colour; steps
     vec4 hazeMore;  // how far it is marched over the sky; 1 when skin is marked in alpha to scatter
-    vec4 lightSide[16];   // a panel's: half its width along its side, and half its height; 0, not a panel
+    vec4 lightSide[128];  // a panel's: half its width along its side, and half its height; 0, not a panel
+    vec4 clusters;        // 1 if each part of the view has its own lights in clusterMap; the nearest depth of its slices,
+                          // and slices for each step of depth's log; how many lights there are
+    vec4 lightTile[128];  // the first tile of a light's shadows in the sixth layer, -1 none; 6 if all round
+    mat4 tileShadow[16];  // world to each tile, a quarter of the layer across and down
 };
 layout(std140) uniform Object
 {
@@ -258,6 +262,7 @@ void main()
 uniform sampler2D image;
 uniform sampler2DArrayShadow shadowMap;   // the sun far, the sun near, a spotlight, and a light all round in two
 uniform sampler3D volumeImage;
+uniform sampler2D clusterMap;   // each part of the view's lights: eight pixels across, four lights each, 255 none
 uniform sampler2D normalMap;
 uniform sampler2D materialMap;
 uniform sampler2D emissiveMap;
@@ -469,10 +474,66 @@ vec2 lightShadows(vec3 place)
     return vec2(spotShadowAt(place), pointShadowAt(place));
 }
 
-// The light at a mesh's place in its list, -1 for none.
+)"
+    R"(// The part of the view a pixel is in, its lights' row in clusterMap: -1 when a mesh's own list of lights is used.
+ivec2 clusterCell = ivec2(-1, -1);
+
+// Finds it for a place: 16 across, 9 down and 24 deep, slices deeper further away.
+void lightsHere(vec3 place)
+{
+    clusterCell = ivec2(-1, -1);
+    if (clusters.x < 0.5)
+    {
+        return;
+    }
+    vec3 d = place - eye.xyz;
+    float depth = dot(d, cameraForward.xyz);
+    vec2 seen = vec2(dot(d, cameraRight.xyz) / dot(cameraRight.xyz, cameraRight.xyz), dot(d, cameraUp.xyz) / dot(cameraUp.xyz, cameraUp.xyz)) / max(depth, 0.01);
+    int x = clamp(int(floor((seen.x * 0.5 + 0.5) * 16.0)), 0, 15);
+    int y = 8 - clamp(int(floor((seen.y * 0.5 + 0.5) * 9.0)), 0, 8);
+    int z = depth <= clusters.y ? 0 : clamp(int(log(depth / clusters.y) * clusters.z), 0, 23);
+    clusterCell = ivec2(x * 8, z * 9 + y);
+}
+
+// How many lights a pixel may have: 32 in a part of the view, or a mesh's 8.
+int lightSlots()
+{
+    return clusterCell.x >= 0 ? 32 : 8;
+}
+
+// The light at a place in a pixel's list, -1 for none. The map's rows are as they were given, the first at the start.
 int lightAt(int i)
 {
+    if (clusterCell.x >= 0)
+    {
+        vec4 four = texelFetch(clusterMap, ivec2(clusterCell.x + i / 4, clusterCell.y), 0);
+        int part = i - (i / 4) * 4;
+        int index = int((part == 0 ? four.x : part == 1 ? four.y : part == 2 ? four.z : four.w) * 255.0 + 0.5);
+        return index >= 255 ? -1 : index;
+    }
     return i < 4 ? lights[i] : moreLights[i - 4];
+}
+
+// The shadow of a light with tiles of its own: a spotlight's one, or the one of six faces round a light that sees the
+// place. Sixteen tiles of 512 in the sixth layer.
+float tileShadowAt(int index, vec3 place)
+{
+    int t = int(lightTile[index].x);
+    if (lightTile[index].y > 1.5)
+    {
+        vec3 d = place - lightPlace[index].xyz;
+        vec3 a = abs(d);
+        t += a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 0 : 1) : a.y >= a.z ? (d.y > 0.0 ? 2 : 3) : (d.z > 0.0 ? 4 : 5);
+    }
+    t = clamp(t, 0, 15);
+    vec4 seen = tileShadow[t] * vec4(place, 1.0);
+    vec3 at = seen.xyz / max(seen.w, 0.0001);
+    if (seen.w <= 0.0 || at.z < 0.0 || at.z > 1.0 || (lightTile[index].y < 1.5 && (any(lessThan(at.xy, vec2(0.0))) || any(greaterThan(at.xy, vec2(1.0))))))
+    {
+        return 1.0;
+    }
+    at.xy = clamp(at.xy, 2.0 / 512.0, 1.0 - 2.0 / 512.0) * 0.25 + vec2(float(t - (t / 4) * 4), float(t / 4)) * 0.25;
+    return shadowIn(at, 5.0, 0.00012);
 }
 
 // How much of a light reaches a place, and the way to it: less the further it is, and, from a spotlight, nothing
@@ -497,6 +558,10 @@ float reachOf(int index, vec3 place, vec2 shadows, out vec3 way)
     }
 #endif
     reach *= index == int(shadowMore.y) ? shadows.x : index == int(shadowMore.z) ? shadows.y : 1.0;
+    if (lightTile[index].x >= 0.0 && reach > 0.001)
+    {
+        reach *= tileShadowAt(index, place);
+    }
     return reach;
 }
 
@@ -609,7 +674,8 @@ float hazeLightShadow(int index, vec3 p)
         return rayClear(p, lightPlace[index].xyz - normalize(lightPlace[index].xyz - p) * 0.05);
     }
 #endif
-    return index == int(shadowMore.y) ? spotShadowAt(p) : index == int(shadowMore.z) ? pointShadowAt(p) : 1.0;
+    return index == int(shadowMore.y) ? spotShadowAt(p) : index == int(shadowMore.z) ? pointShadowAt(p) :
+           lightTile[index].x >= 0.0 ? tileShadowAt(index, p) : 1.0;
 }
 
 vec3 hazeOver(vec3 color, vec3 place, vec2 pixel)
@@ -636,7 +702,8 @@ vec3 hazeOver(vec3 color, vec3 place, vec2 pixel)
         sent += light * (thick * through);
         through *= exp(-thick);
     }
-    for (int k = 0; k < 16; k++)
+    int lightCount = min(int(clusters.w), 128);
+    for (int k = 0; k < lightCount; k++)
     {
         vec4 at = lightPlace[k];
         vec3 c = lightColor[k].rgb;
@@ -1046,9 +1113,15 @@ vec3 physical(vec3 albedo, vec3 normal, vec3 place, vec2 uv)
     shadow = surface.z > 1.5 ? 0.0 : shadow;
     vec3 color = litBy(albedo, f0, metal, a2, k, normal, toEye, nv, sunDirection.xyz, sunColor.rgb * shadow);
     vec2 shadows = lightShadows(place);
-    for (int i = 0; i < 8; i++)
+    lightsHere(place);
+    int slots = lightSlots();
+    for (int i = 0; i < slots; i++)
     {
         int index = lightAt(i);
+        if (index < 0 && clusterCell.x >= 0)
+        {
+            break;   // the rest of a part's are empty
+        }
         if (index >= 0 && lightSide[index].w > 0.0)
         {
             color += panelLit(lightPlace[index], lightColor[index].rgb, lightAim[index].xyz, lightSide[index], albedo, f0, metal, a2, k, normal, toEye, nv, place);
@@ -1104,9 +1177,15 @@ vec4 finish(vec4 base, float glow)
         shadow = surface.z > 1.5 ? 0.0 : shadow;
         color = shade(base.rgb, normal, vertexPlace, surface.y, shadow);
         vec2 shadows = lightShadows(vertexPlace);
-        for (int i = 0; i < 8; i++)
+        lightsHere(vertexPlace);
+        int slots = lightSlots();
+        for (int i = 0; i < slots; i++)
         {
             int index = lightAt(i);
+            if (index < 0 && clusterCell.x >= 0)
+            {
+                break;   // the rest of a part's are empty
+            }
             if (index >= 0)
             {
                 vec3 way;

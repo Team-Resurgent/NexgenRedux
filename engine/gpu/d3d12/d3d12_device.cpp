@@ -49,13 +49,13 @@ namespace nx::gpu
 
         constexpr u32 kFrames = 2;
         constexpr u32 kSrvs = 10, kSamplers = 7, kCbs = 5;
-        constexpr u32 kHeights = kCbs + 2, kRays = kCbs + 3;   // root parameters after the tables of pictures and samplers
+        constexpr u32 kHeights = kCbs + 2, kClusters = kCbs + 3, kRays = kCbs + 4;   // root parameters after the tables of pictures and samplers
         constexpr u32 kNone = 0xFFFFFFFFu;
         constexpr size_t kUploadBytes = 32u * 1024 * 1024;   // a frame's constants, copies and new particles
         constexpr u32 kRingDescriptors = 200000;             // pictures bound in a frame, ten a draw
         constexpr u32 kSwarms = 16;
         constexpr u32 kFreshMost = 65536;
-        constexpr u32 kShadowLayers = 5;   // the sun far, the sun near, a spotlight, a light all round in two
+        constexpr u32 kShadowLayers = 6;   // the sun far, the sun near, a spotlight, a light all round in two, more lights' tiles
         constexpr D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         constexpr D3D12_RESOURCE_STATES kDepthRead = kRead | D3D12_RESOURCE_STATE_DEPTH_READ;
 
@@ -565,6 +565,12 @@ namespace nx::gpu
                             unbind(i);
                         }
                     }
+                    if (m_clusters.image == &t->image)
+                    {
+                        m_clusters.handle = m_srvHeap.cpu(m_nothing[0]);
+                        m_clusters.image = nullptr;
+                        m_clustersDirty = true;
+                    }
                     throwAway(t->image.resource);
                     throwAway(t->depth.resource);
                     srvGiven(t->srv);
@@ -1002,6 +1008,12 @@ namespace nx::gpu
                 }
                 m_viewSky = sky ? view.skyPicture : Texture();
                 m_skyAside = false;
+                // Each part of the view's lights, on 13, where there are many.
+                TextureSlot* clusters = view.clusters ? m_textures.get(view.clusters) : nullptr;
+                u.clusters[0] = clusters ? 1.0f : 0.0f;
+                m_clusters.handle = m_srvHeap.cpu(clusters ? clusters->srv : m_nothing[0]);
+                m_clusters.image = clusters ? &clusters->image : nullptr;
+                m_clustersDirty = true;
                 m_viewCb = constants(&u, sizeof(u));
                 m_cbDirty = true;
                 m_viewTime = view.time;
@@ -1213,6 +1225,8 @@ namespace nx::gpu
 
             u32 shadowLayers() const override { return 3; }
             bool pointShadows() const override { return true; }
+            u32 viewLights() const override { return kLights; }
+            u32 shadowTiles() const override { return kShadowTiles; }
             bool rayTracing() const override { return m_rays; }
             bool tessellates() const override { return true; }   // every feature level 11 GPU cuts triangles
 
@@ -1353,15 +1367,18 @@ namespace nx::gpu
             bool beginShadows(const Mat4& sunViewProjection, u32 layer) override
             {
                 NX_ASSERT(m_inFrame && !m_shadowing);
-                if (layer >= 9)
+                if (layer >= 9 + kShadowTiles)
                 {
                     return false;
                 }
-                // Layers 3 to 8 are the faces of a light all round, each a quarter of the fourth and fifth.
-                const u32 face = layer >= 3 ? layer - 3 : 0;
-                m_shadowTile = layer >= 3 ? static_cast<int>(face % 4) : -1;
-                const bool clear = layer < 3 || face % 4 == 0;
-                layer = layer >= 3 ? 3 + face / 4 : layer;
+                // Layers 3 to 8 are the faces of a light all round, each a quarter of the fourth and fifth; from 9, more
+                // lights' tiles, each a sixteenth of the sixth.
+                const u32 face = layer >= 3 && layer < 9 ? layer - 3 : 0;
+                const u32 tile = layer >= 9 ? layer - 9 : 0;
+                m_shadowTile = layer >= 9 ? static_cast<int>(tile) : layer >= 3 ? static_cast<int>(face % 4) : -1;
+                m_shadowSplit = layer >= 9 ? 4 : 2;
+                const bool clear = layer < 3 || (layer < 9 && face % 4 == 0) || (layer >= 9 && tile == 0);
+                layer = layer >= 9 ? 5 : layer >= 3 ? 3 + face / 4 : layer;
                 m_shadowing = true;
                 m_mode = Mode::None;
                 ViewUniforms u;
@@ -2093,7 +2110,7 @@ namespace nx::gpu
 
             bool createRoot()
             {
-                D3D12_ROOT_PARAMETER params[kCbs + 6] = {};
+                D3D12_ROOT_PARAMETER params[kCbs + 7] = {};
                 for (u32 i = 0; i < kCbs; i++)
                 {
                     params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
@@ -2114,6 +2131,11 @@ namespace nx::gpu
                 params[kHeights].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
                 params[kHeights].DescriptorTable = { 1, &heights };
                 params[kHeights].ShaderVisibility = D3D12_SHADER_VISIBILITY_DOMAIN;
+                // Each part of the view's lights (t13), where there are many: a table of one of its own, bound with the view.
+                const D3D12_DESCRIPTOR_RANGE clusters = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 13, 0, 0 };
+                params[kClusters].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                params[kClusters].DescriptorTable = { 1, &clusters };
+                params[kClusters].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
                 D3D12_STATIC_SAMPLER_DESC heightSampler = {};
                 heightSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
                 heightSampler.AddressU = heightSampler.AddressV = heightSampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
@@ -2974,7 +2996,7 @@ namespace nx::gpu
                 m_cmd->SetDescriptorHeaps(2, heaps);
                 m_cmd->SetGraphicsRootSignature(m_root);
                 m_boundPipeline = nullptr;
-                m_srvDirty = m_samplerDirty = m_cbDirty = m_outDirty = m_viewportDirty = true;
+                m_srvDirty = m_samplerDirty = m_cbDirty = m_outDirty = m_viewportDirty = m_clustersDirty = true;
                 m_boundTopology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
                 m_boundStencilRef = kNone;
                 m_rayRootDirty = true;
@@ -3201,6 +3223,10 @@ namespace nx::gpu
                         transition(*b.image, b.depth ? kDepthRead : kRead);
                     }
                 }
+                if (m_clusters.image)
+                {
+                    transition(*m_clusters.image, kRead);
+                }
                 prepareTargets();
                 // The pipeline object.
                 m_state.targets = static_cast<u8>(m_out.count);
@@ -3267,6 +3293,17 @@ namespace nx::gpu
                     }
                     m_cmd->SetGraphicsRootDescriptorTable(kCbs, m_ring.gpu(at));
                     m_srvDirty = false;
+                }
+                if (m_clustersDirty)
+                {
+                    if (m_ringUsed + 1 > kRingDescriptors)
+                    {
+                        return false;
+                    }
+                    const u32 at = m_frame * kRingDescriptors + m_ringUsed++;
+                    m_device->CopyDescriptorsSimple(1, m_ring.cpu(at), m_clusters.handle.ptr ? m_clusters.handle : m_srvHeap.cpu(m_nothing[0]), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                    m_cmd->SetGraphicsRootDescriptorTable(kClusters, m_ring.gpu(at));
+                    m_clustersDirty = false;
                 }
                 if (m_samplerDirty)
                 {
@@ -3520,9 +3557,10 @@ namespace nx::gpu
                 m_cbDirty = true;
                 if (mode == Mode::Shadow)
                 {
-                    const float size = static_cast<float>(m_shadowTile < 0 ? kShadowSize : kShadowSize / 2);
-                    const float x = m_shadowTile < 0 ? 0.0f : static_cast<float>((m_shadowTile % 2) * (kShadowSize / 2));
-                    const float y = m_shadowTile < 0 ? 0.0f : static_cast<float>((m_shadowTile / 2) * (kShadowSize / 2));
+                    const int split = m_shadowTile < 0 ? 1 : m_shadowSplit;
+                    const float size = static_cast<float>(kShadowSize / split);
+                    const float x = static_cast<float>((m_shadowTile < 0 ? 0 : m_shadowTile % split) * (kShadowSize / split));
+                    const float y = static_cast<float>((m_shadowTile < 0 ? 0 : m_shadowTile / split) * (kShadowSize / split));
                     setViewport(x, y, size, size);
                     setFullScissor(kShadowSize, kShadowSize);
                 }
@@ -3862,6 +3900,7 @@ namespace nx::gpu
             Image m_shadowMap;
             u32 m_shadowDsv[kShadowLayers] = {};
             u32 m_shadowSrv = kNone;
+            int m_shadowSplit = 2;                    // tiles across a layer: 2 for a light all round's, 4 for more lights'
             int m_shadowTile = -1;
             bool m_shadowing = false;
             Out m_shadowWas;
@@ -3904,6 +3943,8 @@ namespace nx::gpu
             // Rays.
             bool m_rays = false;
             bool m_rayRootDirty = true;
+            Bound m_clusters;                         // each part of the view's lights, on 13
+            bool m_clustersDirty = true;
             ID3D12Device5* m_device5 = nullptr;
             ID3D12GraphicsCommandList4* m_list4 = nullptr;
             std::vector<Blas> m_blas;

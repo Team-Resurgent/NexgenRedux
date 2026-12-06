@@ -698,6 +698,15 @@ namespace nx
         void setLines(bool lines) { m_lines = lines; }
         bool lines() const { return m_lines; }
         void setShadows(float strength, float distance) { m_shadowStrength = strength; m_shadowDistance = distance; }
+        // Many lights: up to gpu::kLights in a view, each pixel lit by those that reach its part of it, where the GPU
+        // can; else the nearest few, each thing by its strongest. More lights' shadows: how many more lights cast them,
+        // in tiles, where the GPU has them.
+        void setManyLights(bool on) { m_manyLights = on; }
+        bool manyLights() const { return m_manyLights; }
+        void setMoreShadows(u32 lights) { m_moreShadows = lights > gpu::kShadowTiles ? gpu::kShadowTiles : lights; }
+        u32 moreShadows() const { return m_moreShadows; }
+        // The last view drawn: its lights, the parts of it they reach, their shadows' tiles.
+        const gpu::View& lastView() const { return m_lastView; }
         void setFar(float distance) { m_far = distance < 1 ? 1 : distance; }
         void setGravity(const Vec3& gravity) { m_gravity = gravity; }
         Vec3 gravity() const { return m_gravity; }
@@ -1424,6 +1433,11 @@ namespace nx
     public:
         bool m_showShapes = false;      // colliders drawn as lines: grey walls, green bodies, blue walkers, orange ragdolls, yellow areas
         bool m_showNavigation = false;  // where things can walk, from navigate
+        bool m_manyLights = false;
+        u32 m_moreShadows = 0;
+        gpu::Texture m_clusterMap;      // which lights reach each part of the view, made again each frame
+        GrowArray<u8, MemTag::General> m_clusterBytes;
+        void buildClusters(gpu::View& view);
         float m_doppler = 0;      // how much sounds in space bend with how fast they come and go; 1 as they would
     private:
         float m_exposureSpeed = 2;

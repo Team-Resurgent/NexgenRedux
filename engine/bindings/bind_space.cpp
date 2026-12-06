@@ -1254,6 +1254,10 @@ namespace nx
             }
         }
         void spaceSetShowShapes(bool v) { space().m_showShapes = v; }
+        bool spaceManyLights() { return space().manyLights(); }
+        void spaceSetManyLights(bool v) { space().setManyLights(v); }
+        u32 spaceMoreShadows() { return space().moreShadows(); }
+        void spaceSetMoreShadows(u32 v) { space().setMoreShadows(v); }
         bool spaceShowNavigation() { return space().m_showNavigation; }
         void spaceSetShowNavigation(bool v) { space().m_showNavigation = v; }
         void spaceSetDoppler(float v) { space().m_doppler = clampFloat(v, 0, 4); }
@@ -1567,6 +1571,10 @@ namespace nx
         b.function("void focus(float distance, float depth = 1, float blur = 10, float falloff = 6, float bokeh = 1)", NX_FN(spaceFocus), "Depth of field: sharp at so many metres and depth either side, blurred further from it, most so falloff metres on, by blur pixels across (at 720 high); the brightest spread into round bokeh, by bokeh. A distance of 0 for none. Where `depthEffects`.");
         b.function("void skinScatter(float strength = 1, float width = 0.004f)", NX_FN(spaceSkinScatter), "Light spread under skin: on what is lit as skin, its light blurred a little across it, red furthest, as far as width metres on the skin, so its shadows' edges glow and it looks soft rather than painted. Strength 0 to 1, 0 for none. Where `depthEffects`; not into pictures.");
         b.function("void autoExposure(float brightness = 0.4, float range = 2.5, float speed = 2)", NX_FN(spaceExposure), "Makes the view brighter or darker, gradually, toward an average brightness (0 to 1), by as much as range times either way, as eyes adjust going in and out of the dark. 0 for none. Where `depthEffects`.");
+        b.function("bool get_manyLights() property", NX_FN(spaceManyLights), "Whether a view may have many lights.");
+        b.function("void set_manyLights(bool) property", NX_FN(spaceSetManyLights), "Many lights: up to 128 in a view, each part of the picture lit by as many as 32 of those that reach it, where the GPU can (Direct3D 11 and 12, Vulkan, Metal, OpenGL). Off at first, and elsewhere: the 16 nearest, each thing lit by its 8 strongest.");
+        b.function("uint get_moreShadows() property", NX_FN(spaceMoreShadows), "How many more lights cast shadows.");
+        b.function("void set_moreShadows(uint) property", NX_FN(spaceSetMoreShadows), "More lights' shadows: besides the nearest spotlight and light all round that cast them, as many more of the nearest lights that cast shadows (Entity::light's shadows), each in tiles of a map of their own: a spotlight takes 1, a light all round 6, of 16. 0 at first; where the GPU has them, as manyLights.");
         b.function("bool get_showShapes() property", NX_FN(spaceShowShapes), "Whether colliders are drawn.");
         b.function("void debugLine(const Vec3 &in from, const Vec3 &in to, const Color &in color = White)", NX_FN(spaceDebugLine), "A line in space, drawn by Space::draw until the script asks for others in a later update: ask for them each update, as things move. For seeing what a script does: where it aims, what it sees. Up to 20000 lines.");
         b.function("void debugRay(const Vec3 &in from, const Vec3 &in way, const Color &in color = White)", NX_FN(spaceDebugRay), "An arrow from a place along a direction, as long as it is.");

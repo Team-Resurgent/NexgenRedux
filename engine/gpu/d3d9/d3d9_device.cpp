@@ -127,8 +127,9 @@ namespace nx::gpu
             float lightAim[4][4];    // c74 to c77: a spotlight's way, and its outer cosine
             float tessellation[4], tessMore[4];   // c78 and c79: how it is cut, where the tessellator cuts it
         };
-        // The view is c0 to c51; its lights' aims and its sky go with each object's, from c73.
-        static_assert(sizeof(ViewUniforms) == 123 * 16, "the view is c0 to c51, then what only other GPUs read");
+        // The view is c0 to c51: up to its lights, then the first 16 lights' places and colours; their aims and its sky go
+        // with each object's, from c73.
+        static_assert(sizeof(ViewUniforms::viewProjection) + sizeof(ViewUniforms::shadowMatrix) + 12 * 16 == 20 * 16, "the view's lights start at c20");
 
         class D3D9Device final : public Device
         {
@@ -1394,8 +1395,11 @@ namespace nx::gpu
                 }
                 m_device->SetViewport(&viewport);
                 m_device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
-                m_device->SetVertexShaderConstantF(0, reinterpret_cast<const float*>(&m_viewUniforms), 52);
-                m_device->SetPixelShaderConstantF(0, reinterpret_cast<const float*>(&m_viewUniforms), 52);
+                float view[52][4];
+                memcpy(view, &m_viewUniforms, 36 * 16);
+                memcpy(view[36], m_viewUniforms.lightColor, 16 * 16);
+                m_device->SetVertexShaderConstantF(0, view[0], 52);
+                m_device->SetPixelShaderConstantF(0, view[0], 52);
                 if (mode == Mode::Mesh)
                 {
                     m_device->SetVertexDeclaration(m_meshDecl);

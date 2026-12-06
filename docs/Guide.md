@@ -663,6 +663,21 @@ round: it sees six ways, as the faces of a cube, each drawn at half the size of 
 every GPU, the original Xbox's own lights among them. The **Spotlights** showcase has them sweeping a stage, a lantern
 wandering among the dancers with its shadows falling every way, and by day the sun's shadows.
 
+A view takes the 16 lights nearest the camera. For more, set `Space::manyLights`: up to 128 in a view, the view cut into
+parts (16 across, 9 down and 24 deep, thinner nearer), and each pixel lit by as many as 32 of the lights that reach its
+part, rather than each thing by its eight strongest. More lights can cast shadows too: `Space::moreShadows` is how many
+more, besides the nearest spotlight and light all round, each drawn in tiles of a map of their own, a spotlight in one and
+a light all round in six, sixteen tiles in all. Both are off at first, and need Direct3D 11 or 12, Vulkan, Metal or
+OpenGL; elsewhere things are lit as before.
+
+```cpp
+Space::manyLights = true;    // a hundred fireflies, each lighting what it passes
+Space::moreShadows = 6;      // four more spotlights and two lanterns with shadows of their own
+```
+
+The **Many lights** showcase has a hundred little lights drifting over a square of columns and dancers, four spotlights
+sweeping it and two lanterns wandering, all casting shadows; Accept and Alternate turn each off to compare.
+
 `panelLight(color, width, height, range)` makes it a panel of light, so many metres across the entity and up it, shining
 the way it faces: a softbox, a window, a lit sign. What is lit physically sees all of it, softly lit by as much of it as
 it can see and with a highlight as wide as the panel, rather than a pinpoint; its colour is how bright it is a metre

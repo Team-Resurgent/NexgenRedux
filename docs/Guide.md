@@ -1309,6 +1309,12 @@ Space::planetLights(lights.texture, 1.5f);
 Space::planetSharpShore = true;
 ```
 
+`Space::planetVariety = true` varies its land's colours as it is made: grass lusher where it is wet and yellower where
+dry, darker woods in patches on low, gentle land, rock in bands, a narrower beach and a ragged snow line.
+`Space::planetGrain`, from 0 to 1, puts grain over the land, worked out for each pixel in the air's pass: bumps lit by
+the sun and a little colour, in layers a few pixels wide wherever it is seen, so finer nearer, on what faces up and not
+on walls. Both are off at first.
+
 `Space::planetPlace` and `Space::planetTurn` move and turn it. Turn it through its day; and far from the middle, keep
 the camera near 0, 0, 0 and move the planet instead, as `float`s are exact only so far. Near it, nothing nearer the
 camera than about a two-hundredth of its height is drawn, and it is seen to the horizon, so that depth is exact enough.

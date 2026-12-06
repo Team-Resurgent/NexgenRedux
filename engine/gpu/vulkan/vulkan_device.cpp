@@ -20,6 +20,7 @@
 #include "platform/gl_window.h"
 #include "gpu/spirv/shader_compiler.h"
 #include "gpu/mesh_uniforms.h"
+#include "gpu/windows_display.h"
 #include "base/handle.h"
 #include "base/log.h"
 #include "base/memory.h"
@@ -111,6 +112,7 @@ namespace nx::gpu
             VkImageView view = VK_NULL_HANDLE;
             VkFormat format = VK_FORMAT_UNDEFINED;
             u32 width = 0, height = 0;
+            bool drawnOnly = false;   // a swapchain's picture: kept ready to draw into, never read
         };
 
         struct EffectSlot
@@ -1072,7 +1074,7 @@ namespace nx::gpu
                 {
                     spill(m_hdr, &m_hdr, hdr.threshold, hdr.spread, hdr.bloom, area);
                 }
-                const float values[kEffectValues] = { hdr.exposure > 0 ? hdr.exposure : 1 };
+                const float values[kEffectValues] = { hdr.exposure > 0 ? hdr.exposure : 1, m_hdr10 ? m_most : 1, hdr.plain ? 1.0f : 0.0f };
                 pass(m_passModules[static_cast<u32>(Pass::Tonemap)], imagesOf(m_hdr), setValues(values, 0, {}), nullptr, {}, kReplace, area);
             }
 
@@ -1611,14 +1613,30 @@ namespace nx::gpu
                 endScreen();
                 // Copied to the picture that is shown, which converts it to that one's order of colours too.
                 barrier(m_screenImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-                barrier(m_swapImages[m_image], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-                VkImageBlit whole = {};
-                whole.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-                whole.srcOffsets[1] = { static_cast<i32>(m_width), static_cast<i32>(m_height), 1 };
-                whole.dstSubresource = whole.srcSubresource;
-                whole.dstOffsets[1] = whole.srcOffsets[1];
-                vkCmdBlitImage(m_commands, m_screenImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_swapImages[m_image], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &whole, VK_FILTER_NEAREST);
-                barrier(m_swapImages[m_image], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+                if (m_hdr10 && m_image < m_swapViews.size() && copyTargets() && passModules(Pass::Present))
+                {
+                    // Or drawn into it as the HDR display wants it, from a copy.
+                    barrier(m_copy.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                    blit(m_screenImage, m_copy.image, m_width, m_height);
+                    barrier(m_copy.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    Work shown;
+                    shown.image = m_swapImages[m_image];
+                    shown.view = m_swapViews[m_image];
+                    shown.format = m_swapFormat;
+                    shown.width = m_width;
+                    shown.height = m_height;
+                    shown.drawnOnly = true;
+                    barrier(shown.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                    const float values[kEffectValues] = { m_paperWhite, m_most, 0 };
+                    pass(m_passModules[static_cast<u32>(Pass::Present)], imagesOf(m_copy), setValues(values, 0, {}), &shown, {}, kReplace);
+                    barrier(shown.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+                }
+                else
+                {
+                    barrier(m_swapImages[m_image], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                    blit(m_screenImage, m_swapImages[m_image], m_width, m_height);
+                    barrier(m_swapImages[m_image], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+                }
                 vkEndCommandBuffer(m_commands);
                 // Dynamic pictures' new pixels first, then the frame.
                 VkCommandBuffer commands[2] = { f.uploads, m_commands };
@@ -2068,7 +2086,8 @@ namespace nx::gpu
                 }
                 vkDeviceWaitIdle(m_device);
                 Block read;
-                if (!makeBlock(read, static_cast<VkDeviceSize>(m_width) * m_height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT))
+                const size_t size = m_hdr10 ? 8 : 4;   // halves, on an HDR screen
+                if (!makeBlock(read, static_cast<VkDeviceSize>(m_width) * m_height * size, VK_BUFFER_USAGE_TRANSFER_DST_BIT))
                 {
                     return false;
                 }
@@ -2087,7 +2106,14 @@ namespace nx::gpu
                     freeBlock(read);
                     return false;
                 }
-                memcpy(pixels, read.mapped, static_cast<size_t>(m_width) * m_height * 4);
+                if (m_hdr10)
+                {
+                    halvesToRgba8(static_cast<const u16*>(read.mapped), pixels, m_width * m_height * 4);
+                }
+                else
+                {
+                    memcpy(pixels, read.mapped, static_cast<size_t>(m_width) * m_height * 4);
+                }
                 for (size_t i = 0; i < static_cast<size_t>(m_width) * m_height; i++)
                 {
                     pixels[i * 4 + 3] = 255;
@@ -2112,6 +2138,61 @@ namespace nx::gpu
                     m_stale = true;
                 }
             }
+
+            static bool isHdr10(const VkSurfaceFormatKHR& f)
+            {
+                return f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT && (f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || f.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32);
+            }
+
+            // Whether the surface can be sent as HDR10: Vulkan lists it where the display is in HDR.
+            bool surfaceHasHdr10()
+            {
+                if (!m_colorSpaces || m_surface == VK_NULL_HANDLE)
+                {
+                    return false;
+                }
+                u32 count = 0;
+                vkGetPhysicalDeviceSurfaceFormatsKHR(m_gpu, m_surface, &count, nullptr);
+                std::vector<VkSurfaceFormatKHR> formats(count);
+                vkGetPhysicalDeviceSurfaceFormatsKHR(m_gpu, m_surface, &count, formats.data());
+                for (const VkSurfaceFormatKHR& f : formats)
+                {
+                    if (isHdr10(f))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            bool hdrDisplay(float& peak, float& white) override
+            {
+                peak = white = 0;
+#if defined(_WIN32)
+                const WindowsDisplay d = windowsDisplay(m_window);
+                peak = d.peak;
+                white = d.white;
+                return d.hdr && surfaceHasHdr10();
+#else
+                return surfaceHasHdr10();
+#endif
+            }
+
+            bool setHdrOutput(bool on, float white, float peak) override
+            {
+                if (on && !surfaceHasHdr10())
+                {
+                    return false;
+                }
+                m_stale = m_stale || on != m_hdr10Wanted;
+                m_hdr10Wanted = on;
+                m_paperWhite = white > 0 ? white : 200;
+                m_peak = peak > m_paperWhite ? peak : m_paperWhite;
+                m_most = hdrMost(m_paperWhite, m_peak);
+                return true;
+            }
+
+            bool hdrOutput() const override { return m_hdr10Wanted; }
 
         private:
             // --- Starting ---
@@ -2138,6 +2219,12 @@ namespace nx::gpu
                 {
                     extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
                 }
+                // Colours other than sRGB's for the screen: HDR10.
+                m_colorSpaces = hasInstanceExtension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+                if (m_colorSpaces)
+                {
+                    extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+                }
                 VkInstanceCreateInfo info = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
                 info.pApplicationInfo = &app;
                 info.enabledExtensionCount = static_cast<u32>(extensions.size());
@@ -2160,6 +2247,22 @@ namespace nx::gpu
                     NX_INFO("vulkan: checked by Khronos' validation");
                 }
                 return true;
+            }
+
+            static bool hasInstanceExtension(const char* name)
+            {
+                u32 count = 0;
+                vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+                std::vector<VkExtensionProperties> all(count);
+                vkEnumerateInstanceExtensionProperties(nullptr, &count, all.data());
+                for (const VkExtensionProperties& e : all)
+                {
+                    if (strcmp(e.extensionName, name) == 0)
+                    {
+                        return true;
+                    }
+                }
+                return false;
             }
 
             static bool hasLayer(const char* name)
@@ -2504,6 +2607,19 @@ namespace nx::gpu
                         break;
                     }
                 }
+                // HDR10, where it is wanted and the surface has it.
+                m_hdr10 = false;
+                for (const VkSurfaceFormatKHR& f : formats)
+                {
+                    if (m_hdr10Wanted && isHdr10(f))
+                    {
+                        format = f;
+                        m_hdr10 = true;
+                        break;
+                    }
+                }
+                m_screenFormat = m_hdr10 ? kBrightFormat : kScreenFormat;
+                m_colorFormat = m_screenFormat;
                 // Waiting for the display, unless asked not to: then as soon as it's ready, where it can be.
                 VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
                 if (!m_wait)
@@ -2562,13 +2678,18 @@ namespace nx::gpu
                 }
                 m_depthView = view(m_depthImage, m_depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 1);
                 VkImageCreateInfo screen = depth;
-                screen.format = kScreenFormat;
+                screen.format = m_screenFormat;
                 screen.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
                 if (vkCreateImage(m_device, &screen, nullptr, &m_screenImage) != VK_SUCCESS || !bindImage(m_screenImage, m_screenMemory))
                 {
                     return false;
                 }
-                m_screenView = view(m_screenImage, kScreenFormat, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+                m_screenView = view(m_screenImage, m_screenFormat, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+                // Drawn into as the HDR display wants it.
+                for (u32 i = 0; m_hdr10 && i < count; i++)
+                {
+                    m_swapViews.push_back(view(m_swapImages[i], m_swapFormat, VK_IMAGE_ASPECT_COLOR_BIT, 1));
+                }
                 return true;
             }
 
@@ -2580,6 +2701,11 @@ namespace nx::gpu
                     vkDestroySemaphore(m_device, s, nullptr);
                 }
                 m_drawn.clear();
+                for (VkImageView v : m_swapViews)
+                {
+                    vkDestroyImageView(m_device, v, nullptr);
+                }
+                m_swapViews.clear();
                 m_swapImages.clear();
                 vkDestroyImageView(m_device, m_screenView, nullptr);
                 vkDestroyImage(m_device, m_screenImage, nullptr);
@@ -3479,7 +3605,7 @@ namespace nx::gpu
             {
                 m_colorImage = m_hdrOn ? m_hdr.image : m_screenImage;
                 m_colorView = m_hdrOn ? m_hdr.view : m_screenView;
-                m_colorFormat = m_hdrOn ? kBrightFormat : kScreenFormat;
+                m_colorFormat = m_hdrOn ? kBrightFormat : m_screenFormat;
                 m_drawDepthView = m_depthView;
             }
 
@@ -4499,7 +4625,7 @@ namespace nx::gpu
             }
 
             // OpenGL's passes over the screen, compiled when first wanted.
-            enum class Pass : u8 { Blur, Tonemap, Grade, Copy, Occlusion, Occlude, Reflect, Focus, Meter, Expose, Scatter, Count };
+            enum class Pass : u8 { Blur, Tonemap, Grade, Copy, Occlusion, Occlude, Reflect, Focus, Meter, Expose, Scatter, Present, Count };
             static constexpr u32 kPasses = static_cast<u32>(Pass::Count);
 
             bool passModules(Pass which)
@@ -4525,6 +4651,7 @@ namespace nx::gpu
                 case Pass::Tonemap: fragment[1] = kTonemapFragment; break;
                 case Pass::Grade: fragment[1] = kGradeFragment; break;
                 case Pass::Copy: fragment[1] = kCopyFragment; break;
+                case Pass::Present: fragment[1] = kPresentFragment; break;
                 default:
                     main = std::string("\nvoid main() { result = ") + kEntries[p - static_cast<u32>(Pass::Occlusion)] + "(at); }\n";
                     fragment[1] = kEffectGlslWords;
@@ -4562,7 +4689,7 @@ namespace nx::gpu
                     return;
                 }
                 endScreen();
-                if (to)
+                if (to && !to->drawnOnly)
                 {
                     barrier(to->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                 }
@@ -4595,7 +4722,7 @@ namespace nx::gpu
                 vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_spaceLayout, 0, 1, &set, kBlocks, offsets);
                 vkCmdDraw(m_commands, 3, 1, 0, 0);
                 endRendering();
-                if (to)
+                if (to && !to->drawnOnly)
                 {
                     barrier(to->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 }
@@ -4851,7 +4978,7 @@ namespace nx::gpu
                     return m_copyFine;
                 }
                 m_copyTried = true;
-                m_copyFine = passModules(Pass::Blur) && makeWork(m_copy, kScreenFormat, m_width, m_height);
+                m_copyFine = passModules(Pass::Blur) && makeWork(m_copy, m_screenFormat, m_width, m_height);
                 u32 width = m_width, height = m_height;
                 for (Work& b : m_blurs)
                 {
@@ -4976,6 +5103,11 @@ namespace nx::gpu
 
             VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
             VkFormat m_swapFormat = VK_FORMAT_B8G8R8A8_UNORM;
+            std::vector<VkImageView> m_swapViews;   // on an HDR screen, drawn into
+            bool m_colorSpaces = false;             // VK_EXT_swapchain_colorspace
+            bool m_hdr10 = false, m_hdr10Wanted = false;   // the screen sent as HDR10: as it is, and from the next swapchain
+            float m_paperWhite = 200, m_peak = 1000, m_most = 1;
+            VkFormat m_screenFormat = kScreenFormat;
             std::vector<VkImage> m_swapImages;
             std::vector<VkSemaphore> m_drawn;   // a picture drawn, to be shown: one each
             // What is drawn into, the screen's size: copied to the swapchain's at the end of each frame, read back by

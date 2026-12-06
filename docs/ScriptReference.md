@@ -2181,6 +2181,13 @@ The window, on a computer: full-screen or not, its size, title and pointer, and 
 | `void Window::set_vsync(bool) property` | Waits for the refresh, smooth and without tearing, or doesn't, for as many frames as it can make. Consoles always wait. |
 | `Antialias Window::get_antialias() property` | How the edges of things in space are smoothed. Off at first: a game that lets the player choose keeps the choice itself. |
 | `void Window::set_antialias(Antialias) property` | How the edges of things in space are smoothed, for every view. Text and the interface stay sharp. |
+| `bool Window::get_canHdr10() property` | Whether the display the window is on is in HDR now (Windows' "Use HDR", or a Mac's display that shows more than white): a game offers `hdr10` where it is. |
+| `bool Window::get_hdr10() property` | Whether the screen is sent as HDR10. Off at first: a game that lets the player choose keeps the choice itself. |
+| `void Window::set_hdr10(bool) property` | Sends the screen as HDR10, from the next frame, so a space with `Space::hdr` shows what is brighter than white brighter, up to `peakBrightness`; the interface and the rest are as bright as `paperWhite`. With Direct3D 11 and 12 and Vulkan, and Metal on macOS (as its extended range); elsewhere it stays off. |
+| `float Window::get_paperWhite() property` | How bright white is shown with `hdr10`, in nits: the system's own for things that aren't HDR at first, or 200. |
+| `void Window::set_paperWhite(float) property` | Makes white so bright, 80 to 10000 nits, for a player's slider; 0 for the system's again. |
+| `float Window::get_peakBrightness() property` | The brightest anything is shown with `hdr10`, in nits: what the display says it reaches at first, or 1000. |
+| `void Window::set_peakBrightness(float) property` | Makes the brightest so bright, 80 to 10000 nits, for a player's slider; 0 for the display's again. |
 | `Pointer Window::get_pointer() property` | How the pointer looks. |
 | `void Window::set_pointer(Pointer) property` | Changes how it looks over the window, until changed again: a hand over a button, a bar over a field. |
 | `bool Window::get_focused() property` | Whether it is the window being used: false while the player is in another, which is a time to pause. |

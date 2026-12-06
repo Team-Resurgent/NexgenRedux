@@ -55,16 +55,34 @@ float4 gradePs(float2 at : TEXCOORD0) : SV_Target
 }
 
 // Light brighter than white brought back for the screen: made brighter or darker, then as it was below a knee, and
-// above it rolling off towards white, never quite reaching it.
+// above it rolling off towards the most the screen shows (white, or brighter on an HDR screen), never quite reaching
+// it. Plain, only cut off at white.
 float4 tonemapPs(float2 at : TEXCOORD0) : SV_Target
 {
     float4 source = image.SampleLevel(imageSampler, float2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5), 0);
     float3 color = source.rgb * values[0].x;
     const float knee = 0.6;
+    float most = max(values[0].y, 1.0);
     float3 over = max(color - knee, 0.0);
-    color = min(color, knee) + (1.0 - knee) * (1.0 - exp(-over / (1.0 - knee)));
+    color = values[0].z > 0.5 ? min(color, 1.0) : min(color, knee) + (most - knee) * (1.0 - exp(-over / (most - knee)));
     // Skin marked to scatter stays marked.
     return float4(color, abs(source.a - 0.5) < 0.04 ? 0.5 : 1.0);
+}
+
+// The screen as an HDR display wants it: values[0] x is white in nits, y the most, z 0 for HDR10 (in BT.2020's
+// colours, by the curve of ST 2084) or 1 for light in sRGB's colours as it is, 1 white (macOS's extended range).
+float4 presentPs(float2 at : TEXCOORD0) : SV_Target
+{
+    float3 color = clamp(image.SampleLevel(imageSampler, float2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5), 0).rgb, 0.0, values[0].y);
+    float3 light = color <= 0.04045 ? color / 12.92 : pow(abs((color + 0.055) / 1.055), 2.4);
+    if (values[0].z > 0.5)
+    {
+        return float4(light, 1.0);
+    }
+    float3 wide = float3(dot(float3(0.6274040, 0.3292820, 0.0433136), light), dot(float3(0.0690970, 0.9195400, 0.0113612), light),
+                         dot(float3(0.0163916, 0.0880132, 0.8955950), light));
+    float3 y = pow(saturate(wide * (values[0].x / 10000.0)), 0.1593017578125);
+    return float4(pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375), 1.0);
 }
 
 // --- Effects of a view in space, from how far away each pixel is. ---

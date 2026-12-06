@@ -1392,6 +1392,21 @@ highlights stay coloured, and bright things spill light. Looks that read depth c
 Windows, Linux and macOS (`Space::floatPictures`); elsewhere it is drawn as before. In the **Bright Light** showcase,
 Alternate shows the same the old way.
 
+```cpp
+if (Window::canHdr10)                 // the display is in HDR: Windows' "Use HDR", or a Mac's that shows more than white
+    Window::hdr10 = true;             // the screen sent as HDR10; off at first, and the player's choice to keep
+Window::paperWhite = 250;             // nits: how bright white is, the interface's too; 0 for the system's own
+Window::peakBrightness = 1000;        // nits: the brightest anything is; 0 for what the display says it reaches
+```
+
+On a display in HDR, `Window::hdr10` sends the screen as HDR10, so what a space with `hdr` keeps brighter than white is
+shown brighter than white: it rolls off towards the display's brightest instead of towards white. The interface, text
+and spaces without `hdr` are as bright as `paperWhite`, cut off at white as on any other screen, so a menu doesn't
+dazzle. It is shown from the next frame, and a game that lets the player choose keeps the choice itself, with
+`Save::set`, with sliders for the two brightnesses if it likes. With Direct3D 11 and 12 and Vulkan; with Metal, as
+macOS's extended range, where white is the system's own and the brightest counted from it as 200 nits. A capture is as
+it would be without, white and brighter white. In the **Bright Light** showcase, Fire turns it on and off.
+
 ### Ray tracing
 
 ```cpp
@@ -2371,6 +2386,7 @@ Window::title = "Level 3";
 Window::resize(1600, 900);                 // its inside, in pixels, while it isn't full-screen
 Window::vsync = false;                     // as many frames as it can make; consoles always wait for the refresh
 Window::antialias = AntialiasTaa;          // smooth edges in space: AntialiasFxaa, AntialiasMsaa, AntialiasTaa, or AntialiasOff
+Window::hdr10 = Window::canHdr10;          // brighter than white on a display in HDR (see Light brighter than white)
 Window::pointer = PointerHand;             // over a button; PointerText over a field, PointerCrosshair to aim
 Window::pointerPicture(Assets::pixels("asset:sword.png"), 2, 2);   // a picture as the pointer, pointing from 2, 2
 if (!Window::focused) pause();             // the player is in another window

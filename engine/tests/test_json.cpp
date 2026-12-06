@@ -653,6 +653,16 @@ NX_TEST(scriptsAskTheWindowAndSystem)
                 Window::vsync = false;
                 check(!Window::vsync);
                 Window::vsync = true;
+                // HDR10: nothing to send it on here, so it stays off; how bright is kept, within reason.
+                check(!Window::canHdr10 && Window::paperWhite == 200 && Window::peakBrightness == 1000);
+                Window::hdr10 = true;
+                check(!Window::hdr10);
+                Window::paperWhite = 300;
+                Window::peakBrightness = 20000;
+                check(Window::paperWhite == 300 && Window::peakBrightness == 10000);
+                Window::paperWhite = 0;
+                Window::peakBrightness = 0;
+                check(Window::paperWhite == 200 && Window::peakBrightness == 1000);
                 Window::pointer = PointerHand;
                 check(Window::pointer == PointerHand && Window::focused);
                 check(!Window::message("Hello", "there") && !Window::ask("Well?", "Yes or no"));

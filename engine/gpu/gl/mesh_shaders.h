@@ -1431,10 +1431,38 @@ void main()
     vec4 source = texture(image, at * 0.5 + 0.5);
     vec3 color = source.rgb * values[0].x;
     const float knee = 0.6;
+    float most = max(values[0].y, 1.0);
     vec3 over = max(color - knee, 0.0);
-    color = min(color, vec3(knee)) + (1.0 - knee) * (1.0 - exp(-over / (1.0 - knee)));
+    color = values[0].z > 0.5 ? min(color, vec3(1.0)) : min(color, vec3(knee)) + (most - knee) * (1.0 - exp(-over / (most - knee)));
     // Skin marked to scatter stays marked.
     result = vec4(color, abs(source.a - 0.5) < 0.04 ? 0.5 : 1.0);
+}
+)";
+
+    // The screen as an HDR display wants it, as presentPs in post.hlsl.
+    inline const char kPresentFragment[] = R"(
+uniform sampler2D image;
+layout(location = 0) out vec4 result;
+in vec2 at;
+layout(std140) uniform EffectValues
+{
+    vec4 values[8];
+    vec4 effectArea;
+    vec4 effectInfo;
+};
+void main()
+{
+    vec3 color = clamp(texture(image, at * 0.5 + 0.5).rgb, 0.0, values[0].y);
+    vec3 light = mix(pow((color + 0.055) / 1.055, vec3(2.4)), color / 12.92, lessThanEqual(color, vec3(0.04045)));
+    if (values[0].z > 0.5)
+    {
+        result = vec4(light, 1.0);
+        return;
+    }
+    vec3 wide = vec3(dot(vec3(0.6274040, 0.3292820, 0.0433136), light), dot(vec3(0.0690970, 0.9195400, 0.0113612), light),
+                     dot(vec3(0.0163916, 0.0880132, 0.8955950), light));
+    vec3 y = pow(clamp(wide * (values[0].x / 10000.0), 0.0, 1.0), vec3(0.1593017578125));
+    result = vec4(pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), vec3(78.84375)), 1.0);
 }
 )";
 

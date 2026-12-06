@@ -192,7 +192,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
         enum class Program : u8 { Mesh, MeshCopies, Shadow, ShadowCopies, Sky, Field, Count };
         constexpr u32 kPrograms = static_cast<u32>(Program::Count);
-        enum class Pass : u8 { Blur, Tonemap, Grade, Copy, Occlusion, Occlude, Reflect, Focus, Meter, Expose, Scatter, Count };
+        enum class Pass : u8 { Blur, Tonemap, Grade, Copy, Occlusion, Occlude, Reflect, Focus, Meter, Expose, Scatter, Present, Count };
         constexpr u32 kPasses = static_cast<u32>(Pass::Count);
 
         // What a pipeline reads of each vertex.
@@ -981,7 +981,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     {
                         spill(m_hdr, &m_hdr, hdr.threshold, hdr.spread, hdr.bloom, area);
                     }
-                    const float values[kEffectValues] = { hdr.exposure > 0 ? hdr.exposure : 1 };
+                    const float values[kEffectValues] = { hdr.exposure > 0 ? hdr.exposure : 1, m_hdr10 ? m_most : 1, hdr.plain ? 1.0f : 0.0f };
                     pass(m_passes[static_cast<u32>(Pass::Tonemap)], imagesOf(m_hdr), setValues(values, 0, {}), nullptr, {}, kReplace, area);
                 }
             }
@@ -1253,7 +1253,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 }
                 @autoreleasepool
                 {
-                    if (w != m_width || h != m_height || m_screen == nil)
+                    if (w != m_width || h != m_height || m_screen == nil || m_hdr10 != m_hdr10Wanted)
                     {
                         if (m_lastCommands)
                         {
@@ -1401,10 +1401,26 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     {
                         id<MTLTexture> shown = [drawable texture];
                         const NSUInteger w = [shown width] < m_width ? [shown width] : m_width, h = [shown height] < m_height ? [shown height] : m_height;
-                        id<MTLBlitCommandEncoder> blit = [m_commands blitCommandEncoder];
-                        [blit copyFromTexture:m_screen sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1)
-                                    toTexture:shown destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-                        [blit endEncoding];
+                        if (m_hdr10 && [shown pixelFormat] == kBrightFormat && passShaders(Pass::Present))
+                        {
+                            // As light, 1 for white, up to the most the display shows.
+                            Work into;
+                            into.texture = shown;
+                            into.format = kBrightFormat;
+                            into.width = static_cast<u32>([shown width]);
+                            into.height = static_cast<u32>([shown height]);
+                            Images images = defaults();
+                            images.set(4, m_screen, sampler(Filter::Nearest, Wrap::Clamp, 0, false));
+                            const float values[kEffectValues] = { m_paperWhite, m_most, 1 };
+                            pass(m_passes[static_cast<u32>(Pass::Present)], images, setValues(values, 0, {}), &into, {}, kReplace);
+                        }
+                        else
+                        {
+                            id<MTLBlitCommandEncoder> blit = [m_commands blitCommandEncoder];
+                            [blit copyFromTexture:m_screen sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1)
+                                        toTexture:shown destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                            [blit endEncoding];
+                        }
                         [m_commands presentDrawable:drawable];
                     }
                     dispatch_semaphore_t inflight = m_inflight;
@@ -1795,7 +1811,8 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 }
                 @autoreleasepool
                 {
-                    const size_t size = static_cast<size_t>(m_width) * m_height * 4;
+                    const size_t pixel = m_hdr10 ? 8 : 4;   // halves, on a display with more than white
+                    const size_t size = static_cast<size_t>(m_width) * m_height * pixel;
                     id<MTLBuffer> read = [m_device newBufferWithLength:size options:MTLResourceStorageModeShared];
                     if (read == nil)
                     {
@@ -1804,12 +1821,20 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     id<MTLCommandBuffer> once = [m_queue commandBuffer];
                     id<MTLBlitCommandEncoder> blit = [once blitCommandEncoder];
                     [blit copyFromTexture:m_screen sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(m_width, m_height, 1)
-                                 toBuffer:read destinationOffset:0 destinationBytesPerRow:m_width * 4 destinationBytesPerImage:size];
+                                 toBuffer:read destinationOffset:0 destinationBytesPerRow:m_width * pixel destinationBytesPerImage:size];
                     [blit endEncoding];
                     [once commit];
                     [once waitUntilCompleted];
                     const u8* from = static_cast<const u8*>([read contents]);
-                    for (size_t i = 0; i < static_cast<size_t>(m_width) * m_height; i++)
+                    if (m_hdr10)
+                    {
+                        halvesToRgba8(static_cast<const u16*>([read contents]), pixels, m_width * m_height * 4);
+                        for (size_t i = 0; i < static_cast<size_t>(m_width) * m_height; i++)
+                        {
+                            pixels[i * 4 + 3] = 255;
+                        }
+                    }
+                    for (size_t i = 0; !m_hdr10 && i < static_cast<size_t>(m_width) * m_height; i++)
                     {
                         pixels[i * 4 + 0] = from[i * 4 + 2];   // b, g, r, a to r, g, b, a
                         pixels[i * 4 + 1] = from[i * 4 + 1];
@@ -1833,6 +1858,37 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             {
                 m_layer.displaySyncEnabled = wait && !m_window->hidden ? YES : NO;
             }
+
+            // A display with more than white (EDR): how many times white it can show. Its nits aren't said: white is
+            // counted as 200, the brightest as so many times that.
+            float headroom() const
+            {
+                NSScreen* screen = [[m_view window] screen] ? [[m_view window] screen] : [NSScreen mainScreen];
+                return screen ? static_cast<float>([screen maximumPotentialExtendedDynamicRangeColorComponentValue]) : 1.0f;
+            }
+
+            bool hdrDisplay(float& peak, float& white) override
+            {
+                const float times = headroom();
+                white = 200;
+                peak = times * white;
+                return times > 1.0f;
+            }
+
+            bool setHdrOutput(bool on, float white, float peak) override
+            {
+                if (on && headroom() <= 1.0f)
+                {
+                    return false;
+                }
+                m_hdr10Wanted = on;
+                m_paperWhite = white > 0 ? white : 200;
+                m_peak = peak > m_paperWhite ? peak : m_paperWhite;
+                m_most = hdrMost(m_paperWhite, m_peak);
+                return true;
+            }
+
+            bool hdrOutput() const override { return m_hdr10Wanted; }
 
         private:
             // --- Starting ---
@@ -1889,7 +1945,17 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 freeWorks();
                 [m_screen release];
                 [m_depth release];
-                m_screen = picture(kScreenFormat, w, h, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+                // On a display with more than white, light as it is, as the layer is then.
+                m_hdr10 = m_hdr10Wanted;
+                m_layer.pixelFormat = m_hdr10 ? kBrightFormat : kScreenFormat;
+                m_layer.wantsExtendedDynamicRangeContent = m_hdr10 ? YES : NO;
+                CGColorSpaceRef linear = m_hdr10 ? CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB) : nullptr;
+                m_layer.colorspace = linear;
+                if (linear)
+                {
+                    CGColorSpaceRelease(linear);
+                }
+                m_screen = picture(screenFormat(), w, h, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
                 m_depth = picture(kDepthFormat, w, h, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
                 m_width = w;
                 m_height = h;
@@ -2286,6 +2352,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 case Pass::Tonemap: fragment[1] = kTonemapFragment; break;
                 case Pass::Grade: fragment[1] = kGradeFragment; break;
                 case Pass::Copy: fragment[1] = kCopyFragment; break;
+                case Pass::Present: fragment[1] = kPresentFragment; break;
                 default:
                     main = std::string("\nvoid main() { result = ") + kEntries[p - static_cast<u32>(Pass::Occlusion)] + "(at); }\n";
                     fragment[1] = kEffectGlslWords;
@@ -2637,7 +2704,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     return m_copyFine;
                 }
                 m_copyTried = true;
-                m_copyFine = passShaders(Pass::Blur) && passShaders(Pass::Copy) && makeWork(m_copy, kScreenFormat, m_width, m_height);
+                m_copyFine = passShaders(Pass::Blur) && passShaders(Pass::Copy) && makeWork(m_copy, screenFormat(), m_width, m_height);
                 u32 width = m_width, height = m_height;
                 for (Work& b : m_blurs)
                 {
@@ -2763,7 +2830,7 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             void drawToScreen()
             {
                 m_color = m_hdrOn ? m_hdr.texture : m_screen;
-                m_colorFormat = m_hdrOn ? kBrightFormat : kScreenFormat;
+                m_colorFormat = m_hdrOn ? kBrightFormat : screenFormat();
                 m_drawDepth = m_depth;
             }
 
@@ -3159,6 +3226,9 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             // What is being drawn into: the screen's, a picture's, the float picture or many samples.
             id<MTLTexture> m_color = nil, m_drawDepth = nil;
             MTLPixelFormat m_colorFormat = kScreenFormat;
+            bool m_hdr10 = false, m_hdr10Wanted = false;   // on a display with more than white, light as it is
+            float m_paperWhite = 200, m_peak = 1000, m_most = 1;
+            MTLPixelFormat screenFormat() const { return m_hdr10 ? kBrightFormat : kScreenFormat; }
             Texture m_drawing;
             u32 m_screenWidth = 0, m_screenHeight = 0;
             u32 m_width = 0, m_height = 0;

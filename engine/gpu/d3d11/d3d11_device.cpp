@@ -7,12 +7,13 @@
 #include "gpu/common.h"
 #include "gpu/effect_source.h"
 #include "gpu/mesh_uniforms.h"
+#include "gpu/windows_display.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
-#include <dxgi1_3.h>
+#include <dxgi1_6.h>
 
 #if defined(NX_UWP)
 #include "gpu/d3d11/uwp_window.h"
@@ -220,6 +221,7 @@ namespace nx::gpu
                 release(m_meterPs);
                 release(m_exposePs);
                 release(m_tonemapPs);
+                release(m_presentPs);
                 release(m_swarmStepPs);
                 release(m_swarmFreshPs);
                 release(m_swarmPs);
@@ -1277,7 +1279,7 @@ namespace nx::gpu
                 }
                 // Brought back for the screen, within the area: what is outside it was copied in, and is as it was.
                 m_colorView = m_hdrWas;
-                const float values[kEffectValues] = { hdr.exposure > 0 ? hdr.exposure : 1 };
+                const float values[kEffectValues] = { hdr.exposure > 0 ? hdr.exposure : 1, m_hdr10 ? m_most : 1, hdr.plain ? 1.0f : 0.0f };
                 setValues(values, 0, all);
                 pass(m_tonemapPs, m_hdr.view, m_colorView, all, m_width, m_height, false, area);
                 m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
@@ -1673,7 +1675,7 @@ namespace nx::gpu
                     return false;
                 }
                 Smooth& m = m_smooths[inPicture ? 1 : 0];
-                const bool bright = !inPicture && m_hdrOn;
+                const bool bright = !inPicture && (m_hdrOn || m_hdr10);
                 const DXGI_FORMAT format = bright ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
                 if (m.color && (m.width != m_width || m.height != m_height || m.samples != samples || m.bright != bright))
                 {
@@ -1713,7 +1715,7 @@ namespace nx::gpu
                 {
                     pass(m_copyPs, picture->view, m.view, {}, width, height, false);
                 }
-                else if (bright)
+                else if (m_hdrOn)
                 {
                     pass(m_copyPs, m_hdr.view, m.view, {}, width, height, false);
                 }
@@ -1731,7 +1733,7 @@ namespace nx::gpu
                 m_context->RSSetViewports(1, &viewport);
                 m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
                 m_smoothing = &m;
-                m_smoothInto = inPicture ? picture->texture : bright ? m_hdr.texture : m_color;
+                m_smoothInto = inPicture ? picture->texture : m_hdrOn ? m_hdr.texture : m_color;
                 return true;
             }
 
@@ -1769,7 +1771,20 @@ namespace nx::gpu
                 ID3D11Texture2D* backBuffer = nullptr;
                 if (SUCCEEDED(m_swapchain->GetBuffer(0, IID_PPV_ARGS(&backBuffer))))
                 {
-                    m_context->CopyResource(backBuffer, m_color);
+                    ID3D11RenderTargetView* shown = nullptr;
+                    if (!m_hdr10)
+                    {
+                        m_context->CopyResource(backBuffer, m_color);
+                    }
+                    else if (copyTargets() && ok(m_device->CreateRenderTargetView(backBuffer, nullptr, &shown), "screen"))
+                    {
+                        // As the HDR display wants it.
+                        m_context->CopyResource(m_copy, m_color);
+                        const float values[kEffectValues] = { m_paperWhite, m_most, 0 };
+                        setValues(values, 0, {});
+                        pass(m_presentPs, m_copyView, shown, {}, m_width, m_height, false);
+                        release(shown);
+                    }
                     release(backBuffer);
                 }
                 const HRESULT shown = m_swapchain->Present(m_wait ? 1 : 0, 0);
@@ -1823,17 +1838,31 @@ namespace nx::gpu
                 {
                     return false;
                 }
+                // On an HDR screen, as it would be without: white and what is brighter, white.
+                ID3D11Texture2D* from = m_color;
+                if (m_hdr10)
+                {
+                    if (!copyTargets() || !workTargets())
+                    {
+                        return false;
+                    }
+                    m_context->CopyResource(m_copy, m_color);
+                    pass(m_copyPs, m_copyView, m_work.target, {}, m_width, m_height, false);
+                    m_context->OMSetRenderTargets(1, &m_colorView, m_depthView);
+                    from = m_work.texture;
+                }
                 D3D11_TEXTURE2D_DESC desc;
-                m_color->GetDesc(&desc);
+                from->GetDesc(&desc);
                 desc.Usage = D3D11_USAGE_STAGING;
                 desc.BindFlags = 0;
                 desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                desc.MiscFlags = 0;
                 ID3D11Texture2D* staging = nullptr;
                 if (!ok(m_device->CreateTexture2D(&desc, nullptr, &staging), "capture texture"))
                 {
                     return false;
                 }
-                m_context->CopyResource(staging, m_color);
+                m_context->CopyResource(staging, from);
                 D3D11_MAPPED_SUBRESOURCE mapped;
                 const bool read = SUCCEEDED(m_context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped));
                 if (read)
@@ -1849,6 +1878,39 @@ namespace nx::gpu
             }
 
             void setWait(bool wait) override { m_wait = wait; }
+
+            bool hdrDisplay(float& peak, float& white) override
+            {
+                peak = white = 0;
+#if defined(NX_UWP)
+                return false;
+#else
+                const WindowsDisplay d = windowsDisplay(m_window);
+                peak = d.peak;
+                white = d.white;
+                return d.hdr;
+#endif
+            }
+
+            bool setHdrOutput(bool on, float white, float peak) override
+            {
+                UINT support = 0;
+                IDXGISwapChain3* three = nullptr;
+                const bool can = m_presentPs && SUCCEEDED(m_swapchain->QueryInterface(IID_PPV_ARGS(&three))) &&
+                                 SUCCEEDED(three->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, &support)) && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT);
+                release(three);
+                if (on && !can)
+                {
+                    return false;
+                }
+                m_hdr10Wanted = on;
+                m_paperWhite = white > 0 ? white : 200;
+                m_peak = peak > m_paperWhite ? peak : m_paperWhite;
+                m_most = hdrMost(m_paperWhite, m_peak);
+                return true;
+            }
+
+            bool hdrOutput() const override { return m_hdr10Wanted; }
 
             Stats stats() const override
             {
@@ -1952,7 +2014,7 @@ namespace nx::gpu
                 desc.Height = m_height;
                 desc.MipLevels = desc.ArraySize = 1;
                 desc.SampleDesc.Count = 1;
-                desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                desc.Format = m_hdr10 ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
                 desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
                 bool fine = ok(m_device->CreateTexture2D(&desc, nullptr, &m_copy), "effect picture") && ok(m_device->CreateShaderResourceView(m_copy, nullptr, &m_copyView), "effect picture");
                 desc.Format = DXGI_FORMAT_R11G11B10_FLOAT;
@@ -2087,7 +2149,8 @@ namespace nx::gpu
                        ok(m_device->CreatePixelShader(scatterPs, sizeof(scatterPs), nullptr, &m_scatterPs), "skin shader") &&
                        ok(m_device->CreatePixelShader(meterPs, sizeof(meterPs), nullptr, &m_meterPs), "exposure shader") &&
                        ok(m_device->CreatePixelShader(exposePs, sizeof(exposePs), nullptr, &m_exposePs), "exposure shader") &&
-                       ok(m_device->CreatePixelShader(tonemapPs, sizeof(tonemapPs), nullptr, &m_tonemapPs), "tone shader");
+                       ok(m_device->CreatePixelShader(tonemapPs, sizeof(tonemapPs), nullptr, &m_tonemapPs), "tone shader") &&
+                       ok(m_device->CreatePixelShader(presentPs, sizeof(presentPs), nullptr, &m_presentPs), "HDR shader");
                 // Particles on the GPU: where they can't be made, there are none, and the CPU's are used.
                 const D3D11_INPUT_ELEMENT_DESC freshLayout[] = {
                     { "TEXCOORD", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
@@ -2288,6 +2351,41 @@ namespace nx::gpu
                 release(m_depth);
             }
 
+            // The swap chain's colours: HDR10's, with how bright the game is, or sRGB's.
+            bool screenColours()
+            {
+                IDXGISwapChain4* four = nullptr;
+                if (FAILED(m_swapchain->QueryInterface(IID_PPV_ARGS(&four))))
+                {
+                    return !m_hdr10;
+                }
+                const bool fine = ok(four->SetColorSpace1(m_hdr10 ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709), "screen colours");
+                if (fine && m_hdr10)
+                {
+                    // BT.2020's primaries and D65's white, in 50000ths; light in nits, the least in 10000ths.
+                    DXGI_HDR_METADATA_HDR10 meta = {};
+                    meta.RedPrimary[0] = 35400;
+                    meta.RedPrimary[1] = 14600;
+                    meta.GreenPrimary[0] = 8500;
+                    meta.GreenPrimary[1] = 39850;
+                    meta.BluePrimary[0] = 6550;
+                    meta.BluePrimary[1] = 2300;
+                    meta.WhitePoint[0] = 15635;
+                    meta.WhitePoint[1] = 16450;
+                    meta.MaxMasteringLuminance = static_cast<UINT>(m_peak);
+                    meta.MinMasteringLuminance = 10;
+                    meta.MaxContentLightLevel = static_cast<UINT16>(m_peak);
+                    meta.MaxFrameAverageLightLevel = static_cast<UINT16>(m_paperWhite);
+                    four->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, sizeof(meta), &meta);
+                }
+                else if (fine)
+                {
+                    four->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_NONE, 0, nullptr);
+                }
+                release(four);
+                return fine;
+            }
+
             void windowSize(u32& width, u32& height)
             {
 #if defined(NX_UWP)
@@ -2309,12 +2407,13 @@ namespace nx::gpu
                 {
                     return false;
                 }
-                if (width == m_width && height == m_height && m_depthView)
+                if (width == m_width && height == m_height && m_depthView && m_hdr10 == m_hdr10Wanted)
                 {
                     return true;
                 }
                 m_context->OMSetRenderTargets(0, nullptr, nullptr);
                 releaseTargets();
+                m_hdr10 = m_hdr10Wanted;
                 m_width = width;
                 m_height = height;
 
@@ -2337,7 +2436,8 @@ namespace nx::gpu
                 read.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
                 read.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
                 read.Texture2D.MipLevels = 1;
-                return ok(m_swapchain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0), "resize") &&
+                desc.Format = m_hdr10 ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+                return ok(m_swapchain->ResizeBuffers(0, width, height, m_hdr10 ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM, 0), "resize") && screenColours() &&
                        ok(m_device->CreateTexture2D(&desc, nullptr, &m_color), "colour target") &&
                        ok(m_device->CreateRenderTargetView(m_color, nullptr, &m_colorView), "colour view") &&
                        ok(m_device->CreateTexture2D(&depth, nullptr, &m_depth), "depth target") &&
@@ -2380,6 +2480,7 @@ namespace nx::gpu
             ID3D11PixelShader* m_meterPs = nullptr;
             ID3D11PixelShader* m_exposePs = nullptr;
             ID3D11PixelShader* m_tonemapPs = nullptr;
+            ID3D11PixelShader* m_presentPs = nullptr;
             // Light brighter than white: the screen as it is drawn meanwhile, and what it was.
             Blur m_hdr = {};
             ID3D11RenderTargetView* m_hdrWas = nullptr;
@@ -2505,7 +2606,9 @@ namespace nx::gpu
             bool m_wait = true;
             bool m_inFrame = false;
             bool m_warp = false;
-            bool m_lost = false;    // removed or reset: Present said so, once
+            bool m_lost = false;
+            bool m_hdr10 = false, m_hdr10Wanted = false;   // the screen sent as HDR10: as it is, and from the next frame
+            float m_paperWhite = 200, m_peak = 1000, m_most = 1;    // removed or reset: Present said so, once
         };
     }
 

@@ -3366,8 +3366,10 @@ float4 effect(float2 uv, float4 color)
         }
         // Skin marked in alpha for the light under it to be spread, on the screen where the GPU sees depth.
         view.skinMarked = m_look.scatter > 0 && !canvas.inTarget() && device.seesDepth();
-        // Light brighter than white, if it is asked for and the GPU can.
-        const bool bright = m_hdr && device.beginHdr();
+        // Light brighter than white, if it is asked for and the GPU can. Without, on an HDR screen, it is cut off at
+        // white as on any other, and not shown as bright as it was reckoned.
+        const bool plain = !m_hdr && !canvas.inTarget() && device.hdrOutput();
+        const bool bright = (m_hdr || plain) && device.beginHdr();
         // Many samples to a pixel, if they are chosen and nothing of this view's look reads its depth.
         const bool readsDepth = view.skinMarked || m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0 || m_planet.airy(device);
         const bool smooth = antialias == Antialias::Msaa && !readsDepth && !m_baking && device.beginSmooth(4);
@@ -3517,7 +3519,10 @@ float4 effect(float2 uv, float4 color)
             {
                 device.endSmooth(view.area);
             }
-            device.endHdr(m_hdrLook, view.area);
+            gpu::Hdr cut;
+            cut.bloom = 0;
+            cut.plain = true;
+            device.endHdr(plain ? cut : m_hdrLook, view.area);
         }
         if (!m_baking && (view.skinMarked || m_look.occlusion > 0 || m_look.reflections > 0 || (m_look.focus > 0 && m_look.focusBlur > 0) || m_look.exposure > 0))
         {

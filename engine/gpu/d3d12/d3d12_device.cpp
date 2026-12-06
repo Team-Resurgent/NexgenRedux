@@ -17,6 +17,7 @@
 #include "gpu/common.h"
 #include "gpu/effect_source.h"
 #include "gpu/mesh_uniforms.h"
+#include "gpu/windows_display.h"
 #include "base/log.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -24,7 +25,7 @@
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
 #include <d3dcompiler.h>
-#include <dxgi1_4.h>
+#include <dxgi1_6.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -776,7 +777,7 @@ namespace nx::gpu
                     }
                     w.texture = {};
                 }
-                setTarget(&m_color, m_rtvHeap.cpu(m_colorRtv), DXGI_FORMAT_R8G8B8A8_UNORM, 1, &m_depth, m_dsvHeap.cpu(m_depthDsv));
+                setTarget(&m_color, m_rtvHeap.cpu(m_colorRtv), screenFormat(), 1, &m_depth, m_dsvHeap.cpu(m_depthDsv));
                 prepareTargets();
                 const float color[4] = { clear.r, clear.g, clear.b, clear.a };
                 m_cmd->ClearRenderTargetView(m_out.rtv[0], color, 0, nullptr);
@@ -878,10 +879,27 @@ namespace nx::gpu
                 Image back;
                 back.resource = m_backBuffers[m_swapchain->GetCurrentBackBufferIndex()];
                 back.state = D3D12_RESOURCE_STATE_PRESENT;
-                transition(m_color, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                transition(back, D3D12_RESOURCE_STATE_COPY_DEST);
-                barriers();
-                m_cmd->CopyResource(back.resource, m_color.resource);
+                if (m_hdr10 && copyTargets())
+                {
+                    // As the HDR display wants it.
+                    copyScreen();
+                    Out shown;
+                    shown.count = 1;
+                    shown.rt[0] = &back;
+                    shown.rtv[0] = m_rtvHeap.cpu(m_backRtv[m_swapchain->GetCurrentBackBufferIndex()]);
+                    shown.formats[0] = DXGI_FORMAT_R10G10B10A2_UNORM;
+                    shown.samples = 1;
+                    const float values[kEffectValues] = { m_paperWhite, m_most, 0 };
+                    setValues(values, 0, {});
+                    pass(shaders12::presentPs, sizeof(shaders12::presentPs), m_copy, shown, {}, false);
+                }
+                else
+                {
+                    transition(m_color, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                    transition(back, D3D12_RESOURCE_STATE_COPY_DEST);
+                    barriers();
+                    m_cmd->CopyResource(back.resource, m_color.resource);
+                }
                 transition(back, D3D12_RESOURCE_STATE_PRESENT);
                 barriers();
                 // Commands that could not be closed are not run: run, they would take the device down.
@@ -1542,7 +1560,7 @@ namespace nx::gpu
                 // Brought back for the screen, within the area: what is outside it was copied in, and is as it was.
                 m_out = m_hdrWas;
                 m_outDirty = true;
-                const float values[kEffectValues] = { hdr.exposure > 0 ? hdr.exposure : 1 };
+                const float values[kEffectValues] = { hdr.exposure > 0 ? hdr.exposure : 1, m_hdr10 ? m_most : 1, hdr.plain ? 1.0f : 0.0f };
                 setValues(values, 0, all);
                 pass(shaders12::tonemapPs, sizeof(shaders12::tonemapPs), m_hdr, screenOut(), all, false, area);
             }
@@ -1681,7 +1699,7 @@ namespace nx::gpu
                     return false;
                 }
                 Smooth& m = m_smooths[inPicture ? 1 : 0];
-                const DXGI_FORMAT format = !inPicture && m_hdrOn ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+                const DXGI_FORMAT format = !inPicture && (m_hdrOn || m_hdr10) ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
                 if (m.color.resource && (m.width != m_width || m.height != m_height || m.samples != samples || m.format != format))
                 {
                     freeSmooth(m, true);
@@ -1947,6 +1965,35 @@ namespace nx::gpu
             }
 
             void setWait(bool wait) override { m_wait = wait; }
+
+            bool hdrDisplay(float& peak, float& white) override
+            {
+                peak = white = 0;
+#if defined(NX_UWP)
+                return false;
+#else
+                const WindowsDisplay d = windowsDisplay(m_window);
+                peak = d.peak;
+                white = d.white;
+                return d.hdr;
+#endif
+            }
+
+            bool setHdrOutput(bool on, float white, float peak) override
+            {
+                UINT support = 0;
+                if (on && (FAILED(m_swapchain->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, &support)) || !(support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)))
+                {
+                    return false;
+                }
+                m_hdr10Wanted = on;
+                m_paperWhite = white > 0 ? white : 200;
+                m_peak = peak > m_paperWhite ? peak : m_paperWhite;
+                m_most = hdrMost(m_paperWhite, m_peak);
+                return true;
+            }
+
+            bool hdrOutput() const override { return m_hdr10Wanted; }
 
             Stats stats() const override
             {
@@ -2295,7 +2342,7 @@ namespace nx::gpu
                 {
                     return false;
                 }
-                if (width == m_width && height == m_height && m_color.resource)
+                if (width == m_width && height == m_height && m_color.resource && m_hdr10 == m_hdr10Wanted)
                 {
                     return true;
                 }
@@ -2306,7 +2353,8 @@ namespace nx::gpu
                 {
                     release(b);
                 }
-                if (!ok(m_swapchain->ResizeBuffers(kFrames, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 0), "resize"))
+                m_hdr10 = m_hdr10Wanted;
+                if (!ok(m_swapchain->ResizeBuffers(kFrames, width, height, m_hdr10 ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM, 0), "resize") || !screenColours())
                 {
                     return false;
                 }
@@ -2316,10 +2364,16 @@ namespace nx::gpu
                     {
                         return false;
                     }
+                    // Drawn into as the HDR display wants it.
+                    m_backRtv[i] = m_backRtv[i] == kNone ? m_rtvHeap.take() : m_backRtv[i];
+                    if (m_hdr10 && m_backRtv[i] != kNone)
+                    {
+                        m_device->CreateRenderTargetView(m_backBuffers[i], nullptr, m_rtvHeap.cpu(m_backRtv[i]));
+                    }
                 }
                 m_width = width;
                 m_height = height;
-                D3D12_RESOURCE_DESC desc = textureDesc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1);
+                D3D12_RESOURCE_DESC desc = textureDesc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, screenFormat(), width, height, 1);
                 desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
                 // Read by effects too.
                 D3D12_RESOURCE_DESC depth = desc;
@@ -2671,7 +2725,15 @@ namespace nx::gpu
                 {
                     for (u32 y = 0; y < height; y++)
                     {
-                        memcpy(pixels + static_cast<size_t>(y) * width * 4, mapped + place.Offset + static_cast<size_t>(y) * place.Footprint.RowPitch, static_cast<size_t>(width) * 4);
+                        const u8* row = mapped + place.Offset + static_cast<size_t>(y) * place.Footprint.RowPitch;
+                        if (desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT)
+                        {
+                            halvesToRgba8(reinterpret_cast<const u16*>(row), pixels + static_cast<size_t>(y) * width * 4, width * 4);
+                        }
+                        else
+                        {
+                            memcpy(pixels + static_cast<size_t>(y) * width * 4, row, static_cast<size_t>(width) * 4);
+                        }
                     }
                     read->Unmap(0, nullptr);
                 }
@@ -3657,6 +3719,44 @@ namespace nx::gpu
                 return o;
             }
 
+            // The screen's: float on an HDR screen.
+            DXGI_FORMAT screenFormat() const { return m_hdr10 ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM; }
+
+            // The swap chain's colours: HDR10's, with how bright the game is, or sRGB's.
+            bool screenColours()
+            {
+                IDXGISwapChain4* four = nullptr;
+                if (FAILED(m_swapchain->QueryInterface(IID_PPV_ARGS(&four))))
+                {
+                    return !m_hdr10;
+                }
+                const bool fine = ok(four->SetColorSpace1(m_hdr10 ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709), "screen colours");
+                if (fine && m_hdr10)
+                {
+                    // BT.2020's primaries and D65's white, in 50000ths; light in nits, the least in 10000ths.
+                    DXGI_HDR_METADATA_HDR10 meta = {};
+                    meta.RedPrimary[0] = 35400;
+                    meta.RedPrimary[1] = 14600;
+                    meta.GreenPrimary[0] = 8500;
+                    meta.GreenPrimary[1] = 39850;
+                    meta.BluePrimary[0] = 6550;
+                    meta.BluePrimary[1] = 2300;
+                    meta.WhitePoint[0] = 15635;
+                    meta.WhitePoint[1] = 16450;
+                    meta.MaxMasteringLuminance = static_cast<UINT>(m_peak);
+                    meta.MinMasteringLuminance = 10;
+                    meta.MaxContentLightLevel = static_cast<UINT16>(m_peak);
+                    meta.MaxFrameAverageLightLevel = static_cast<UINT16>(m_paperWhite);
+                    four->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, sizeof(meta), &meta);
+                }
+                else if (fine)
+                {
+                    four->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_NONE, 0, nullptr);
+                }
+                release(four);
+                return fine;
+            }
+
             // The screen's colour, or while light brighter than white is on, the float picture: without depth, for passes.
             Out screenOut()
             {
@@ -3794,7 +3894,7 @@ namespace nx::gpu
                     return m_copy.image.resource != nullptr;
                 }
                 m_copyTried = true;
-                bool fine = makeTarget(m_copy, DXGI_FORMAT_R8G8B8A8_UNORM, m_width, m_height);
+                bool fine = makeTarget(m_copy, screenFormat(), m_width, m_height);
                 u32 width = m_width, height = m_height;
                 for (Target& b : m_blurs)
                 {
@@ -3939,6 +4039,9 @@ namespace nx::gpu
             Stats m_current, m_last;
             size_t m_bufferBytes = 0, m_textureBytes = 0;
             bool m_wait = true;
+            bool m_hdr10 = false, m_hdr10Wanted = false;   // the screen sent as HDR10: as it is, and from the next frame
+            float m_paperWhite = 200, m_peak = 1000, m_most = 1;
+            u32 m_backRtv[kFrames] = { kNone, kNone };
 
             // Rays.
             bool m_rays = false;

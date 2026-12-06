@@ -207,6 +207,55 @@ namespace nx
         bool g_vsync = true;
         bool windowVsync() { return g_vsync; }
         void windowSetVsync(bool on) { g_vsync = on; services().device->setWait(on); }
+        // HDR10: how bright white and the brightest are, in nits; 0 for the display's own.
+        float g_paperWhite = 0, g_peakBrightness = 0;
+        bool windowCanHdr10()
+        {
+            float peak = 0, white = 0;
+            return services().device && services().device->hdrDisplay(peak, white);
+        }
+        float windowPaperWhite()
+        {
+            float peak = 0, white = 0;
+            if (g_paperWhite <= 0 && services().device)
+            {
+                services().device->hdrDisplay(peak, white);
+            }
+            return g_paperWhite > 0 ? g_paperWhite : white > 0 ? white : 200;
+        }
+        float windowPeakBrightness()
+        {
+            float peak = 0, white = 0;
+            if (g_peakBrightness <= 0 && services().device)
+            {
+                services().device->hdrDisplay(peak, white);
+            }
+            return g_peakBrightness > 0 ? g_peakBrightness : peak > 0 ? peak : 1000;
+        }
+        bool windowHdr10() { return services().device && services().device->hdrOutput(); }
+        void windowSetHdr10(bool on)
+        {
+            if (services().device && !services().device->setHdrOutput(on, windowPaperWhite(), windowPeakBrightness()))
+            {
+                NX_WARN("Window::hdr10: this GPU or screen can't send HDR10");
+            }
+        }
+        void windowSetPaperWhite(float nits)
+        {
+            g_paperWhite = nits > 0 ? (nits < 80 ? 80 : nits > 10000 ? 10000 : nits) : 0;
+            if (windowHdr10())
+            {
+                windowSetHdr10(true);
+            }
+        }
+        void windowSetPeakBrightness(float nits)
+        {
+            g_peakBrightness = nits > 0 ? (nits < 80 ? 80 : nits > 10000 ? 10000 : nits) : 0;
+            if (windowHdr10())
+            {
+                windowSetHdr10(true);
+            }
+        }
         PointerShape g_pointer = PointerShape::Arrow;
         // Enums go to and from scripts as whole ints: a smaller one leaves the rest of the register as it was.
         int windowPointer() { return static_cast<int>(g_pointer); }
@@ -474,6 +523,13 @@ namespace nx
         b.function("void set_vsync(bool) property", NX_FN(windowSetVsync), "Waits for the refresh, smooth and without tearing, or doesn't, for as many frames as it can make. Consoles always wait.");
         b.function("Antialias get_antialias() property", NX_FN(windowAntialias), "How the edges of things in space are smoothed. Off at first: a game that lets the player choose keeps the choice itself.");
         b.function("void set_antialias(Antialias) property", NX_FN(windowSetAntialias), "How the edges of things in space are smoothed, for every view. Text and the interface stay sharp.");
+        b.function("bool get_canHdr10() property", NX_FN(windowCanHdr10), "Whether the display the window is on is in HDR now (Windows' \"Use HDR\", or a Mac's display that shows more than white): a game offers `hdr10` where it is.");
+        b.function("bool get_hdr10() property", NX_FN(windowHdr10), "Whether the screen is sent as HDR10. Off at first: a game that lets the player choose keeps the choice itself.");
+        b.function("void set_hdr10(bool) property", NX_FN(windowSetHdr10), "Sends the screen as HDR10, from the next frame, so a space with `Space::hdr` shows what is brighter than white brighter, up to `peakBrightness`; the interface and the rest are as bright as `paperWhite`. With Direct3D 11 and 12 and Vulkan, and Metal on macOS (as its extended range); elsewhere it stays off.");
+        b.function("float get_paperWhite() property", NX_FN(windowPaperWhite), "How bright white is shown with `hdr10`, in nits: the system's own for things that aren't HDR at first, or 200.");
+        b.function("void set_paperWhite(float) property", NX_FN(windowSetPaperWhite), "Makes white so bright, 80 to 10000 nits, for a player's slider; 0 for the system's again.");
+        b.function("float get_peakBrightness() property", NX_FN(windowPeakBrightness), "The brightest anything is shown with `hdr10`, in nits: what the display says it reaches at first, or 1000.");
+        b.function("void set_peakBrightness(float) property", NX_FN(windowSetPeakBrightness), "Makes the brightest so bright, 80 to 10000 nits, for a player's slider; 0 for the display's again.");
         b.function("Pointer get_pointer() property", NX_FN(windowPointer), "How the pointer looks.");
         b.function("void set_pointer(Pointer) property", NX_FN(windowSetPointer), "Changes how it looks over the window, until changed again: a hand over a button, a bar over a field.");
         b.function("bool get_focused() property", NX_FN(windowFocused), "Whether it is the window being used: false while the player is in another, which is a time to pause.");

@@ -390,6 +390,7 @@ namespace nx::gpu
         float bloom = 0.4f;      // how much spills, 0 for none
         float threshold = 1;     // how bright before it spills: 1 is white
         float spread = 1;
+        bool plain = false;      // only brought back as it is, cut off at white: for a space without it on an HDR screen
     };
 
     // Particles kept and moved on the GPU, many more than the CPU could: their places and speeds in float pictures.
@@ -643,6 +644,24 @@ namespace nx::gpu
         // Whether it has float pictures: for light brighter than white, and particles on the GPU.
         virtual bool floatPictures() const { return false; }
         virtual void endHdr(const Hdr& hdr, const Scissor& area) { (void)hdr; (void)area; }
+
+        // HDR10: the screen sent to a display in HDR as it wants it, so that light brighter than white (a space's with
+        // hdr) is shown brighter than white, up to the display's brightest. Whether the display the window is on is in
+        // HDR now, and its brightest and the system's white on it in nits, 0 where it doesn't say.
+        virtual bool hdrDisplay(float& peak, float& white)
+        {
+            peak = white = 0;
+            return false;
+        }
+        // On or off, from the next frame: white is how bright white is shown (the interface's, and what a space keeps
+        // as white), peak the brightest anything is. False where it can't be on.
+        virtual bool setHdrOutput(bool on, float white, float peak)
+        {
+            (void)white;
+            (void)peak;
+            return !on;
+        }
+        virtual bool hdrOutput() const { return false; }
 
         // Particles on the GPU, as many as `most` or a few more. None where it can't.
         virtual Swarm createSwarm(u32 most) { (void)most; return {}; }

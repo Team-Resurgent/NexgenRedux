@@ -3,6 +3,7 @@
 #include "gpu/gpu.h"
 #include "gpu/effect_source.h"
 
+#include <math.h>
 #include <string.h>
 #include <vector>
 
@@ -11,6 +12,27 @@
 // can go. All inline, so that each is compiled into the backend's own code as if it were written there.
 namespace nx::gpu
 {
+    // --- HDR10 ---
+
+    // The most an HDR screen shows, as the screen's values have it (sRGB's curve, 1 for white), from its white and
+    // brightest in nits: what light brighter than white rolls off towards, and where the screen is cut off.
+    inline float hdrMost(float white, float peak)
+    {
+        const float times = white > 0 && peak > white ? peak / white : 1.0f;
+        return 1.055f * powf(times, 1.0f / 2.4f) - 0.055f;
+    }
+
+    // A float screen's row, four halves to a pixel, as RGBA8: white and brighter, white. For capture on an HDR screen.
+    inline void halvesToRgba8(const u16* from, u8* to, u32 count)
+    {
+        for (u32 i = 0; i < count; i++)
+        {
+            const u32 h = from[i], exponent = (h >> 10) & 31, mantissa = h & 1023;
+            const float v = (h & 0x8000) ? 0.0f : exponent == 0 ? mantissa / 16777216.0f : exponent == 31 ? 1.0f : ldexpf(1.0f + mantissa / 1024.0f, static_cast<int>(exponent) - 15);
+            to[i] = static_cast<u8>(v >= 1.0f ? 255 : v * 255.0f + 0.5f);
+        }
+    }
+
     // --- Draws ---
 
     // Whether a 2D draw's vertices, count of them from first, are all among those there are.

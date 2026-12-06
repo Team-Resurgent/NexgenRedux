@@ -128,9 +128,9 @@ namespace nx
             const gpu::Color* c = s.colors;
             if (h < s.sea && s.underSea)
             {
-                // The sea's floor, the water over it drawn for each pixel: sand, darker deeper down.
-                const gpu::Color dark = { c[0].r * 0.45f, c[0].g * 0.45f, c[0].b * 0.45f, 1 };
-                return mixed(c[0], dark, (s.sea - h) / (s.height * 0.05f + 1));
+                // The sea's floor, the water over it drawn for each pixel where depth can tell it is in front: sand in
+                // the first metres, then the sea's own colours, as seen from far off, where depth can't.
+                return mixed(mixed(c[0], c[4], (s.sea - h) / 3), c[5], (s.sea - h) / (s.height * 0.25f + 1));
             }
             if (h < s.sea)
             {
@@ -771,7 +771,9 @@ float4 effect(float2 uv, float4 color)
     // The sea, for each pixel where the land goes on down under it: its surface in front of the land, so that the
     // shore is exactly where the land comes out of it however coarse the land is there, and the water clear where
     // it is shallow.
-    if (values[6].w < 0.0 && !sky && ground && ball.x < tScene)
+    // Only where depth can tell the land is behind it, by more than its steps that far away: where it can't (far off,
+    // just under the sea) the land's own colours there are the sea's, so that nothing flickers.
+    if (values[6].w < 0.0 && !sky && ground && ball.x < tScene - tScene * 0.0008)
     {
         float3 p = d * ball.x;
         float3 n = normalize(p - c);

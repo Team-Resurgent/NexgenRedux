@@ -46,14 +46,19 @@ namespace nx
         // Clouds in the air: how much of the sky they cover, 0 to 1, how high they are, and how fast they go.
         void setClouds(float cover, float height, float speed);
         bool airy(const gpu::Device& device) const { return has() && m_air > 0 && device.seesDepth(); }
+        // The sea worked out for each pixel, in the air's pass, the land going on down under it: so that the shore is
+        // sharp however coarse the land is there, and shallow water clear. Off at first; only where it is airy.
+        void setSharpShore(bool sharp) { m_sharpShore = sharp; }
+        bool sharpShore() const { return m_sharpShore; }
 
         // How near and far the camera has to see from a place: nearer is cut off higher up, so that depth is exact
         // enough to the horizon. Only ever widens what it is given.
         void range(const Vec3& eye, float& nearest, float& farthest) const;
         // Pieces split and joined for the camera, those made on the other thread given to the GPU, and those seen drawn.
         void draw(gpu::Device& device, const gpu::View& view, const Frustum& frustum);
-        // The air over everything drawn: light scattered on the way to each pixel, the clouds and their shadows.
-        void drawAir(gpu::Device& device, const gpu::View& view, float time, const gpu::Scissor& area);
+        // The air over everything drawn: light scattered on the way to each pixel, the clouds and their shadows; and
+        // lights, a picture of the whole planet (longitude across, latitude down) glowing on the night side, if given.
+        void drawAir(gpu::Device& device, const gpu::View& view, float time, const gpu::Scissor& area, gpu::Texture lights = {}, float brightness = 1);
         // Pieces drawn last frame, and how many are being made.
         u32 drawn() const { return m_drawn; }
         u32 waiting() const { return m_builds.count(); }
@@ -64,6 +69,7 @@ namespace nx
             u32 seed = 0;
             float radius = 0, height = 0, sea = 0;
             Vec3 offset;
+            bool underSea = false;   // the land goes on down under the sea, which the air's pass draws
             gpu::Color colors[6] = { { 0.78f, 0.72f, 0.52f, 1 }, { 0.3f, 0.48f, 0.2f, 1 }, { 0.45f, 0.41f, 0.37f, 1 },
                                      { 0.93f, 0.94f, 0.96f, 1 }, { 0.16f, 0.42f, 0.5f, 1 }, { 0.03f, 0.1f, 0.24f, 1 } };
         };
@@ -98,6 +104,7 @@ namespace nx
         Vec3 m_place;
         Quat m_turn;
         float m_detail = 1;
+        bool m_sharpShore = false;
         u32 m_levels = 0;
         GrowArray<Node> m_nodes;
         GrowArray<u32> m_free;      // the first of four not in use

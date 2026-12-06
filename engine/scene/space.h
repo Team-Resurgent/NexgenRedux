@@ -804,6 +804,9 @@ namespace nx
         const Planet& planet() const { return m_planet; }
         void makePlanet(u32 seed, float radius, float height, float sea) { m_planet.make(m_solids ? m_solids->device() : nullptr, seed, radius, height, sea); }
         void clearPlanet() { m_planet.clear(m_solids ? m_solids->device() : nullptr); }
+        // A picture of the whole planet, twice as wide as high (longitude across, latitude down, in its own frame),
+        // whose colours glow where it is night: its cities' lights. Held; null for none.
+        void setPlanetLights(Asset* picture, float brightness);
         void clearVoxels()
         {
             m_voxels.clear(m_solids ? m_solids->device() : nullptr);
@@ -1351,6 +1354,8 @@ namespace nx
         bool m_lines = false, m_edges = false, m_hasSky = false, m_hasGround = false;
         float m_ground = 0;
         Asset* m_skyPicture = nullptr;
+        Asset* m_planetLights = nullptr;
+        float m_planetLightsBrightness = 1;
         Water m_waters;
         u32 m_landChanges = 0;
         Vec3 m_gravity = { 0, -9.8f, 0 };

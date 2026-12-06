@@ -739,6 +739,7 @@ float4 effect(float2 uv, float4 color)
         }
         m_waiting.clear();
         setSkyPicture(nullptr);
+        setPlanetLights(nullptr, 1);
         clearEdits();
         forget();
         m_joints3.clear();
@@ -3547,7 +3548,8 @@ float4 effect(float2 uv, float4 color)
             m_look.time = m_time;
             device.spaceLook(m_look, view.area);
         }
-        m_planet.drawAir(device, view, m_time, view.area);
+        const bool lit = m_planetLights && m_planetLights->ready && !m_planetLights->failed;
+        m_planet.drawAir(device, view, m_time, view.area, lit ? m_planetLights->texture : gpu::Texture(), m_planetLightsBrightness);
         if (!m_baking && (m_showShapes || m_showNavigation || m_debug.vertices.count()))
         {
             drawOverlays();
@@ -3726,6 +3728,20 @@ float4 effect(float2 uv, float4 color)
             m_assets.release(m_skyPicture);
         }
         m_skyPicture = texture;
+    }
+
+    void Space::setPlanetLights(Asset* picture, float brightness)
+    {
+        if (picture)
+        {
+            m_assets.addRef(picture);
+        }
+        if (m_planetLights)
+        {
+            m_assets.release(m_planetLights);
+        }
+        m_planetLights = picture;
+        m_planetLightsBrightness = brightness < 0 ? 0 : brightness;
     }
 
     void Space::startSounds()

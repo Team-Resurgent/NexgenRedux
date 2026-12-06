@@ -2737,3 +2737,31 @@ NX_TEST(manyLightsAndMoreShadows)
     NX_EXPECT(!p.space.manyLights() && p.space.moreShadows() == 0);
     NX_EXPECT(p.rig.device->stats().rejected == 0);
 }
+
+NX_TEST(planetSeaAndLightsAreKept)
+{
+    Place p;
+    p.space.makePlanet(7, 60000, 2500, 0);
+    Planet& planet = p.space.planet();
+    NX_EXPECT(planet.has());
+    // The sea for each pixel is asked for, and kept, off at first; the land's heights are the same either way.
+    NX_EXPECT(!planet.sharpShore());
+    const Vec3 way = Vec3(0.3f, 0.5f, -0.8f).normalized();
+    const float before = planet.height(way);
+    planet.setSharpShore(true);
+    NX_EXPECT(planet.sharpShore());
+    NX_EXPECT(planet.height(way) == before);
+    p.step(2);
+    // Its lights' picture is held while it is the planet's, and let go when another is given or the space is cleared.
+    Asset* lights = p.rig.assets.dynamicTexture(64, 32);
+    NX_EXPECT(lights != nullptr);
+    if (lights)
+    {
+        const u32 refs = lights->refs;
+        p.space.setPlanetLights(lights, 1.5f);
+        NX_EXPECT(lights->refs == refs + 1);
+        p.step(2);
+        p.space.setPlanetLights(nullptr, 1);
+        NX_EXPECT(lights->refs == refs);
+    }
+}

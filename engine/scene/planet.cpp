@@ -126,6 +126,12 @@ namespace nx
         gpu::Color colorOf(const Planet::Shape& s, float h, float upright, const Vec3& d)
         {
             const gpu::Color* c = s.colors;
+            if (h < s.sea && s.underSea)
+            {
+                // The sea's floor, the water over it drawn for each pixel: sand, darker deeper down.
+                const gpu::Color dark = { c[0].r * 0.45f, c[0].g * 0.45f, c[0].b * 0.45f, 1 };
+                return mixed(c[0], dark, (s.sea - h) / (s.height * 0.05f + 1));
+            }
             if (h < s.sea)
             {
                 return mixed(c[4], c[5], (s.sea - h) / (s.height * 0.25f + 1));
@@ -178,7 +184,7 @@ namespace nx
                 onBall(b.face, a, c, d);
                 const Vec3 way = toVec(d);
                 const float h = heightOf(s, way, spacing);
-                const double r = static_cast<double>(s.radius) + (h > s.sea ? h : s.sea);
+                const double r = static_cast<double>(s.radius) + (h > s.sea || s.underSea ? h : s.sea);
                 const u32 k = y * kRow + x;
                 places[k] = { static_cast<float>(d[0] * r - b.origin.x), static_cast<float>(d[1] * r - b.origin.y), static_cast<float>(d[2] * r - b.origin.z) };
                 ways[k] = way;
@@ -594,6 +600,14 @@ namespace nx
         {
             return;
         }
+        // The land on down under the sea, where the air's pass draws the sea over it for each pixel: each piece seen
+        // is made again when that changes.
+        const bool underSea = m_sharpShore && airy(device);
+        if (underSea != m_shape.underSea)
+        {
+            m_shape.underSea = underSea;
+            m_version++;
+        }
         finish(device);
         const Vec3 eye = m_turn.conjugate().rotate(view.eye - m_place);
         for (u32 f = 0; f < 6; f++)
@@ -611,7 +625,8 @@ namespace nx
     // the top of the air; values[2]: the air's scattering a metre for each colour, and how high before it is a third
     // as thick; values[3]: the haze's the same, the sun's strength and how much the clouds cover; values[4]: the sun's
     // light and the radius of the clouds; values[5..7]: what turns the camera's way of seeing into the planet's own,
-    // with how fast the clouds go and how big they are.
+    // with how fast the clouds go and how big they are (below 0 where the sea is drawn here), and how bright its lights
+    // are (0 for none), read as extra1. values[2].w and values[3].y: the shallow and deep sea's colours, packed.
     const char kAir[] = R"(
 float2 hitBall(float3 o, float3 d, float3 c, float r)
 {
@@ -621,6 +636,18 @@ float2 hitBall(float3 o, float3 d, float3 c, float r)
     float h = b * b - (l - r) * (l + r);
     float s = sqrt(max(h, 0.0));
     return h < 0.0 ? float2(1e30, -1e30) : float2(b - s, b + s);
+}
+
+// How high the air, and the haze, are before each is a third as thick.
+float airLow() { return (values[1].w - values[0].w) * 0.08; }
+float hazeLow() { return (values[1].w - values[0].w) * 0.012; }
+
+// A colour of 8 bits each, packed into a value.
+float3 unpacked(float v)
+{
+    float r = floor(v / 65536.0);
+    float g = floor((v - r * 65536.0) / 256.0);
+    return float3(r, g, v - r * 65536.0 - g * 256.0) / 255.0;
 }
 
 float2 towardSun(float3 p)
@@ -635,7 +662,7 @@ float2 towardSun(float3 p)
     {
         float3 q = p + s * (ds * (float(i) + 0.5));
         float h = max(length(q - c) - values[0].w, 0.0);
-        depth += float2(exp(-h / values[2].w), exp(-h / values[3].y)) * ds;
+        depth += float2(exp(-h / airLow()), exp(-h / hazeLow())) * ds;
     }
     bool shaded = ball.x > 0.0 && ball.x < 1e29;
     return shaded ? float2(1e9, 1e9) : depth;
@@ -654,7 +681,7 @@ float3 scatter(float3 d, float tA, float tB, out float3 through)
     {
         float3 p = d * (tA + ds * (float(i) + 0.5));
         float h = max(length(p - c) - values[0].w, 0.0);
-        float2 here = float2(exp(-h / values[2].w), exp(-h / values[3].y)) * ds;
+        float2 here = float2(exp(-h / airLow()), exp(-h / hazeLow())) * ds;
         depth += here;
         float2 lit = towardSun(p);
         float3 a = exp(-(betaR * (depth.x + lit.x) + betaM * 1.1 * (depth.y + lit.y)));
@@ -670,6 +697,19 @@ float3 scatter(float3 d, float tA, float tB, out float3 through)
 }
 
 float3 shown(float3 light) { return float3(1.0, 1.0, 1.0) - exp(-light); }
+
+// The angle of x, y from the x axis, -pi to pi, near enough, in the words every GPU's effects have.
+float angleOf(float y, float x)
+{
+    float ax = abs(x);
+    float ay = abs(y);
+    float a = min(ax, ay) / max(max(ax, ay), 1e-8);
+    float s = a * a;
+    float r = ((-0.0464964749 * s + 0.15931422) * s - 0.327622764) * s * a + a;
+    r = ay > ax ? 1.57079637 - r : r;
+    r = x < 0.0 ? 3.14159274 - r : r;
+    return y < 0.0 ? -r : r;
+}
 
 float hashOf(float3 p)
 {
@@ -692,7 +732,7 @@ float cloudAt(float3 p)
 {
     float3 q = (p - values[0].xyz) / values[0].w;
     float3 w = values[5].xyz * q.x + values[6].xyz * q.y + values[7].xyz * q.z;
-    w = w * values[6].w + float3(time * values[5].w, 0.0, 0.0);
+    w = w * abs(values[6].w) + float3(time * values[5].w, 0.0, 0.0);
     float n = 0.0;
     float a = 0.5;
     for (int i = 0; i < 5; i++)
@@ -728,6 +768,20 @@ float4 effect(float2 uv, float4 color)
     bool ground = ball.x > 0.0 && ball.x < 1e29;
     float3 result = color.rgb;
     float3 sun = values[4].xyz / values[3].z;
+    // The sea, for each pixel where the land goes on down under it: its surface in front of the land, so that the
+    // shore is exactly where the land comes out of it however coarse the land is there, and the water clear where
+    // it is shallow.
+    if (values[6].w < 0.0 && !sky && ground && ball.x < tScene)
+    {
+        float3 p = d * ball.x;
+        float3 n = normalize(p - c);
+        float deep = (tScene - ball.x) * max(dot(-d, n), 0.05);
+        float3 water = lerp(unpacked(values[2].w), unpacked(values[3].y), saturate(deep / 80.0));
+        float3 lit = water * (sun * saturate(dot(n, s)) + float3(0.12, 0.14, 0.18));
+        result = lerp(result, lit, 1.0 - exp(-deep / 5.0));
+        result += sun * pow(saturate(dot(n, normalize(s - d))), 400.0) * 1.5;
+        tScene = ball.x;
+    }
     if (sky && !ground)
     {
         result += sun * 6.0 * smoothstep(0.99985, 0.99996, dot(d, s));
@@ -742,6 +796,19 @@ float4 effect(float2 uv, float4 color)
         {
             float2 up = hitBall(p, s, c, cloudR);
             result *= 1.0 - 0.6 * cloudAt(p + s * up.y);
+        }
+    }
+    // Its lights, where it is night: from the picture of the whole planet, by where the land is in its own frame.
+    if (!sky && values[7].w > 0.0)
+    {
+        float3 p = d * tScene;
+        float3 q = (p - c) / values[0].w;
+        if (length(q) < 1.1)
+        {
+            float3 w = normalize(values[5].xyz * q.x + values[6].xyz * q.y + values[7].xyz * q.z);
+            float2 at = float2(angleOf(w.z, w.x) * 0.15915494 + 0.5, acos(clamp(w.y, -1.0, 1.0)) * 0.31830989);
+            float night = saturate((0.05 - dot(normalize(q), s)) * 5.0);
+            result += extra1(at).rgb * values[7].w * night;
         }
     }
     float2 air = hitBall(float3(0.0, 0.0, 0.0), d, c, values[1].w);
@@ -784,7 +851,7 @@ float4 effect(float2 uv, float4 color)
 )";
     }
 
-    void Planet::drawAir(gpu::Device& device, const gpu::View& view, float time, const gpu::Scissor& area)
+    void Planet::drawAir(gpu::Device& device, const gpu::View& view, float time, const gpu::Scissor& area, gpu::Texture lights, float brightness)
     {
         if (!airy(device))
         {
@@ -829,9 +896,13 @@ float4 effect(float2 uv, float4 color)
         values[8] = m_scatter.r / most * 33.1e-6f * thin;
         values[9] = m_scatter.g / most * 33.1e-6f * thin;
         values[10] = m_scatter.b / most * 33.1e-6f * thin;
-        values[11] = m_air * 0.08f;
+        const auto packed = [](const gpu::Color& c) {
+            const auto byte = [](float v) { return floorf((v < 0 ? 0 : v > 1 ? 1 : v) * 255 + 0.5f); };
+            return byte(c.r) * 65536 + byte(c.g) * 256 + byte(c.b);
+        };
+        values[11] = packed(m_shape.colors[4]);
         values[12] = 21e-6f * thin * m_haze;
-        values[13] = m_air * 0.012f;
+        values[13] = packed(m_shape.colors[5]);
         values[14] = strength;
         values[15] = m_cover;
         values[16] = view.sunColor.r * strength;
@@ -850,7 +921,9 @@ float4 effect(float2 uv, float4 color)
             values[22 + k * 4] = axis.z;
         }
         values[23] = m_cloudSpeed * scale / m_shape.radius;
-        values[27] = scale;
+        values[27] = m_shape.underSea ? -scale : scale;
+        values[31] = lights ? brightness : 0;
+        device.setEffectTextures(m_effect, lights, {});
         device.applyEffect(m_effect, values, time, area);
     }
 }

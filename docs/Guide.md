@@ -1289,6 +1289,26 @@ thick it is: make it about ten times as thick as the land is high. `Space::plane
 of clouds in it, lit by the sun through the air, with their shadows on the land. Air and clouds need a GPU that sees
 depth.
 
+`Space::planetSharpShore = true` works its sea out for each pixel, in the air's pass: the land goes on down under the
+sea, and the water's surface is in front of it wherever it is lower, so the shore is sharp however coarse the land is
+there, near or from orbit. Shallow water is clear over the sea's floor, deeper water the sea's colours, with the sun
+shining off it. `Space::planetLights(picture, brightness)` lights its night side, as its cities' lights: a picture of
+the whole planet, twice as wide as high, whose colours glow where the sun has set, through the air and under the
+clouds. A way `w` on the planet, in its own frame, is at `atan2(w.z, w.x) / 2π + 0.5` across it and `acos(w.y) / π`
+down; make it with `Pixels` and give it `.texture`. Both need the air.
+
+```cpp
+Pixels lights(1024, 512);
+lights.fill(Color(0, 0, 0));
+for (uint i = 0; i < cities.length(); i++)
+{
+    Vec3 w = cities[i];
+    lights.set(uint((atan2(w.z, w.x) / 6.2831853f + 0.5f) * 1024), uint(acos(w.y) / 3.1415927f * 512), Color(1, 0.7f, 0.35f));
+}
+Space::planetLights(lights.texture, 1.5f);
+Space::planetSharpShore = true;
+```
+
 `Space::planetPlace` and `Space::planetTurn` move and turn it. Turn it through its day; and far from the middle, keep
 the camera near 0, 0, 0 and move the planet instead, as `float`s are exact only so far. Near it, nothing nearer the
 camera than about a two-hundredth of its height is drawn, and it is seen to the horizon, so that depth is exact enough.

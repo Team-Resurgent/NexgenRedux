@@ -1000,25 +1000,35 @@ vec3 panelLit(vec4 lightAt, vec3 color, vec3 aim, vec4 side, vec3 albedo, vec3 f
 
 
 #ifdef NX_RAYS
-// What a ray sees: what it hits, lit by the sun (by a ray of its own) and the lights; or else the sky.
-vec3 rayColor(vec3 from, vec3 way, float rough)
+// Halfway between two ways, or nothing where they are opposite.
+vec3 halfWay(vec3 a)
+{
+    return a * (1.0 / sqrt(max(dot(a, a), 1e-8)));
+}
+
+// What a ray hits: the thing, where, which way it faces (towards the ray) and its colour; false for nothing.
+bool rayHitAt(vec3 from, vec3 way, out RayThing thing, out vec3 place, out vec3 normal, out vec3 albedo)
 {
     rayQueryEXT q;
     rayQueryInitializeEXT(q, rayScene, gl_RayFlagsOpaqueEXT, 0xFF, from, 0.0, way, rayInfo.w);
     while (rayQueryProceedEXT(q))
     {
     }
+    thing = rayThings[0];
+    place = from;
+    normal = -way;
+    albedo = vec3(0.0);
     if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT)
     {
-        return skyAt(way, rough);
+        return false;
     }
-    RayThing thing = rayThings[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)];
+    thing = rayThings[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)];
     RayWords indices = RayWords(thing.where.zw);
     RayWords vertices = RayWords(thing.where.xy);
     uint first = floatBitsToUint(thing.material.z) + uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true)) * 3u;
     vec2 b = rayQueryGetIntersectionBarycentricsEXT(q, true);
     vec3 weights = vec3(1.0 - b.x - b.y, b.x, b.y);
-    vec3 normal = vec3(0.0);
+    vec3 n = vec3(0.0);
     vec4 tint = vec4(0.0);
     // Its three corners: each a vertex of nine words, read through its indices, two to a word.
     for (int k = 0; k < 3; k++)
@@ -1026,34 +1036,90 @@ vec3 rayColor(vec3 from, vec3 way, float rough)
         uint i = first + uint(k);
         uint pair = indices.words[i >> 1];
         uint v = ((i & 1u) == 0u ? pair & 0xFFFFu : pair >> 16) * 9u;
-        normal += vec3(uintBitsToFloat(vertices.words[v + 3u]), uintBitsToFloat(vertices.words[v + 4u]), uintBitsToFloat(vertices.words[v + 5u])) * weights[k];
+        n += vec3(uintBitsToFloat(vertices.words[v + 3u]), uintBitsToFloat(vertices.words[v + 4u]), uintBitsToFloat(vertices.words[v + 5u])) * weights[k];
         tint += unpackUnorm4x8(vertices.words[v + 6u]) * weights[k];
     }
-    normal = normalize(mat3(rayQueryGetIntersectionObjectToWorldEXT(q, true)) * normal);
+    normal = normalize(mat3(rayQueryGetIntersectionObjectToWorldEXT(q, true)) * n);
     normal = dot(normal, way) > 0.0 ? -normal : normal;
-    vec3 place = from + way * rayQueryGetIntersectionTEXT(q, true);
-    vec3 albedo = thing.color.rgb * tint.rgb;
+    place = from + way * rayQueryGetIntersectionTEXT(q, true);
+    albedo = thing.color.rgb * tint.rgb;
+    return true;
+}
+
+// The light reaching a place facing a way: the sun's (by a ray of its own), the lights', and from all round; and the
+// highlights they make there, seen from a way, as sharp as power says.
+vec3 rayLight(vec3 place, vec3 normal, vec3 toEye, float power, out vec3 shine)
+{
     vec3 light = mix(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
+    shine = vec3(0.0);
     float facing = max(dot(normal, sunDirection.xyz), 0.0);
     if (facing > 0.0)
     {
-        light += sunColor.rgb * facing * mix(1.0 - max(sunDirection.w, 0.0), 1.0, rayClear(place + normal * 0.03, place + sunDirection.xyz * rayInfo.w));
+        vec3 sun = sunColor.rgb * facing * mix(1.0 - max(sunDirection.w, 0.0), 1.0, rayClear(place + normal * 0.03, place + sunDirection.xyz * rayInfo.w));
+        light += sun;
+        shine += sun * pow(clamp(dot(normal, halfWay(sunDirection.xyz + toEye)), 0.0, 1.0), power);
     }
-    for (int i = 0; i < 16; i++)
+    for (int l = 0; l < 16; l++)
     {
-        vec3 to = lightPlace[i].xyz - place;
+        vec3 to = lightPlace[l].xyz - place;
         float far = length(to);
-        float reach = clamp(1.0 - far * lightPlace[i].w, 0.0, 1.0);
+        float reach = clamp(1.0 - far * lightPlace[l].w, 0.0, 1.0);
         reach *= reach;
         vec3 w = to / max(far, 0.0001);
-        vec4 aim = lightAim[i];
+        vec4 aim = lightAim[l];
         if (aim.w > -1.5)
         {
-            reach *= smoothstep(aim.w, lightColor[i].w, dot(-w, aim.xyz));
+            reach *= smoothstep(aim.w, lightColor[l].w, dot(-w, aim.xyz));
         }
-        light += lightColor[i].rgb * (reach * max(dot(normal, w), 0.0));
+        vec3 lit = lightColor[l].rgb * (reach * max(dot(normal, w), 0.0));
+        light += lit;
+        shine += lit * pow(clamp(dot(normal, halfWay(w + toEye)), 0.0, 1.0), power);
     }
-    return albedo * light + thing.emissive.rgb;
+    return light;
+}
+
+// What a ray sees, its colour only: what it hits, lit; or else the sky. What a mirror seen in a mirror shows.
+vec3 rayColorOnce(vec3 from, vec3 way, float rough)
+{
+    RayThing thing;
+    vec3 place, normal, albedo;
+    if (!rayHitAt(from, way, thing, place, normal, albedo))
+    {
+        return skyAt(way, rough);
+    }
+    vec3 shine;
+    return albedo * rayLight(place, normal, -way, 1.0, shine) + thing.emissive.rgb;
+}
+
+// What a ray sees: what it hits, lit, with its shine as well as its colour: metal mirrors in its own colour, all else a
+// little, more at a slant; the lights' highlights in it, and what it mirrors, by one more ray where it is smooth (else
+// the sky); or else the sky.
+vec3 rayColor(vec3 from, vec3 way, float rough)
+{
+    RayThing thing;
+    vec3 place, normal, albedo;
+    if (!rayHitAt(from, way, thing, place, normal, albedo))
+    {
+        return skyAt(way, rough);
+    }
+    float metal = clamp(thing.material.x, 0.0, 1.0);
+    float shiny = max(thing.material.y, 0.12);
+    float power = clamp(2.0 / (shiny * shiny * shiny * shiny) - 2.0, 1.0, 512.0);   // not 0: the GPU takes 0 to the 0th as nothing
+    vec3 f0 = mix(vec3(0.04), albedo, metal);
+    vec3 toEye = -way;
+    float nv = clamp(dot(normal, toEye), 0.0, 1.0);
+    vec3 shine;
+    vec3 light = rayLight(place, normal, toEye, power, shine);
+    vec3 fresnel = f0 + (max(vec3(1.0 - shiny), f0) - f0) * pow(1.0 - nv, 5.0);
+    vec3 again = reflect(way, normal);
+    vec3 mirrored = skyAt(again, shiny);
+    if (shiny < 0.5 && max(fresnel.r, max(fresnel.g, fresnel.b)) > 0.1)
+    {
+        mirrored = mix(rayColorOnce(place + normal * 0.03, again, shiny), mirrored, smoothstep(0.25, 0.5, shiny));
+    }
+    // Highlights kept below what a picture of light brighter than white can hold, summed over many pixels.
+    vec3 glints = min(shine * f0 * ((power + 8.0) / 8.0), vec3(16.0));
+    return albedo * light * (1.0 - metal) + glints + mirrored * fresnel + thing.emissive.rgb;
 }
 #endif
 

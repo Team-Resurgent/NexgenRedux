@@ -1408,7 +1408,9 @@ Space::rayOcclusion = 0.8f;           // metres: corners and where things stand 
 
 Traced by rays, the sun and every light cast shadows, from what is out of view as well, not only the sun, a spotlight
 and one light all round as shadow maps have them; and what is smooth and lit physically shows what is really round it:
-the things themselves, lit by the sun and the lights, where shadow maps and the sky are all it showed before. Everything
+the things themselves, lit by the sun and the lights, where shadow maps and the sky are all it showed before. What is
+seen in a reflection shines too, with the lights' highlights, and what is mirror-like in it mirrors once more: a chrome
+ball seen in a polished floor shows what is round it, not only the sky. Everything
 solid is traced: shapes, meshes, models and their copies, dancers as they move, the land, blocks, and the shapes that
 melt (as triangles standing in for them, made again as they change; not where they repeat for ever). Shadows are as soft
 as the sun or the light is wide: sharp where something touches what it falls on, softer the further it falls. Each is

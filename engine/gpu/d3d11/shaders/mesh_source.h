@@ -948,8 +948,14 @@ float3 pointLit(float3 albedo, float3 f0, float metal, float a2, float k, float3
 }
 
 #ifdef NX_RAYS
-// What a ray sees: what it hits, lit by the sun (by a ray of its own) and the lights; or else the sky.
-float3 rayColor(float3 from, float3 way, float rough)
+// Halfway between two ways, or nothing where they are opposite.
+float3 halfWay(float3 a)
+{
+    return a * (1.0 / sqrt(max(dot(a, a), 1e-8)));
+}
+
+// What a ray hits: the thing, where, which way it faces (towards the ray) and its colour; false for nothing.
+bool rayHitAt(float3 from, float3 way, out RayThing thing, out float3 place, out float3 normal, out float3 albedo)
 {
     RayDesc ray;
     ray.Origin = from;
@@ -959,15 +965,19 @@ float3 rayColor(float3 from, float3 way, float rough)
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
     q.TraceRayInline(rayScene, RAY_FLAG_NONE, 0xFF, ray);
     q.Proceed();
+    thing = rayThings[0];
+    place = from;
+    normal = -way;
+    albedo = float3(0.0, 0.0, 0.0);
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
     {
-        return skyAt(way, rough);
+        return false;
     }
-    RayThing thing = rayThings[q.CommittedInstanceID()];
+    thing = rayThings[q.CommittedInstanceID()];
     uint first = asuint(thing.material.z) + q.CommittedPrimitiveIndex() * 3;
     float2 b = q.CommittedTriangleBarycentrics();
     float3 weights = float3(1.0 - b.x - b.y, b.x, b.y);
-    float3 normal = float3(0.0, 0.0, 0.0);
+    float3 n = float3(0.0, 0.0, 0.0);
     float4 tint = float4(0.0, 0.0, 0.0, 0.0);
     // Its three corners: each a vertex of 36 bytes, read through its indices, two to a word.
     [unroll] for (int k = 0; k < 3; k++)
@@ -975,19 +985,29 @@ float3 rayColor(float3 from, float3 way, float rough)
         uint i = first + uint(k);
         uint pair = rayBuffers[NonUniformResourceIndex(thing.where.y)].Load((i >> 1) * 4);
         uint v = thing.where.z + ((i & 1) == 0 ? pair & 0xFFFF : pair >> 16) * 36;
-        normal += asfloat(rayBuffers[NonUniformResourceIndex(thing.where.x)].Load3(v + 12)) * weights[k];
+        n += asfloat(rayBuffers[NonUniformResourceIndex(thing.where.x)].Load3(v + 12)) * weights[k];
         uint c = rayBuffers[NonUniformResourceIndex(thing.where.x)].Load(v + 24);
         tint += float4(c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, c >> 24) / 255.0 * weights[k];
     }
-    normal = normalize(mul((float3x3)q.CommittedObjectToWorld3x4(), normal));
+    normal = normalize(mul((float3x3)q.CommittedObjectToWorld3x4(), n));
     normal = dot(normal, way) > 0.0 ? -normal : normal;
-    float3 place = from + way * q.CommittedRayT();
-    float3 albedo = thing.color.rgb * tint.rgb;
+    place = from + way * q.CommittedRayT();
+    albedo = thing.color.rgb * tint.rgb;
+    return true;
+}
+
+// The light reaching a place facing a way: the sun's (by a ray of its own), the lights', and from all round; and the
+// highlights they make there, seen from a way, as sharp as power says.
+float3 rayLight(float3 place, float3 normal, float3 toEye, float power, out float3 shine)
+{
     float3 light = lerp(ambientGround.rgb, ambientSky.rgb, normal.y * 0.5 + 0.5);
+    shine = float3(0.0, 0.0, 0.0);
     float facing = max(dot(normal, sunDirection.xyz), 0.0);
     if (facing > 0.0)
     {
-        light += sunColor.rgb * facing * lerp(1.0 - max(sunDirection.w, 0.0), 1.0, rayClear(place + normal * 0.03, place + sunDirection.xyz * rayInfo.w));
+        float3 sun = sunColor.rgb * facing * lerp(1.0 - max(sunDirection.w, 0.0), 1.0, rayClear(place + normal * 0.03, place + sunDirection.xyz * rayInfo.w));
+        light += sun;
+        shine += sun * pow(saturate(dot(normal, halfWay(sunDirection.xyz + toEye))), power);
     }
     [loop] for (int l = 0; l < 16; l++)
     {
@@ -1001,9 +1021,55 @@ float3 rayColor(float3 from, float3 way, float rough)
         {
             reach *= smoothstep(aim.w, lightColor[l].w, dot(-w, aim.xyz));
         }
-        light += lightColor[l].rgb * (reach * max(dot(normal, w), 0.0));
+        float3 lit = lightColor[l].rgb * (reach * max(dot(normal, w), 0.0));
+        light += lit;
+        shine += lit * pow(saturate(dot(normal, halfWay(w + toEye))), power);
     }
-    return albedo * light + thing.emissive.rgb;
+    return light;
+}
+
+// What a ray sees, its colour only: what it hits, lit; or else the sky. What a mirror seen in a mirror shows.
+float3 rayColorOnce(float3 from, float3 way, float rough)
+{
+    RayThing thing;
+    float3 place, normal, albedo;
+    if (!rayHitAt(from, way, thing, place, normal, albedo))
+    {
+        return skyAt(way, rough);
+    }
+    float3 shine;
+    return albedo * rayLight(place, normal, -way, 1.0, shine) + thing.emissive.rgb;
+}
+
+// What a ray sees: what it hits, lit, with its shine as well as its colour: metal mirrors in its own colour, all else a
+// little, more at a slant; the lights' highlights in it, and what it mirrors, by one more ray where it is smooth (else
+// the sky); or else the sky.
+float3 rayColor(float3 from, float3 way, float rough)
+{
+    RayThing thing;
+    float3 place, normal, albedo;
+    if (!rayHitAt(from, way, thing, place, normal, albedo))
+    {
+        return skyAt(way, rough);
+    }
+    float metal = saturate(thing.material.x);
+    float shiny = max(thing.material.y, 0.12);
+    float power = clamp(2.0 / (shiny * shiny * shiny * shiny) - 2.0, 1.0, 512.0);   // not 0: the GPU takes 0 to the 0th as nothing
+    float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metal);
+    float3 toEye = -way;
+    float nv = saturate(dot(normal, toEye));
+    float3 shine;
+    float3 light = rayLight(place, normal, toEye, power, shine);
+    float3 fresnel = f0 + (max(float3(1.0 - shiny, 1.0 - shiny, 1.0 - shiny), f0) - f0) * pow(1.0 - nv, 5.0);
+    float3 again = reflect(way, normal);
+    float3 mirrored = skyAt(again, shiny);
+    [branch] if (shiny < 0.5 && max(fresnel.r, max(fresnel.g, fresnel.b)) > 0.1)
+    {
+        mirrored = lerp(rayColorOnce(place + normal * 0.03, again, shiny), mirrored, smoothstep(0.25, 0.5, shiny));
+    }
+    // Highlights kept below what a picture of light brighter than white can hold, summed over many pixels.
+    float3 glints = min(shine * f0 * ((power + 8.0) / 8.0), float3(16.0, 16.0, 16.0));
+    return albedo * light * (1.0 - metal) + glints + mirrored * fresnel + thing.emissive.rgb;
 }
 #endif
 
@@ -1109,7 +1175,8 @@ float4 finish(MeshOut input, float4 base, float glow)
         float shadow = shadowAt(input.place, saturate(dot(normal, sunDirection.xyz)));
         shadow = surface.z > 1.5 ? 0.0 : shadow;
         color = shade(base.rgb, normal, input.place, surface.y, shadow);
-        float2 shadows = lightShadows(input.place);
+)"
+        R"(        float2 shadows = lightShadows(input.place);
         lightsHere(input.place);
         int slots = lightSlots();
         [loop] for (int i = 0; i < slots; i++)

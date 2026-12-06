@@ -62,11 +62,12 @@ namespace nx
                     m_from = places[k];
                     m_to = places[k] + kWays[f];
                     m_cameraUp = kUps[f];
+                    m_bakeShadowsKept = f > 0;
                     draw(canvas, static_cast<float>(f * face), static_cast<float>(k * face), static_cast<float>(face), static_cast<float>(face));
                 }
             }
             canvas.endTarget();
-            m_baking = false;
+            m_baking = m_bakeShadowsKept = false;
             drawn = true;
         }
         m_from = from;
@@ -85,6 +86,8 @@ namespace nx
     bool Space::bakeLight(const Vec3& middle, const Vec3& size, float spacing)
     {
         m_bakePass = 0;
+        m_relightDrawn = 0;   // the target is the bake's now
+        m_relightRound = false;
         if (!m_probesNext.begin(middle, size, spacing))
         {
             return false;
@@ -139,7 +142,8 @@ namespace nx
     {
         m_bakePass = 0;
         m_relightSeconds = m_relightOwed = 0;
-        m_relightNext = 0;
+        m_relightNext = m_relightDrawn = 0;
+        m_relightRound = false;
         m_probes.clear();
         m_probesNext.clear();
         if (m_bakeTarget && m_solids)
@@ -157,6 +161,11 @@ namespace nx
 
     bool Space::findLight(Canvas& canvas, LightProbes& into, const u32* probes, u32 count, bool dark)
     {
+        return drawLight(canvas, into, probes, count, dark) && readLight(into, probes, count);
+    }
+
+    bool Space::drawLight(Canvas& canvas, LightProbes& into, const u32* probes, u32 count, bool dark)
+    {
         gpu::Device& device = *m_solids->device();
         constexpr u32 face = LightProbes::kFace, wide = face * 6, high = face * kBakeRows;
         if (!m_bakeTarget)
@@ -172,9 +181,16 @@ namespace nx
         {
             places[k] = into.placeOf(probes[k]);
         }
-        const bool drawn = drawAround(canvas, m_bakeTarget, face, high, places, count, dark);
+        (void)wide;
+        return drawAround(canvas, m_bakeTarget, face, high, places, count, dark);
+    }
+
+    bool Space::readLight(LightProbes& into, const u32* probes, u32 count)
+    {
+        gpu::Device& device = *m_solids->device();
+        constexpr u32 face = LightProbes::kFace, wide = face * 6, high = face * kBakeRows;
         const size_t bytes = static_cast<size_t>(wide) * high * 4;
-        u8* pixels = drawn ? static_cast<u8*>(memAlloc(bytes, MemTag::Frame)) : nullptr;
+        u8* pixels = m_bakeTarget ? static_cast<u8*>(memAlloc(bytes, MemTag::Frame)) : nullptr;
         if (pixels == nullptr || !device.readTarget(m_bakeTarget, pixels, bytes))
         {
             memFree(pixels);
@@ -241,6 +257,24 @@ namespace nx
 
     void Space::relightStep(Canvas& canvas)
     {
+        // Those drawn last frame read back now, when the GPU has finished them, so that it isn't waited for.
+        if (m_relightDrawn)
+        {
+            const u32 drawn = m_relightDrawn;
+            m_relightDrawn = 0;
+            if (!readLight(m_probes, m_relightProbes, drawn))
+            {
+                m_relightSeconds = 0;   // this GPU can't
+                return;
+            }
+            if (m_relightRound)
+            {
+                // Round once: each pixel's volume made again, and each box's picture taken again.
+                m_relightRound = false;
+                m_probeVolumeStale = true;
+                retakeReflections();
+            }
+        }
         // As many as are owed by now, a few at most, each found where it is, lit by those found before.
         u32 probes[kBakeRows];
         u32 count = 0;
@@ -254,17 +288,23 @@ namespace nx
             m_relightNext++;
         }
         m_relightOwed -= static_cast<float>(count);
-        if (count && !findLight(canvas, m_probes, probes, count, false))
+        if (count && !drawLight(canvas, m_probes, probes, count, false))
         {
             m_relightSeconds = 0;   // this GPU can't
             return;
         }
+        memcpy(m_relightProbes, probes, sizeof(u32) * count);
+        m_relightDrawn = count;
         if (m_relightNext >= m_probes.count())
         {
-            // Round once: each pixel's volume made again, and each box's picture taken again.
             m_relightNext = 0;
-            m_probeVolumeStale = true;
-            retakeReflections();
+            m_relightRound = true;
+            if (count == 0)
+            {
+                m_relightRound = false;
+                m_probeVolumeStale = true;
+                retakeReflections();
+            }
         }
     }
 }

@@ -1517,7 +1517,7 @@ again.
 ```cpp
 Space::useLightProbes(Assets::read("asset:light.json"));   // or bakeLight
 Space::relight(3);                    // each probe found again every three seconds, as the sun goes round
-Space::relight(30, 1);                // on the original Xbox: one a frame at most
+Space::relight(120, 1);               // on the original Xbox: one a frame at most, each every two minutes
 Space::relight(0);                    // stops: the light from all round stays as it is
 ```
 
@@ -1525,10 +1525,11 @@ Light probes and reflection boxes are found once, for light that stays. Where it
 opening, a lamp lit) `Space::relight(seconds, perFrame)` keeps finding the probes' light again as the frames go, each
 where it is, every probe once every `seconds`, lit by what was found before, so light that bounces builds up as it
 did when they were first found. No more than `perFrame` are found a frame (up to 16), each six small views of the
-space; after each time round each pixel's volume is made again, and each reflection box's picture is taken again.
-`relighting` says whether it is going. On Windows, Linux and macOS three seconds for a room of 400 costs little; on
-the original Xbox `relight(30, 1)` keeps the **Daylight** showcase at about 48 frames a second rather than 65, and on
-the 360 `relight(8, 4)`. The **Daylight** showcase is the polished room as the sun goes round outside, from morning
+space, read back the frame after so that the GPU isn't waited for, and the sun's shadows drawn once for all six; after
+each time round each pixel's volume is made again, and each reflection box's picture is taken again. `relighting` says
+whether it is going. On Windows, Linux and macOS three seconds for a room of 400 costs little; on the original Xbox
+`relight(120, 1)` keeps the **Daylight** showcase at about 45 frames a second rather than 50, its day slowed to three
+minutes to match, and on the 360 `relight(8, 4)`. The **Daylight** showcase is the polished room as the sun goes round outside, from morning
 low on one side of the window to evening on the other; Accept stops it, to see the light from all round stay as it was
 while the sun moves on.
 
@@ -2957,6 +2958,7 @@ int card = r.randomInt(0, 51);
 - A scene may have 4096 entities and 1500 particles at once; elsewhere 16384 and 8000.
 - Build the disc with the cook tool, which makes images a quarter to an eighth of the size in memory and sounds a quarter,
   under the same names.
+- A model's own pictures are halved down to 512 by 512 as it loads, so that a head with eight of 1024 fits.
 - Three dimensions use the fixed pipeline: lights are worked out at corners, so give a floor plenty of squares. Ray-marched shapes
   become triangles. Effects are stand-ins.
 - Live reload works with a `dev` folder beside the title: copy changed scripts to the console over the network and the screen

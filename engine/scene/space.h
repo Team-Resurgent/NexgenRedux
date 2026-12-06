@@ -1307,6 +1307,7 @@ namespace nx
         // probe's views now; and the picture they are drawn into.
         LightProbes m_probes, m_probesNext;
         bool m_probesOn = true, m_baking = false;
+        bool m_bakeShadowsKept = false;   // a light probe's views after its first: the sun's shadows are kept
         u32 m_bakePass = 0, m_bakeNext = 0;
         gpu::Texture m_bakeTarget;
         // The probes as a volume, for each pixel; remade when they change.
@@ -1330,9 +1331,14 @@ namespace nx
         void reflectStep(Canvas& canvas);
         // Those probes' light found as they are now, into those of into: false if this GPU can't.
         bool findLight(Canvas& canvas, LightProbes& into, const u32* probes, u32 count, bool dark);
+        // The same in two halves: drawn, and read back and folded in (a frame later, the GPU not waited for).
+        bool drawLight(Canvas& canvas, LightProbes& into, const u32* probes, u32 count, bool dark);
+        bool readLight(LightProbes& into, const u32* probes, u32 count);
         void relightStep(Canvas& canvas);
         float m_relightSeconds = 0, m_relightOwed = 0;
         u32 m_relightMost = 16, m_relightNext = 0;
+        u32 m_relightDrawn = 0, m_relightProbes[16] = {};   // drawn last frame, to be read
+        bool m_relightRound = false;                        // and those were the last of a time round
         // Six views from each place, face pixels square, side by side, a row each, into a target face * 6 wide; with
         // no light from all round, if dark. False if it couldn't be drawn into.
         bool drawAround(Canvas& canvas, gpu::Texture target, u32 face, u32 high, const Vec3* places, u32 count, bool dark);

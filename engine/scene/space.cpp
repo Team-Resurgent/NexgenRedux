@@ -3220,10 +3220,19 @@ float4 effect(float2 uv, float4 color)
             flat.m[10] = -1 / (reach * 6);
             return flat * look;
         };
-        if (m_shadowStrength > 0 && !rays)
+        if (m_shadowStrength > 0 && !rays && m_baking && m_bakeShadowsKept)
         {
+            // A light probe's next view: the sun's shadows drawn for its first, round the probe, are the same.
+            view.shadows = m_lastView.shadows;
+            view.shadowsNear = m_lastView.shadowsNear;
+            view.shadowStrength = m_lastView.shadowStrength;
+            view.cascaded = m_lastView.cascaded;
+        }
+        else if (m_shadowStrength > 0 && !rays)
+        {
+            // Ahead of the camera; round a light probe, for all six of its views.
             const float reach = m_shadowDistance;
-            const Vec3 focus = m_from + view.forward * (reach * 0.8f);
+            const Vec3 focus = m_baking ? m_from : m_from + view.forward * (reach * 0.8f);
             view.shadows = sunOver(focus, reach);
             if (device.beginShadows(view.shadows, 0))
             {
@@ -3231,7 +3240,7 @@ float4 effect(float2 uv, float4 color)
                 cast(focus, reach, true);
                 // And nearer, a quarter as far each way, four times as sharp.
                 const float near = reach * 0.25f;
-                const Vec3 close = m_from + view.forward * (near * 0.8f);
+                const Vec3 close = m_baking ? m_from : m_from + view.forward * (near * 0.8f);
                 view.shadowsNear = sunOver(close, near);
                 if (device.shadowLayers() > 1 && device.beginShadows(view.shadowsNear, 1))
                 {

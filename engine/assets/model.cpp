@@ -157,7 +157,7 @@ namespace nx
             {
                 t.pixels = decodeImage(data, image->buffer_view->size, width, height);
                 // Those made for other engines are often larger than is drawn here.
-                while (t.pixels && !gpu::validTextureSize(width, height) && width > 1 && height > 1)
+                while (t.pixels && (width > gpu::kModelPictureSize || height > gpu::kModelPictureSize) && width > 1 && height > 1)
                 {
                     halve(t.pixels, width, height);
                 }

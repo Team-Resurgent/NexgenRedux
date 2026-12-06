@@ -454,6 +454,13 @@ namespace nx::gpu
     constexpr u32 kStreamVertices = 65536;
     // Largest texture side that every target supports.
     constexpr u32 kMaxTextureSize = 2048;
+    // A model's own pictures are halved down to this: on the original Xbox, with its 64 MB, a head's eight 1024 by 1024
+    // pictures are more than there is room for.
+#if defined(NX_GPU_D3D8)
+    constexpr u32 kModelPictureSize = 512;
+#else
+    constexpr u32 kModelPictureSize = kMaxTextureSize;
+#endif
     constexpr u32 kStreamFull = 0xFFFFFFFFu;
 
     class Device

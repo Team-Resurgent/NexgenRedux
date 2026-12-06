@@ -784,6 +784,58 @@ on the window), add states and blends, drag a blend's points and the graph's box
 timeline and put marks on it, then run the graph with the stick and buttons and save it as `own:` JSON for your game to load.
 `nexgen --screen animator -- mine.glb mine-moves.json` opens your own files from the start.
 
+### Moves from another model
+
+A model can take another's animations, fitted to its own bones: retargeting. `mine.borrow(theirs)` bakes each of
+`theirs`'s animations onto `mine`, and then any entity with `mine` plays them by name. Bones are matched by name, the
+same name or the same part of a body: "mixamorig:LeftForeArm", "Bip01 L Forearm", "forearm.L" and "lowerarm_l" are all
+the left forearm, and a rig with one bone down each leg has it as the upper leg. Each bone of `mine` turns as much as its
+match turns from how it stands at rest, whatever way its own axes point, so both should rest the same way, both in a T
+or both arms down; the hips' steps are scaled by how high the hips are. Bones a rig calls something else can be paired
+by hand, as "ours=theirs".
+
+```cpp
+Model@ wood = Assets::model("shared:model/mannequin.glb");     // Mixamo's names, no animations of its own
+Model@ robot = Assets::model("shared:model/robot.glb");
+// once both are ready:
+wood.borrow(robot);                                             // all ten, by their names
+wood.borrow(robot, "wave", "robot-");                           // one, as "robot-wave"
+wood.borrow(robot, "", "", array<string> = { "mixamorig:LeftForeArm=hand.l" });
+```
+
+It returns how many it added, 0 if too few bones match. They are the model's from then on, for everyone who shows it.
+The **Borrowed moves** showcase has the mannequin play the robot's beside it; drop a model of your own on it to give
+it them too.
+
+### Cutscenes
+
+`#include "engine:cutscene.as"` brings in `Cutscene`: keys on a timeline for where the camera is and looks, where actors
+stand and face and what they play, words under the picture, sounds, fades, black bars, and marks the game hears. The
+camera and actors go smoothly through their keys, a curve through all of them, or each key says it eases in, goes in a
+line or cuts. `seek(time)` goes to any moment, the actors' animations too, as a timeline is scrubbed; `skip()` to the end.
+
+```cpp
+Cutscene scene;
+scene.actor("Robo", robot);
+scene.fade(0, 0, Color(0, 0, 0, 1));                             // from black
+scene.fade(0.2f, 1.2f, Color(0, 0, 0, 0));
+scene.bars(0, 1, 1);
+scene.camera(0, Vec3(-7, 2.4f, 7), Vec3(-3.5f, 1, 0), 50);
+scene.camera(3.4f, Vec3(2.7f, 1.75f, 1.5f), Vec3(-1.2f, 1.25f, 0), 38, "cut");
+scene.move(0, "Robo", Vec3(-5, 0, 1.6f), 70);
+scene.move(3, "Robo", Vec3(-1.2f, 0, 0), 90, "ease");
+scene.animate(0, "Robo", "walk");
+scene.animate(3.5f, "Robo", "wave", false);
+scene.say(3.5f, 2.4f, "Robo", "Hello! Nice joints.");
+scene.sound(3.5f, "shared:sound/bell.wav");
+scene.mark(9, "dance");                                          // scene.happened("dance"), or @scene.heard
+scene.play();
+// each update: scene.update(dt);   in draw, after Space::draw: scene.draw(c, font);
+```
+
+While it plays it sets Space's camera. It keeps as JSON, `text()`, `read(text)` and `load(name)`, its actors by name.
+The **Cutscene** showcase is a short scene of the robot and the mannequin, with its timeline shown under it to scrub.
+
 ### Morph targets
 
 A glTF or FBX model can carry shapes of itself, morph targets or blend shapes: a smile, a blink, a squash. Each vertex is
@@ -1123,7 +1175,11 @@ guard.route = { Vec3(-10, 0, 0), Vec3(10, 0, 0), Vec3(10, 0, 12) };
 
 Ways round what is in the way come from the engine: `Space::navigate(middle, size)` works out where things can walk, in
 squares over a part of the world, and `Space::path(from, to, way)` gives the shortest way between two places, made as
-straight as it can be. In a scene file, a thing with a `"role"` moves by itself as the level's crowd, and a patrol's
+straight as it can be. Where floors are over each other, a building's storeys or a bridge over a road, give it
+how many: `Space::navigate(middle, size, 0.5f, 0.6f, 0xFFFD, 3)` finds up to three over each square, each with room to
+stand (`headroom`, 1.8 metres unless told), and ways go between them by ramps and stairs; `path` and `walkable` go by the
+floor nearest the height asked about. The **Floors** showcase has robots going between the ground, a floor and the one
+above it. In a scene file, a thing with a `"role"` moves by itself as the level's crowd, and a patrol's
 `"route"` is the waypoints of that name; the editor has both. The **Guards** showcase is a game of getting past them.
 
 For hundreds at once, a market or a stadium, `#include "engine:people.as"` brings in `People`. They walk about an area,

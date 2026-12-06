@@ -670,7 +670,7 @@ namespace nx
         void setSpriteFrame(u32 id, u32 frame);
         // Where things can walk, in squares over a part of the world: what is under each, from above, of the
         // groups given; a step between squares no higher than a climb. Up to 256 squares a side.
-        bool navigate(const Vec3& middle, float size, float cell, float climb, u32 groups);
+        bool navigate(const Vec3& middle, float size, float cell, float climb, u32 groups, u32 floors = 1, float headroom = 1.8f);
         // The squares are kept in m_nav (see nav_grid.h); these hand on to it.
         void clearNav() { m_nav.clear(); }
         bool hasNav() const { return m_nav.has(); }

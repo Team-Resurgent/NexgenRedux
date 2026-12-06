@@ -178,6 +178,21 @@ namespace nx
             }
             return 0;
         }
+        u32 modelBorrow(const ModelRef* from, const std::string& only, const std::string& prefix, const CScriptArray* pairs, ModelRef* m)
+        {
+            if (!from || !m->asset->model || !from->asset->model)
+            {
+                scriptError("both models must have arrived first");
+                return 0;
+            }
+            const char* said[kModelBones];
+            u32 count = 0;
+            for (u32 i = 0; pairs && i < pairs->GetSize() && count < kModelBones; i++)
+            {
+                said[count++] = static_cast<const std::string*>(pairs->At(i))->c_str();
+            }
+            return m->asset->model->borrow(*from->asset->model, only.c_str(), prefix.c_str(), said, count);
+        }
         u32 modelBones(const ModelRef* m) { return m->asset->model ? m->asset->model->bones.count() : 0; }
         std::string modelBone(u32 index, const ModelRef* m) { return index < modelBones(m) ? m->asset->model->bones[index].name : ""; }
 
@@ -812,6 +827,7 @@ namespace nx
         void spaceGrass(const ModelRef* tuft, float perSquareMetre, float distance) { space().setGrass(tuft ? tuft->asset : nullptr, perSquareMetre, distance); }
         float spaceImpostors() { return space().impostors(); }
         bool spaceNavigate(const Vec3& middle, float size, float cell, float climb, u32 groups) { return space().navigate(middle, size, cell, climb, groups); }
+        bool spaceNavigateFloors(const Vec3& middle, float size, float cell, float climb, u32 groups, u32 floors, float headroom) { return space().navigate(middle, size, cell, climb, groups, floors, headroom); }
         bool spacePath(const Vec3& from, const Vec3& to, CScriptArray* out)
         {
             GrowArray<Vec3> way;
@@ -1353,6 +1369,7 @@ namespace nx
         b.method("uint get_animations() const property", NX_OBJ_LAST(modelAnimations), "How many it has.");
         b.method("string animation(uint index) const", NX_OBJ_LAST(modelAnimation), "The name of one.");
         b.method("float animationLength(const string &in name) const", NX_OBJ_LAST(modelAnimationLength), "How many seconds one lasts; 0 if it isn't there.");
+        b.method("uint borrow(const Model@+ from, const string &in only = \"\", const string &in prefix = \"\", const array<string>@+ pairs = null)", NX_OBJ_LAST(modelBorrow), "Takes another model's animations, or the one called `only`, fitted to its own bones: retargeting. Bones are matched by name, the same or the same part of a body (\"mixamorig:LeftForeArm\" is \"forearm.L\"), and each turns as much as its match does from how it stands at rest, so both should rest the same way, in a T or an A. Steps are scaled by how high the hips are. `pairs` say which of its bones some of ours are, as \"ours=theirs\", before the rest are matched. Each is added as prefix and its name, for all who use this model. How many were added; 0 if too few bones match.");
         b.method("uint get_bones() const property", NX_OBJ_LAST(modelBones), "How many bones it bends by, which things can be attached to.");
         b.method("string bone(uint index) const", NX_OBJ_LAST(modelBone), "The name of one, such as \"hand.r\".");
 
@@ -1599,6 +1616,7 @@ namespace nx
         b.function("void set_objectMotion(bool) property", NX_FN(spaceSetObjectMotion), "Sets it.");
         b.function("void grass(Model@+ tuft, float perSquareMetre = 3, float distance = 30)", NX_FN(spaceGrass), "Grows tufts of a model over the land near the camera, where it is green, flat enough and dry, coloured as the land is there; they bend in the wind. null for none.");
         b.function("bool navigate(const Vec3 &in middle, float size, float cell = 1, float climb = 0.6f, uint groups = 0xFFFD)", NX_FN(spaceNavigate), "Works out where things can walk, in squares over a part of the world as it is now: what is under each square, of the groups given (all but group 1, those that walk, unless told otherwise), not too steep and not under water; a step from one to the next no higher than a climb. Up to 256 squares a side. Again if the world changes.");
+        b.function("bool navigate(const Vec3 &in middle, float size, float cell, float climb, uint groups, uint floors, float headroom = 1.8f)", NX_FN(spaceNavigateFloors), "The same with up to `floors` floors over each square (8 at most), one above another: a building's storeys, a bridge over a road, a balcony. Each must have headroom over it, up to what is above it. Ways go between them where they meet within a climb, by ramps and stairs, and `findPath` and `walkable` go by the floor nearest the height of the place given. Each floor more takes as much room again.");
         b.function("bool path(const Vec3 &in from, const Vec3 &in to, array<Vec3>@+ way)", NX_FN(spacePath), "The way from one place to another, round what is in the way, made as straight as it can be: the places to go through, the first where it starts. False if the end can't be reached, and then the way as near to it as can be got.");
         b.function("bool walkable(const Vec3 &in at)", NX_FN(spaceWalkable), "Whether something can walk there, as `navigate` worked it out.");
         b.function("Vec3 nearestWalkable(const Vec3 &in at)", NX_FN(spaceNearestWalkable), "The nearest place that can be walked on, or the place itself if there is none.");

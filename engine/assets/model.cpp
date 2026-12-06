@@ -914,6 +914,391 @@ namespace nx
         }
     }
 
+    // --- Animations from another model ---
+
+    namespace
+    {
+        // Which part of a body a bone is, from its name, as "L:upperarm"; "" if it isn't known. Rigs name them
+        // differently ("mixamorig:LeftForeArm", "Bip01 L Forearm", "forearm.L", "lowerarm_l"), so the name is
+        // lowered, its side found and taken off, and what is left looked up.
+        void bodyPart(const char* name, char* out, size_t room)
+        {
+            out[0] = 0;
+            const char* from = name;
+            for (const char* c = name; *c; c++)
+            {
+                from = *c == ':' || *c == '|' ? c + 1 : from;
+            }
+            char low[64];
+            size_t n = 0;
+            for (const char* c = from; *c && n + 1 < sizeof(low); c++)
+            {
+                low[n++] = static_cast<char>(*c >= 'A' && *c <= 'Z' ? *c - 'A' + 'a' : *c);
+            }
+            low[n] = 0;
+            // Prefixes some rigs put on every bone.
+            for (const char* drop : { "mixamorig", "valvebiped.", "bip001", "bip01", "cc_base_", "def-", "def_", "b_", "rig_", "jnt_" })
+            {
+                const size_t k = strlen(drop);
+                if (strncmp(low, drop, k) == 0)
+                {
+                    memmove(low, low + k, strlen(low + k) + 1);
+                }
+            }
+            auto sep = [](char c) { return c == '_' || c == '.' || c == ' ' || c == '-'; };
+            // The side: "left"/"right" anywhere, or an "l"/"r" standing alone at either end.
+            char side = 0;
+            n = strlen(low);
+            char* word = low;
+            if (char* at = strstr(low, "left"))
+            {
+                side = 'L';
+                memmove(at, at + 4, strlen(at + 4) + 1);
+            }
+            else if (char* at2 = strstr(low, "right"))
+            {
+                side = 'R';
+                memmove(at2, at2 + 5, strlen(at2 + 5) + 1);
+            }
+            else
+            {
+                while (*word && sep(*word))
+                {
+                    word++;
+                }
+                n = strlen(word);
+                if (n > 2 && (word[0] == 'l' || word[0] == 'r') && sep(word[1]))
+                {
+                    side = word[0] == 'l' ? 'L' : 'R';
+                    word += 2;
+                }
+                else if (n > 2 && (word[n - 1] == 'l' || word[n - 1] == 'r') && sep(word[n - 2]))
+                {
+                    side = word[n - 1] == 'l' ? 'L' : 'R';
+                    word[n - 2] = 0;
+                }
+            }
+            // Letters and digits only, and leading zeros of a number dropped ("spine01" is "spine1").
+            char key[64];
+            size_t k = 0;
+            for (const char* c = word; *c && k + 1 < sizeof(key); c++)
+            {
+                const bool letter = *c >= 'a' && *c <= 'z', digit = *c >= '0' && *c <= '9';
+                if (digit && *c == '0' && (k == 0 || !(key[k - 1] >= '1' && key[k - 1] <= '9')) && c[1] >= '0' && c[1] <= '9')
+                {
+                    continue;
+                }
+                if (letter || digit)
+                {
+                    key[k++] = *c;
+                }
+            }
+            key[k] = 0;
+            // A finger: "handthumb1", "thumb_01", "finger_index_2"...
+            for (const char* finger : { "thumb", "index", "middle", "ring", "pinky", "little" })
+            {
+                if (const char* at = strstr(key, finger))
+                {
+                    const char* digits = at + strlen(finger);
+                    while (*digits && !(*digits >= '0' && *digits <= '9'))
+                    {
+                        digits++;
+                    }
+                    snprintf(out, room, "%c:%s%c", side ? side : '-', strcmp(finger, "little") == 0 ? "pinky" : finger, *digits ? *digits : '1');
+                    return;
+                }
+            }
+            struct Same { const char* name; const char* part; };
+            static const Same kSame[] = {
+                { "hips", "hips" }, { "hip", "hips" }, { "pelvis", "hips" },
+                { "spine", "spine" }, { "spine1", "chest" }, { "chest", "chest" }, { "spine2", "upperchest" }, { "upperchest", "upperchest" },
+                { "neck", "neck" }, { "neck1", "neck" }, { "head", "head" },
+                { "shoulder", "shoulder" }, { "clavicle", "shoulder" }, { "collar", "shoulder" },
+                { "upperarm", "upperarm" }, { "arm", "upperarm" }, { "uparm", "upperarm" },
+                { "forearm", "lowerarm" }, { "lowerarm", "lowerarm" }, { "elbow", "lowerarm" },
+                { "hand", "hand" }, { "wrist", "hand" },
+                { "upperleg", "upperleg" }, { "thigh", "upperleg" }, { "upleg", "upperleg" },
+                { "lowerleg", "lowerleg" }, { "leg", "lowerleg" }, { "calf", "lowerleg" }, { "shin", "lowerleg" }, { "knee", "lowerleg" },
+                { "foot", "foot" }, { "ankle", "foot" },
+                { "toe", "toe" }, { "toes", "toe" }, { "toebase", "toe" }, { "toe0", "toe" }, { "ball", "toe" },
+            };
+            for (const Same& same : kSame)
+            {
+                if (strcmp(key, same.name) == 0)
+                {
+                    const bool sided = strcmp(same.part, "hips") && strcmp(same.part, "spine") && strcmp(same.part, "chest") && strcmp(same.part, "upperchest")
+                        && strcmp(same.part, "neck") && strcmp(same.part, "head");
+                    if (sided != (side != 0))
+                    {
+                        return;
+                    }
+                    snprintf(out, room, "%c:%s", side ? side : '-', same.part);
+                    return;
+                }
+            }
+        }
+
+        // Each bone's turn in the model's own space.
+        void worldTurns(const ModelData& m, const BonePose* locals, Quat* out)
+        {
+            bool done[kModelBones] = {};
+            for (u32 i = 0; i < m.bones.count(); i++)
+            {
+                u32 waiting[kModelBones];
+                u32 count = 0;
+                for (int at = static_cast<int>(i); at >= 0 && !done[at] && count < kModelBones; at = m.bones[static_cast<u32>(at)].parent)
+                {
+                    waiting[count++] = static_cast<u32>(at);
+                }
+                while (count)
+                {
+                    const u32 b = waiting[--count];
+                    const int parent = m.bones[b].parent;
+                    out[b] = parent >= 0 ? (out[parent] * locals[b].turn).normalized() : locals[b].turn;
+                    done[b] = true;
+                }
+            }
+        }
+
+        Vec3 placeOf(const Mat4& m) { return m.transformPoint(Vec3()); }
+    }
+
+    u32 ModelData::borrow(const ModelData& from, const char* only, const char* prefix, const char* const* pairs, u32 pairCount)
+    {
+        if (&from == this || bones.count() == 0 || from.bones.count() == 0)
+        {
+            return 0;
+        }
+        // What part of a body each bone is. A rig with one bone down each leg calls it the leg: that is the upper leg.
+        static char ourPart[kModelBones][24], theirPart[kModelBones][24];
+        auto partsOf = [](const ModelData& m, char (*out)[24])
+        {
+            bool upper[2] = {};
+            for (u32 b = 0; b < m.bones.count(); b++)
+            {
+                bodyPart(m.bones[b].name, out[b], sizeof(out[b]));
+                upper[0] |= strcmp(out[b], "L:upperleg") == 0;
+                upper[1] |= strcmp(out[b], "R:upperleg") == 0;
+            }
+            for (u32 b = 0; b < m.bones.count(); b++)
+            {
+                if (strcmp(out[b] + 1, ":lowerleg") == 0 && !upper[out[b][0] == 'R'])
+                {
+                    snprintf(out[b], sizeof(out[b]), "%c:upperleg", out[b][0]);
+                }
+            }
+        };
+        partsOf(*this, ourPart);
+        partsOf(from, theirPart);
+        auto boneNamed = [](const ModelData& m, const char* name, size_t length)
+        {
+            for (u32 b = 0; b < m.bones.count(); b++)
+            {
+                if (strlen(m.bones[b].name) == length && strncmp(m.bones[b].name, name, length) == 0)
+                {
+                    return static_cast<int>(b);
+                }
+            }
+            return -1;
+        };
+        // Which of its bones each of ours is: as the pairs say, the same name, or the same part of a body.
+        int match[kModelBones];
+        u32 matched = 0;
+        int hips = -1;
+        for (u32 t = 0; t < bones.count(); t++)
+        {
+            match[t] = -1;
+        }
+        for (u32 i = 0; i < pairCount; i++)
+        {
+            const char* is = pairs[i] ? strchr(pairs[i], '=') : nullptr;
+            const int ours = is ? boneNamed(*this, pairs[i], static_cast<size_t>(is - pairs[i])) : -1;
+            const int theirs = is ? boneNamed(from, is + 1, strlen(is + 1)) : -1;
+            if (ours < 0 || theirs < 0)
+            {
+                NX_WARN("no such bones as %s", pairs[i] ? pairs[i] : "");
+                continue;
+            }
+            match[ours] = theirs;
+        }
+        for (u32 t = 0; t < bones.count(); t++)
+        {
+            for (u32 s = 0; s < from.bones.count() && match[t] < 0; s++)
+            {
+                match[t] = strcmp(bones[t].name, from.bones[s].name) == 0 ? static_cast<int>(s) : -1;
+            }
+            for (u32 s = 0; s < from.bones.count() && match[t] < 0 && ourPart[t][0]; s++)
+            {
+                match[t] = strcmp(ourPart[t], theirPart[s]) == 0 ? static_cast<int>(s) : -1;
+            }
+            hips = match[t] >= 0 && strcmp(ourPart[t], "-:hips") == 0 && hips < 0 ? static_cast<int>(t) : hips;
+            matched += match[t] >= 0;
+        }
+        if (matched < 3)
+        {
+            NX_WARN("only %u bones match: no animations borrowed", matched);
+            return 0;
+        }
+        // How each stands at rest.
+        BonePose ourRest[kModelBones], theirRest[kModelBones];
+        Quat ourRestTurn[kModelBones], theirRestTurn[kModelBones];
+        Mat4 ourRestAt[kModelBones], theirRestAt[kModelBones];
+        sample(-1, 0, ourRest);
+        from.sample(-1, 0, theirRest);
+        worldTurns(*this, ourRest, ourRestTurn);
+        worldTurns(from, theirRest, theirRestTurn);
+        place(ourRest, ourRestAt);
+        from.place(theirRest, theirRestAt);
+        // Steps scaled by how high the hips are, or the whole model.
+        float scale = (high.y - low.y) / fmaxf(from.high.y - from.low.y, 1e-4f);
+        if (hips >= 0)
+        {
+            const float ours = placeOf(ourRestAt[hips]).y - low.y, theirs = placeOf(theirRestAt[match[hips]]).y - from.low.y;
+            scale = ours > 1e-3f && theirs > 1e-3f ? ours / theirs : scale;
+        }
+
+        u32 added = 0;
+        for (u32 ai = 0; ai < from.animations.count(); ai++)
+        {
+            const ModelAnimation& source = from.animations[ai];
+            if (only && only[0] && strcmp(only, source.name) != 0)
+            {
+                continue;
+            }
+            ModelAnimation a{};
+            snprintf(a.name, sizeof(a.name), "%s%s", prefix ? prefix : "", source.name);
+            if (findAnimation(a.name) >= 0)
+            {
+                continue;
+            }
+            // Does it carry the hips from place to place?
+            bool carries = false;
+            for (u32 k = source.first; k < source.first + source.count; k++)
+            {
+                carries |= hips >= 0 && from.channels[k].path == ModelPath::Place && from.channels[k].bone == static_cast<u32>(match[hips]);
+            }
+            // Baked at 30 steps a second, each bone of ours that matches turned as much as its match turns from rest.
+            const u32 steps = static_cast<u32>(ceilf(source.length * 30)) + 1;
+            a.length = source.length;
+            a.first = channels.count();
+            a.root = carries ? hips : -1;
+            bool fits = true;
+            for (u32 t = 0; t <= bones.count() && fits; t++)
+            {
+                const bool place = t == bones.count();
+                const u32 bone = place ? static_cast<u32>(hips) : t;
+                if ((place && !carries) || (!place && match[t] < 0))
+                {
+                    continue;
+                }
+                ModelChannel c{};
+                c.bone = bone;
+                c.path = place ? ModelPath::Place : ModelPath::Turn;
+                c.count = steps;
+                c.width = place ? 3 : 4;
+                c.times = static_cast<float*>(memAlloc(steps * sizeof(float), MemTag::General));
+                c.values = static_cast<float*>(memAlloc(steps * c.width * sizeof(float), MemTag::General));
+                if (!c.times || !c.values || !channels.push(c))
+                {
+                    memFree(c.times);
+                    memFree(c.values);
+                    fits = false;
+                }
+            }
+            if (!fits)
+            {
+                for (u32 k = a.first; k < channels.count(); k++)
+                {
+                    memFree(channels[k].times);
+                    memFree(channels[k].values);
+                }
+                channels.resize(a.first);
+                NX_WARN("no room to borrow %s", source.name);
+                break;
+            }
+            a.count = channels.count() - a.first;
+            for (u32 step = 0; step < steps; step++)
+            {
+                const float time = steps > 1 ? fminf(static_cast<float>(step) / 30.0f, source.length) : 0;
+                BonePose theirs[kModelBones], ours[kModelBones];
+                Quat theirTurn[kModelBones], ourTurn[kModelBones];
+                from.sample(static_cast<int>(ai), time, theirs);
+                worldTurns(from, theirs, theirTurn);
+                memcpy(ours, ourRest, sizeof(BonePose) * bones.count());
+                // Parents first: a bone's turn in the model is its match's change from rest, on how ours rests.
+                bool done[kModelBones] = {};
+                for (u32 i = 0; i < bones.count(); i++)
+                {
+                    u32 waiting[kModelBones];
+                    u32 count = 0;
+                    for (int at = static_cast<int>(i); at >= 0 && !done[at] && count < kModelBones; at = bones[static_cast<u32>(at)].parent)
+                    {
+                        waiting[count++] = static_cast<u32>(at);
+                    }
+                    while (count)
+                    {
+                        const u32 b = waiting[--count];
+                        const int parent = bones[b].parent;
+                        const Quat above = parent >= 0 ? ourTurn[parent] : Quat();
+                        if (match[b] >= 0)
+                        {
+                            const u32 s = static_cast<u32>(match[b]);
+                            ourTurn[b] = (theirTurn[s] * theirRestTurn[s].conjugate() * ourRestTurn[b]).normalized();
+                            ours[b].turn = (above.conjugate() * ourTurn[b]).normalized();
+                        }
+                        else
+                        {
+                            ourTurn[b] = (above * ours[b].turn).normalized();
+                        }
+                        done[b] = true;
+                    }
+                }
+                if (carries)
+                {
+                    Mat4 theirAt[kModelBones], ourAt[kModelBones];
+                    from.place(theirs, theirAt);
+                    place(ours, ourAt);
+                    const Vec3 moved = (placeOf(theirAt[match[hips]]) - placeOf(theirRestAt[match[hips]])) * scale;
+                    const Vec3 there = placeOf(ourRestAt[hips]) + moved;
+                    const int parent = bones[static_cast<u32>(hips)].parent;
+                    ours[hips].place = parent >= 0 ? ourAt[parent].inverse().transformPoint(there) : there;
+                }
+                for (u32 k = a.first; k < a.first + a.count; k++)
+                {
+                    ModelChannel& c = channels[k];
+                    c.times[step] = time;
+                    float* v = c.values + step * c.width;
+                    if (c.path == ModelPath::Turn)
+                    {
+                        Quat q = ours[c.bone].turn;
+                        // The same way round as the step before, so that it doesn't spin the long way between them.
+                        if (step > 0 && v[-4] * q.x + v[-3] * q.y + v[-2] * q.z + v[-1] * q.w < 0)
+                        {
+                            q = { -q.x, -q.y, -q.z, -q.w };
+                        }
+                        v[0] = q.x; v[1] = q.y; v[2] = q.z; v[3] = q.w;
+                    }
+                    else
+                    {
+                        v[0] = ours[c.bone].place.x; v[1] = ours[c.bone].place.y; v[2] = ours[c.bone].place.z;
+                    }
+                }
+            }
+            if (!animations.push(a))
+            {
+                for (u32 k = a.first; k < channels.count(); k++)
+                {
+                    memFree(channels[k].times);
+                    memFree(channels[k].values);
+                }
+                channels.resize(a.first);
+                break;
+            }
+            added++;
+        }
+        return added;
+    }
+
     void ModelData::place(const BonePose* locals, Mat4* worlds) const
     {
         // A parent may come after its child in the file, so each is worked out when first needed.

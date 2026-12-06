@@ -194,7 +194,7 @@ Writer.sparse = _sparse
 
 
 def save(name, parts, bones=None, animations=None):
-    """parts: (mesh, material). bones: (name, parent, place). animations: name -> (length, {bone: {'rotation'|'translation': [(time, value)]}})."""
+    """parts: (mesh, material). bones: (name, parent, place[, turn as x, y, z, w]), from the parent. animations: name -> (length, {bone: {'rotation'|'translation': [(time, value)]}})."""
     w = Writer()
     materials, primitives = [], []
     for mesh, material in parts:
@@ -213,19 +213,23 @@ def save(name, parts, bones=None, animations=None):
     if bones:
         nodes = [{'name': name, 'mesh': 0, 'skin': 0}]
         worlds = []
-        for i, (bone, parent, place) in enumerate(bones):
-            node = {'name': bone, 'translation': list(map(float, place))}
+        for i, bone in enumerate(bones):
+            name_, parent, place = bone[:3]
+            turn = bone[3] if len(bone) > 3 else None
+            node = {'name': name_, 'translation': list(map(float, place))}
+            if turn is not None:
+                node['rotation'] = list(map(float, turn))
             kids = [k + 1 for k, b in enumerate(bones) if b[1] == i]
             if kids:
                 node['children'] = kids
             nodes.append(node)
-            worlds.append(np.array(place, float) + (worlds[parent] if parent >= 0 else 0))
+            local = np.eye(4)
+            local[:3, :3] = matrix(turn) if turn is not None else np.eye(3)
+            local[:3, 3] = place
+            worlds.append((worlds[parent] if parent >= 0 else np.eye(4)) @ local)
         doc['scenes'][0]['nodes'] = [0, 1]
-        inverse = []
-        for at in worlds:
-            m = np.eye(4, dtype=np.float32)
-            m[3, :3] = -at
-            inverse.append(m)
+        # Each inverse, written by columns as glTF has them.
+        inverse = [np.linalg.inv(m).T.astype(np.float32) for m in worlds]
         doc['skins'] = [{'joints': list(range(1, len(bones) + 1)), 'inverseBindMatrices': w.put(np.array(inverse).reshape(-1, 16), 'MAT4', 5126), 'skeleton': 1}]
         doc['nodes'] = nodes
         doc['animations'] = []
@@ -545,6 +549,85 @@ def quat(x=0, y=0, z=0):
         return np.array([a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
                          a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]])
     return mul(mul(q(0, math.sin(y), 0, math.cos(y)), q(math.sin(x), 0, 0, math.cos(x))), q(0, 0, math.sin(z), math.cos(z))).tolist()
+
+
+def matrix(q):
+    x, y, z, w = q
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def mannequin():
+    """An artist's wooden mannequin, with no animations of its own: bones named as Mixamo names them, of other lengths
+    than the robot's and each turned its own way at rest (along the limb, as most rigs have them), so that it shows
+    animations borrowed from another model. It faces +z, its arms down as the robot's are."""
+    # name, parent, where in the model, and how turned there (degrees about x, y, z).
+    down, up = (0, 0, 180), (0, 0, 0)
+    spec = [('Hips', -1, (0, 1.0, 0), (0, 0, 0)), ('Spine', 0, (0, 1.1, 0), (8, 0, 0)), ('Spine1', 1, (0, 1.25, 0), (-4, 0, 0)), ('Spine2', 2, (0, 1.4, 0), (-6, 0, 0)),
+            ('Neck', 3, (0, 1.55, 0), (10, 0, 0)), ('Head', 4, (0, 1.64, 0), (-12, 0, 0))]
+    for side, x, zr in (('Left', 1, -90), ('Right', -1, 90)):
+        s0 = len(spec)
+        spec += [(side + 'Shoulder', 3, (0.05 * x, 1.49, 0), (0, 0, zr)), (side + 'Arm', s0, (0.19 * x, 1.49, 0), (0, 90 * x, 180)),
+                 (side + 'ForeArm', s0 + 1, (0.2 * x, 1.2, 0), (0, 90 * x, 180)), (side + 'Hand', s0 + 2, (0.2 * x, 0.94, 0), (0, 0, 180))]
+    for side, x in (('Left', 1), ('Right', -1)):
+        s0 = len(spec)
+        spec += [(side + 'UpLeg', 0, (0.1 * x, 0.95, 0), (0, 0, 180)), (side + 'Leg', s0, (0.1 * x, 0.52, 0), (0, 0, 180)),
+                 (side + 'Foot', s0 + 1, (0.1 * x, 0.1, 0), (-120, 0, 0)), (side + 'ToeBase', s0 + 2, (0.1 * x, 0.025, 0.12), (-90, 0, 0))]
+    worlds = []
+    bones = []
+    for name, parent, at, angles in spec:
+        q = quat(*angles)
+        m = np.eye(4)
+        m[:3, :3] = matrix(q)
+        m[:3, 3] = at
+        local = np.linalg.inv(worlds[parent]) @ m if parent >= 0 else m
+        worlds.append(m)
+        # The local turn, back from the local matrix.
+        r = local[:3, :3]
+        w = math.sqrt(max(0, 1 + r[0, 0] + r[1, 1] + r[2, 2])) / 2
+        if w > 1e-4:
+            lq = ((r[2, 1] - r[1, 2]) / (4 * w), (r[0, 2] - r[2, 0]) / (4 * w), (r[1, 0] - r[0, 1]) / (4 * w), w)
+        else:
+            lq = q
+        bones.append(('mixamorig:' + name, parent, local[:3, 3].tolist(), lq))
+    at = [np.array(a) for _, _, a, _ in spec]
+    wood, joint = (0.82, 0.62, 0.4, 1), (0.6, 0.42, 0.26, 1)
+    body = Mesh()
+
+    def segment(a, b, r1, r2, bone):
+        top, bottom = at[a], at[b]
+        length = float(np.linalg.norm(top - bottom))
+        way = (bottom - top) / length
+        axis = np.cross((0, -1, 0), way)
+        turn = rotation() if np.linalg.norm(axis) < 1e-6 else axis_turn(axis / np.linalg.norm(axis), math.acos(np.clip(np.dot((0, -1, 0), way), -1, 1)))
+        put(body, lathe([(0.001, -length + 0.02), (r2, -length + 0.05), (r1, -0.06), (0.001, -0.02)], 14), wood, top, turn, bones=bone)
+
+    put(body, ball(0.13, 16, 0.8), wood, at[0] + (0, 0.02, 0), None, (1.25, 1, 0.9), bones=0)
+    put(body, ball(0.15, 16), wood, at[2] + (0, 0.08, 0), None, (1.25, 1.1, 0.75), bones=2)
+    put(body, ball(0.065, 12), joint, at[1] + (0, 0.04, 0), bones=1)
+    put(body, lathe([(0.04, 0), (0.04, 0.12)], 10), wood, at[4] - (0, 0.03, 0), bones=4)
+    put(body, ball(0.11, 16), wood, at[5] + (0, 0.1, 0.01), None, (0.9, 1.2, 1), bones=5)
+    for s0 in (6, 10):
+        put(body, ball(0.05, 12), joint, at[s0 + 1], bones=s0 + 1)
+        segment(s0 + 1, s0 + 2, 0.045, 0.035, s0 + 1)
+        put(body, ball(0.04, 12), joint, at[s0 + 2], bones=s0 + 2)
+        segment(s0 + 2, s0 + 3, 0.038, 0.03, s0 + 2)
+        put(body, box(0.05, 0.14, 0.09, 0.02), wood, at[s0 + 3] + (0, -0.08, 0), bones=s0 + 3)
+    for s0 in (14, 18):
+        put(body, ball(0.065, 12), joint, at[s0], bones=s0)
+        segment(s0, s0 + 1, 0.065, 0.05, s0)
+        put(body, ball(0.052, 12), joint, at[s0 + 1], bones=s0 + 1)
+        segment(s0 + 1, s0 + 2, 0.05, 0.038, s0 + 1)
+        put(body, box(0.09, 0.07, 0.17, 0.025), wood, at[s0 + 2] + (0, -0.06, 0.05), bones=s0 + 2)
+        put(body, box(0.085, 0.045, 0.08, 0.02), wood, at[s0 + 3] + (0, -0.002, 0.03), bones=s0 + 3)
+    save('mannequin', [(body, matter())], bones)
+
+
+def axis_turn(axis, angle):
+    x, y, z = axis
+    c, s, t = math.cos(angle), math.sin(angle), 1 - math.cos(angle)
+    return np.array([[t * x * x + c, t * x * y - s * z, t * x * z + s * y], [t * x * y + s * z, t * y * y + c, t * y * z - s * x], [t * x * z - s * y, t * y * z + s * x, t * z * z + c]])
 
 
 def robot(far=False):
@@ -1045,6 +1128,7 @@ def main():
     save('campfire', [(campfire(), matter())])
     robot()
     robot(far=True)
+    mannequin()
     save('grass', [(grass(np.random.default_rng(11)), matter(two_sided=True))])
     blob()
     rocketbox_face()

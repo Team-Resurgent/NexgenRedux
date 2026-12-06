@@ -26,7 +26,7 @@ namespace nx
                 m_navMesh = {};
                 m_navMeshVersion = m_nav.version();
                 u32 walkable = 0;
-                for (u32 i = 0; i < m_nav.side() * m_nav.side(); i++)
+                for (u32 i = 0; i < m_nav.side() * m_nav.side() * m_nav.floors(); i++)
                 {
                     walkable += m_nav.walkableAt(i) ? 1 : 0;
                 }
@@ -42,14 +42,17 @@ namespace nx
                 {
                     for (u32 x = 0; x < m_nav.side(); x += stride)
                     {
-                        const u32 i = z * m_nav.side() + x;
-                        if (!m_nav.walkableAt(i))
+                        for (u32 f = 0; f < m_nav.floors(); f++)
                         {
-                            continue;
+                            const u32 i = (z * m_nav.side() + x) * m_nav.floors() + f;
+                            if (!m_nav.walkableAt(i))
+                            {
+                                continue;
+                            }
+                            const Vec3 middle = m_nav.middleOf(x, z);
+                            const Vec3 m(middle.x, m_nav.height(i) + 0.04f, middle.z);
+                            mesh.quad(m + Vec3(-c, 0, c), m + Vec3(c, 0, c), m + Vec3(c, 0, -c), m + Vec3(-c, 0, -c), f == 0 ? green : gpu::Color(0.3f, 0.75f, 1, 1));
                         }
-                        const Vec3 middle = m_nav.middleOf(x, z);
-                        const Vec3 m(middle.x, m_nav.height(i) + 0.04f, middle.z);
-                        mesh.quad(m + Vec3(-c, 0, c), m + Vec3(c, 0, c), m + Vec3(c, 0, -c), m + Vec3(-c, 0, -c), green);
                     }
                 }
                 if (mesh.indices.count())
@@ -155,12 +158,13 @@ namespace nx
         }
     }
 
-    bool Space::navigate(const Vec3& middle, float size, float cell, float climb, u32 groups)
+    bool Space::navigate(const Vec3& middle, float size, float cell, float climb, u32 groups, u32 floors, float headroom)
     {
-        if (!m_nav.begin(middle, size, cell, climb))
+        if (!m_nav.begin(middle, size, cell, climb, floors))
         {
             return false;
         }
+        floors = m_nav.floors();
         const float steep = 0.64f;   // about 50 degrees
         const u32 side = m_nav.side();
         for (u32 z = 0; z < side; z++)
@@ -174,10 +178,39 @@ namespace nx
                 const float top = (any ? fmaxf(land, middle.y) : middle.y) + 30, bottom = any ? land - 2 : middle.y - 30;
                 u32 id = 0;
                 Vec3 hit, normal;
-                if (raycast({ wx, top, wz }, { wx, bottom, wz }, groups | 1, 0, id, hit, normal))
+                if (floors == 1)
                 {
+                    if (raycast({ wx, top, wz }, { wx, bottom, wz }, groups | 1, 0, id, hit, normal))
+                    {
+                        const bool wet = m_waters.under(hit.y, 0.5f);
+                        m_nav.set(z * side + x, hit.y, normal.y >= steep && !wet);
+                    }
+                    continue;
+                }
+                // Down through each floor in turn: what is under the square, then on from beneath it. A floor has room
+                // over it to stand, up to what was met above it.
+                u32 found = 0;
+                float from = top, ceiling = 1e9f;
+                for (u32 tries = 0; tries < 64 && found < floors && from > bottom; tries++)
+                {
+                    if (!raycast({ wx, from, wz }, { wx, bottom, wz }, groups | 1, 0, id, hit, normal))
+                    {
+                        break;
+                    }
+                    if (hit.y > from - 0.005f)
+                    {
+                        // Begun inside something: on down until out of it.
+                        ceiling = from;
+                        from -= 0.1f;
+                        continue;
+                    }
                     const bool wet = m_waters.under(hit.y, 0.5f);
-                    m_nav.set(z * side + x, hit.y, normal.y >= steep && !wet);
+                    if (normal.y >= steep && !wet && ceiling - hit.y >= headroom)
+                    {
+                        m_nav.set(z * side + x, hit.y, true, found++);
+                    }
+                    ceiling = hit.y;
+                    from = hit.y - 0.02f;
                 }
             }
         }

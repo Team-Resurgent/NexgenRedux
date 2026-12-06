@@ -2,6 +2,7 @@
 #include "rig.h"
 
 #include "assets/geometry.h"
+#include "assets/model.h"
 #include "scene/hulls.h"
 #include "scene/light_probes.h"
 #include "scene/world.h"
@@ -1128,6 +1129,86 @@ NX_TEST(thingsAreHeldByBones)
     r.step(3);
 }
 
+NX_TEST(animationsAreBorrowedByOtherRigs)
+{
+    Place p;
+    Asset* robotAsset = p.rig.assets.model("showcase/shared/model/robot.glb");
+    Asset* twinAsset = p.rig.assets.model("showcase/shared/model/robot-far.glb");
+    Asset* woodAsset = p.rig.assets.model("showcase/shared/model/mannequin.glb");
+    Asset* pineAsset = p.rig.assets.model("showcase/shared/model/pine.glb");
+    p.rig.assets.finish();
+    NX_EXPECT(robotAsset->model && twinAsset->model && woodAsset->model && pineAsset->model);
+    if (!robotAsset->model || !twinAsset->model || !woodAsset->model || !pineAsset->model)
+    {
+        return;
+    }
+    ModelData& robot = *robotAsset->model;
+    ModelData& twin = *twinAsset->model;
+    ModelData& wood = *woodAsset->model;
+    auto at = [](const ModelData& m, int animation, float time, Mat4* out) {
+        BonePose pose[kModelBones];
+        m.sample(animation, time, pose);
+        m.place(pose, out);
+    };
+    auto placeOf = [](const Mat4& m) { return Vec3(m.m[12], m.m[13], m.m[14]); };
+
+    // The same bones, the same way at rest: what is borrowed is what it was.
+    NX_EXPECT(twin.borrow(robot, "walk", "same-") == 1 && twin.borrow(robot, "walk", "same-") == 0);
+    const int walk = twin.findAnimation("walk"), same = twin.findAnimation("same-walk");
+    NX_EXPECT(same >= 0 && fabsf(twin.animations[static_cast<u32>(same)].length - twin.animations[static_cast<u32>(walk)].length) < 0.001f);
+    float worst = 0;
+    for (float t = 0; t < 0.86f; t += 0.07f)
+    {
+        Mat4 a[kModelBones], b[kModelBones];
+        at(twin, walk, t, a);
+        at(twin, same, t, b);
+        for (u32 i = 0; i < twin.bones.count(); i++)
+        {
+            worst = fmaxf(worst, (placeOf(a[i]) - placeOf(b[i])).length());
+        }
+    }
+    NX_EXPECT(worst < 0.02f);
+
+    // Another rig: other names, other lengths, each bone turned its own way at rest. It has none of its own.
+    NX_EXPECT(wood.animations.count() == 0);
+    NX_EXPECT(wood.borrow(robot) == robot.animations.count() && wood.animations.count() == robot.animations.count());
+    int hand = -1, head = -1, hips = -1, foot = -1;
+    for (u32 i = 0; i < wood.bones.count(); i++)
+    {
+        hand = strcmp(wood.bones[i].name, "mixamorig:RightHand") == 0 ? static_cast<int>(i) : hand;
+        head = strcmp(wood.bones[i].name, "mixamorig:Head") == 0 ? static_cast<int>(i) : head;
+        hips = strcmp(wood.bones[i].name, "mixamorig:Hips") == 0 ? static_cast<int>(i) : hips;
+        foot = strcmp(wood.bones[i].name, "mixamorig:LeftFoot") == 0 ? static_cast<int>(i) : foot;
+    }
+    NX_EXPECT(hand >= 0 && head >= 0 && hips >= 0 && foot >= 0);
+    Mat4 rest[kModelBones], waving[kModelBones], walking[kModelBones];
+    at(wood, -1, 0, rest);
+    // Its right arm up, as the robot's is when it waves; still at rest, it is down.
+    const int wave = wood.findAnimation("wave");
+    at(wood, wave, 0.8f, waving);
+    NX_EXPECT(placeOf(rest[hand]).y < placeOf(rest[head]).y && placeOf(waving[hand]).y > placeOf(waving[head]).y);
+    // A leg swings forward as it walks, and the stride carries the hips on, further for longer legs.
+    const int walkWood = wood.findAnimation("walk");
+    float reach = 0;
+    for (float t = 0; t < 0.86f; t += 0.05f)
+    {
+        at(wood, walkWood, t, walking);
+        reach = fmaxf(reach, placeOf(walking[foot]).z - placeOf(rest[foot]).z);
+    }
+    NX_EXPECT(reach > 0.1f);
+    const int stride = wood.findAnimation("stride");
+    NX_EXPECT(wood.animations[static_cast<u32>(stride)].root == hips);
+    Mat4 end[kModelBones];
+    at(wood, stride, 0.86f, end);
+    const float carried = placeOf(end[hips]).z - placeOf(rest[hips]).z;
+    NX_EXPECT(carried > 1.3f && carried < 2.2f);
+    // Nothing to fit them to.
+    NX_EXPECT(pineAsset->model->borrow(robot) == 0 && pineAsset->model->animations.count() == 0);
+    // Pairs say which bones are which, before any are matched by name.
+    const char* pairs[] = { "mixamorig:RightForeArm=hand.r", "nothing=hand.l" };
+    NX_EXPECT(wood.borrow(robot, "wave", "paired-", pairs, 2) == 1);
+}
+
 NX_TEST(animationsBlendLayerTravelAndLook)
 {
     Place p;
@@ -1590,6 +1671,102 @@ NX_TEST(animationStatesKept)
     r.step(2);
     r.screens.push("shapes");
     for (int i = 0; i < 20 && (i < 5 || r.screens.depth() > 1); i++)
+    {
+        r.step();
+    }
+    NX_EXPECT(!r.screens.failed() && r.screens.depth() == 1);
+}
+
+NX_TEST(cutscenesPlayAndKeep)
+{
+    Rig r;
+    NX_EXPECT(r.ok);
+    r.platform.extraPath = "showcase/shapes/main.as";
+    r.platform.extraText = std::string("#") + R"(include "engine:cutscene.as"
+        class A : Screen
+        {
+            Cutscene scene;
+            Entity@ robot;
+            int frames = 0;
+            int heardCount = 0;
+            void check(bool good) { if (!good) { array<int> nope; nope[1] = 0; } }
+            void onHeard(const string &in mark) { heardCount++; }
+            bool near(float a, float b) { return abs(a - b) < 0.001f; }
+            void onEnter()
+            {
+                @robot = Space::spawn(Vec3());
+                robot.model(Assets::model("shared:model/robot.glb"));
+                scene.actor("robot", robot);
+                scene.camera(2, Vec3(10, 2, 0), Vec3(0, 1, 0), 40, "line");
+                scene.camera(0, Vec3(0, 2, 10), Vec3(0, 1, 0));
+                scene.camera(4, Vec3(0, 2, -10), Vec3(0, 1, 0), 40, "cut");
+                scene.move(0, "robot", Vec3(0, 0, 0), 350);
+                scene.move(2, "robot", Vec3(2, 0, 0), 10, "ease");
+                scene.animate(0, "robot", "walk");
+                scene.animate(2, "robot", "wave", false);
+                scene.mark(1.5f, "half");
+                scene.say(3, 2, "Robot", "Hello");
+                scene.fade(0, 0, Color(0, 0, 0, 1));
+                scene.fade(0, 1, Color(0, 0, 0, 0));
+                scene.bars(0, 1, 1);
+                @scene.heard = CutsceneHeard(this.onHeard);
+
+                // In time order whatever order they were given in; as long as its last key and what that lasts.
+                check(scene.keys[0].kind == "camera" && scene.keys[0].from.z == 10 && near(scene.length, 5));
+                Vec3 from, to;
+                float angle, facing;
+                check(scene.cameraAt(1, from, to, angle) && near(from.x, 5) && near(from.z, 5) && near(angle, 50));
+                check(scene.cameraAt(3, from, to, angle) && near(from.x, 10));      // cut: there only at its time
+                check(scene.cameraAt(9, from, to, angle) && near(from.z, -10));     // after the last, held there
+                Vec3 place;
+                check(scene.moveAt("robot", 1, place, facing) && near(place.x, 1) && near(facing, 360));   // the short way round
+                check(scene.moveAt("robot", 0.5f, place, facing) && place.x < 0.5f);                       // easing in
+                check(near(scene.fadeAt(0).a, 1) && near(scene.fadeAt(0.5f).a, 0.5f) && near(scene.fadeAt(2).a, 0));
+
+                // Played, the mark is heard once as it is passed, and it ends.
+                scene.play();
+                check(scene.playing && near(robot.place.x, 0));
+                for (int i = 0; i < 4; i++)
+                {
+                    scene.update(0.5f);
+                    check(scene.happened("half") == (i == 2));
+                }
+                check(heardCount == 1 && near(scene.time, 2) && near(robot.place.x, 2) && near(scene.level("bars", 0), 1));
+                for (int i = 0; i < 8; i++)
+                    scene.update(0.5f);
+                check(scene.ended && !scene.playing && near(scene.time, 5));
+                scene.seek(0.5f);
+                check(near(scene.level("bars", 0), 0.5f) && heardCount == 1);
+
+                // Kept as JSON and read again, the same.
+                string text = scene.text();
+                Cutscene again;
+                check(again.read(text) && again.text() == text && again.keys.length() == scene.keys.length());
+                check(!again.read("not a cutscene") && again.keys.length() == scene.keys.length());
+                check(Assets::write("own:test-scene.json", text));
+                Cutscene loaded;
+                check(loaded.load("own:test-scene.json") && loaded.text() == text);
+            }
+            void update(float dt)
+            {
+                frames++;
+                if (frames == 6)
+                {
+                    // Seeking plays what each actor played then, that far into it.
+                    scene.seek(2.5f);
+                    check(near(robot.animationTime, 0.5f) && robot.animationLength == Assets::model("shared:model/robot.glb").animationLength("wave"));
+                    scene.seek(1);
+                    check(robot.animationLength == Assets::model("shared:model/robot.glb").animationLength("walk"));
+                    Screens::home();
+                }
+            }
+            void draw(Canvas@ c) { Space::draw(c); scene.draw(c, Assets::font("engine:freesans.sfn", 20)); }
+        }
+    )";
+    NX_EXPECT(r.screens.init(r.services, "showcase", "main"));
+    r.step(2);
+    r.screens.push("shapes");
+    for (int i = 0; i < 30 && (i < 5 || r.screens.depth() > 1); i++)
     {
         r.step();
     }
@@ -2059,6 +2236,47 @@ NX_TEST(waysRoundWhatIsInTheWay)
     p.step(2);
     NX_EXPECT(p.space.navigate({ 0, 0, 0 }, 40, 1, 0.6f, 0xFFFD));
     NX_EXPECT(!p.space.findPath({ 0, 0, -6 }, { 0, 0, -18 }, way) && way.count() >= 2 && way[way.count() - 1].z > -15);
+}
+
+NX_TEST(waysBetweenFloors)
+{
+    Place p;
+    p.space.setGround(0);
+    // A floor three metres up, room to walk under it, and a ramp up to it at one side.
+    p.rig.platform.extraPath = "floors.json";
+    p.rig.platform.extraText = R"({ "entities": [
+        { "shape": "box", "place": [5, 2.85, 0], "size": [10, 0.3, 10], "cube": [1, 1, 1], "wall": true, "group": 2 },
+        { "shape": "box", "place": [-3.97, 1.41, -4], "size": [8.8, 0.2, 2], "angles": [0, 0, 20.56], "cube": [1, 1, 1], "wall": true, "group": 2 } ] })";
+    NX_EXPECT(p.space.load("floors.json", "showcase/shapes", {}, false) == 2);
+    p.step(2);
+    // One floor: only the top of what is there; under the floor can't be walked.
+    NX_EXPECT(p.space.navigate({ 0, 0, 0 }, 30, 0.5f, 0.6f, 0xFFFD));
+    NX_EXPECT(p.space.walkable({ 5, 3, 2 }) && !p.space.walkable({ 5, 0, 2 }));
+    // Two: both, and a way from the one to the other, down the ramp and back under.
+    NX_EXPECT(p.space.navigate({ 0, 0, 0 }, 30, 0.5f, 0.6f, 0xFFFD, 2));
+    NX_EXPECT(p.space.walkable({ 5, 3, 2 }) && p.space.walkable({ 5, 0, 2 }) && p.space.walkable({ -4, 1.5f, -4 }));
+    GrowArray<Vec3> way;
+    NX_EXPECT(p.space.findPath({ 5, 3, 2 }, { 5, 0, 2 }, way));
+    // Down the ramp: a leg along it, beside the floor, that falls most of the way.
+    bool ramp = false, leftFloor = false;
+    for (u32 i = 0; i < way.count(); i++)
+    {
+        leftFloor = leftFloor || way[i].x < 0.5f;
+        ramp = ramp || (i + 1 < way.count() && way[i].x < 0.5f && way[i + 1].x < 0.5f && way[i].y - way[i + 1].y > 2);
+    }
+    NX_EXPECT(ramp && leftFloor && fabsf(way[way.count() - 1].y) < 0.05f && fabsf(way[0].y - 3) < 0.05f);
+    // Each step along it no higher than a climb.
+    for (u32 i = 0; i + 1 < way.count(); i++)
+    {
+        const Vec3 d = way[i + 1] - way[i];
+        const float flat = sqrtf(d.x * d.x + d.z * d.z);
+        NX_EXPECT(fabsf(d.y) <= flat * 0.45f + 0.6f);
+    }
+    // Under the floor, straight across, it stays under it.
+    NX_EXPECT(p.space.findPath({ 1, 0, 3 }, { 9, 0, 3 }, way) && way.count() == 2 && fabsf(way[1].y) < 0.05f);
+    // Too little room under a floor: none there.
+    NX_EXPECT(p.space.navigate({ 0, 0, 0 }, 30, 0.5f, 0.6f, 0xFFFD, 2, 3.0f));
+    NX_EXPECT(p.space.walkable({ 5, 3, 2 }) && !p.space.walkable({ 5, 0, 2 }));
 }
 
 NX_TEST(mistsComeAndGo)

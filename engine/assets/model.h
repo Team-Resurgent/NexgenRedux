@@ -150,6 +150,12 @@ namespace nx
         void sampleShapes(int animation, float time, float* out, bool* touched = nullptr) const;
         // The first morph of that name, or -1.
         int findMorph(const char* name) const;
+        // Takes another model's animations (all, or the one called `only`), fitted to its own bones: matched by name,
+        // the same or as the same part of a body (hips, left forearm, ...), and turned as much from how each stands at rest.
+        // Each is added as `prefix` and its name, unless there is one so called. `pairs` may say which of its bones some of
+        // ours are, as "ours=theirs", before any are matched. How many were added; 0 if too few bones match. Not while it
+        // is being drawn.
+        u32 borrow(const ModelData& from, const char* only = nullptr, const char* prefix = "", const char* const* pairs = nullptr, u32 pairCount = 0);
         // Every vertex of the first level, moved toward its morphs by their weights (if not null), then by the bones.
         void bend(const Mat4* bones, gpu::MeshVertex* out, const float* shapes = nullptr) const;
     };

@@ -121,9 +121,28 @@ namespace nx
             return { a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1 };
         }
 
+        gpu::Color scaled(const gpu::Color& a, float r, float g, float b) { return { a.r * r, a.g * g, a.b * b, 1 }; }
+
+        // Noise over the planet for its colours' variety, in layers no finer than twice the spacing between corners
+        // (finer couldn't be seen, and would shimmer as pieces are made finer): about -0.5 to 0.5.
+        float patches(const Planet::Shape& s, const Vec3& d, float widest, u32 layers, u32 seed, float spacing)
+        {
+            const float unit = s.radius / 1.6f;
+            const float px = d.x * 1.6f + s.offset.x, py = d.y * 1.6f + s.offset.y, pz = d.z * 1.6f + s.offset.z;
+            float sum = 0, amp = 1, f = unit / widest;
+            for (u32 o = 0; o < layers && unit / f > spacing * 2; o++)
+            {
+                sum += gradient(px * f, py * f, pz * f, s.seed + seed + o) * amp;
+                amp *= 0.5f;
+                f *= 2.1f;
+            }
+            return sum;
+        }
+
         // Its colour: the sea by how deep it is; sand by it, then grass, rock on high and where it is steep, and snow on
-        // the tops, lower toward the poles.
-        gpu::Color colorOf(const Planet::Shape& s, float h, float upright, const Vec3& d)
+        // the tops, lower toward the poles. With variety: grass lusher where it is wet and yellower where dry, darker
+        // woods in patches on low gentle land, rock in bands, the sand a narrower beach and the snow's edge ragged.
+        gpu::Color colorOf(const Planet::Shape& s, float h, float upright, const Vec3& d, float spacing)
         {
             const gpu::Color* c = s.colors;
             if (h < s.sea && s.underSea)
@@ -138,12 +157,29 @@ namespace nx
             }
             const float above = (h - s.sea) / (s.height - s.sea + 1);
             const float pole = fabsf(d.y);
-            gpu::Color color = mixed(c[0], c[1], above * 60);
-            color = mixed(color, c[2], (above - 0.35f) * 4);
-            color = mixed(color, c[2], (0.93f - upright) * 8);
-            const float snowLine = 0.7f - pole * pole * 0.75f;
-            color = mixed(color, c[3], (above - snowLine) * 10 + (upright - 0.85f) * 4);
-            return color;
+            if (!s.variety)
+            {
+                gpu::Color color = mixed(c[0], c[1], above * 60);
+                color = mixed(color, c[2], (above - 0.35f) * 4);
+                color = mixed(color, c[2], (0.93f - upright) * 8);
+                const float snowLine = 0.7f - pole * pole * 0.75f;
+                return mixed(color, c[3], (above - snowLine) * 10 + (upright - 0.85f) * 4);
+            }
+            const float wet = patches(s, d, 40000, 5, 300, spacing) * 1.6f;          // -0.8 to 0.8, in tens of kilometres
+            const float woods = patches(s, d, 6000, 6, 320, spacing) * 1.8f;
+            const float bands = patches(s, d, 3000, 4, 340, spacing);
+            const float edge = patches(s, d, 2000, 6, 360, spacing);
+            const gpu::Color lush = scaled(c[1], 0.8f, 1.06f, 0.85f), dry = scaled(c[1], 1.45f, 1.15f, 0.75f);
+            gpu::Color grass = mixed(dry, lush, 0.5f + wet);
+            // Woods: dark, where it is wet enough, low and gentle.
+            const float wooded = (woods + wet * 0.5f - 0.05f) * 4 * (upright > 0.9f ? 1 : 0) * (above < 0.3f ? 1 : 0);
+            grass = mixed(grass, scaled(c[1], 0.42f, 0.62f, 0.48f), wooded);
+            gpu::Color color = mixed(c[0], grass, above * 200 + edge * 2);
+            const gpu::Color rock = mixed(c[2], scaled(c[2], 1.18f, 1.0f, 0.82f), 0.5f + 0.5f * sinf(h * 0.03f + bands * 12));
+            color = mixed(color, rock, (above - 0.35f + edge * 0.1f) * 4);
+            color = mixed(color, rock, (0.93f - upright) * 8);
+            const float snowLine = 0.7f - pole * pole * 0.75f + edge * 0.12f;
+            return mixed(color, c[3], (above - snowLine) * 10 + (upright - 0.85f) * 4);
         }
     }
 
@@ -205,7 +241,7 @@ namespace nx
             {
                 const u32 k = y * kRow + x;
                 const Vec3 normal = (places[k + 1] - places[k - 1]).cross(places[k + kRow] - places[k - kRow]).normalized();
-                m.vertex(places[k], normal, colorOf(s, heights[k], normal.dot(ways[k]), ways[k]), 0, 0);
+                m.vertex(places[k], normal, colorOf(s, heights[k], normal.dot(ways[k]), ways[k], spacing), 0, 0);
             }
         }
         // A skirt all round, hanging in toward the middle, hides the gaps between pieces of different detail.
@@ -749,7 +785,7 @@ float3 cloudLight(float3 p)
     float3 c = values[0].xyz;
     float3 up = normalize(p - c);
     float2 lit = towardSun(p);
-    float3 sun = values[4].xyz / values[3].z;
+    float3 sun = values[4].xyz / 20.0;
     float3 reach = exp(-(values[2].xyz * lit.x + values[3].x * 1.1 * lit.y));
     return sun * reach * saturate(dot(up, values[1].xyz) * 0.7 + 0.45) * 0.9 + float3(0.03, 0.035, 0.045);
 }
@@ -767,12 +803,13 @@ float4 effect(float2 uv, float4 color)
     float2 ball = hitBall(float3(0.0, 0.0, 0.0), d, c, values[0].w);
     bool ground = ball.x > 0.0 && ball.x < 1e29;
     float3 result = color.rgb;
-    float3 sun = values[4].xyz / values[3].z;
+    float3 sun = values[4].xyz / 20.0;
     // The sea, for each pixel where the land goes on down under it: its surface in front of the land, so that the
     // shore is exactly where the land comes out of it however coarse the land is there, and the water clear where
     // it is shallow.
     // Only where depth can tell the land is behind it, by more than its steps that far away: where it can't (far off,
     // just under the sea) the land's own colours there are the sea's, so that nothing flickers.
+    bool wet = false;
     if (values[6].w < 0.0 && !sky && ground && ball.x < tScene - tScene * 0.0008)
     {
         float3 p = d * ball.x;
@@ -783,6 +820,35 @@ float4 effect(float2 uv, float4 color)
         result = lerp(result, lit, 1.0 - exp(-deep / 5.0));
         result += sun * pow(saturate(dot(n, normalize(s - d))), 400.0) * 1.5;
         tScene = ball.x;
+        wet = true;
+    }
+    // Grain over the land: bumps lit by the sun and a little colour, in layers as fine as a few pixels wherever it
+    // is seen, so finer nearer, the finest fading in and the widest out as the camera comes down.
+    if (values[3].z > 0.0 && !sky && !wet && tScene > 8.0)
+    {
+        float3 here3 = d * tScene;
+        float3 q = (here3 - c) / values[0].w;
+        // Only on what faces up, as the land does, from how depth changes beside it: not the walls on it.
+        float3 facing = normalize(cross(ddx(here3), ddy(here3)));
+        float flat = saturate((abs(dot(facing, normalize(q))) - 0.6) * 4.0);
+        float3 w = (values[5].xyz * q.x + values[6].xyz * q.y + values[7].xyz * q.z) * values[0].w;
+        float3 toSun = values[5].xyz * s.x + values[6].xyz * s.y + values[7].xyz * s.z;
+        float level = log2(max(tScene * 0.004, 1.0));
+        float base = floor(level);
+        float fade = level - base;
+        float bumps = 0.0;
+        float tone = 0.0;
+        for (int i = 0; i < 4; i++)
+        {
+            float wide = exp2(base + float(i));
+            float weight = i == 0 ? 1.0 - fade : (i == 3 ? fade : 1.0);
+            float3 at = w / wide + float3(float(i) * 17.0, float(i) * 5.0, 0.0);
+            float here = smoothNoise(at);
+            bumps += (here - smoothNoise(at + toSun * 0.3)) * weight;
+            tone += (here - 0.5) * weight;
+        }
+        float lit = saturate(dot(normalize(q), s) * 3.0 + 0.3);
+        result *= 1.0 + values[3].z * (bumps * 0.9 * lit + tone * 0.3) * saturate((tScene - 8.0) / 24.0) * flat;
     }
     if (sky && !ground)
     {
@@ -905,7 +971,7 @@ float4 effect(float2 uv, float4 color)
         values[11] = packed(m_shape.colors[4]);
         values[12] = 21e-6f * thin * m_haze;
         values[13] = packed(m_shape.colors[5]);
-        values[14] = strength;
+        values[14] = m_grain;   // the sun's strength is the shader's own 20
         values[15] = m_cover;
         values[16] = view.sunColor.r * strength;
         values[17] = view.sunColor.g * strength;

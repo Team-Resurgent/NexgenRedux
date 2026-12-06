@@ -2752,6 +2752,13 @@ NX_TEST(planetSeaAndLightsAreKept)
     NX_EXPECT(planet.sharpShore());
     NX_EXPECT(planet.height(way) == before);
     p.step(2);
+    // Variety and grain are asked for and kept, off at first, and the land's heights are the same with them.
+    NX_EXPECT(!planet.variety() && planet.grain() == 0);
+    planet.setVariety(true);
+    planet.setGrain(2);
+    NX_EXPECT(planet.variety() && planet.grain() == 1);
+    NX_EXPECT(planet.height(way) == before);
+    p.step(2);
     // Its lights' picture is held while it is the planet's, and let go when another is given or the space is cleared.
     Asset* lights = p.rig.assets.dynamicTexture(64, 32);
     NX_EXPECT(lights != nullptr);

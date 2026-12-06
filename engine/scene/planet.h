@@ -50,6 +50,21 @@ namespace nx
         // sharp however coarse the land is there, and shallow water clear. Off at first; only where it is airy.
         void setSharpShore(bool sharp) { m_sharpShore = sharp; }
         bool sharpShore() const { return m_sharpShore; }
+        // Its colours varied as each piece is made: grass lusher where wet and yellower where dry, darker woods in
+        // patches, rock in bands, a narrower beach and ragged snow. Off at first; pieces seen are made again.
+        void setVariety(bool variety)
+        {
+            if (variety != m_shape.variety)
+            {
+                m_shape.variety = variety;
+                m_version++;
+            }
+        }
+        bool variety() const { return m_shape.variety; }
+        // Grain over its land, worked out for each pixel in the air's pass: bumps lit by the sun, and colour, finer
+        // nearer, from 0 (none, at first) to 1. Where it is airy.
+        void setGrain(float grain) { m_grain = grain < 0 ? 0 : grain > 1 ? 1 : grain; }
+        float grain() const { return m_grain; }
 
         // How near and far the camera has to see from a place: nearer is cut off higher up, so that depth is exact
         // enough to the horizon. Only ever widens what it is given.
@@ -70,6 +85,7 @@ namespace nx
             float radius = 0, height = 0, sea = 0;
             Vec3 offset;
             bool underSea = false;   // the land goes on down under the sea, which the air's pass draws
+            bool variety = false;    // its colours varied: wet and dry, woods, rock in bands, ragged snow
             gpu::Color colors[6] = { { 0.78f, 0.72f, 0.52f, 1 }, { 0.3f, 0.48f, 0.2f, 1 }, { 0.45f, 0.41f, 0.37f, 1 },
                                      { 0.93f, 0.94f, 0.96f, 1 }, { 0.16f, 0.42f, 0.5f, 1 }, { 0.03f, 0.1f, 0.24f, 1 } };
         };
@@ -105,6 +121,7 @@ namespace nx
         Quat m_turn;
         float m_detail = 1;
         bool m_sharpShore = false;
+        float m_grain = 0;
         u32 m_levels = 0;
         GrowArray<Node> m_nodes;
         GrowArray<u32> m_free;      // the first of four not in use

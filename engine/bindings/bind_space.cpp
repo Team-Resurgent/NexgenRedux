@@ -819,6 +819,10 @@ namespace nx
         void spaceSetPlanetDetail(float detail) { space().planet().setDetail(detail); }
         void spacePlanetAir(float thickness, const Color& scatter, float haze) { space().planet().setAir(thickness, scatter, haze); }
         void spacePlanetClouds(float cover, float height, float speed) { space().planet().setClouds(cover, height, speed); }
+        bool spacePlanetVariety() { return space().planet().variety(); }
+        void spaceSetPlanetVariety(bool v) { space().planet().setVariety(v); }
+        float spacePlanetGrain() { return space().planet().grain(); }
+        void spaceSetPlanetGrain(float g) { space().planet().setGrain(g); }
         bool spacePlanetSharpShore() { return space().planet().sharpShore(); }
         void spaceSetPlanetSharpShore(bool sharp) { space().planet().setSharpShore(sharp); }
         void spacePlanetLights(const TextureRef* picture, float brightness) { space().setPlanetLights(picture ? picture->asset : nullptr, brightness); }
@@ -1619,6 +1623,10 @@ namespace nx
         b.function("void set_planetDetail(float) property", NX_FN(spaceSetPlanetDetail), "Sets it.");
         b.function("void planetAir(float thickness, const Color &in scatter = Color(0.175, 0.41, 1), float haze = 1)", NX_FN(spacePlanetAir), "Air around it, so many metres thick (0 for none): the sky blue from the ground and a blue rim from orbit, red at sunset, and the land faded with distance. scatter is how much of each colour it scatters (Earth's, blue first, to begin with); haze is the dust that whitens it toward the sun. Where the GPU sees depth.");
         b.function("void planetClouds(float cover, float height, float speed = 10)", NX_FN(spacePlanetClouds), "Clouds in its air: how much of the sky they cover, 0 (none) to 1, how many metres up, and how fast they go, metres a second. Lit by the sun through the air, with their shadows on the land.");
+        b.function("bool get_planetVariety() property", NX_FN(spacePlanetVariety), "Whether its colours are varied.");
+        b.function("void set_planetVariety(bool) property", NX_FN(spaceSetPlanetVariety), "Varies its colours as its land is made: grass lusher where it is wet and yellower where dry, darker woods in patches on low, gentle land, rock in bands, a narrower beach and a ragged snow line. Off at first; what is seen is made again.");
+        b.function("float get_planetGrain() property", NX_FN(spacePlanetGrain), "How much grain its land has.");
+        b.function("void set_planetGrain(float) property", NX_FN(spaceSetPlanetGrain), "Grain over its land, worked out for each pixel: bumps lit by the sun, and a little colour, as fine as a few pixels wherever it is seen, so finer nearer. 0 (none, at first) to 1. With its air, where the GPU sees depth; on what stands on the land too.");
         b.function("bool get_planetSharpShore() property", NX_FN(spacePlanetSharpShore), "Whether its sea is worked out for each pixel.");
         b.function("void set_planetSharpShore(bool) property", NX_FN(spaceSetPlanetSharpShore), "Works its sea out for each pixel, the land going on down under it: the shore sharp however coarse the land is there, at any distance, and the water clear where it is shallow, with the sun shining off it. With its air, where the GPU sees depth; off at first.");
         b.function("void planetLights(Texture@+ picture, float brightness = 1)", NX_FN(spacePlanetLights), "Lights on it, glowing where it is night, as its cities' are: a picture of the whole planet twice as wide as high, longitude across from -x round through z, latitude down from the top, in its own frame (before its turn), whose colours shine through the air at so much brightness. Pixels made by the game, or a picture. null for none. With its air.");

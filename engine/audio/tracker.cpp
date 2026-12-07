@@ -1046,7 +1046,12 @@ namespace nx
             {
                 s.patternDelay--;
                 s.delayed = 1;   // the row again, its notes not played again
-                return;
+                // A MOD's break or jump on a delayed row is taken at once, as ProTracker takes it: the delay is waited
+                // out on the row gone to, which is never read.
+                if (!s.mod || s.jumpOrder < 0)
+                {
+                    return;
+                }
             }
             if (s.jumpOrder >= 0)
             {

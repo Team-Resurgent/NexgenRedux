@@ -631,6 +631,31 @@ NX_TEST(trackerMusicPlaysItsNotesAndEnds)
     NX_EXPECT(load(broken) == nullptr);
 }
 
+NX_TEST(trackerBreaksAtOnceFromADelayedRow)
+{
+    // Two patterns. The first breaks to row 5 of the second on a row it also delays (D05, EE2): as ProTracker plays it,
+    // the delay is waited out on row 5, which is never read, and it goes on from row 6. So the break there is missed.
+    std::string file = makeMod();
+    file.insert(1084 + 1024, std::string(1024, '\0'));
+    file[950] = 2;
+    file[953] = 1;
+    const auto effect = [&](int pattern, int row, int channel, int what, int param) {
+        const size_t at = 1084 + static_cast<size_t>(pattern * 1024 + row * 16 + channel * 4);
+        file[at + 2] = static_cast<char>(what);
+        file[at + 3] = static_cast<char>(param);
+    };
+    effect(0, 3, 0, 0xE, 0xE2);
+    effect(0, 3, 1, 0xD, 0x05);
+    effect(1, 5, 0, 0xD, 0x00);
+    SoundData* sound = load(file);
+    u32 frames = 0;
+    i16* all = sound ? decodeAll(*sound, frames) : nullptr;
+    // Rows 0 to 3, two more for the delay, then 6 to 63.
+    NX_EXPECT(all && frames == (4 + 2 + 58) * 6 * 960);
+    memFree(all);
+    freeSound(sound);
+}
+
 NX_TEST(trackerPansAndFinetunesByEffects)
 {
     std::string out(48000 * 2 * 2, '\0');

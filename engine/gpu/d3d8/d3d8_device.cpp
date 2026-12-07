@@ -2497,7 +2497,7 @@ namespace nx::gpu
                 }
                 m_stencilOn = mode != Stencil::None;
                 m_device->SetRenderState(D3DRS_STENCILENABLE, m_stencilOn ? TRUE : FALSE);
-                m_device->SetRenderState(D3DRS_COLORWRITEENABLE, mode == Stencil::Write ? 0 : D3DCOLORWRITEENABLE_ALL);
+                m_device->SetRenderState(D3DRS_COLORWRITEENABLE, mode == Stencil::Write ? 0 : m_colorWrite);
                 if (m_stencilOn)
                 {
                     const bool write = mode == Stencil::Write;
@@ -2539,7 +2539,14 @@ namespace nx::gpu
                 m_device->SetRenderState(D3DRS_BLENDOP, b.op == BlendOp::ReverseSubtract ? D3DBLENDOP_REVSUBTRACT : b.op == BlendOp::Min ? D3DBLENDOP_MIN : b.op == BlendOp::Max ? D3DBLENDOP_MAX : D3DBLENDOP_ADD);
                 m_device->SetRenderState(D3DRS_SRCBLEND, factor(b.src));
                 m_device->SetRenderState(D3DRS_DESTBLEND, factor(b.dst));
+                // Alpha is blended as the colour is here. Where a blend is to leave the target's alpha as it was, it isn't
+                // written: subtracting cleared it too, and a picture drawn that way couldn't be seen.
+                const bool keepsAlpha = b.srcAlpha == BlendFactor::Zero && b.dstAlpha == BlendFactor::One;
+                m_colorWrite = keepsAlpha ? D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE
+                                          : D3DCOLORWRITEENABLE_ALL;
+                m_device->SetRenderState(D3DRS_COLORWRITEENABLE, m_colorWrite);
             }
+            DWORD m_colorWrite = D3DCOLORWRITEENABLE_ALL;
 
             void bind(const PipelineDesc& desc)
             {

@@ -1315,6 +1315,23 @@ dry, darker woods in patches on low, gentle land, rock in bands, a narrower beac
 the sun and a little colour, in layers a few pixels wide wherever it is seen, so finer nearer, on what faces up and not
 on walls. Both are off at first.
 
+`Space::planetCloudDepth`, in metres, gives its clouds depth: from their base, at `planetClouds`' height, up to their
+tops. They are then worked out through for each pixel, and lit by light scattered through them: the sun's, dimmed by
+the cloud between it and each place, and the sky's. Their tops are bright and their bases darker, their edges glow
+round the sun, and they are worn finer near the camera, so they can be flown into and through. Their shadows fall on
+the land through them. 0, at first, keeps the layer as thin as a sheet, which costs far less.
+
+```cpp
+Space::planetClouds(0.45f, 3500, 30);
+Space::planetCloudDepth = 1800;   // from 3.5 km up to 5.3 km
+```
+
+`Space::planetFineAir = true` works the air out in finer steps, closest together where each way through it is lowest,
+so the air along the horizon, thin only a few kilometres up but crossed for hundreds, is all counted: the bright band
+round the planet's edge, and redder sunsets. `Space::planetSeaReflects = true`, with the sharp shore, has the sea
+reflect the sky and the clouds in it, more the flatter it is seen, worked out for each pixel on every GPU, with no ray
+tracing. Both are off at first, and cost more.
+
 `Space::planetPlace` and `Space::planetTurn` move and turn it. Turn it through its day; and far from the middle, keep
 the camera near 0, 0, 0 and move the planet instead, as `float`s are exact only so far. Near it, nothing nearer the
 camera than about a two-hundredth of its height is drawn, and it is seen to the horizon, so that depth is exact enough.

@@ -1331,6 +1331,12 @@ The scene in three dimensions: x right, y up, z towards you, in metres. Entities
 | `void Space::planetClouds(float cover, float height, float speed = 10)` | Clouds in its air: how much of the sky they cover, 0 (none) to 1, how many metres up, and how fast they go, metres a second. Lit by the sun through the air, with their shadows on the land. |
 | `bool Space::get_planetVariety() property` | Whether its colours are varied. |
 | `void Space::set_planetVariety(bool) property` | Varies its colours as its land is made: grass lusher where it is wet and yellower where dry, darker woods in patches on low, gentle land, rock in bands, a narrower beach and a ragged snow line. Off at first; what is seen is made again. |
+| `float Space::get_planetCloudDepth() property` | How deep its clouds are, in metres. |
+| `void Space::set_planetCloudDepth(float) property` | Deep clouds: so many metres from their base, at planetClouds' height, up to their tops, worked out through for each pixel and lit through themselves by the sun and the sky, bright tops, darker bases and edges glowing round the sun, worn finer near the camera, to be flown into. 0, at first, is a layer as thin as a sheet. With its air, where the GPU sees depth. |
+| `bool Space::get_planetFineAir() property` | Whether its air is worked out in finer steps. |
+| `void Space::set_planetFineAir(bool) property` | Its air worked out in finer steps, closest together where each way through it is lowest: the bright band of air round the planet's edge, curving with it and fading into space, and sunsets redder. Off at first; it costs more. |
+| `bool Space::get_planetSeaReflects() property` | Whether its sea reflects the sky. |
+| `void Space::set_planetSeaReflects(bool) property` | With planetSharpShore, its sea reflects the sky and the clouds in it, more the flatter it is seen, worked out for each pixel on every GPU. Off at first. |
 | `float Space::get_planetGrain() property` | How much grain its land has. |
 | `void Space::set_planetGrain(float) property` | Grain over its land, worked out for each pixel: bumps lit by the sun, and a little colour, as fine as a few pixels wherever it is seen, so finer nearer. 0 (none, at first) to 1. With its air, where the GPU sees depth; on what stands on the land too. |
 | `bool Space::get_planetSharpShore() property` | Whether its sea is worked out for each pixel. |

@@ -373,6 +373,32 @@ namespace nx
             c->mesh(t ? assetOf(t) : nullptr, p, uvs ? uv : nullptr, colors ? k : nullptr, count, indexCount ? static_cast<const u32*>(triangles->At(0)) : nullptr, indexCount, tint);
             memFree(block);
         }
+        void drawQuads(const CScriptArray* corners, const CScriptArray* which, const CScriptArray* colors, Canvas* c)
+        {
+            const u32 shades = colors->GetSize();
+            const u32 count = which->GetSize();
+            if (corners->GetSize() / 4 < count)
+            {
+                scriptError("quads need four corners for each");
+                return;
+            }
+            const u32 two[6] = { 0, 1, 2, 0, 2, 3 };
+            for (u32 i = 0; i < count; i++)
+            {
+                const u32 shade = *static_cast<const u32*>(which->At(i));
+                if (shade >= shades)
+                {
+                    continue;
+                }
+                const Color& color = *static_cast<const Color*>(colors->At(shade));
+                Vec2 p[4];
+                for (u32 j = 0; j < 4; j++)
+                {
+                    p[j] = *static_cast<const Vec2*>(corners->At(i * 4 + j));
+                }
+                c->mesh(nullptr, p, nullptr, nullptr, 4, two, 6, color);
+            }
+        }
         void endPicture(Canvas* c) { c->endTarget(); }
         // Enums go to scripts as whole ints: a smaller one leaves the rest of the register as it was.
         int canvasBlend(const Canvas* c) { return static_cast<int>(c->blend()); }
@@ -1933,6 +1959,7 @@ namespace nx
             b.method("void ellipse(float x, float y, float rx, float ry, const Color &in color)", NX_METHOD(Canvas, ellipse), "A filled ellipse, so far across to each side and up and down.");
             b.method("void ellipseLine(float x, float y, float rx, float ry, float thickness, const Color &in color)", NX_METHOD(Canvas, ellipseLine), "An ellipse's outline.");
             b.method("void mesh(const Texture@+ texture, const array<Vec2> &in points, const array<Vec2> &in uvs, const Color &in tint = White, const array<uint>@+ triangles = null, const array<Color>@+ colors = null)", NX_OBJ_LAST(drawMesh), "Triangles of a picture, each corner a point and where in the picture it comes from (uvs, 0 to 1 across it): bent, stretched, torn. Three indices to a triangle, or a fan from the first point without them. A colour for each point, if given, tints it; null texture is plain colour. For a water surface, cloth, a picture wrapped round a shape.");
+            b.method("void quads(const array<Vec2> &in corners, const array<uint> &in which, const array<Color> &in colors)", NX_OBJ_LAST(drawQuads), "Many four-cornered shapes of plain colour at once: four corners in turn for each, round it, and which of colors it is. One whose number is past the colours isn't drawn. Any number of them, with far less for the script to do than a mesh: a vector picture's pieces, tiles of a map.");
             b.method("void batch(const Batch@+ batch, float x = 0, float y = 0, const Color &in tint = White)", NX_OBJ_LAST(drawBatch), "Draws all a batch's sprites at once, moved by x and y and tinted: thousands cost little more than one, and nothing until the picture has arrived.");
             b.method("void mask()", NX_METHOD(Canvas, mask), "What is drawn after this is not seen but marks out a mask: shapes, lines, text, images (all of each image's square). Each mask() starts a new mask.");
             b.method("void masked(bool inside = true)", NX_METHOD(Canvas, masked), "Then what is drawn is seen only inside the mask, or only outside it: a spotlight, a torn edge, a window into another scene. A mask doesn't last into or out of a picture, or into the next frame.");

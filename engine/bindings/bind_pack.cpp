@@ -288,6 +288,43 @@ namespace nx
             return zero == std::string::npos ? out : out.substr(0, zero);
         }
 
+        // Many banded shapes at once: a script reading them a number at a time is slow where processors are.
+        u32 readTrapezoids(CScriptArray* corners, CScriptArray* tags, u32 count, const CScriptArray* across, float down, float grow, Packed* p)
+        {
+            constexpr u32 kEach = 13;  // a tag, and six numbers of two bytes
+            const u64 left = p->bytes.size() - p->at;
+            if (static_cast<u64>(count) * kEach > left)
+            {
+                p->whole = false;
+                count = static_cast<u32>(left / kEach);
+            }
+            corners->Resize(count * 4);
+            tags->Resize(count);
+            // Out of memory leaves an array short, and the script told.
+            if (corners->GetSize() != count * 4 || tags->GetSize() != count)
+            {
+                return 0;
+            }
+            const u32 places = across->GetSize();
+            const float* place = places ? static_cast<const float*>(across->At(0)) : nullptr;
+            const auto x = [&](u32 value) { return place ? place[value < places ? value : places - 1] : static_cast<float>(value); };
+            for (u32 i = 0; i < count; i++)
+            {
+                *static_cast<u32*>(tags->At(i)) = static_cast<u32>(p->read(1));
+                u32 v[6];
+                for (u32& n : v)
+                {
+                    n = static_cast<u32>(p->read(2));
+                }
+                const float top = v[0] * down - grow, bottom = v[1] * down + grow;
+                *static_cast<Vec2*>(corners->At(i * 4)) = Vec2(x(v[2]) - grow, top);
+                *static_cast<Vec2*>(corners->At(i * 4 + 1)) = Vec2(x(v[3]) + grow, top);
+                *static_cast<Vec2*>(corners->At(i * 4 + 2)) = Vec2(x(v[5]) + grow, bottom);
+                *static_cast<Vec2*>(corners->At(i * 4 + 3)) = Vec2(x(v[4]) - grow, bottom);
+            }
+            return count;
+        }
+
         std::string packedBytes(const Packed* p) { return p->bytes; }
         u32 packedSize(const Packed* p) { return static_cast<u32>(p->bytes.size()); }
         u32 packedAt(const Packed* p) { return static_cast<u32>(p->at); }
@@ -588,6 +625,7 @@ namespace nx
         b.method("string readText()", NX_OBJ_LAST(readText), "Text, up to a zero byte, which is passed over.");
         b.method("string readFixed(uint count)", NX_OBJ_LAST(readFixed), "Text in so many bytes, up to a zero if there is one.");
         b.method("string read(uint count)", NX_OBJ_LAST(readRaw), "So many bytes as they are.");
+        b.method("uint readTrapezoids(array<Vec2> &inout corners, array<uint> &inout tags, uint count, const array<float> &in across, float down, float grow = 0)", NX_OBJ_LAST(readTrapezoids), "Many shapes with a flat top and bottom at once, as a vector picture cut into bands is kept: each a byte (its tag), then six numbers of two bytes: top, bottom, top left, top right, bottom left, bottom right. corners is made four points for each, clockwise from the top left, for Canvas.quads, and tags one for each. A number across becomes across[number] (itself if across is empty; the last entry if past the end), one down is multiplied by down, and each shape is grown by grow on every side, to cover joins. Returns how many were read: fewer if the bytes ran out.");
         b.method("string get_bytes() const property", NX_OBJ_LAST(packedBytes), "All of them, to keep, send or put in a file.");
         b.method("uint get_size() const property", NX_OBJ_LAST(packedSize), "How many bytes.");
         b.method("uint get_position() const property", NX_OBJ_LAST(packedAt), "Where the next read starts.");

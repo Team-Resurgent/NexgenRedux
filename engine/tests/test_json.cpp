@@ -516,6 +516,23 @@ NX_TEST(scriptsHaveCurvesBatchesFontsAndZips)
                 big.writeU16(0x1234);
                 check(big.bytes[0] == 0x12 && big.bytes[1] == 0x34);
 
+                // Banded shapes read many at once.
+                Packed bands;
+                bands.bigEndian = true;
+                bands.writeU8(3);
+                array<uint> six = { 10, 20, 1, 2, 3, 9 };
+                for (uint i = 0; i < 6; i++)
+                    bands.writeU16(six[i]);
+                array<Vec2> corners;
+                array<uint> tags;
+                array<float> across = { 0, 100, 200, 300 };
+                Packed shapes(bands.bytes);
+                shapes.bigEndian = true;
+                check(shapes.readTrapezoids(corners, tags, 1, across, 2, 1) == 1 && shapes.whole && corners.length() == 4);
+                check(tags[0] == 3 && near(corners[0], Vec2(99, 19)) && near(corners[1], Vec2(201, 19)));
+                check(near(corners[2], Vec2(301, 41)) && near(corners[3], Vec2(299, 41)));
+                check(shapes.readTrapezoids(corners, tags, 5, across, 2) == 0 && !shapes.whole && tags.length() == 0);
+
                 // A zip made, read back, and a picture from it.
                 Zip z;
                 z.add("words.txt", text);
@@ -551,6 +568,10 @@ NX_TEST(scriptsHaveCurvesBatchesFontsAndZips)
             void draw(Canvas@ c)
             {
                 c.batch(stars, 10, 10);
+                array<Vec2> square = { Vec2(0, 0), Vec2(4, 0), Vec2(4, 4), Vec2(0, 4) };
+                array<uint> which = { 0 };
+                array<Color> shades = { Red };
+                c.quads(square, which, shades);
                 c.paragraph(pixel, "TWO LINES OF WORDS, SPREAD TO FILL THEIR WIDTH. AND A LAST ONE.", 10, 10, 200, White, AlignJustify);
                 c.rich(chunky, "[color=red]JUSTIFIED[/color] TEXT, RICH TOO, OVER LINES", 10, 100, 200, White, AlignJustify);
             }

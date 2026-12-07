@@ -389,7 +389,7 @@ jobs:
         mkdir -p dist
         key=()
         if [ -n "$ANDROID_KEYSTORE" ]; then
-          echo "$ANDROID_KEYSTORE" | base64 -d > "$RUNNER_TEMP/nexgen.keystore"
+          printf %s "$ANDROID_KEYSTORE" | tr -d ' \r\n\t' | base64 -d > "$RUNNER_TEMP/nexgen.keystore"
           key=(--keystore "$RUNNER_TEMP/nexgen.keystore")
         fi
         python3 engine/tools/make_apk.py engine/build/android/libnexgen.so NexgenRedux-Media/media dist/Nexgen-android-arm64.apk "${key[@]}"

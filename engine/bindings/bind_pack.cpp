@@ -1,8 +1,11 @@
+#include "assets/assets.h"
 #include "assets/decode.h"
+#include "bindings/bindings.h"
 #include "bindings/script_refs.h"
 
 #include <scriptarray/scriptarray.h>
 
+#include <atomic>
 #include <string.h>
 #include <string>
 #include <vector>
@@ -127,9 +130,37 @@ namespace nx
 
         // --- Packed ---
 
+        // A file on its way from the loading thread. The thread and the Packed each hold it; the last to let go frees it.
+        struct Later
+        {
+            std::atomic<int> owners{ 2 };
+            std::atomic<bool> done{ false };
+            bool ok = false;
+            std::string bytes;
+            char path[192] = {};
+            Platform* platform = nullptr;
+
+            void drop()
+            {
+                if (owners.fetch_sub(1) == 1)
+                {
+                    destroy(this);
+                }
+            }
+        };
+
         struct Packed
         {
             int refs = 1;
+            Later* later = nullptr;
+            bool failed = false;
+            ~Packed()
+            {
+                if (later)
+                {
+                    later->drop();
+                }
+            }
             std::string bytes;
             size_t at = 0;
             bool big = false;
@@ -187,6 +218,64 @@ namespace nx
             }
             return p;
         }
+
+        void readLater(void* user)
+        {
+            Later& later = *static_cast<Later*>(user);
+            FileData file;
+            later.ok = later.platform->readFile(later.path, file, MemTag::Script);
+            if (later.ok)
+            {
+                later.bytes.assign(reinterpret_cast<const char*>(file.data), file.size);
+            }
+            later.done.store(true, std::memory_order_release);
+            later.drop();
+        }
+
+        Packed* packedLater(const std::string& name)
+        {
+            Services& s = services();
+            Packed* p = makePacked();
+            if (p == nullptr)
+            {
+                return nullptr;
+            }
+            Later* later = create<Later>(MemTag::Script);
+            if (later == nullptr || !resolveAsset(s, name.c_str(), later->path, sizeof(later->path)))
+            {
+                destroy(later);
+                p->failed = true;
+                return p;
+            }
+            later->platform = s.platform;
+            p->later = later;
+            s.assets->background(readLater, later);
+            return p;
+        }
+
+        bool packedReady(Packed* p)
+        {
+            if (p->later && p->later->done.load(std::memory_order_acquire))
+            {
+                p->bytes.swap(p->later->bytes);
+                p->failed = !p->later->ok;
+                p->at = 0;
+                p->later->drop();
+                p->later = nullptr;
+            }
+            return p->later == nullptr;
+        }
+
+        bool packedWait(Packed* p)
+        {
+            while (!packedReady(p))
+            {
+                sleepMilliseconds(1);
+            }
+            return !p->failed;
+        }
+
+        bool packedFailed(const Packed* p) { return p->failed; }
 
         void writeU8(u32 v, Packed* p) { p->write(v, 1); }
         void writeU16(u32 v, Packed* p) { p->write(v, 2); }
@@ -321,6 +410,32 @@ namespace nx
                 *static_cast<Vec2*>(corners->At(i * 4 + 1)) = Vec2(x(v[3]) + grow, top);
                 *static_cast<Vec2*>(corners->At(i * 4 + 2)) = Vec2(x(v[5]) + grow, bottom);
                 *static_cast<Vec2*>(corners->At(i * 4 + 3)) = Vec2(x(v[4]) - grow, bottom);
+            }
+            return count;
+        }
+
+        u32 readPoints(CScriptArray* points, u32 count, const CScriptArray* across, float down, int from, Packed* p)
+        {
+            const u64 left = p->bytes.size() - p->at;
+            if (static_cast<u64>(count) * 4 > left)
+            {
+                p->whole = false;
+                count = static_cast<u32>(left / 4);
+            }
+            points->Resize(count);
+            if (points->GetSize() != count)
+            {
+                return 0;
+            }
+            const int places = static_cast<int>(across->GetSize());
+            const float* place = places ? static_cast<const float*>(across->At(0)) : nullptr;
+            for (u32 i = 0; i < count; i++)
+            {
+                const int x = static_cast<i16>(p->read(2));
+                const int y = static_cast<i16>(p->read(2));
+                const int at = x - from;
+                const float to = place ? place[at < 0 ? 0 : at < places ? at : places - 1] : static_cast<float>(x);
+                *static_cast<Vec2*>(points->At(i)) = Vec2(to, y * down);
             }
             return count;
         }
@@ -596,6 +711,9 @@ namespace nx
 
         b.refType("Packed", 0, "Numbers and text laid out in bytes, as a file format or another program wants them, and read back in the same order. Little-endian, as most machines are, unless told otherwise.");
         b.behaviour(asBEHAVE_FACTORY, "Packed@ f()", NX_FN(makePacked));
+        b.names("Assets");
+        b.function("Packed@ packedLater(const string &in name)", NX_FN(packedLater), "A file's bytes as a Packed, read in the background so that no frame waits for it: a level, the next scene's data. Ask for ready until it is. `asset:`, `shared:` or `engine:`.");
+        b.names("");
         b.behaviour(asBEHAVE_FACTORY, "Packed@ f(const string &in bytes)", NX_FN(makePackedFrom));
         b.behaviour(asBEHAVE_ADDREF, "void f()", NX_METHOD(Packed, addRef));
         b.behaviour(asBEHAVE_RELEASE, "void f()", NX_METHOD(Packed, release));
@@ -626,6 +744,10 @@ namespace nx
         b.method("string readFixed(uint count)", NX_OBJ_LAST(readFixed), "Text in so many bytes, up to a zero if there is one.");
         b.method("string read(uint count)", NX_OBJ_LAST(readRaw), "So many bytes as they are.");
         b.method("uint readTrapezoids(array<Vec2> &inout corners, array<uint> &inout tags, uint count, const array<float> &in across, float down, float grow = 0)", NX_OBJ_LAST(readTrapezoids), "Many shapes with a flat top and bottom at once, as a vector picture cut into bands is kept: each a byte (its tag), then six numbers of two bytes: top, bottom, top left, top right, bottom left, bottom right. corners is made four points for each, clockwise from the top left, for Canvas.quads, and tags one for each. A number across becomes across[number] (itself if across is empty; the last entry if past the end), one down is multiplied by down, and each shape is grown by grow on every side, to cover joins. Returns how many were read: fewer if the bytes ran out.");
+        b.method("uint readPoints(array<Vec2> &inout points, uint count, const array<float> &in across, float down, int from = 0)", NX_OBJ_LAST(readPoints), "Many points at once, each two numbers of two bytes, below 0 too: across and then down. points is made so many long. A number across becomes across[number - from] (itself if across is empty; the nearest end of it if outside), one down is multiplied by down. Returns how many were read: fewer if the bytes ran out.");
+        b.method("bool get_ready() property", NX_OBJ_LAST(packedReady), "Whether it has arrived, for one from Assets::packedLater: there is nothing in it until this has said so. Always for others.");
+        b.method("bool wait()", NX_OBJ_LAST(packedWait), "Holds on until it has arrived, for when it is needed now. False if it couldn't be read.");
+        b.method("bool get_failed() const property", NX_OBJ_LAST(packedFailed), "Whether the file couldn't be read.");
         b.method("string get_bytes() const property", NX_OBJ_LAST(packedBytes), "All of them, to keep, send or put in a file.");
         b.method("uint get_size() const property", NX_OBJ_LAST(packedSize), "How many bytes.");
         b.method("uint get_position() const property", NX_OBJ_LAST(packedAt), "Where the next read starts.");

@@ -761,6 +761,7 @@ Numbers and text laid out in bytes, as a file format or another program wants th
 
 | | |
 |---|---|
+| `Packed@ Assets::packedLater(const string &in name)` | A file's bytes as a Packed, read in the background so that no frame waits for it: a level, the next scene's data. Ask for ready until it is. `asset:`, `shared:` or `engine:`. |
 | `bool get_bigEndian() const property` | Whether the largest byte of a number comes first, as networks and some old formats want. |
 | `void set_bigEndian(bool) property` | Changes it, for what is written or read next. |
 | `void writeU8(uint value)` | A byte, 0 to 255. |
@@ -788,6 +789,10 @@ Numbers and text laid out in bytes, as a file format or another program wants th
 | `string readFixed(uint count)` | Text in so many bytes, up to a zero if there is one. |
 | `string read(uint count)` | So many bytes as they are. |
 | `uint readTrapezoids(array<Vec2> &inout corners, array<uint> &inout tags, uint count, const array<float> &in across, float down, float grow = 0)` | Many shapes with a flat top and bottom at once, as a vector picture cut into bands is kept: each a byte (its tag), then six numbers of two bytes: top, bottom, top left, top right, bottom left, bottom right. corners is made four points for each, clockwise from the top left, for Canvas.quads, and tags one for each. A number across becomes across[number] (itself if across is empty; the last entry if past the end), one down is multiplied by down, and each shape is grown by grow on every side, to cover joins. Returns how many were read: fewer if the bytes ran out. |
+| `uint readPoints(array<Vec2> &inout points, uint count, const array<float> &in across, float down, int from = 0)` | Many points at once, each two numbers of two bytes, below 0 too: across and then down. points is made so many long. A number across becomes across[number - from] (itself if across is empty; the nearest end of it if outside), one down is multiplied by down. Returns how many were read: fewer if the bytes ran out. |
+| `bool get_ready() property` | Whether it has arrived, for one from Assets::packedLater: there is nothing in it until this has said so. Always for others. |
+| `bool wait()` | Holds on until it has arrived, for when it is needed now. False if it couldn't be read. |
+| `bool get_failed() const property` | Whether the file couldn't be read. |
 | `string get_bytes() const property` | All of them, to keep, send or put in a file. |
 | `uint get_size() const property` | How many bytes. |
 | `uint get_position() const property` | Where the next read starts. |
@@ -922,6 +927,7 @@ A Bezier curve on the plane: it starts at its first control point and ends at it
 | `float length(uint pieces = 64) const` | How long it is, measured along so many straight pieces. |
 | `Curve@ part(float from, float to) const` | The part between two values of t, as a curve of its own: to split one, or draw it bit by bit. |
 | `array<uint>@ triangulate(const array<Vec2> &in corners)` | Cuts a polygon, either way round and concave too, into triangles that fill it: three corner indices for each. For Canvas.mesh, or shapes for physics, which want convex pieces. As long as its sides don't cross. |
+| `void blendPoints(array<Vec2> &inout made, const array<Vec2> &in from, const array<Vec2> &in to, float t, const Vec2 &in scale = Vec2(1, 1), const Vec2 &in move = Vec2(0, 0))` | Each point so far (t, 0 to 1) from one list's to the other's, then scaled and moved: a shape turning into another, vector animation, smoothing between two states. made becomes as long as the shorter list, and may be one of them. |
 | `bool isConvex(const array<Vec2> &in corners)` | Whether a polygon bulges out at every corner, so a line between any two places inside stays inside. |
 | `float noise(float x, float y = 0, float z = 0)` | Smooth noise, -1 to 1, with hills and dips about 1 apart: the same for the same place every time. Scale the place for bigger or smaller ones; move through z for noise that changes with time. |
 | `float noise(const Vec2 &in place)` | The same, on the plane. |

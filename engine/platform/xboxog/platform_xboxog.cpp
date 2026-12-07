@@ -18,6 +18,14 @@ namespace nx
             DbgPrint("[%s] %s\n", names[static_cast<int>(level)], message);
         }
 
+        // The maths unit at 53 bits, as a double is, and as it is on every thread made after the first. The first one can be
+        // left at 64, where the maths library goes wrong: pow(21, 2) came to 439, and Ogg music wouldn't play.
+        void useDoubles()
+        {
+            const unsigned short doubles = 0x027F;
+            __asm__ volatile("fldcw %0" : : "m"(doubles));
+        }
+
         class PlatformXboxOG final : public PlatformXdk
         {
         public:
@@ -49,6 +57,7 @@ namespace nx
             bool init()
             {
                 setLogSink(debugSink);
+                useDoubles();
 
                 // A USB keyboard and mouse too, through an adapter in a controller port or its bottom slot.
                 // And the DVD kit's remote, whose receiver goes in a controller port.

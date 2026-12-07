@@ -13,6 +13,9 @@ add_library(nx_angelscript STATIC ${_as_core} ${_as_addons})
 target_include_directories(nx_angelscript SYSTEM PUBLIC ${_as}/angelscript/include ${_as}/add_on)
 # Threads on: each script thread has an engine of its own, and AngelScript keeps which context is running per thread.
 target_compile_definitions(nx_angelscript PUBLIC AS_NO_EXCEPTIONS)
+# 32-bit x86 only: after calls into native code it empties the maths unit's stack with fninit, which also puts its
+# precision back to 64 bits, where the original Xbox's maths library goes wrong. emms empties it and leaves that alone.
+target_compile_definitions(nx_angelscript PRIVATE CLEAR_FPU_STACK=emms)
 if(XBOXOG)
   # The original Xbox has only the narrow one; AngelScript gives it no name, so the two are the same.
   target_compile_definitions(nx_angelscript PRIVATE CreateSemaphoreW=CreateSemaphoreA)

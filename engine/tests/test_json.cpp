@@ -533,6 +533,32 @@ NX_TEST(scriptsHaveCurvesBatchesFontsAndZips)
                 check(near(corners[2], Vec2(301, 41)) && near(corners[3], Vec2(299, 41)));
                 check(shapes.readTrapezoids(corners, tags, 5, across, 2) == 0 && !shapes.whole && tags.length() == 0);
 
+                Packed pairs;
+                pairs.bigEndian = true;
+                array<int> four = { -1, 5, 2, -3 };
+                for (uint i = 0; i < four.length(); i++)
+                    pairs.writeI16(four[i]);
+                array<Vec2> points;
+                array<float> places = { 10, 20, 30, 40 };
+                Packed pointed(pairs.bytes);
+                pointed.bigEndian = true;
+                check(pointed.readPoints(points, 2, places, 2, -2) == 2 && pointed.whole);
+                check(near(points[0], Vec2(20, 10)) && near(points[1], Vec2(40, -6)));
+                array<Vec2> halfway;
+                blendPoints(halfway, points, array<Vec2> = { Vec2(30, 20), Vec2(0, 0), Vec2(9, 9) }, 0.5f);
+                check(halfway.length() == 2 && near(halfway[0], Vec2(25, 15)) && near(halfway[1], Vec2(20, -3)));
+                blendPoints(halfway, halfway, halfway, 0, Vec2(2, 2), Vec2(1, -1));
+                check(near(halfway[0], Vec2(51, 29)));
+                check(pointed.readPoints(points, 1, places, 1) == 0 && !pointed.whole && points.length() == 0);
+
+                Packed@ coming = Assets::packedLater("engine:freesans.sfn");
+                check(coming.wait() && coming.ready && !coming.failed && coming.size > 100);
+                check(coming.readFixed(4) != "");
+                Packed@ never = Assets::packedLater("engine:no-such-file.bin");
+                check(!never.wait() && never.ready && never.failed && never.size == 0);
+                Packed(Assets::read("engine:freesans.sfn"));
+                Assets::packedLater("engine:freesans.sfn");   // let go before it arrives
+
                 // A zip made, read back, and a picture from it.
                 Zip z;
                 z.add("words.txt", text);

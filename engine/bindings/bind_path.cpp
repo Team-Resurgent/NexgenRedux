@@ -128,6 +128,24 @@ namespace nx
             return out;
         }
 
+        void blendPoints(CScriptArray& out, const CScriptArray& from, const CScriptArray& to, float t, const Vec2& scale,
+                         const Vec2& move)
+        {
+            const u32 n = from.GetSize() < to.GetSize() ? from.GetSize() : to.GetSize();
+            out.Resize(n);
+            if (out.GetSize() != n)
+            {
+                return;
+            }
+            for (u32 i = 0; i < n; i++)
+            {
+                const Vec2 a = *static_cast<const Vec2*>(from.At(i));
+                const Vec2 b = *static_cast<const Vec2*>(to.At(i));
+                *static_cast<Vec2*>(out.At(i)) = Vec2((a.x + (b.x - a.x) * t) * scale.x + move.x,
+                                                      (a.y + (b.y - a.y) * t) * scale.y + move.y);
+            }
+        }
+
         bool convexCorners(const CScriptArray& corners)
         {
             const u32 n = corners.GetSize();
@@ -274,6 +292,7 @@ namespace nx
         b.method("Curve@ part(float from, float to) const", NX_OBJ_LAST(curvePart), "The part between two values of t, as a curve of its own: to split one, or draw it bit by bit.");
 
         b.function("array<uint>@ triangulate(const array<Vec2> &in corners)", NX_FN(triangulateCorners), "Cuts a polygon, either way round and concave too, into triangles that fill it: three corner indices for each. For Canvas.mesh, or shapes for physics, which want convex pieces. As long as its sides don't cross.");
+        b.function("void blendPoints(array<Vec2> &inout made, const array<Vec2> &in from, const array<Vec2> &in to, float t, const Vec2 &in scale = Vec2(1, 1), const Vec2 &in move = Vec2(0, 0))", NX_FN(blendPoints), "Each point so far (t, 0 to 1) from one list's to the other's, then scaled and moved: a shape turning into another, vector animation, smoothing between two states. made becomes as long as the shorter list, and may be one of them.");
         b.function("bool isConvex(const array<Vec2> &in corners)", NX_FN(convexCorners), "Whether a polygon bulges out at every corner, so a line between any two places inside stays inside.");
 
         b.function("float noise(float x, float y = 0, float z = 0)", NX_FN(noise1), "Smooth noise, -1 to 1, with hills and dips about 1 apart: the same for the same place every time. Scale the place for bigger or smaller ones; move through z for noise that changes with time.");

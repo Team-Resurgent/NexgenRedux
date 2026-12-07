@@ -147,6 +147,14 @@ namespace nx
         void addRef(Asset* asset) { asset->refs++; }
         void release(Asset* asset);
 
+        // Runs a job on the loading thread, after what is waiting there.
+        void background(ThreadFunction function, void* user)
+        {
+            while (!m_jobs.add(function, user))
+            {
+                sleepMilliseconds(1);
+            }
+        }
         // Once a frame: takes in what has finished loading.
         void update();
         // Makes the glyphs of a font's characters beyond Latin-1 that a text has and that haven't been made, before it

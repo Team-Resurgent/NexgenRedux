@@ -2759,6 +2759,23 @@ NX_TEST(planetSeaAndLightsAreKept)
     NX_EXPECT(planet.variety() && planet.grain() == 1);
     NX_EXPECT(planet.height(way) == before);
     p.step(2);
+    // Deep clouds: none at first, kept within reason, and drawn.
+    NX_EXPECT(planet.cloudDepth() == 0);
+    planet.setClouds(0.5f, 3000, 20);
+    planet.setCloudDepth(0.5f);
+    NX_EXPECT(planet.cloudDepth() == 0);
+    planet.setCloudDepth(1800);
+    NX_EXPECT(planet.cloudDepth() == 1800);
+    planet.setCloudDepth(1e6f);
+    NX_EXPECT(planet.cloudDepth() == 20000);
+    p.step(2);
+    // Finer air and a sea that reflects: off at first, asked for and kept.
+    NX_EXPECT(!planet.fineAir() && !planet.seaReflects());
+    planet.setFineAir(true);
+    planet.setSeaReflects(true);
+    NX_EXPECT(planet.fineAir() && planet.seaReflects());
+    NX_EXPECT(planet.height(way) == before);
+    p.step(2);
     // Its lights' picture is held while it is the planet's, and let go when another is given or the space is cleared.
     Asset* lights = p.rig.assets.dynamicTexture(64, 32);
     NX_EXPECT(lights != nullptr);

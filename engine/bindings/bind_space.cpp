@@ -822,6 +822,12 @@ namespace nx
         bool spacePlanetVariety() { return space().planet().variety(); }
         void spaceSetPlanetVariety(bool v) { space().planet().setVariety(v); }
         float spacePlanetGrain() { return space().planet().grain(); }
+        float spacePlanetCloudDepth() { return space().planet().cloudDepth(); }
+        bool spacePlanetFineAir() { return space().planet().fineAir(); }
+        void spaceSetPlanetFineAir(bool b) { space().planet().setFineAir(b); }
+        bool spacePlanetSeaReflects() { return space().planet().seaReflects(); }
+        void spaceSetPlanetSeaReflects(bool b) { space().planet().setSeaReflects(b); }
+        void spaceSetPlanetCloudDepth(float m) { space().planet().setCloudDepth(m); }
         void spaceSetPlanetGrain(float g) { space().planet().setGrain(g); }
         bool spacePlanetSharpShore() { return space().planet().sharpShore(); }
         void spaceSetPlanetSharpShore(bool sharp) { space().planet().setSharpShore(sharp); }
@@ -1625,6 +1631,12 @@ namespace nx
         b.function("void planetClouds(float cover, float height, float speed = 10)", NX_FN(spacePlanetClouds), "Clouds in its air: how much of the sky they cover, 0 (none) to 1, how many metres up, and how fast they go, metres a second. Lit by the sun through the air, with their shadows on the land.");
         b.function("bool get_planetVariety() property", NX_FN(spacePlanetVariety), "Whether its colours are varied.");
         b.function("void set_planetVariety(bool) property", NX_FN(spaceSetPlanetVariety), "Varies its colours as its land is made: grass lusher where it is wet and yellower where dry, darker woods in patches on low, gentle land, rock in bands, a narrower beach and a ragged snow line. Off at first; what is seen is made again.");
+        b.function("float get_planetCloudDepth() property", NX_FN(spacePlanetCloudDepth), "How deep its clouds are, in metres.");
+        b.function("void set_planetCloudDepth(float) property", NX_FN(spaceSetPlanetCloudDepth), "Deep clouds: so many metres from their base, at planetClouds' height, up to their tops, worked out through for each pixel and lit through themselves by the sun and the sky, bright tops, darker bases and edges glowing round the sun, worn finer near the camera, to be flown into. 0, at first, is a layer as thin as a sheet. With its air, where the GPU sees depth.");
+        b.function("bool get_planetFineAir() property", NX_FN(spacePlanetFineAir), "Whether its air is worked out in finer steps.");
+        b.function("void set_planetFineAir(bool) property", NX_FN(spaceSetPlanetFineAir), "Its air worked out in finer steps, closest together where each way through it is lowest: the bright band of air round the planet's edge, curving with it and fading into space, and sunsets redder. Off at first; it costs more.");
+        b.function("bool get_planetSeaReflects() property", NX_FN(spacePlanetSeaReflects), "Whether its sea reflects the sky.");
+        b.function("void set_planetSeaReflects(bool) property", NX_FN(spaceSetPlanetSeaReflects), "With planetSharpShore, its sea reflects the sky and the clouds in it, more the flatter it is seen, worked out for each pixel on every GPU. Off at first.");
         b.function("float get_planetGrain() property", NX_FN(spacePlanetGrain), "How much grain its land has.");
         b.function("void set_planetGrain(float) property", NX_FN(spaceSetPlanetGrain), "Grain over its land, worked out for each pixel: bumps lit by the sun, and a little colour, as fine as a few pixels wherever it is seen, so finer nearer. 0 (none, at first) to 1. With its air, where the GPU sees depth; on what stands on the land too.");
         b.function("bool get_planetSharpShore() property", NX_FN(spacePlanetSharpShore), "Whether its sea is worked out for each pixel.");

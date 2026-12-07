@@ -45,6 +45,17 @@ namespace nx
         void setAir(float thickness, const gpu::Color& scatter, float haze);
         // Clouds in the air: how much of the sky they cover, 0 to 1, how high they are, and how fast they go.
         void setClouds(float cover, float height, float speed);
+        // How deep the clouds are, in metres, from their base at the clouds' height up: 0 (at first) for a layer as
+        // thin as a sheet; deep, they are worked out through, lit through themselves by the sun and the sky.
+        void setCloudDepth(float metres) { m_cloudDepth = metres < 1 ? 0 : metres > 20000 ? 20000 : metres; }
+        float cloudDepth() const { return m_cloudDepth; }
+        // The air worked out in finer steps, closest together where each way through it is lowest: the bright band
+        // round the planet's edge, curving with it, and sunsets redder. Off at first.
+        void setFineAir(bool fine) { m_fineAir = fine; }
+        bool fineAir() const { return m_fineAir; }
+        // With the sharp shore, the sea reflects the sky and the clouds, more the flatter it is seen. Off at first.
+        void setSeaReflects(bool reflects) { m_seaReflects = reflects; }
+        bool seaReflects() const { return m_seaReflects; }
         bool airy(const gpu::Device& device) const { return has() && m_air > 0 && device.seesDepth(); }
         // The sea worked out for each pixel, in the air's pass, the land going on down under it: so that the shore is
         // sharp however coarse the land is there, and shallow water clear. Off at first; only where it is airy.
@@ -122,6 +133,8 @@ namespace nx
         float m_detail = 1;
         bool m_sharpShore = false;
         float m_grain = 0;
+        float m_cloudDepth = 0;
+        bool m_fineAir = false, m_seaReflects = false;
         u32 m_levels = 0;
         GrowArray<Node> m_nodes;
         GrowArray<u32> m_free;      // the first of four not in use

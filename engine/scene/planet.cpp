@@ -350,7 +350,8 @@ namespace nx
         m_effect = {};
         m_effectTried = false;
         m_shape.radius = 0;
-        m_air = m_cover = 0;
+        m_air = m_cover = m_cloudDepth = 0;
+        m_fineAir = m_seaReflects = false;
         m_drawn = 0;
         m_version++;
     }
@@ -704,7 +705,94 @@ float2 towardSun(float3 p)
     return shaded ? float2(1e9, 1e9) : depth;
 }
 
+// What else the air does, asked for: grain over the land (0 to 1), and above that, 2 for finer air, 4 for a sea that
+// reflects.
+float grainOf() { float v = values[3].z; return v - floor(v * 0.5) * 2.0; }
+bool fineAir() { return fmod(floor(values[3].z * 0.5), 2.0) >= 1.0; }
+bool seaReflects() { return floor(values[3].z * 0.5) >= 2.0; }
+
+// Finer: toward the sun in steps closer together near the place, where the air is thickest.
+float2 towardSunFine(float3 p)
+{
+    float3 c = values[0].xyz;
+    float3 s = values[1].xyz;
+    float2 ball = hitBall(p, s, c, values[0].w);
+    float2 air = hitBall(p, s, c, values[1].w);
+    float far = max(air.y, 0.0);
+    float2 depth = float2(0.0, 0.0);
+    for (int i = 0; i < 8; i++)
+    {
+        float u0 = float(i) / 8.0;
+        float u1 = float(i + 1) / 8.0;
+        float ds = far * (u1 * u1 - u0 * u0);
+        float3 q = p + s * (far * (u0 * u0 + u1 * u1) * 0.5);
+        float h = max(length(q - c) - values[0].w, 0.0);
+        depth += float2(exp(-h / airLow()), exp(-h / hazeLow())) * ds;
+    }
+    bool shaded = ball.x > 0.0 && ball.x < 1e29;
+    return shaded ? float2(1e9, 1e9) : depth;
+}
+
+// Finer: from o along d, in steps closest together where the way is lowest, so that the air along the horizon, thin
+// only a few kilometres up and a thousand across, is all counted: the bright band round the planet's edge.
+float3 scatterFine(float3 o, float3 d, float tA, float tB, out float3 through)
+{
+    float3 c = values[0].xyz;
+    float3 betaR = values[2].xyz;
+    float betaM = values[3].x;
+    float tm = clamp(dot(d, c - o), tA, tB);
+    float2 depth = float2(0.0, 0.0);
+    float3 sumR = float3(0.0, 0.0, 0.0);
+    float3 sumM = float3(0.0, 0.0, 0.0);
+    for (int i = 0; i < 24; i++)
+    {
+        float ta;
+        float tb;
+        if (i < 12)
+        {
+            float u0 = float(11 - i) / 12.0;
+            float u1 = float(12 - i) / 12.0;
+            ta = tm - (tm - tA) * u1 * u1;
+            tb = tm - (tm - tA) * u0 * u0;
+        }
+        else
+        {
+            float u0 = float(i - 12) / 12.0;
+            float u1 = float(i - 11) / 12.0;
+            ta = tm + (tB - tm) * u0 * u0;
+            tb = tm + (tB - tm) * u1 * u1;
+        }
+        float ds = max(tb - ta, 0.0);
+        float3 p = o + d * ((ta + tb) * 0.5);
+        float h = max(length(p - c) - values[0].w, 0.0);
+        float2 here = float2(exp(-h / airLow()), exp(-h / hazeLow())) * ds;
+        float2 before = depth + here * 0.5;
+        depth += here;
+        float2 lit = towardSunFine(p);
+        float3 a = exp(-(betaR * (before.x + lit.x) + betaM * 1.1 * (before.y + lit.y)));
+        sumR += a * here.x;
+        sumM += a * here.y;
+    }
+    through = exp(-(betaR * depth.x + betaM * 1.1 * depth.y));
+    float mu = dot(d, values[1].xyz);
+    float g = 0.76;
+    float phaseR = 0.0597 * (1.0 + mu * mu);
+    float phaseM = 0.1194 * ((1.0 - g * g) * (1.0 + mu * mu)) / ((2.0 + g * g) * pow(max(1.0 + g * g - 2.0 * g * mu, 0.0001), 1.5));
+    return values[4].xyz * (sumR * betaR * phaseR + sumM * betaM * phaseM);
+}
+
+float3 scatterEven(float3 d, float tA, float tB, out float3 through);
+
 float3 scatter(float3 d, float tA, float tB, out float3 through)
+{
+    if (fineAir())
+    {
+        return scatterFine(float3(0.0, 0.0, 0.0), d, tA, tB, through);
+    }
+    return scatterEven(d, tA, tB, through);
+}
+
+float3 scatterEven(float3 d, float tA, float tB, out float3 through)
 {
     float3 c = values[0].xyz;
     float3 betaR = values[2].xyz;
@@ -764,6 +852,14 @@ float smoothNoise(float3 x)
     return lerp(a, b, f.z);
 }
 
+)"
+                          // In two, each within what one string can be.
+                          R"(
+// How much the clouds cover, and how deep they are: 0 for a layer as thin as a sheet. Deep, they are packed in one
+// value as minus the depth's whole metres and the cover.
+float cloudCover() { float v = values[3].w; return v < 0.0 ? -v - floor(-v) : v; }
+float cloudDepth() { float v = values[3].w; return v < 0.0 ? floor(-v) : 0.0; }
+
 float cloudAt(float3 p)
 {
     float3 q = (p - values[0].xyz) / values[0].w;
@@ -777,7 +873,98 @@ float cloudAt(float3 p)
         w = w * 2.03 + float3(1.7, 9.2, 3.1);
         a *= 0.5;
     }
-    return saturate((n - lerp(0.72, 0.22, values[3].w)) * 6.0);
+    return saturate((n - lerp(0.72, 0.22, cloudCover())) * 6.0);
+}
+
+// Deep clouds: how thick they are at a place, 0 to 1. The same billows as the thin layer's, rounder at the base and
+// thinning to the top, their edges worn away finer, by how much detail (0 to 1, fading out far off).
+float cloudThick(float3 p, float detail)
+{
+    float3 c = values[0].xyz;
+    float deep = cloudDepth();
+    float h = (length(p - c) - values[4].w) / deep;
+    if (h <= 0.0 || h >= 1.0)
+    {
+        return 0.0;
+    }
+    float3 q = (p - c) / values[0].w;
+    float3 w = values[5].xyz * q.x + values[6].xyz * q.y + values[7].xyz * q.z;
+    w = w * abs(values[6].w) + float3(time * values[5].w, 0.0, 0.0);
+    float n = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++)
+    {
+        n += smoothNoise(w) * a;
+        w = w * 2.03 + float3(1.7, 9.2, 3.1);
+        a *= 0.5;
+    }
+    float shape = saturate(h * 5.0) * saturate((1.0 - h) * 1.5);
+    float thick = saturate((n - lerp(0.68, 0.2, cloudCover()) - (1.0 - shape) * 0.22) * 3.5);
+    if (thick > 0.0 && detail > 0.0)
+    {
+        // Worn by billows a third as wide as the clouds are deep.
+        float3 f = w * (values[0].w / (abs(values[6].w) * 16.0)) / (deep * 0.35);
+        float wear = smoothNoise(f) * 0.65 + smoothNoise(f * 2.7 + float3(4.1, 0.0, 2.3)) * 0.35;
+        thick = saturate((thick - wear * 0.45 * detail) / (1.0 - 0.45 * detail));
+    }
+    return thick;
+}
+
+// Through deep clouds from t0 to t1 along d: the light they scatter toward the camera, and how much of what is behind
+// them still shows. The sun's light at each place dimmed by the clouds toward it and the air, scattered most just
+// past the sun (their edges glow round it), with light again from the sky round them, more at their tops.
+float3 throughClouds(float3 d, float t0, float t1, float2 uv, out float through)
+{
+    through = 1.0;
+    float3 light = float3(0.0, 0.0, 0.0);
+    float3 c = values[0].xyz;
+    float3 s = values[1].xyz;
+    float deep = cloudDepth();
+    float sigma = 0.012;   // how much a metre of the thickest cloud hides, near enough as clouds do
+    float ds = (t1 - t0) / 40.0;
+    float jitter = hashOf(float3(floor(uv * size), 0.37));
+    float mu = dot(d, s);
+    float g = 0.6;
+    float forward = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * mu, 0.0001), 1.5);
+    float phase = 0.7 + 0.3 * min(forward, 8.0);
+    float3 sun = values[4].xyz / 20.0;
+    for (int i = 0; i < 40; i++)
+    {
+        float t = t0 + ds * (float(i) + jitter);
+        float3 p = d * t;
+        float rho = cloudThick(p, saturate(1.5 - t / (deep * 25.0)));
+        if (rho > 0.002)
+        {
+            // Toward the sun through the clouds, in longer steps.
+            float toward = 0.0;
+            float step = deep * 0.08;
+            float along = 0.0;
+            for (int j = 0; j < 4; j++)
+            {
+                along += step;
+                toward += cloudThick(p + s * along, 0.0) * step;
+                step *= 1.9;
+            }
+            float3 up = normalize(p - c);
+            float2 lit = towardSun(p);
+            float3 reach = exp(-(values[2].xyz * lit.x + values[3].x * 1.1 * lit.y));
+            // Light scattered again inside, as clouds are: the first term alone would leave their middles black.
+            float sunThrough = exp(-sigma * toward) + 0.25 * exp(-sigma * toward * 0.04) + 0.12 * exp(-sigma * toward * 0.01);
+            float height = saturate((length(p - c) - values[4].w) / deep);
+            float day = saturate(dot(up, s) * 3.0 + 0.4);
+            // The sky's light from round them, and the land's from under them.
+            float3 sky = sun * day * (float3(0.32, 0.38, 0.48) * lerp(0.7, 1.0, height) + float3(0.1, 0.1, 0.08) * (1.0 - height)) + float3(0.02, 0.025, 0.035);
+            float3 here = sun * reach * sunThrough * phase * 0.6 + sky;
+            float a = exp(-sigma * rho * ds);
+            light += through * here * (1.0 - a);
+            through *= a;
+            if (through < 0.01)
+            {
+                break;
+            }
+        }
+    }
+    return light;
 }
 
 float3 cloudLight(float3 p)
@@ -788,6 +975,44 @@ float3 cloudLight(float3 p)
     float3 sun = values[4].xyz / 20.0;
     float3 reach = exp(-(values[2].xyz * lit.x + values[3].x * 1.1 * lit.y));
     return sun * reach * saturate(dot(up, values[1].xyz) * 0.7 + 0.45) * 0.9 + float3(0.03, 0.035, 0.045);
+}
+
+// What a still sea reflects from a place on it, looking along r: the sky, and the clouds in it, lit as from afar.
+float3 reflected(float3 p, float3 r)
+{
+    float3 c = values[0].xyz;
+    float3 s = values[1].xyz;
+    float2 air = hitBall(p, r, c, values[1].w);
+    float3 through;
+    float3 skyLight = scatterFine(p, r, 0.0, max(air.y, 0.0), through);
+    float3 seen = shown(skyLight);
+    float cover = cloudCover();
+    float deep = cloudDepth();
+    if (cover > 0.0)
+    {
+        float3 sun = values[4].xyz / 20.0;
+        float2 base = hitBall(p, r, c, values[4].w);
+        float a = 0.0;
+        float3 at = p + r * base.y;
+        if (deep > 0.0)
+        {
+            float2 top = hitBall(p, r, c, values[4].w + deep);
+            float thick = 0.0;
+            for (int k = 0; k < 4; k++)
+            {
+                thick += cloudThick(p + r * lerp(base.y, top.y, (float(k) + 0.5) / 4.0), 0.0);
+            }
+            a = 1.0 - exp(-thick * min(top.y - base.y, deep * 8.0) * 0.003);
+        }
+        else
+        {
+            a = cloudAt(at) * 0.95;
+        }
+        float day = saturate(dot(normalize(at - c), s) * 3.0 + 0.4);
+        float3 cloud = shown(sun * day * 0.8 + sun * float3(0.3, 0.36, 0.45) * day * 0.5);
+        seen = lerp(seen, cloud * through + seen * (1.0 - through) * 0.5, a);
+    }
+    return seen;
 }
 
 float4 effect(float2 uv, float4 color)
@@ -825,7 +1050,17 @@ float4 effect(float2 uv, float4 color)
             float deep = gap * max(dot(-d, n), 0.05);
             float3 water = lerp(unpacked(values[2].w), unpacked(values[3].y), saturate(deep / 80.0));
             float3 lit = water * (sun * saturate(dot(n, s)) + float3(0.12, 0.14, 0.18));
-            float3 shown = lerp(result, lit, 1.0 - exp(-deep / 5.0)) + sun * pow(saturate(dot(n, normalize(s - d))), 400.0) * 1.5;
+            // The sun off it: a small bright glint in a wider sheen.
+            float facing = saturate(dot(n, normalize(s - d)));
+            float3 shown = lerp(result, lit, 1.0 - exp(-deep / 5.0)) + sun * (pow(facing, 30000.0) * 3.0 + pow(facing, 800.0) * 0.3);
+            if (seaReflects())
+            {
+                // The sky and the clouds in it, more the flatter it is seen.
+                float3 r = reflect(d, n);
+                r = normalize(r + n * max(-dot(r, n), 0.0) * 1.01);
+                float fresnel = 0.02 + 0.98 * pow(1.0 - saturate(dot(-d, n)), 5.0);
+                shown = lerp(shown, reflected(p, r), fresnel);
+            }
             result = lerp(result, shown, sure);
             tScene = lerp(tScene, ball.x, sure);
             wet = sure > 0.5;
@@ -833,7 +1068,7 @@ float4 effect(float2 uv, float4 color)
     }
     // Grain over the land: bumps lit by the sun and a little colour, in layers as fine as a few pixels wherever it
     // is seen, so finer nearer, the finest fading in and the widest out as the camera comes down.
-    if (values[3].z > 0.0 && !sky && !wet && tScene > 8.0)
+    if (grainOf() > 0.0 && !sky && !wet && tScene > 8.0)
     {
         float3 here3 = d * tScene;
         float3 q = (here3 - c) / values[0].w;
@@ -857,22 +1092,38 @@ float4 effect(float2 uv, float4 color)
             tone += (here - 0.5) * weight;
         }
         float lit = saturate(dot(normalize(q), s) * 3.0 + 0.3);
-        result *= 1.0 + values[3].z * (bumps * 0.9 * lit + tone * 0.3) * saturate((tScene - 8.0) / 24.0) * flat;
+        result *= 1.0 + grainOf() * (bumps * 0.9 * lit + tone * 0.3) * saturate((tScene - 8.0) / 24.0) * flat;
     }
     if (sky && !ground)
     {
         result += sun * 6.0 * smoothstep(0.99985, 0.99996, dot(d, s));
     }
-    float clouds = values[3].w;
+    float clouds = cloudCover();
     float cloudR = values[4].w;
+    float deep = cloudDepth();
     // The clouds' shadows on the land under them.
     if (!sky && clouds > 0.0)
     {
         float3 p = d * tScene;
         if (length(p - c) < cloudR)
         {
-            float2 up = hitBall(p, s, c, cloudR);
-            result *= 1.0 - 0.6 * cloudAt(p + s * up.y);
+            if (deep > 0.0)
+            {
+                // Through them toward the sun, at three heights.
+                float2 low = hitBall(p, s, c, cloudR);
+                float toward = 0.0;
+                for (int k = 0; k < 3; k++)
+                {
+                    float2 at = hitBall(p, s, c, cloudR + deep * (float(k) + 0.5) / 3.0);
+                    toward += cloudThick(p + s * at.y, 0.0);
+                }
+                result *= lerp(0.35, 1.0, exp(-toward * deep * 0.004));
+            }
+            else
+            {
+                float2 up = hitBall(p, s, c, cloudR);
+                result *= 1.0 - 0.6 * cloudAt(p + s * up.y);
+            }
         }
     }
     // Its lights, where it is night: from the picture of the whole planet, by where the land is in its own frame.
@@ -903,9 +1154,41 @@ float4 effect(float2 uv, float4 color)
         }
         float2 shell = hitBall(float3(0.0, 0.0, 0.0), d, c, cloudR);
         float tc = length(c) > cloudR ? shell.x : shell.y;
-        if (tEnd > tA)
+        // Deep clouds: where the way goes through their layer, from its top down to its base, no further than so many
+        // times as deep, nor past what is there.
+        float t0 = 0.0;
+        float t1 = 0.0;
+        if (clouds > 0.0 && deep > 0.0)
         {
-            if (clouds > 0.0 && tc > tA && tc < tEnd && tc < 1e29)
+            float2 top = hitBall(float3(0.0, 0.0, 0.0), d, c, cloudR + deep);
+            float2 base = hitBall(float3(0.0, 0.0, 0.0), d, c, cloudR);
+            t0 = max(top.x, 0.0);
+            t1 = top.y;
+            if (length(c) > cloudR)
+            {
+                t1 = base.x > 0.0 && base.x < 1e29 ? min(t1, base.x) : t1;
+            }
+            else
+            {
+                t0 = max(t0, base.y);
+            }
+            t1 = min(min(t1, t0 + deep * 60.0), tEnd);
+            t0 = max(t0, tA);
+        }
+        if (tEnd > tA && t1 > t0)
+        {
+            float cleared;
+            float3 inClouds = throughClouds(d, t0, t1, uv, cleared);
+            float3 before;
+            float3 lightBefore = scatter(d, tA, t0, before);
+            float3 after;
+            float3 lightAfter = scatter(d, t0, tEnd, after);
+            float3 behind = shown(lightAfter) + after * result;
+            result = shown(lightBefore) + before * (inClouds + cleared * behind);
+        }
+        else if (tEnd > tA)
+        {
+            if (clouds > 0.0 && deep == 0.0 && tc > tA && tc < tEnd && tc < 1e29)
             {
                 float a = cloudAt(d * tc) * 0.95;
                 float3 before;
@@ -980,8 +1263,11 @@ float4 effect(float2 uv, float4 color)
         values[11] = packed(m_shape.colors[4]);
         values[12] = 21e-6f * thin * m_haze;
         values[13] = packed(m_shape.colors[5]);
-        values[14] = m_grain;   // the sun's strength is the shader's own 20
-        values[15] = m_cover;
+        // Grain, with what else is asked for above it: 2 finer air, 4 a sea that reflects. The sun's strength is the
+        // shader's own 20.
+        values[14] = m_grain + (m_fineAir ? 2.0f : 0.0f) + (m_seaReflects && m_shape.underSea ? 4.0f : 0.0f);
+        // Deep clouds packed with how much they cover: minus the depth's whole metres and the cover.
+        values[15] = m_cloudDepth >= 1 && m_cover > 0 ? -(floorf(m_cloudDepth) + fminf(m_cover, 0.999f)) : m_cover;
         values[16] = view.sunColor.r * strength;
         values[17] = view.sunColor.g * strength;
         values[18] = view.sunColor.b * strength;

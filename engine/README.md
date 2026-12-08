@@ -20,7 +20,7 @@ From this folder:
 Needs CMake 3.21 and, for the Xbox targets, Ninja on the path (it comes with Visual Studio).
 
 - **Linux:** the X11 and OpenGL headers (`libx11-dev libgl-dev`).
-- **Original Xbox:** RXDK 1.3.13 or later; `tools/stage-rxdk.ps1` installs it on a build machine. To ship compressed textures
+- **Original Xbox:** RXDK 1.3.15 or later; `tools/stage-rxdk.ps1` installs it on a build machine. To ship compressed textures
   and sounds, build `cook` for Windows first and add `-DNX_COOK=<path to cook.exe>`. On a debug kernel or devkit the log goes
   to the debug output; in xemu add `-device lpc47m157 -serial stdio`.
 - **UWP:** Visual Studio with the Universal Windows Platform tools. Windows installs only signed packages, so sign it, or unpack it

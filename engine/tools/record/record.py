@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 
 PIPE = r'\\.\pipe\nexgen-record-%d' % os.getpid()
 # RECORD_SIZE=1920x1080 for another size; RECORD_ARGS for more of the app's own, such as --dev.
@@ -31,6 +32,11 @@ def main(app, video, seconds, screen, play=False, extra=()):
                             + (['--frames', str(int(float(seconds) * 60))] if play else ['--demo', seconds]) + ['--record', PIPE, '--record-sound', pcm]
                             + (['--screen', screen] if screen else []) + (['--'] + list(extra) if extra else []),
                             cwd=os.path.dirname(os.path.abspath(app)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    # What the game prints is read as it goes: left in the pipe, a game that prints much (a status line every few
+    # seconds) fills it and waits on its next print while this waits on its next frame.
+    printed = []
+    reader = threading.Thread(target=lambda: printed.extend(game.stdout), daemon=True)
+    reader.start()
     kernel.ConnectNamedPipe(pipe, None)
     picture = video + '.part.mp4'
     encoder = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', '%dx%d' % (WIDTH, HEIGHT), '-r', '60', '-i', '-',
@@ -42,7 +48,9 @@ def main(app, video, seconds, screen, play=False, extra=()):
     encoder.stdin.close()
     encoder.wait()
     kernel.CloseHandle(pipe)
-    log = game.communicate()[0]
+    game.wait()
+    reader.join()
+    log = ''.join(printed)
     # Frames of another size than asked for roll the picture: say so rather than keep it.
     if total % (WIDTH * HEIGHT * 4):
         sys.exit('the frames were not %dx%d: %d bytes' % (WIDTH, HEIGHT, total))

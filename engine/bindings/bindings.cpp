@@ -1946,6 +1946,8 @@ namespace nx
             b.method("void rect(float x, float y, float w, float h, const Color &in color)", NX_METHOD(Canvas, rect), "A filled rectangle.");
             b.method("void rectLine(float x, float y, float w, float h, float thickness, const Color &in color)", NX_METHOD(Canvas, rectLine), "A rectangle's outline.");
             b.method("void gradient(float x, float y, float w, float h, const Color &in top, const Color &in bottom)", NX_METHOD(Canvas, gradient), "A rectangle fading from one colour to another.");
+            b.method("void gradientAcross(float x, float y, float w, float h, const Color &in left, const Color &in right)", NX_METHOD(Canvas, gradientAcross), "A rectangle fading from one colour at its left to another at its right.");
+            b.method("void radial(float x, float y, float rx, float ry, const Color &in inner, const Color &in outer)", NX_METHOD(Canvas, radial), "An ellipse fading from one colour in its middle to another at its edge: a glow, a spotlight, or with a clear middle and a dark edge bigger than the screen, a vignette.");
             b.method("void roundRect(float x, float y, float w, float h, float radius, const Color &in color)", NX_METHOD(Canvas, roundRect), "A rectangle with round corners.");
             b.method("void line(float x1, float y1, float x2, float y2, float thickness, const Color &in color)", NX_METHOD(Canvas, line), "A straight line.");
             b.method("void circle(float x, float y, float radius, const Color &in color)", NX_METHOD(Canvas, circle), "A filled circle.");

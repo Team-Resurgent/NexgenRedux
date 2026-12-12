@@ -134,6 +134,10 @@ c.pop();
 Vec2 inside = ship.inverseTransformPoint(Input::mouse);  // the mouse, in the ship's own pixels
 ```
 
+`gradient` fades a rectangle from top to bottom and `gradientAcross` from left to right; `radial(x, y, rx, ry, inner,
+outer)` fades an ellipse from its middle to its edge, for a glow, a spotlight or, with a clear middle and a dark edge
+bigger than the screen, a vignette.
+
 Blends are `BlendAlpha` (the usual), `BlendNone`, `BlendAdd` (light), `BlendMultiply` (shade), `BlendScreen` (lighten),
 `BlendSubtract` (darkness), `BlendLighten` and `BlendDarken` (the lighter or darker of each colour) and `BlendPremultiplied`, for
 pictures whose colours are already multiplied by their alpha. For Screen and Lighten a picture's clear parts are to be black.
@@ -561,6 +565,19 @@ blob.velocity = Vec2(600, -200);                           // thrown
 Every soft body together is worked out on the CPU in 8 small steps a frame (4 on the original Xbox), up to 4096 points
 in a scene. The **Squish** demo has blobs from wobbly to firm, a soft box, a pudding with a face laid over it, and a tower
 of crates for one to be thrown at.
+
+### Slow motion and hit-stop
+
+`Scene::timeScale` is how fast the scene runs: 1 as it starts, 0.25 slow motion, 0 stopped. Bodies, soft bodies,
+particles, animation and entities' own `update()` all take the scaled time, while the screen's `update()` still has real
+time, for its own timers and menus. `Scene::slow(seconds, scale)` runs it at a scale for a while, counted in real seconds,
+then goes back: a few hundredths of a second stopped as a big hit lands make it land hard, and a second of slow motion as
+the last enemy falls makes a moment of it. `Scene::slowing` is how long is left.
+
+```cpp
+if (hit > 1500) Scene::slow(0.06f);                        // stops for a moment
+if (enemiesLeft == 0) Scene::slow(1.2f, 0.25f);            // the last one, in slow motion
+```
 
 ## Three dimensions
 

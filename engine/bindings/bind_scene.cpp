@@ -582,6 +582,10 @@ namespace nx
         bool sceneShowShapes() { return world().m_showShapes; }
         void sceneSetShowShapes(bool v) { world().m_showShapes = v; }
         void sceneGravity(const Vec2& g) { world().setGravity(g); }
+        float sceneTimeScale() { return world().timeScale(); }
+        void sceneSetTimeScale(float scale) { world().setTimeScale(scale); }
+        void sceneSlow(float seconds, float scale) { world().slow(seconds, scale); }
+        float sceneSlowing() { return world().slowing(); }
         Color sceneAmbient() { return world().ambient(); }
         void sceneSetAmbient(const Color& c) { world().setAmbient(c); }
         int sceneLightLayer() { return world().lightLayer(); }
@@ -786,6 +790,10 @@ namespace nx
         b.function("bool get_showShapes() property", NX_FN(sceneShowShapes), "Whether colliders are drawn over the scene.");
         b.function("void set_showShapes(bool) property", NX_FN(sceneSetShowShapes), "Draws every collider over the scene, to see what touches what: grey walls, green bodies with mass, blue characters and the rest, yellow areas that only feel.");
         b.function("void set_gravity(const Vec2 &in) property", NX_FN(sceneGravity), "Units a second, each second.");
+        b.function("float get_timeScale() property", NX_FN(sceneTimeScale), "How fast the scene runs: 1 as it starts.");
+        b.function("void set_timeScale(float) property", NX_FN(sceneSetTimeScale), "How fast the scene runs, from 0, stopped, to 10: 0.25 is slow motion. Bodies, soft bodies, particles, animation and entities' own update() all take the scaled time; the screen's update() still has real time, for its own timers.");
+        b.function("void slow(float seconds, float scale = 0)", NX_FN(sceneSlow), "Runs the scene at a scale for some real seconds, then at timeScale again: slow(0.08f) stops it for a moment as a big hit lands, slow(1.5f, 0.2f) is slow motion as the last enemy falls. Another call starts it again; slow(0) ends it.");
+        b.function("float get_slowing() property", NX_FN(sceneSlowing), "Real seconds left of a slow(), or 0.");
         b.function("Color get_ambient() property", NX_FN(sceneAmbient), "The light everywhere, before lights add to it. White, as it starts, is no lighting at all; anything darker turns lighting on, so that entities' lights show and solid tiles and occluders cast shadows.");
         b.function("void set_ambient(const Color &in) property", NX_FN(sceneSetAmbient), "The light everywhere, before lights add to it: Color(0.1f, 0.1f, 0.2f) is a dark night.");
         b.function("int get_lightLayer() property", NX_FN(sceneLightLayer), "Layers above this one are drawn after the lighting, as they are: glows, sparks, and what is shown over the world. All of them are lit unless it is set.");

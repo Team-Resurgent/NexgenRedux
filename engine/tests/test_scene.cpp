@@ -740,6 +740,39 @@ NX_TEST(rigidBodiesStackAndRest)
     NX_EXPECT(s.world.getBody(free)->velocity.x == 50 && s.world.getBody(free)->spin > 10);
 }
 
+NX_TEST(sceneTimeScale)
+{
+    Scene s;
+    s.world.setGravity({ 0, 1000 });
+    const u32 box = s.rigid({ 0, 0 }, 20, 20, 1);
+    NX_EXPECT(s.world.timeScale() == 1);
+    // Stopped: nothing falls.
+    s.world.setTimeScale(0);
+    s.step(30);
+    NX_EXPECT(s.world.find(box)->position.y == 0 && s.world.body(box)->velocity.y == 0);
+    // Half speed: half as fast after the same steps as at full speed.
+    s.world.setTimeScale(0.5f);
+    s.step(30);
+    const float half = s.world.body(box)->velocity.y;
+    NX_EXPECT(fabsf(half - 250) < 20);
+    // slow() stops it for a while in real seconds, then goes back to the time scale.
+    s.world.setTimeScale(1);
+    s.world.slow(0.25f, 0);
+    s.step(10);
+    NX_EXPECT(s.world.body(box)->velocity.y == half && s.world.slowing() > 0);
+    s.step(10);
+    NX_EXPECT(s.world.slowing() == 0 && s.world.body(box)->velocity.y > half + 50);
+    // Bad values are kept in range.
+    s.world.setTimeScale(-3);
+    NX_EXPECT(s.world.timeScale() == 0);
+    s.world.setTimeScale(1e9f);
+    NX_EXPECT(s.world.timeScale() == 10);
+    s.world.setTimeScale(NAN);
+    NX_EXPECT(s.world.timeScale() == 1);
+    s.world.slow(NAN, NAN);
+    NX_EXPECT(s.world.slowing() == 0);
+}
+
 NX_TEST(softBodiesOnThePlane)
 {
     Scene s;

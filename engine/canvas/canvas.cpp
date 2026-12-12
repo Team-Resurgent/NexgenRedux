@@ -515,6 +515,14 @@ namespace nx
         addQuad({ x, y, 0, 0, a }, { x + w, y, 0, 0, a }, { x + w, y + h, 0, 0, b }, { x, y + h, 0, 0, b });
     }
 
+    void Canvas::gradientAcross(float x, float y, float w, float h, const Color& left, const Color& right)
+    {
+        use({}, 1, 1);
+        const u32 a = pack(left);
+        const u32 b = pack(right);
+        addQuad({ x, y, 0, 0, a }, { x + w, y, 0, 0, b }, { x + w, y + h, 0, 0, b }, { x, y + h, 0, 0, a });
+    }
+
     // Slices for a quarter circle of this radius: as few as stay within a quarter of a pixel of the true curve, as
     // arc() does, so that small corners on a small screen cost little.
     int Canvas::cornerSteps(float radius) const
@@ -776,6 +784,24 @@ namespace nx
         {
             const Vec2 a = p[i], b = p[(i + 1) % n];
             addTriangle({ x, y, 0, 0, c }, { a.x, a.y, 0, 0, c }, { b.x, b.y, 0, 0, c });
+        }
+    }
+
+    void Canvas::radial(float x, float y, float rx, float ry, const Color& inner, const Color& outer)
+    {
+        if (rx <= 0 || ry <= 0)
+        {
+            return;
+        }
+        Vec2 p[160];
+        const u32 n = ellipsePoints(m_state.m, x, y, rx, ry, p, 160);
+        use({}, 1, 1);
+        const u32 middle = pack(inner);
+        const u32 edge = pack(outer);
+        for (u32 i = 0; i < n; i++)
+        {
+            const Vec2 a = p[i], b = p[(i + 1) % n];
+            addTriangle({ x, y, 0, 0, middle }, { a.x, a.y, 0, 0, edge }, { b.x, b.y, 0, 0, edge });
         }
     }
 

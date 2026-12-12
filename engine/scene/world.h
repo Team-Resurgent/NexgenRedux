@@ -324,6 +324,16 @@ namespace nx
         // --- Space ---
 
         void setGravity(Vec2 gravity) { m_gravity = gravity; }
+        // How fast the scene runs: 1 as it starts, 0.5 at half speed, 0 stopped. slow() runs it at a scale for a while,
+        // counted in real seconds, and then goes back to the time scale.
+        void setTimeScale(float scale) { m_timeScale = scale >= 0 && scale <= 10 ? scale : (scale > 10 ? 10.0f : (scale < 0 ? 0.0f : 1.0f)); }
+        float timeScale() const { return m_timeScale; }
+        void slow(float seconds, float scale)
+        {
+            m_slowFor = seconds > 0 && seconds <= 60 ? seconds : (seconds > 60 ? 60.0f : 0.0f);
+            m_slowScale = scale >= 0 && scale <= 10 ? scale : (scale > 10 ? 10.0f : 0.0f);
+        }
+        float slowing() const { return m_slowFor; }
         Vec2 gravity() const { return m_gravity; }
         u32 nearest(Vec2 position, float radius, u32 groups, u32 except) const;
         // Calls back with each entity whose collider touches a circle.
@@ -743,6 +753,7 @@ namespace nx
     private:
 
         Vec2 m_gravity;
+        float m_timeScale = 1, m_slowFor = 0, m_slowScale = 0;
         bool m_hasCamera = false;
         Vec2 m_cameraAt;
         float m_cameraZoom = 1, m_cameraTurn = 0;

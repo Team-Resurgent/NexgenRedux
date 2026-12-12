@@ -904,12 +904,22 @@ namespace nx
 
     bool World::update(float dt)
     {
+        // Slowed or stopped: behaviours still hear of each step, with the scaled time, but nothing moves while it is 0.
+        if (m_slowFor > 0)
+        {
+            m_slowFor = m_slowFor > dt ? m_slowFor - dt : 0;
+            dt *= m_slowScale;
+        }
+        else
+        {
+            dt *= m_timeScale;
+        }
         if (m_live == 0 && m_particleCount == 0 && !m_space.streaming() && m_space.particles() == 0)
         {
             return true;
         }
         bool ok = startBehaviours() && updateBehaviours(dt) && startBehaviours();
-        if (ok)
+        if (ok && dt > 0)
         {
             move(dt);
             physics(dt);

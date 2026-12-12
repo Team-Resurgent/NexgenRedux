@@ -333,6 +333,8 @@ Moving, turning, scaling and shearing, kept to use again, as Canvas has them: fo
 | `void rect(float x, float y, float w, float h, const Color &in color)` | A filled rectangle. |
 | `void rectLine(float x, float y, float w, float h, float thickness, const Color &in color)` | A rectangle's outline. |
 | `void gradient(float x, float y, float w, float h, const Color &in top, const Color &in bottom)` | A rectangle fading from one colour to another. |
+| `void gradientAcross(float x, float y, float w, float h, const Color &in left, const Color &in right)` | A rectangle fading from one colour at its left to another at its right. |
+| `void radial(float x, float y, float rx, float ry, const Color &in inner, const Color &in outer)` | An ellipse fading from one colour in its middle to another at its edge: a glow, a spotlight, or with a clear middle and a dark edge bigger than the screen, a vignette. |
 | `void roundRect(float x, float y, float w, float h, float radius, const Color &in color)` | A rectangle with round corners. |
 | `void line(float x1, float y1, float x2, float y2, float thickness, const Color &in color)` | A straight line. |
 | `void circle(float x, float y, float radius, const Color &in color)` | A filled circle. |
@@ -1105,6 +1107,10 @@ Entities that move, collide and are drawn by the engine. Each screen has its own
 | `bool Scene::get_showShapes() property` | Whether colliders are drawn over the scene. |
 | `void Scene::set_showShapes(bool) property` | Draws every collider over the scene, to see what touches what: grey walls, green bodies with mass, blue characters and the rest, yellow areas that only feel. |
 | `void Scene::set_gravity(const Vec2 &in) property` | Units a second, each second. |
+| `float Scene::get_timeScale() property` | How fast the scene runs: 1 as it starts. |
+| `void Scene::set_timeScale(float) property` | How fast the scene runs, from 0, stopped, to 10: 0.25 is slow motion. Bodies, soft bodies, particles, animation and entities' own update() all take the scaled time; the screen's update() still has real time, for its own timers. |
+| `void Scene::slow(float seconds, float scale = 0)` | Runs the scene at a scale for some real seconds, then at timeScale again: slow(0.08f) stops it for a moment as a big hit lands, slow(1.5f, 0.2f) is slow motion as the last enemy falls. Another call starts it again; slow(0) ends it. |
+| `float Scene::get_slowing() property` | Real seconds left of a slow(), or 0. |
 | `Color Scene::get_ambient() property` | The light everywhere, before lights add to it. White, as it starts, is no lighting at all; anything darker turns lighting on, so that entities' lights show and solid tiles and occluders cast shadows. |
 | `void Scene::set_ambient(const Color &in) property` | The light everywhere, before lights add to it: Color(0.1f, 0.1f, 0.2f) is a dark night. |
 | `int Scene::get_lightLayer() property` | Layers above this one are drawn after the lighting, as they are: glows, sparks, and what is shown over the world. All of them are lit unless it is set. |

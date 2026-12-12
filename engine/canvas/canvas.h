@@ -79,6 +79,8 @@ namespace nx
         void rect(float x, float y, float w, float h, const Color& color);
         void rectLine(float x, float y, float w, float h, float thickness, const Color& color);
         void gradient(float x, float y, float w, float h, const Color& top, const Color& bottom);
+        void gradientAcross(float x, float y, float w, float h, const Color& left, const Color& right);
+        void radial(float x, float y, float rx, float ry, const Color& inner, const Color& outer);
         void roundRect(float x, float y, float w, float h, float radius, const Color& color);
         void roundLine(float x, float y, float w, float h, float radius, float thickness, const Color& color);
         void line(float x1, float y1, float x2, float y2, float thickness, const Color& color);

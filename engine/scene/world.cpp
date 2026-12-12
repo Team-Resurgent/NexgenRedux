@@ -573,6 +573,20 @@ namespace nx
         return getOrAdd(m_bodies, Component::Body, id, fresh);
     }
 
+    void World::setPasses(u32 id, u16 groups)
+    {
+        if (Entity* e = find(id))
+        {
+            e->passes = groups;
+        }
+    }
+
+    u16 World::passes(u32 id) const
+    {
+        const Entity* e = find(id);
+        return e ? e->passes : 0;
+    }
+
     Collider* World::collider(u32 id)
     {
         Collider fresh = {};

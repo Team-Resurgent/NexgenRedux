@@ -1074,6 +1074,8 @@ A script on an entity. Write a class that comes from it and any of these methods
 | `bool get_occluder() const property` | Whether its collider casts shadows from lights on the plane. |
 | `void set_occluder(bool) property` | Makes its collider, a box or a circle, cast shadows from lights on the plane, as solid tiles do. It needs a collider first. |
 | `void set_wall(bool) property` | Makes solid and rigid bodies stop at its collider. |
+| `uint get_passes() const property` | The groups whose colliders it goes through, a bit for each. |
+| `void set_passes(uint) property` | Makes a rigid or soft body go through the colliders of some groups, a bit for each, and them through it: a grate in group 1 that small things with passes = 2 fall through, droplets in group 2 with passes = 4 that don't pile on each other. A soft body's group is its collider's if it has one, otherwise 0. 0, as it starts, goes through nothing. |
 | `int get_group() const property` | Its collider's group, or -1. |
 | `uint get_hits() const property` | The groups it wants to know about, a bit for each. |
 | `void set_hits(uint) property` | Changes the groups it wants to know about. |

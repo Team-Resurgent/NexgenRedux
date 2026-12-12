@@ -75,6 +75,8 @@ namespace nx
         r.halfHeight = c.halfHeight * sy;
         r.friction = 0.6f;
         r.oneWay = c.oneWay && c.wall;
+        r.group = c.group;
+        r.passes = e.passes;
         // A polygon's corners, scaled with it, around its place.
         Vec2 local[kPolygonPoints];
         u32 corners = 0;
@@ -1398,6 +1400,7 @@ namespace nx
                     r.oneWay = c.oneWay;
                     r.friction = 0.6f;
                     r.count = 2;
+                    r.group = c.group;
                     r.points[0] = points[k];
                     r.points[1] = points[(k + 1) % count];
                     const Vec2 edge = r.points[1] - r.points[0];
@@ -1481,7 +1484,8 @@ namespace nx
                 t.b = swap ? first : second;
                 const Rigid& a = m_rigid[t.a];
                 const Rigid& b = m_rigid[t.b];
-                if ((a.body == kNone && b.body == kNone) || a.minY > b.maxY || b.minY > a.maxY || joined(a.id, b.id))
+                if ((a.body == kNone && b.body == kNone) || a.minY > b.maxY || b.minY > a.maxY || joined(a.id, b.id) ||
+                    ((a.passes >> b.group) & 1) || ((b.passes >> a.group) & 1))
                 {
                     continue;
                 }

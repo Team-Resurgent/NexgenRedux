@@ -566,6 +566,19 @@ Every soft body together is worked out on the CPU in 8 small steps a frame (4 on
 in a scene. The **Squish** demo has blobs from wobbly to firm, a soft box, a pudding with a face laid over it, and a tower
 of crates for one to be thrown at.
 
+### What goes through what
+
+A body's `passes` says which groups' colliders it goes through, a bit for each group, and they go through it: a grate in
+group 1 stops the big turds and lets those with `passes = 2` fall through it, and droplets in group 2 with `passes = 4`
+don't pile on each other. It works for rigid and soft bodies; a soft body is in its collider's group if it has one, and
+in 0 if not. 0, as everything starts, goes through nothing.
+
+```cpp
+grate.box(300, 12, 1);                                     // in group 1
+grate.wall = true;
+nugget.passes = 1 << 1;                                    // falls through group 1
+```
+
 ### Slow motion and hit-stop
 
 `Scene::timeScale` is how fast the scene runs: 1 as it starts, 0.25 slow motion, 0 stopped. Bodies, soft bodies,

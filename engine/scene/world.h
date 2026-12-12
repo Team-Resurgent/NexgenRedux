@@ -237,6 +237,7 @@ namespace nx
             u32 behaviour;                      // first in its list
             EntityRef* ref;
             char name[24];
+            u16 passes;                         // groups whose colliders it goes through, a bit for each
         };
 
         // Each that is there, with its id, in the order they were made: for looking at, not for changing.
@@ -266,6 +267,10 @@ namespace nx
         Animation* animation(u32 id);
         Body* body(u32 id);
         Collider* collider(u32 id);
+        // Which groups' colliders a rigid or soft body goes through, a bit for each, and they through it: a grate that
+        // small things fall through, droplets that don't pile on each other. 0, as it starts, goes through nothing.
+        void setPasses(u32 id, u16 groups);
+        u16 passes(u32 id) const;
         Lifetime* lifetime(u32 id);
         // The same without making one.
         Visual* getVisual(u32 id) { return get(m_visuals, Component::Visual, id); }
@@ -489,6 +494,8 @@ namespace nx
             float friction, bounce;
             float halfWidth, halfHeight;
             float minX, maxX, minY, maxY;
+            u8 group;       // its collider's
+            u16 passes;     // groups it goes through
         };
 
         struct Contact

@@ -740,6 +740,40 @@ NX_TEST(rigidBodiesStackAndRest)
     NX_EXPECT(s.world.getBody(free)->velocity.x == 50 && s.world.getBody(free)->spin > 10);
 }
 
+NX_TEST(bodiesPassThroughGroups)
+{
+    Scene s;
+    s.world.setGravity({ 0, 1000 });
+    s.ground(500);
+    // A grate in group 1, at 300: a crate that passes group 1 falls through it to the floor; one that doesn't rests on it.
+    const u32 grate = s.world.spawn({ 0, 310 });
+    Collider* g = s.world.collider(grate);
+    g->shape = Shape::Box;
+    g->halfWidth = 400;
+    g->halfHeight = 10;
+    g->wall = true;
+    g->group = 1;
+    const u32 small = s.rigid({ -100, 200 }, 20, 20, 1);
+    const u32 big = s.rigid({ 100, 200 }, 20, 20, 1);
+    s.world.setPasses(small, 2);
+    NX_EXPECT(s.world.passes(small) == 2 && s.world.passes(big) == 0);
+    s.step(120);
+    NX_EXPECT(fabsf(s.world.find(small)->position.y - 490) < 4);
+    NX_EXPECT(fabsf(s.world.find(big)->position.y - 290) < 4);
+    // A soft ball the same way.
+    const u32 ball = s.world.spawn({ 0, 200 });
+    Vec2 outline[16];
+    for (u32 i = 0; i < 16; i++)
+    {
+        const float a = static_cast<float>(i) / 16 * 6.2831853f;
+        outline[i] = { cosf(a) * 15, sinf(a) * 15 };
+    }
+    NX_EXPECT(s.world.softBody(ball, outline, 16, 1, 0.6f, 1));
+    s.world.setPasses(ball, 2);
+    s.step(150);
+    NX_EXPECT(s.world.find(ball)->position.y > 450);
+}
+
 NX_TEST(sceneTimeScale)
 {
     Scene s;

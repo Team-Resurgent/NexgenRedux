@@ -430,6 +430,8 @@ namespace nx
 
         bool getOneWay(const EntityRef* e) { const Collider* c = e->world ? e->world->getCollider(e->id) : nullptr; return c && c->oneWay; }
         void setOneWay(bool v, EntityRef* e) { if (Collider* c = e->world ? e->world->getCollider(e->id) : nullptr) c->oneWay = v; }
+        u32 getPasses(const EntityRef* e) { return e->world ? e->world->passes(e->id) : 0; }
+        void setPasses(u32 groups, EntityRef* e) { if (e->world) e->world->setPasses(e->id, static_cast<u16>(groups & 0xFFFF)); }
         void setWall(bool v, EntityRef* e)
         {
             if (Collider3* s = collider3Of(e))
@@ -762,6 +764,8 @@ namespace nx
         b.method("bool get_occluder() const property", NX_OBJ_LAST(getOccluder), "Whether its collider casts shadows from lights on the plane.");
         b.method("void set_occluder(bool) property", NX_OBJ_LAST(setOccluder), "Makes its collider, a box or a circle, cast shadows from lights on the plane, as solid tiles do. It needs a collider first.");
         b.method("void set_wall(bool) property", NX_OBJ_LAST(setWall), "Makes solid and rigid bodies stop at its collider.");
+        b.method("uint get_passes() const property", NX_OBJ_LAST(getPasses), "The groups whose colliders it goes through, a bit for each.");
+        b.method("void set_passes(uint) property", NX_OBJ_LAST(setPasses), "Makes a rigid or soft body go through the colliders of some groups, a bit for each, and them through it: a grate in group 1 that small things with passes = 2 fall through, droplets in group 2 with passes = 4 that don't pile on each other. A soft body's group is its collider's if it has one, otherwise 0. 0, as it starts, goes through nothing.");
         b.method("int get_group() const property", NX_OBJ_LAST(getGroup), "Its collider's group, or -1.");
         b.method("uint get_hits() const property", NX_OBJ_LAST(getHits), "The groups it wants to know about, a bit for each.");
         b.method("void set_hits(uint) property", NX_OBJ_LAST(setHits), "Changes the groups it wants to know about.");

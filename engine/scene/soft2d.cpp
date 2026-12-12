@@ -101,6 +101,8 @@ namespace nx
         };
 
         u32 owner = 0;               // id
+        u8 group = 0;                // its collider's, if it has one, for what goes through what
+        u16 passes = 0;              // groups it goes through
         float mass = 1, pointMass = 1, stiffness = 0.5f, pressure = 1, area = 0, thick = 2, reach = 0;
         float angle = 0;             // radians, as it is turned now from how it was made
         Vec2 middle;
@@ -300,6 +302,12 @@ namespace nx
             if (e == nullptr || e->dying || getBody(m_softs[i]->owner) == nullptr)
             {
                 removeSoft(i);
+            }
+            else
+            {
+                const Collider* own = getCollider(m_softs[i]->owner);
+                m_softs[i]->group = own ? own->group : 0;
+                m_softs[i]->passes = e->passes;
             }
         }
         if (m_softs.count() == 0 || dt <= 0)
@@ -565,7 +573,8 @@ namespace nx
                     {
                         break;
                     }
-                    if (r.maxX < s->low[0] || r.minY > s->high[1] || r.maxY < s->low[1])
+                    if (r.maxX < s->low[0] || r.minY > s->high[1] || r.maxY < s->low[1] || ((s->passes >> r.group) & 1) ||
+                        ((r.passes >> s->group) & 1))
                     {
                         continue;
                     }
@@ -654,7 +663,8 @@ namespace nx
             {
                 for (SoftBody2* o : m_softs)
                 {
-                    if (o == s || o->low[0] > s->high[0] || o->high[0] < s->low[0] || o->low[1] > s->high[1] || o->high[1] < s->low[1])
+                    if (o == s || o->low[0] > s->high[0] || o->high[0] < s->low[0] || o->low[1] > s->high[1] || o->high[1] < s->low[1] ||
+                        ((s->passes >> o->group) & 1) || ((o->passes >> s->group) & 1))
                     {
                         continue;
                     }
@@ -760,7 +770,7 @@ namespace nx
                     break;
                 }
                 if (r.body == kNone || r.position.x < s->low[0] || r.position.y < s->low[1] || r.position.y > s->high[1] ||
-                    !inside(s->places.begin(), count, r.position))
+                    ((s->passes >> r.group) & 1) || ((r.passes >> s->group) & 1) || !inside(s->places.begin(), count, r.position))
                 {
                     continue;
                 }

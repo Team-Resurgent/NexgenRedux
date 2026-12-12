@@ -179,7 +179,10 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
 
         struct Frame
         {
-            id<MTLBuffer> stream = nil, uniforms = nil, copies = nil, factors = nil;
+            // The frame's chunks of streamed vertices: chunk 0 made with the device, the others the first time this frame
+            // needs them, and kept (see streamPlace).
+            id<MTLBuffer> stream[kStreamChunks] = {};
+            id<MTLBuffer> uniforms = nil, copies = nil, factors = nil;
             size_t used = 0, copied = 0, factored = 0;
             // The scene as rays see it: its acceleration structure, each thing's place in it and record, and what the
             // shaders reach only through it (meshes' structures and buffers).
@@ -325,7 +328,10 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                     [m_tessVs release];
                     for (Frame& f : m_frames)
                     {
-                        [f.stream release];
+                        for (id<MTLBuffer> chunk : f.stream)
+                        {
+                            [chunk release];
+                        }
                         [f.uniforms release];
                         [f.copies release];
                         [f.factors release];
@@ -1291,13 +1297,26 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             u32 stream(const Vertex* vertices, u32 count) override
             {
                 NX_ASSERT(m_inFrame && vertices != nullptr);
-                if (count > kStreamVertices - m_streamed)
+                const u32 first = streamPlace(m_streamed, count);
+                if (first == kStreamFull)
                 {
                     return kStreamFull;
                 }
-                const u32 first = m_streamed;
-                memcpy(static_cast<Vertex*>([m_frames[m_frame].stream contents]) + first, vertices, count * sizeof(Vertex));
-                m_streamed += count;
+                if (count == 0)
+                {
+                    return first;
+                }
+                id<MTLBuffer>& chunk = m_frames[m_frame].stream[first / kStreamVertices];
+                if (chunk == nil)
+                {
+                    chunk = [m_device newBufferWithLength:kStreamVertices * sizeof(Vertex) options:MTLResourceStorageModeShared];
+                    if (chunk == nil)
+                    {
+                        return kStreamFull;
+                    }
+                }
+                memcpy(static_cast<Vertex*>([chunk contents]) + first % kStreamVertices, vertices, count * sizeof(Vertex));
+                m_streamed = first + count;
                 return first;
             }
 
@@ -1307,8 +1326,8 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                 BufferSlot* buffer = m_buffers.get(draw.vertices);
                 const PipelineDesc* desc = m_pipelines.get(draw.pipeline);
                 TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
-                const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || desc == nullptr || texture == nullptr || texture->volume || !drawFits(draw, available))
+                const bool fits = draw.vertices ? (buffer != nullptr && drawFits(draw, buffer->count)) : streamedFits(draw, m_streamed);
+                if ((draw.vertices && buffer == nullptr) || desc == nullptr || texture == nullptr || texture->volume || !fits)
                 {
                     m_current.rejected++;
                     return;
@@ -1373,8 +1392,8 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
                         [e setFragmentTexture:texture->texture atIndex:0];
                         [e setFragmentSamplerState:how atIndex:0];
                     }
-                    [e setVertexBuffer:buffer ? buffer->buffer : m_frames[m_frame].stream offset:0 atIndex:kMetalVertices];
-                    [e drawPrimitives:desc->topology == Topology::Lines ? MTLPrimitiveTypeLine : MTLPrimitiveTypeTriangle vertexStart:draw.first vertexCount:draw.count];
+                    [e setVertexBuffer:buffer ? buffer->buffer : m_frames[m_frame].stream[draw.first / kStreamVertices] offset:0 atIndex:kMetalVertices];
+                    [e drawPrimitives:desc->topology == Topology::Lines ? MTLPrimitiveTypeLine : MTLPrimitiveTypeTriangle vertexStart:buffer ? draw.first : draw.first % kStreamVertices vertexCount:draw.count];
                     m_current.draws++;
                     m_current.vertices += draw.count;
                 }
@@ -1897,11 +1916,11 @@ fragment float depthCopy(Out in [[stage_in]], depth2d<float> depth [[texture(0)]
             {
                 for (Frame& f : m_frames)
                 {
-                    f.stream = [m_device newBufferWithLength:kStreamVertices * sizeof(Vertex) options:MTLResourceStorageModeShared];
+                    f.stream[0] = [m_device newBufferWithLength:kStreamVertices * sizeof(Vertex) options:MTLResourceStorageModeShared];
                     f.uniforms = [m_device newBufferWithLength:kUniformBytes options:MTLResourceStorageModeShared];
                     f.copies = [m_device newBufferWithLength:kCopyBytes options:MTLResourceStorageModeShared];
                     f.factors = [m_device newBufferWithLength:kFactorBytes options:MTLResourceStorageModeShared];
-                    if (f.stream == nil || f.uniforms == nil || f.copies == nil || f.factors == nil)
+                    if (f.stream[0] == nil || f.uniforms == nil || f.copies == nil || f.factors == nil)
                     {
                         return false;
                     }

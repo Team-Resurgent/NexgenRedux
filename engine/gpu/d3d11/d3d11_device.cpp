@@ -251,7 +251,10 @@ namespace nx::gpu
                 releaseTargets();
                 release(m_linear);
                 release(m_nearest);
-                release(m_stream);
+                for (ID3D11Buffer*& chunk : m_stream)
+                {
+                    release(chunk);
+                }
                 release(m_uniforms);
                 release(m_layout);
                 release(m_vertexShader);
@@ -651,21 +654,46 @@ namespace nx::gpu
             u32 stream(const Vertex* vertices, u32 count) override
             {
                 NX_ASSERT(m_inFrame && vertices != nullptr);
-                if (count > kStreamVertices - m_streamed)
+                const u32 first = streamPlace(m_streamed, count);
+                if (first == kStreamFull)
                 {
                     return kStreamFull;
                 }
+                if (count == 0)
+                {
+                    return first;
+                }
+                ID3D11Buffer* chunk = streamChunk(first / kStreamVertices);
+                const u32 within = first % kStreamVertices;
+                // Thrown away at a chunk's first write in a frame, so the GPU can go on drawing from what it had.
                 D3D11_MAPPED_SUBRESOURCE mapped;
-                const D3D11_MAP mode = m_streamed == 0 ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE;
-                if (FAILED(m_context->Map(m_stream, 0, mode, 0, &mapped)))
+                const D3D11_MAP mode = within == 0 ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE;
+                if (chunk == nullptr || FAILED(m_context->Map(chunk, 0, mode, 0, &mapped)))
                 {
                     return kStreamFull;
                 }
-                const u32 first = m_streamed;
-                memcpy(static_cast<Vertex*>(mapped.pData) + first, vertices, static_cast<size_t>(count) * sizeof(Vertex));
-                m_context->Unmap(m_stream, 0);
-                m_streamed += count;
+                memcpy(static_cast<Vertex*>(mapped.pData) + within, vertices, static_cast<size_t>(count) * sizeof(Vertex));
+                m_context->Unmap(chunk, 0);
+                m_streamed = first + count;
                 return first;
+            }
+
+            // A chunk of the stream, made the first time a frame needs it and then kept; nullptr if it can't be.
+            ID3D11Buffer* streamChunk(u32 chunk)
+            {
+                if (m_stream[chunk] == nullptr)
+                {
+                    D3D11_BUFFER_DESC desc = {};
+                    desc.ByteWidth = kStreamVertices * static_cast<UINT>(sizeof(Vertex));
+                    desc.Usage = D3D11_USAGE_DYNAMIC;
+                    desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+                    desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+                    if (FAILED(m_device->CreateBuffer(&desc, nullptr, &m_stream[chunk])))
+                    {
+                        m_stream[chunk] = nullptr;
+                    }
+                }
+                return m_stream[chunk];
             }
 
             void draw(const Draw& draw) override
@@ -674,8 +702,8 @@ namespace nx::gpu
                 BufferSlot* buffer = m_buffers.get(draw.vertices);
                 PipelineSlot* pipeline = m_pipelines.get(draw.pipeline);
                 TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
-                const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !drawFits(draw, available))
+                const bool fits = draw.vertices ? (buffer != nullptr && drawFits(draw, buffer->count)) : streamedFits(draw, m_streamed);
+                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !fits)
                 {
                     m_current.rejected++;
                     return;
@@ -725,7 +753,7 @@ namespace nx::gpu
                     memcpy(mapped.pData, draw.transform.m, sizeof(draw.transform.m));
                     m_context->Unmap(m_uniforms, 0);
                 }
-                ID3D11Buffer* source = buffer ? buffer->buffer : m_stream;
+                ID3D11Buffer* source = buffer ? buffer->buffer : m_stream[draw.first / kStreamVertices];
                 const UINT stride = sizeof(Vertex);
                 const UINT offset = 0;
                 m_context->IASetVertexBuffers(0, 1, &source, &stride, &offset);
@@ -736,7 +764,7 @@ namespace nx::gpu
                     bindExtras(*shading);
                     m_context->PSSetShader(shading->pixel, nullptr, 0);
                 }
-                m_context->Draw(draw.count, draw.first);
+                m_context->Draw(draw.count, buffer ? draw.first : draw.first % kStreamVertices);
                 if (draw.stencil == Stencil::Write || (shading && shading->kind == EffectKind::Drawing))
                 {
                     m_context->PSSetShader(m_pixelShader, nullptr, 0);
@@ -2321,7 +2349,7 @@ namespace nx::gpu
                        ok(m_device->CreatePixelShader(maskPs, sizeof(maskPs), nullptr, &m_maskShader), "pixel shader") &&
                        ok(m_device->CreateInputLayout(layout, ARRAYSIZE(layout), basicVs, sizeof(basicVs), &m_layout), "input layout") &&
                        ok(m_device->CreateBuffer(&uniforms, nullptr, &m_uniforms), "uniform buffer") &&
-                       ok(m_device->CreateBuffer(&stream, nullptr, &m_stream), "stream buffer") &&
+                       ok(m_device->CreateBuffer(&stream, nullptr, &m_stream[0]), "stream buffer") &&
                        ok(m_device->CreateSamplerState(&sampler, &m_linear), "sampler") &&
                        ok(m_device->CreateSamplerState(&nearest, &m_nearest), "sampler");
             }
@@ -2454,7 +2482,8 @@ namespace nx::gpu
             ID3D11PixelShader* m_maskShader = nullptr;
             ID3D11InputLayout* m_layout = nullptr;
             ID3D11Buffer* m_uniforms = nullptr;
-            ID3D11Buffer* m_stream = nullptr;
+            // Chunk 0 made with the device, the others when a frame first needs them (see streamPlace).
+            ID3D11Buffer* m_stream[kStreamChunks] = {};
             ID3D11SamplerState* m_linear = nullptr;
             ID3D11SamplerState* m_nearest = nullptr;
             // Made as textures ask for them: sharp or not, clamped, repeated or mirrored, and 1, 2, 4, 8 or 16 at a slant.

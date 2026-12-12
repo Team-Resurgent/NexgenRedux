@@ -450,8 +450,11 @@ namespace nx::gpu
         }
     };
 
-    // Vertices that stream() can take in one frame.
+    // Vertices in one chunk of what stream() takes: the most one call can, and all a frame has until it needs more.
     constexpr u32 kStreamVertices = 65536;
+    // The most chunks a frame streams into. Chunk 0 is always there; the others are made the first frame that needs them,
+    // and kept.
+    constexpr u32 kStreamChunks = 16;
     // Largest texture side that every target supports.
     constexpr u32 kMaxTextureSize = 2048;
     // A model's own pictures are halved down to this: on the original Xbox, with its 64 MB, a head's eight 1024 by 1024
@@ -462,6 +465,26 @@ namespace nx::gpu
     constexpr u32 kModelPictureSize = kMaxTextureSize;
 #endif
     constexpr u32 kStreamFull = 0xFFFFFFFFu;
+
+    // Where stream() puts count more vertices when streamed have gone before this frame: chunk * kStreamVertices + where
+    // in the chunk, never across two chunks (what doesn't fit in what is left of one starts the next), or kStreamFull
+    // when there is no chunk for them. The same in every backend; streamed is then that plus count. A backend whose
+    // chunks are smaller (the original Xbox) gives their size, still numbered kStreamVertices apart.
+    inline u32 streamPlace(u32 streamed, u32 count, u32 chunkSize = kStreamVertices)
+    {
+        if (count > chunkSize)
+        {
+            return kStreamFull;
+        }
+        u32 chunk = streamed / kStreamVertices;
+        u32 within = streamed % kStreamVertices;
+        if (count > chunkSize - within)
+        {
+            chunk++;
+            within = 0;
+        }
+        return chunk < kStreamChunks ? chunk * kStreamVertices + within : kStreamFull;
+    }
 
     class Device
     {

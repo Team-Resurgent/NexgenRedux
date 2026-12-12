@@ -15,7 +15,8 @@ namespace nx::gpu
         constexpr DWORD kVertexFormat = D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1;
         // One more than the GPU can have queued, so writing this frame's vertices rarely waits.
         constexpr u32 kStreamFrames = 3;
-        // Half what the interface allows: each frame's buffer comes out of the 64 MB.
+        // Half what the interface allows: each frame's buffer comes out of the 64 MB. A chunk of the stream (see
+        // streamPlace): chunk 0's are made with the device, the others' the first time a frame needs them, and kept.
         constexpr u32 kStreamCount = 16384;
 
         struct BufferSlot
@@ -167,11 +168,14 @@ namespace nx::gpu
                         t->Release();
                     }
                 }
-                for (IDirect3DVertexBuffer8* stream : m_streams)
+                for (IDirect3DVertexBuffer8* (&chunk)[kStreamFrames] : m_streams)
                 {
-                    if (stream)
+                    for (IDirect3DVertexBuffer8* stream : chunk)
                     {
-                        stream->Release();
+                        if (stream)
+                        {
+                            stream->Release();
+                        }
                     }
                 }
                 if (m_device)
@@ -228,7 +232,7 @@ namespace nx::gpu
                     m_device = nullptr;
                     return false;
                 }
-                for (IDirect3DVertexBuffer8*& stream : m_streams)
+                for (IDirect3DVertexBuffer8*& stream : m_streams[0])
                 {
                     if (FAILED(m_device->CreateVertexBuffer(kStreamCount * sizeof(Vertex), D3DUSAGE_WRITEONLY, kVertexFormat, D3DPOOL_DEFAULT, &stream)))
                     {
@@ -907,23 +911,33 @@ namespace nx::gpu
             u32 stream(const Vertex* vertices, u32 count) override
             {
                 NX_ASSERT(m_inFrame && vertices != nullptr);
-                if (count > kStreamCount - m_streamed)
+                const u32 first = streamPlace(m_streamed, count, kStreamCount);
+                if (first == kStreamFull)
                 {
                     return kStreamFull;
                 }
+                if (count == 0)
+                {
+                    return first;
+                }
+                const u32 within = first % kStreamVertices;
+                IDirect3DVertexBuffer8*& buffer = m_streams[first / kStreamVertices][m_streamIndex];
+                if (buffer == nullptr && FAILED(m_device->CreateVertexBuffer(kStreamCount * sizeof(Vertex), D3DUSAGE_WRITEONLY, kVertexFormat, D3DPOOL_DEFAULT, &buffer)))
+                {
+                    buffer = nullptr;
+                    return kStreamFull;
+                }
                 BYTE* memory = nullptr;
-                // The first lock of a frame waits if the GPU is still reading this buffer; later ones
-                // write past what it has been told to draw.
-                const DWORD flags = m_streamed == 0 ? 0 : D3DLOCK_NOOVERWRITE;
-                IDirect3DVertexBuffer8* buffer = m_streams[m_streamIndex];
-                if (FAILED(buffer->Lock(m_streamed * sizeof(Vertex), count * sizeof(Vertex), &memory, flags)))
+                // A chunk's first lock of a frame waits if the GPU is still reading it; later ones write past what it has
+                // been told to draw.
+                const DWORD flags = within == 0 ? 0 : D3DLOCK_NOOVERWRITE;
+                if (FAILED(buffer->Lock(within * sizeof(Vertex), count * sizeof(Vertex), &memory, flags)))
                 {
                     return kStreamFull;
                 }
                 copyVertices(reinterpret_cast<Vertex*>(memory), vertices, count);
                 buffer->Unlock();
-                const u32 first = m_streamed;
-                m_streamed += count;
+                m_streamed = first + count;
                 return first;
             }
 
@@ -934,8 +948,8 @@ namespace nx::gpu
                 PipelineSlot* pipeline = m_pipelines.get(draw.pipeline);
                 const Texture textureHandle = draw.texture ? draw.texture : m_white;
                 TextureSlot* texture = m_textures.get(textureHandle);
-                const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !drawFits(draw, available))
+                const bool fits = draw.vertices ? (buffer != nullptr && drawFits(draw, buffer->count)) : streamedFits(draw, m_streamed, kStreamCount);
+                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !fits)
                 {
                     m_current.rejected++;
                     return;
@@ -974,9 +988,9 @@ namespace nx::gpu
                 }
                 stencil(draw.stencil, draw.stencilRef);
                 m_device->SetTransform(D3DTS_PROJECTION, reinterpret_cast<const D3DMATRIX*>(draw.transform.m));
-                m_device->SetStreamSource(0, buffer ? buffer->buffer : m_streams[m_streamIndex], sizeof(Vertex));
+                m_device->SetStreamSource(0, buffer ? buffer->buffer : m_streams[draw.first / kStreamVertices][m_streamIndex], sizeof(Vertex));
                 const bool lines = pipeline->desc.topology == Topology::Lines;
-                m_device->DrawPrimitive(lines ? D3DPT_LINELIST : D3DPT_TRIANGLELIST, draw.first, draw.count / (lines ? 2 : 3));
+                m_device->DrawPrimitive(lines ? D3DPT_LINELIST : D3DPT_TRIANGLELIST, buffer ? draw.first : draw.first % kStreamVertices, draw.count / (lines ? 2 : 3));
                 stencil(Stencil::None, 0);
 
                 m_current.draws++;
@@ -2560,7 +2574,8 @@ namespace nx::gpu
 
             IDirect3D8* m_d3d = nullptr;
             IDirect3DDevice8* m_device = nullptr;
-            IDirect3DVertexBuffer8* m_streams[kStreamFrames] = {};
+            // Each chunk of the stream, one a frame of those that can be queued.
+            IDirect3DVertexBuffer8* m_streams[kStreamChunks][kStreamFrames] = {};
             HandlePool<BufferSlot, BufferTag> m_buffers;
             HandlePool<PipelineSlot, PipelineTag> m_pipelines;
             HandlePool<TextureSlot, TextureTag> m_textures;

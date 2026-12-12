@@ -136,6 +136,11 @@ namespace nx::gpu
         public:
             ~D3D9Device() override
             {
+                for (Vertex*& chunk : m_moreStream)
+                {
+                    memFree(chunk);
+                    chunk = nullptr;
+                }
                 m_buffers.forEach([](BufferSlot& b) { release(b.buffer); });
                 m_textures.forEach([](TextureSlot& t) { release(t.texture); release(t.volume); });
                 m_meshes.forEach([](MeshSlot& m) { releaseMesh(m); });
@@ -385,14 +390,39 @@ namespace nx::gpu
             u32 stream(const Vertex* vertices, u32 count) override
             {
                 NX_ASSERT(m_inFrame && vertices != nullptr);
-                if (count > kStreamVertices - m_streamed)
+                const u32 first = streamPlace(m_streamed, count);
+                if (first == kStreamFull)
                 {
                     return kStreamFull;
                 }
-                const u32 first = m_streamed;
-                memcpy(m_stream + first, vertices, static_cast<size_t>(count) * sizeof(Vertex));
-                m_streamed += count;
+                if (count == 0)
+                {
+                    return first;
+                }
+                Vertex* chunk = streamChunk(first / kStreamVertices);
+                if (chunk == nullptr)
+                {
+                    return kStreamFull;
+                }
+                memcpy(chunk + first % kStreamVertices, vertices, static_cast<size_t>(count) * sizeof(Vertex));
+                m_streamed = first + count;
                 return first;
+            }
+
+            // A chunk of the stream: chunk 0 the device's own, the others made the first time a frame needs them and then
+            // kept. nullptr if there isn't the memory.
+            Vertex* streamChunk(u32 chunk)
+            {
+                if (chunk == 0)
+                {
+                    return m_stream;
+                }
+                Vertex*& more = m_moreStream[chunk - 1];
+                if (more == nullptr)
+                {
+                    more = static_cast<Vertex*>(memAlloc(sizeof(Vertex) * kStreamVertices, MemTag::Buffer));
+                }
+                return more;
             }
 
             void draw(const Draw& draw) override
@@ -401,8 +431,8 @@ namespace nx::gpu
                 BufferSlot* buffer = m_buffers.get(draw.vertices);
                 PipelineSlot* pipeline = m_pipelines.get(draw.pipeline);
                 TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
-                const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !drawFits(draw, available))
+                const bool fits = draw.vertices ? (buffer != nullptr && drawFits(draw, buffer->count)) : streamedFits(draw, m_streamed);
+                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !fits)
                 {
                     m_current.rejected++;
                     return;
@@ -451,7 +481,7 @@ namespace nx::gpu
                     }
                     else
                     {
-                        m_device->DrawPrimitiveUP(type, primitives, m_stream + draw.first, sizeof(Vertex));
+                        m_device->DrawPrimitiveUP(type, primitives, streamChunk(draw.first / kStreamVertices) + draw.first % kStreamVertices, sizeof(Vertex));
                     }
                 }
                 if (shading)
@@ -1863,6 +1893,8 @@ namespace nx::gpu
             bool m_postTried = false;
 
             Vertex m_stream[kStreamVertices];
+            // The stream's other chunks, made the first time a frame needs them (see streamPlace).
+            Vertex* m_moreStream[kStreamChunks - 1] = {};
             u32 m_streamed = 0;
             bool m_inFrame = false;
             Mode m_mode = Mode::None;

@@ -210,7 +210,9 @@ namespace nx::gpu
             bool uploading = false;                      // begun, and not yet run
             VkFence done = VK_NULL_HANDLE;
             VkSemaphore acquired = VK_NULL_HANDLE;
-            Block stream;
+            // The frame's chunks of streamed vertices: chunk 0 made with the device, the others the first time this frame
+            // needs them, and kept (see streamPlace).
+            Block stream[kStreamChunks];
             Block uniforms;         // the blocks space's shaders read, each at an offset of its own
             VkDeviceSize used = 0;
             Block copies;           // copies' worlds and tints
@@ -246,7 +248,10 @@ namespace nx::gpu
                     collectAll();
                     for (Frame& f : m_frames)
                     {
-                        freeBlock(f.stream);
+                        for (Block& chunk : f.stream)
+                        {
+                            freeBlock(chunk);
+                        }
                         freeBlock(f.uniforms);
                         freeBlock(f.copies);
                         for (VkDescriptorPool p : f.pools)
@@ -1481,13 +1486,23 @@ namespace nx::gpu
             u32 stream(const Vertex* vertices, u32 count) override
             {
                 NX_ASSERT(m_inFrame && vertices != nullptr);
-                if (count > kStreamVertices - m_streamed)
+                const u32 first = streamPlace(m_streamed, count);
+                if (first == kStreamFull)
                 {
                     return kStreamFull;
                 }
-                const u32 first = m_streamed;
-                memcpy(static_cast<Vertex*>(m_frames[m_frame].stream.mapped) + first, vertices, count * sizeof(Vertex));
-                m_streamed += count;
+                if (count == 0)
+                {
+                    return first;
+                }
+                Block& chunk = m_frames[m_frame].stream[first / kStreamVertices];
+                if (chunk.buffer == VK_NULL_HANDLE && !makeBlock(chunk, kStreamVertices * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT))
+                {
+                    chunk = Block();
+                    return kStreamFull;
+                }
+                memcpy(static_cast<Vertex*>(chunk.mapped) + first % kStreamVertices, vertices, count * sizeof(Vertex));
+                m_streamed = first + count;
                 return first;
             }
 
@@ -1497,8 +1512,8 @@ namespace nx::gpu
                 BufferSlot* buffer = m_buffers.get(draw.vertices);
                 const PipelineDesc* pipeline = m_pipelines.get(draw.pipeline);
                 TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
-                const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !drawFits(draw, available))
+                const bool fits = draw.vertices ? (buffer != nullptr && drawFits(draw, buffer->count)) : streamedFits(draw, m_streamed);
+                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !fits)
                 {
                     m_current.rejected++;
                     return;
@@ -1587,10 +1602,10 @@ namespace nx::gpu
                     }
                     vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_layout, 0, 1, &set, 0, nullptr);
                 }
-                const VkBuffer vertices = buffer ? buffer->block.buffer : m_frames[m_frame].stream.buffer;
+                const VkBuffer vertices = buffer ? buffer->block.buffer : m_frames[m_frame].stream[draw.first / kStreamVertices].buffer;
                 const VkDeviceSize offset = 0;
                 vkCmdBindVertexBuffers(m_commands, 0, 1, &vertices, &offset);
-                vkCmdDraw(m_commands, draw.count, 1, draw.first, 0);
+                vkCmdDraw(m_commands, draw.count, 1, buffer ? draw.first : draw.first % kStreamVertices, 0);
                 m_current.draws++;
                 m_current.vertices += draw.count;
             }
@@ -2735,7 +2750,7 @@ namespace nx::gpu
                     fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
                     VkSemaphoreCreateInfo semaphore = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
                     if (vkAllocateCommandBuffers(m_device, &info, &f.commands) != VK_SUCCESS || vkAllocateCommandBuffers(m_device, &info, &f.uploads) != VK_SUCCESS || vkCreateFence(m_device, &fence, nullptr, &f.done) != VK_SUCCESS ||
-                        vkCreateSemaphore(m_device, &semaphore, nullptr, &f.acquired) != VK_SUCCESS || !makeBlock(f.stream, kStreamVertices * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
+                        vkCreateSemaphore(m_device, &semaphore, nullptr, &f.acquired) != VK_SUCCESS || !makeBlock(f.stream[0], kStreamVertices * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
                         !makeBlock(f.uniforms, kUniformBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) || !makeBlock(f.copies, kCopyBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT))
                     {
                         return false;

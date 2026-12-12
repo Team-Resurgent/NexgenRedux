@@ -41,6 +41,15 @@ namespace nx::gpu
         return d.first <= available && d.count <= available - d.first;
     }
 
+    // Whether a streamed 2D draw's are all among the streamed this frame (see streamPlace), and all in one chunk of them,
+    // one this frame has written to.
+    inline bool streamedFits(const Draw& d, u32 streamed, u32 chunkSize = kStreamVertices)
+    {
+        const u32 furthest = streamed == 0 ? 0 : (streamed - 1) / kStreamVertices;
+        const u32 within = d.first % kStreamVertices;
+        return drawFits(d, streamed) && d.first / kStreamVertices <= furthest && within <= chunkSize && d.count <= chunkSize - within;
+    }
+
     // How many indices a mesh draw draws (count 0: all from first). False if they aren't all in the mesh, or it names more
     // lights than a mesh can have.
     inline bool meshDrawCount(const MeshDraw& d, u32 indexCount, u32& count)

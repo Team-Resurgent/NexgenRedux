@@ -362,7 +362,7 @@ NX_TEST(canvasBatches)
     // Far too much in one frame is left out, not written past the end.
     w.device->beginFrame({});
     w.canvas.begin();
-    for (int i = 0; i < 40000; i++)
+    for (int i = 0; i < 200000; i++)
     {
         w.canvas.rect(0, 0, 1, 1, {});
     }
@@ -376,7 +376,8 @@ NX_TEST(canvasBatches)
     }
     w.canvas.end();
     w.device->endFrame();
-    NX_EXPECT(w.device->stats().vertices <= gpu::kStreamVertices && w.device->stats().rejected == 0);
+    NX_EXPECT(w.device->stats().vertices > gpu::kStreamVertices && w.device->stats().vertices <= gpu::kStreamVertices * gpu::kStreamChunks &&
+              w.device->stats().rejected == 0);
     w.assets.release(ship);
     w.assets.release(stars);
 }

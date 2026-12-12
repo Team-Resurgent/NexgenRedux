@@ -250,8 +250,10 @@ namespace nx::gpu
             ID3D12Resource* upload = nullptr;
             u8* mapped = nullptr;
             size_t used = 0;
-            ID3D12Resource* stream = nullptr;
-            Vertex* streamed = nullptr;
+            // The frame's chunks of the stream, kept mapped: chunk 0 made with the device, the others the first time this
+            // frame needs them (see streamPlace).
+            ID3D12Resource* stream[kStreamChunks] = {};
+            Vertex* streamed[kStreamChunks] = {};
             // The scene as rays see it this frame, if it was given: its structure, what each thing is, its meshes' buffers.
             ID3D12Resource* scene = nullptr;
             bool traced = false;
@@ -307,11 +309,14 @@ namespace nx::gpu
                         f.upload->Unmap(0, nullptr);
                     }
                     release(f.upload);
-                    if (f.stream)
+                    for (ID3D12Resource*& chunk : f.stream)
                     {
-                        f.stream->Unmap(0, nullptr);
+                        if (chunk)
+                        {
+                            chunk->Unmap(0, nullptr);
+                        }
+                        release(chunk);
                     }
-                    release(f.stream);
                 }
                 for (Filling& b : m_filling)
                 {
@@ -788,14 +793,37 @@ namespace nx::gpu
             u32 stream(const Vertex* vertices, u32 count) override
             {
                 NX_ASSERT(m_inFrame && vertices != nullptr);
-                if (count > kStreamVertices - m_streamed)
+                const u32 first = streamPlace(m_streamed, count);
+                if (first == kStreamFull)
                 {
                     return kStreamFull;
                 }
-                const u32 first = m_streamed;
-                memcpy(m_frames[m_frame].streamed + first, vertices, static_cast<size_t>(count) * sizeof(Vertex));
-                m_streamed += count;
+                if (count == 0)
+                {
+                    return first;
+                }
+                Frame& f = m_frames[m_frame];
+                const u32 chunk = first / kStreamVertices;
+                if (f.stream[chunk] == nullptr && !makeStreamChunk(f, chunk))
+                {
+                    return kStreamFull;
+                }
+                memcpy(f.streamed[chunk] + first % kStreamVertices, vertices, static_cast<size_t>(count) * sizeof(Vertex));
+                m_streamed = first + count;
                 return first;
+            }
+
+            // A frame's chunk of the stream, made and mapped; kept until the device goes. False if it can't be.
+            bool makeStreamChunk(Frame& f, u32 chunk)
+            {
+                f.stream[chunk] = uploadBuffer(static_cast<size_t>(kStreamVertices) * sizeof(Vertex), nullptr);
+                if (f.stream[chunk] == nullptr || FAILED(f.stream[chunk]->Map(0, nullptr, reinterpret_cast<void**>(&f.streamed[chunk]))))
+                {
+                    release(f.stream[chunk]);
+                    f.streamed[chunk] = nullptr;
+                    return false;
+                }
+                return true;
             }
 
             void draw(const Draw& draw) override
@@ -804,8 +832,8 @@ namespace nx::gpu
                 BufferSlot* buffer = m_buffers.get(draw.vertices);
                 const PipelineSlot* pipeline = m_pipelines.get(draw.pipeline);
                 TextureSlot* texture = m_textures.get(draw.texture ? draw.texture : m_white);
-                const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !drawFits(draw, available))
+                const bool fits = draw.vertices ? (buffer != nullptr && drawFits(draw, buffer->count)) : streamedFits(draw, m_streamed);
+                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !fits)
                 {
                     m_current.rejected++;
                     return;
@@ -858,12 +886,12 @@ namespace nx::gpu
                 }
                 else
                 {
-                    view.BufferLocation = m_frames[m_frame].stream->GetGPUVirtualAddress();
+                    view.BufferLocation = m_frames[m_frame].stream[draw.first / kStreamVertices]->GetGPUVirtualAddress();
                     view.SizeInBytes = kStreamVertices * static_cast<UINT>(sizeof(Vertex));
                 }
                 view.StrideInBytes = sizeof(Vertex);
                 m_cmd->IASetVertexBuffers(0, 1, &view);
-                m_cmd->DrawInstanced(draw.count, 1, draw.first, 0);
+                m_cmd->DrawInstanced(draw.count, 1, buffer ? draw.first : draw.first % kStreamVertices, 0);
                 m_current.draws++;
                 m_current.vertices += draw.count;
             }
@@ -2224,8 +2252,7 @@ namespace nx::gpu
                         return false;
                     }
                     f.upload = uploadBuffer(kUploadBytes, nullptr);
-                    f.stream = uploadBuffer(static_cast<size_t>(kStreamVertices) * sizeof(Vertex), nullptr);
-                    if (f.upload == nullptr || f.stream == nullptr || FAILED(f.upload->Map(0, nullptr, reinterpret_cast<void**>(&f.mapped))) || FAILED(f.stream->Map(0, nullptr, reinterpret_cast<void**>(&f.streamed))))
+                    if (f.upload == nullptr || FAILED(f.upload->Map(0, nullptr, reinterpret_cast<void**>(&f.mapped))) || !makeStreamChunk(f, 0))
                     {
                         return false;
                     }

@@ -328,7 +328,13 @@ void main()
                 m_buffers.forEach([&](BufferSlot& b) { releaseBuffer(b); });
                 m_textures.forEach([&](TextureSlot& t) { releaseTexture(t); });
                 releaseTargets();
-                releaseBuffer(m_stream);
+                for (BufferSlot& chunk : m_stream)
+                {
+                    if (chunk.array || chunk.buffer)
+                    {
+                        releaseBuffer(chunk);
+                    }
+                }
                 gl.DeleteBuffers(1, &m_copyBuffer);
                 gl.DeleteSamplers(3, m_samplers);
                 gl.DeleteSamplers(static_cast<GLsizei>(sizeof(m_sampling) / sizeof(GLuint)), &m_sampling[0][0][0]);
@@ -413,7 +419,7 @@ void main()
                 gl.SamplerParameteri(m_volumeSampler, GL_TEXTURE_WRAP_S, GL_REPEAT);
                 gl.SamplerParameteri(m_volumeSampler, GL_TEXTURE_WRAP_T, GL_REPEAT);
                 gl.SamplerParameteri(m_volumeSampler, GL_TEXTURE_WRAP_R, GL_REPEAT);
-                m_stream = makeBuffer(nullptr, kStreamVertices, GL_STREAM_DRAW);
+                m_stream[0] = makeBuffer(nullptr, kStreamVertices, GL_STREAM_DRAW);
                 const u8 white[4] = { 255, 255, 255, 255 };
                 m_white = createTexture(rgbaTexture(white, 1, 1));
                 return static_cast<bool>(m_white) && ok("start");
@@ -780,7 +786,7 @@ void main()
                 gl.UseProgram(m_program);
                 gl.ActiveTexture(GL_TEXTURE0);
                 // Last frame's vertices may still be in use: the driver is given a new store.
-                gl.BindBuffer(GL_ARRAY_BUFFER, m_stream.buffer);
+                gl.BindBuffer(GL_ARRAY_BUFFER, m_stream[0].buffer);
                 gl.BufferData(GL_ARRAY_BUFFER, kStreamVertices * sizeof(Vertex), nullptr, GL_STREAM_DRAW);
                 return true;
             }
@@ -788,14 +794,30 @@ void main()
             u32 stream(const Vertex* vertices, u32 count) override
             {
                 NX_ASSERT(m_inFrame && vertices != nullptr);
-                if (count > kStreamVertices - m_streamed)
+                const u32 first = streamPlace(m_streamed, count);
+                if (first == kStreamFull)
                 {
                     return kStreamFull;
                 }
-                const u32 first = m_streamed;
-                gl.BindBuffer(GL_ARRAY_BUFFER, m_stream.buffer);
-                gl.BufferSubData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(first * sizeof(Vertex)), static_cast<GLsizeiptr>(count * sizeof(Vertex)), vertices);
-                m_streamed += count;
+                if (count == 0)
+                {
+                    return first;
+                }
+                const u32 chunk = first / kStreamVertices, within = first % kStreamVertices;
+                BufferSlot& slot = m_stream[chunk];
+                if (slot.buffer == 0)
+                {
+                    // Made the first time a frame needs it, and kept (see streamPlace).
+                    slot = makeBuffer(nullptr, kStreamVertices, GL_STREAM_DRAW);
+                }
+                gl.BindBuffer(GL_ARRAY_BUFFER, slot.buffer);
+                if (chunk != 0 && within == 0)
+                {
+                    // As chunk 0 at the frame's start: last frame's vertices may still be in use, so a new store.
+                    gl.BufferData(GL_ARRAY_BUFFER, kStreamVertices * sizeof(Vertex), nullptr, GL_STREAM_DRAW);
+                }
+                gl.BufferSubData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(within * sizeof(Vertex)), static_cast<GLsizeiptr>(count * sizeof(Vertex)), vertices);
+                m_streamed = first + count;
                 return first;
             }
 
@@ -806,8 +828,8 @@ void main()
                 const PipelineDesc* pipeline = m_pipelines.get(draw.pipeline);
                 const Texture handle = draw.texture ? draw.texture : m_white;
                 TextureSlot* texture = m_textures.get(handle);
-                const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
-                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !drawFits(draw, available))
+                const bool fits = draw.vertices ? (buffer != nullptr && drawFits(draw, buffer->count)) : streamedFits(draw, m_streamed);
+                if ((draw.vertices && buffer == nullptr) || pipeline == nullptr || texture == nullptr || !fits)
                 {
                     m_current.rejected++;
                     return;
@@ -854,7 +876,7 @@ void main()
                     }
                 }
                 gl.UniformMatrix4fv(m_transform, 1, 0, draw.transform.m);
-                const GLuint array = buffer ? buffer->array : m_stream.array;
+                const GLuint array = buffer ? buffer->array : m_stream[draw.first / kStreamVertices].array;
                 if (m_boundArray != array)
                 {
                     gl.BindVertexArray(array);
@@ -869,7 +891,7 @@ void main()
                     gl.UseProgram(shading->program);
                     gl.UniformMatrix4fv(shading->transform, 1, 0, draw.transform.m);
                 }
-                gl.DrawArrays(pipeline->topology == Topology::Lines ? GL_LINES : GL_TRIANGLES, static_cast<GLint>(draw.first), static_cast<GLsizei>(draw.count));
+                gl.DrawArrays(pipeline->topology == Topology::Lines ? GL_LINES : GL_TRIANGLES, static_cast<GLint>(buffer ? draw.first : draw.first % kStreamVertices), static_cast<GLsizei>(draw.count));
                 if (shading)
                 {
                     gl.UseProgram(m_program);
@@ -2718,7 +2740,8 @@ void main()
             GLfloat m_slantMost = 1;
             GLuint m_volumeSampler = 0;
             GLuint m_extraSampler = 0;   // an effect's pictures more: repeated
-            BufferSlot m_stream = {};
+            // Chunk 0 made with the device, the others the first time a frame needs them (see streamPlace).
+            BufferSlot m_stream[kStreamChunks] = {};
             GLuint m_target = 0, m_color = 0, m_depth = 0;
             GLuint m_boundArray = 0;
             HandlePool<BufferSlot, BufferTag> m_buffers;

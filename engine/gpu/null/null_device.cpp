@@ -182,12 +182,12 @@ namespace nx::gpu
             u32 stream(const Vertex* vertices, u32 count) override
             {
                 NX_ASSERT(m_inFrame && vertices != nullptr);
-                if (count > kStreamVertices - m_streamed)
+                const u32 first = streamPlace(m_streamed, count);
+                if (first == kStreamFull)
                 {
                     return kStreamFull;
                 }
-                const u32 first = m_streamed;
-                m_streamed += count;
+                m_streamed = first + count;
                 return first;
             }
 
@@ -195,9 +195,9 @@ namespace nx::gpu
             {
                 NX_ASSERT(m_inFrame);
                 const NullBuffer* buffer = m_buffers.get(draw.vertices);
-                const u32 available = draw.vertices ? (buffer ? buffer->count : 0) : m_streamed;
+                const bool fits = draw.vertices ? (buffer != nullptr && drawFits(draw, buffer->count)) : streamedFits(draw, m_streamed);
                 if ((draw.vertices && buffer == nullptr) || m_pipelines.get(draw.pipeline) == nullptr ||
-                    (draw.texture && m_textures.get(draw.texture) == nullptr) || !drawFits(draw, available))
+                    (draw.texture && m_textures.get(draw.texture) == nullptr) || !fits)
                 {
                     m_current.rejected++;
                     return;

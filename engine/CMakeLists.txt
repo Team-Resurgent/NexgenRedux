@@ -393,13 +393,22 @@ if(NX_PLATFORM)
     endif()
   endforeach()
 
+  # What the consoles' dashboards show for the title: its name, and a square picture (PNG, JPEG, TGA, BMP or GIF)
+  # that NX_COOK makes the right size. A game built on the engine sets these; left alone, it is "Nexgen" with none.
+  set(NX_TITLE_NAME "Nexgen" CACHE STRING "Title name the consoles show (the XBE's certificate, the Xbox 360's SPA)")
+  set(NX_TITLE_ICON "" CACHE FILEPATH "Square title picture for the consoles; empty for none. Needs NX_COOK")
+  if(XBOX360 OR XBOXOG)
+    set(NX_COOK "" CACHE FILEPATH "Host cook tool; empty to ship the media as it is")
+    if(NX_TITLE_ICON AND NOT NX_COOK)
+      message(WARNING "NX_TITLE_ICON is set but NX_COOK isn't: the title gets no picture")
+    endif()
+  endif()
   if(XBOX360)
     nx_xdk_sources(platform/xbox360/platform_xbox360.cpp)
-    nx_xbox360_title(showcase nexgen "Nexgen" 0x4E580003 ${NX_MEDIA})
+    nx_xbox360_title(showcase nexgen "${NX_TITLE_NAME}" 0x4E580003 ${NX_MEDIA})
   endif()
   if(XBOXOG)
     # With NX_COOK set to a built cook tool, the disc holds compressed textures and sounds.
-    set(NX_COOK "" CACHE FILEPATH "Host cook tool; empty to ship the media as it is")
     if(NX_COOK)
       set(_media ${CMAKE_BINARY_DIR}/media)
       file(GLOB_RECURSE _media_files CONFIGURE_DEPENDS ${NX_MEDIA}/*)
@@ -418,7 +427,29 @@ if(NX_PLATFORM)
       file(WRITE ${CMAKE_BINARY_DIR}/tour/readme.txt "Asks the showcase to run its self-test.")
       list(APPEND _deploy media/tour=${CMAKE_BINARY_DIR}/tour)
     endif()
-    rxdk_add_xbe(showcase TITLE_NAME "Nexgen" TITLE_ID 0x4E580002 STACK 262144 ISO DEPLOY ${_deploy})
+    # The title picture: 128 by 128 for the dashboard, and 64 by 64 for its saves, each packed by RXDK's bundler.
+    set(_image_build)
+    if(NX_TITLE_ICON AND NX_COOK)
+      get_filename_component(_rxdk_tools "${RXDK_CLI}" DIRECTORY)
+      set(_icon ${CMAKE_BINARY_DIR}/title_image)
+      file(MAKE_DIRECTORY ${_icon})
+      file(WRITE ${_icon}/title.rdf "Texture TitleImage\n{\n    Source title.bmp\n    Format D3DFMT_DXT1\n    Width 128\n    Height 128\n    Levels 1\n}\n")
+      file(WRITE ${_icon}/save.rdf "Texture SaveImage\n{\n    Source save.bmp\n    Format D3DFMT_DXT1\n    Width 64\n    Height 64\n    Levels 1\n}\n")
+      file(WRITE ${_icon}/image.json "{ \"titleImage\": \"${_icon}/title.xpr\", \"defaultSaveImage\": \"${_icon}/save.xpr\" }\n")
+      add_custom_command(OUTPUT ${_icon}/title.xpr ${_icon}/save.xpr
+        COMMAND ${NX_COOK} picture icon ${NX_TITLE_ICON} ${_icon}/title.bmp --size 128
+        COMMAND ${NX_COOK} picture icon ${NX_TITLE_ICON} ${_icon}/save.bmp --size 64
+        COMMAND ${_rxdk_tools}/bundler.exe -q -o ${_icon}/title.xpr ${_icon}/title.rdf
+        COMMAND ${_rxdk_tools}/bundler.exe -q -o ${_icon}/save.xpr ${_icon}/save.rdf
+        WORKING_DIRECTORY ${_icon}
+        DEPENDS ${NX_TITLE_ICON} ${NX_COOK}
+        COMMENT "Title picture from ${NX_TITLE_ICON}")
+      add_custom_target(title_image DEPENDS ${_icon}/title.xpr ${_icon}/save.xpr)
+      add_dependencies(showcase title_image)
+      set_property(TARGET showcase APPEND PROPERTY LINK_DEPENDS ${_icon}/title.xpr ${_icon}/save.xpr)
+      set(_image_build IMAGE_BUILD_JSON ${_icon}/image.json)
+    endif()
+    rxdk_add_xbe(showcase TITLE_NAME "${NX_TITLE_NAME}" TITLE_ID 0x4E580002 STACK 262144 ${_image_build} ISO DEPLOY ${_deploy})
   endif()
 endif()
 

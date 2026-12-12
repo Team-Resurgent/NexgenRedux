@@ -23,6 +23,10 @@ Needs CMake 3.21 and, for the Xbox targets, Ninja on the path (it comes with Vis
 - **Original Xbox:** RXDK 1.3.15 or later; `tools/stage-rxdk.ps1` installs it on a build machine. To ship compressed textures
   and sounds, build `cook` for Windows first and add `-DNX_COOK=<path to cook.exe>`. On a debug kernel or devkit the log goes
   to the debug output; in xemu add `-device lpc47m157 -serial stdio`.
+- **A game's name and picture on the consoles:** `-DNX_TITLE_NAME="My Game"` names the title, in the original Xbox's
+  `default.xbe` and, through a small SPA, in the Xbox 360's `default.xex`; `-DNX_TITLE_ICON=<square picture>` with `NX_COOK`
+  set gives it the picture the dashboards show (the XBE's title and save images, the 360's game image). Left out, it is
+  "Nexgen" with none.
 - **UWP:** Visual Studio with the Universal Windows Platform tools. Windows installs only signed packages, so sign it, or unpack it
   with `makeappx unpack` and run `Add-AppxPackage -Register AppxManifest.xml` in Developer Mode. Its log is `nexgen.log` in the
   app's LocalState folder.

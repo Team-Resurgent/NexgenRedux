@@ -46,6 +46,47 @@ function(nx_xbox360_title target name title id media)
   endforeach()
   set(_dir ${CMAKE_BINARY_DIR}/title_${name})
   set(_out ${CMAKE_BINARY_DIR}/${name})
+  # The dashboard's name and picture for the title come from its SPA, compiled from a small game config by the XDK's
+  # spac and put in the .xex as a section named for the title. Only when a game gives a name or a picture of its own.
+  set(_sections)
+  set(_spa_steps)
+  find_program(NX_SPAC spac.exe PATHS "${RXDK360_ROOT}/bin/win32" "$ENV{XEDK}/bin/win32" NO_DEFAULT_PATH)
+  if((NX_TITLE_ICON OR NOT title STREQUAL "Nexgen") AND NX_SPAC)
+    string(REPLACE "&" "&amp;" _xml_title "${title}")
+    string(REPLACE "<" "&lt;" _xml_title "${_xml_title}")
+    set(_image "")
+    if(NX_TITLE_ICON AND NX_COOK)
+      set(_image "    <Images>\n      <Image id=\"32768\" friendlyName=\"X_IMAGEID_GAME\"><Path>icon.png</Path></Image>\n    </Images>\n")
+      list(APPEND _spa_steps COMMAND ${NX_COOK} picture icon ${NX_TITLE_ICON} ${_dir}/icon.png --size 64)
+    endif()
+    file(WRITE ${_dir}/title.gameconfig "<?xml version=\"1.0\" encoding=\"utf-8\"?>
+<XboxLiveSubmissionProject Version=\"2.0.21256.0\" xmlns=\"http://www.xboxlive.com/xlast\">
+  <GameConfigProject name=\"${_xml_title}\" titleName=\"${_xml_title}\" titleId=\"${id}\" classification=\"BaseGame\" titleType=\"1\" projectVersion=\"1.0.0.0\" schemaVersion=\"1.08.0000.0\">
+    <ProductInformation><Platform name=\"Xbox 360\" id=\"2\" /></ProductInformation>
+    <LocalizedStrings defaultLocale=\"en-US\" nextId=\"2\">
+      <SupportedLocale locale=\"en-US\" />
+      <LocalizedString id=\"32768\" friendlyName=\"X_STRINGID_TITLENAME\"><Translation locale=\"en-US\">${_xml_title}</Translation></LocalizedString>
+      <LocalizedString id=\"32512\" friendlyName=\"X_STRINGID_GAMETYPE\"><Translation locale=\"en-US\">Game Type</Translation></LocalizedString>
+      <LocalizedString id=\"32513\" friendlyName=\"X_STRINGID_RANKED\"><Translation locale=\"en-US\">Ranked</Translation></LocalizedString>
+      <LocalizedString id=\"32514\" friendlyName=\"X_STRINGID_STANDARD\"><Translation locale=\"en-US\">Standard</Translation></LocalizedString>
+      <LocalizedString id=\"1\" friendlyName=\"PLAYING\"><Translation locale=\"en-US\">Playing</Translation></LocalizedString>
+    </LocalizedStrings>
+    <Contexts nextId=\"0x00000000\">
+      <Context stringId=\"32512\" friendlyName=\"GAME_TYPE\" id=\"0x0000800A\" defaultValue=\"1\">
+        <ContextValue stringId=\"32513\" value=\"0\" friendlyName=\"RANKED\" />
+        <ContextValue stringId=\"32514\" value=\"1\" friendlyName=\"STANDARD\" />
+      </Context>
+    </Contexts>
+    <Presence><PresenceMode contextValue=\"0\" stringId=\"1\" friendlyName=\"PLAYING\" /></Presence>
+${_image}  </GameConfigProject>
+</XboxLiveSubmissionProject>
+")
+    list(APPEND _spa_steps COMMAND ${NX_SPAC} -o ${_dir}/spa.bin -h ${_dir}/spa.h ${_dir}/title.gameconfig)
+    string(REPLACE "0x" "" _section "${id}")
+    set(_sections "<AdditionalSections>${_section}=${_dir}/spa.bin</AdditionalSections>")
+  elseif(NX_TITLE_ICON OR NOT title STREQUAL "Nexgen")
+    message(WARNING "No spac.exe in RXDK-360 or the XDK: ${name}.xex gets no title name or picture")
+  endif()
   file(WRITE ${_dir}/start.cpp "// The title's code is all in its libraries; MSBuild wants something to compile.\n")
   file(GENERATE OUTPUT ${_dir}/default.vcxproj CONTENT "<?xml version=\"1.0\" encoding=\"utf-8\"?>
 <Project DefaultTargets=\"Build\" ToolsVersion=\"4.0\" xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\">
@@ -67,7 +108,7 @@ function(nx_xbox360_title target name title id media)
   <ItemDefinitionGroup>
     <ClCompile><PreprocessorDefinitions>NDEBUG;_XBOX;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
     <Link><AdditionalDependencies>d3d9.lib;d3dx9.lib;xgraphics.lib;xapilib.lib;xaudio2.lib;x3daudio.lib;xmcore.lib;xmp.lib;xonline.lib;nuiapi.lib;xcam.lib;xmedia2.lib;xavatar2.lib;xhv2.lib;st.lib;xboxkrnl.lib;xbdm.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
-    <ImageXex><TitleID>${id}</TitleID></ImageXex>
+    <ImageXex><TitleID>${id}</TitleID>${_sections}</ImageXex>
   </ItemDefinitionGroup>
   <ItemGroup><ClCompile Include=\"start.cpp\" /></ItemGroup>
   <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.targets\" />
@@ -76,6 +117,7 @@ function(nx_xbox360_title target name title id media)
 </Project>
 ")
   add_custom_target(${target}_xex ALL
+    ${_spa_steps}
     COMMAND ${CMAKE_COMMAND} -E env RXDK360_CLANG=${RXDK360_DEV} ${NX_MSBUILD} ${_dir}/default.vcxproj -nologo -v:m -p:Configuration=Release "-p:Platform=Xbox 360"
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${media} ${_out}/media
     DEPENDS ${target} nx_screens nx_platform nx_gpu

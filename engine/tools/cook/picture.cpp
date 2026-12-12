@@ -39,8 +39,11 @@ namespace
         "                                                          meet, for pictures that repeat\n"
         "  cook picture occlusion <in> <out.png> [--strength S]   how much light reaches it, from how bright it is\n"
         "        [--invert]                                        as how high: what is lower than around it darker\n"
+        "  cook picture icon <in> <out.png or .bmp> --size N      a square N by N, cut from the middle and made\n"
+        "                                                          smaller smoothly; a .bmp is 24-bit, over black,\n"
+        "                                                          for the consoles' title image tools\n"
         "\n"
-        "Pictures are PNG, JPEG, TGA, BMP or GIF; what is written is PNG. A sheet is drawn with\n"
+        "Pictures are PNG, JPEG, TGA, BMP or GIF; what is written is PNG, but for icon's .bmp. A sheet is drawn with\n"
         "Canvas.sprite(sheet, columns, rows, frame, ...); an atlas with Atlas, from engine:atlas.as.\n"
         "0 if all went well, 1 if something failed, 2 if it was asked wrongly.\n";
 
@@ -620,6 +623,99 @@ namespace
         return 0;
     }
 
+    // A square of size by size from the middle of the picture, each pixel the average of what it covers.
+    int icon(const std::string& from, const std::string& to, u32 size)
+    {
+        Picture p;
+        if (!read(pathOf(from), p))
+        {
+            return failed("can't read " + from);
+        }
+        if (size == 0 || size > 4096)
+        {
+            return wrong("--size wants 1 to 4096");
+        }
+        const u32 side = p.width < p.height ? p.width : p.height;
+        const u32 left = (p.width - side) / 2, top = (p.height - side) / 2;
+        Picture out;
+        out.width = out.height = size;
+        out.pixels.resize(static_cast<size_t>(size) * size);
+        for (u32 y = 0; y < size; y++)
+        {
+            for (u32 x = 0; x < size; x++)
+            {
+                // The source square this pixel covers, at least one pixel across.
+                const u32 x0 = left + x * side / size, y0 = top + y * side / size;
+                const u32 x1 = left + ((x + 1) * side / size > x * side / size ? (x + 1) * side / size : x * side / size + 1);
+                const u32 y1 = top + ((y + 1) * side / size > y * side / size ? (y + 1) * side / size : y * side / size + 1);
+                double r = 0, g = 0, b = 0, a = 0;
+                u32 n = 0;
+                for (u32 sy = y0; sy < y1 && sy < p.height; sy++)
+                {
+                    for (u32 sx = x0; sx < x1 && sx < p.width; sx++)
+                    {
+                        const u32 c = p.at(sx, sy);
+                        const double alpha = (c >> 24) / 255.0;
+                        r += (c & 0xFF) * alpha;
+                        g += ((c >> 8) & 0xFF) * alpha;
+                        b += ((c >> 16) & 0xFF) * alpha;
+                        a += alpha;
+                        n++;
+                    }
+                }
+                const auto channel = [](double v) { return static_cast<u32>(v < 0 ? 0 : v > 255 ? 255 : v + 0.5); };
+                const double cover = n ? a / n : 0;
+                const double un = a > 0 ? 1 / a : 0;
+                out.pixels[static_cast<size_t>(y) * size + x] =
+                    channel(r * un) | channel(g * un) << 8 | channel(b * un) << 16 | channel(cover * 255) << 24;
+            }
+        }
+        std::string ext = utf8(pathOf(to).extension());
+        for (char& c : ext)
+        {
+            c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+        }
+        if (ext == ".bmp")
+        {
+            // 24-bit, bottom row first, each row padded to four bytes, laid over black.
+            const u32 row = (size * 3 + 3) & ~3u, data = row * size;
+            std::vector<u8> bmp(54 + data, 0);
+            const auto put = [&](size_t at, u32 v, int bytes) { for (int i = 0; i < bytes; i++) bmp[at + i] = static_cast<u8>(v >> (8 * i)); };
+            bmp[0] = 'B';
+            bmp[1] = 'M';
+            put(2, 54 + data, 4);
+            put(10, 54, 4);
+            put(14, 40, 4);
+            put(18, size, 4);
+            put(22, size, 4);
+            put(26, 1, 2);
+            put(28, 24, 2);
+            put(34, data, 4);
+            for (u32 y = 0; y < size; y++)
+            {
+                for (u32 x = 0; x < size; x++)
+                {
+                    const u32 c = out.at(x, size - 1 - y), alpha = c >> 24;
+                    u8* at = &bmp[54 + static_cast<size_t>(y) * row + x * 3];
+                    at[0] = static_cast<u8>(((c >> 16) & 0xFF) * alpha / 255);
+                    at[1] = static_cast<u8>(((c >> 8) & 0xFF) * alpha / 255);
+                    at[2] = static_cast<u8>((c & 0xFF) * alpha / 255);
+                }
+            }
+            std::ofstream file(pathOf(to), std::ios::binary);
+            if (!file.write(reinterpret_cast<const char*>(bmp.data()), static_cast<std::streamsize>(bmp.size())))
+            {
+                return failed("cannot write " + to);
+            }
+        }
+        else if (!write(pathOf(to), out))
+        {
+            return failed("cannot write " + to);
+        }
+        printf("%s: %ux%u\n", to.c_str(), size, size);
+        return 0;
+    }
+
     int scale(const std::string& from, const std::string& to, u32 times)
     {
         Picture p;
@@ -817,7 +913,7 @@ int cookPicture(int argc, char** argv)
     }
     const std::string what = argv[0];
     std::vector<std::string> names;
-    u32 columns = 0, gap = what == "atlas" ? 2 : 0, most = 2048, colourCount = 16, times = 0, fw = 0, fh = 0;
+    u32 columns = 0, gap = what == "atlas" ? 2 : 0, most = 2048, colourCount = 16, times = 0, fw = 0, fh = 0, size = 0;
     bool trim = false, dither = false, invert = false;
     float strength = what == "occlusion" ? 1.0f : 2.0f;
     std::string palette;
@@ -830,6 +926,7 @@ int cookPicture(int argc, char** argv)
         else if (a == "--most") { if (!value(most)) return wrong("--most wants a number"); }
         else if (a == "--colours" || a == "--colors") { if (!value(colourCount) || colourCount < 2 || colourCount > 256) return wrong("--colours wants 2 to 256"); }
         else if (a == "--times") { if (!value(times)) return wrong("--times wants a number"); }
+        else if (a == "--size") { if (!value(size)) return wrong("--size wants a number"); }
         else if (a == "--trim") trim = true;
         else if (a == "--dither") dither = true;
         else if (a == "--invert") invert = true;
@@ -865,6 +962,7 @@ int cookPicture(int argc, char** argv)
     if (what == "colours" || what == "colors") return colours(names[0], names[1], colourCount, palette, dither);
     if (what == "scale") return times ? scale(names[0], names[1], times) : wrong("scale wants --times N");
     if (what == "cut") return cut(names[0], names[1], fw, fh);
+    if (what == "icon") return size ? icon(names[0], names[1], size) : wrong("icon wants --size N");
     if (what == "normals") return normals(names[0], names[1], strength, invert);
     if (what == "occlusion") return occlusion(names[0], names[1], strength, invert);
     return wrong("\"" + what + "\" isn't something cook picture does");

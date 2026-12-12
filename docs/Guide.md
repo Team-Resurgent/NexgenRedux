@@ -372,7 +372,8 @@ A picture trimmed as it was packed is drawn where it was in its picture. `c.imag
 own pixels, for those who keep their own lists.
 
 `cook picture colours in.png out.png --colours 16 --dither` brings a picture down to so many colours, or with `--palette` to a
-game's own; `scale --times 3` makes it bigger by whole pixels, sharp; `cut --frame 32x32` cuts a sheet back into frames.
+game's own; `scale --times 3` makes it bigger by whole pixels, sharp; `cut --frame 32x32` cuts a sheet back into frames. `icon --size 128` makes a square from the middle of a picture, smaller and smooth; as a `.bmp`
+it is what the consoles' title image tools read (the engine's build does this with `NX_TITLE_ICON`).
 Nexgen Cook's Pictures window does all of it, and draws on pictures pixel by pixel.
 
 For a model's materials, `cook picture normals stones.png stones-normals.png --strength 3` makes a normal map, as glTF's, from

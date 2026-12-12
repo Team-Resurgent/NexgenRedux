@@ -1279,6 +1279,10 @@ namespace nx
 
     bool World::contact(u32 a, u32 b, Vec2& at, Vec2& normal, float& impulse) const
     {
+        if (softContact(a, b, at, normal, impulse))
+        {
+            return true;
+        }
         for (const Touch& t : m_touches)
         {
             const Rigid& x = m_rigid[t.a];
@@ -1367,7 +1371,7 @@ namespace nx
             }
         }
         m_stats.contacts = 0;
-        if (!any)
+        if (!any && m_softs.count() == 0)
         {
             m_touches.clear();
             return;
@@ -1459,6 +1463,8 @@ namespace nx
             m_rigidOrder.push(i);
         }
         std::sort(m_rigidOrder.begin(), m_rigidOrder.end(), [this](u32 a, u32 b) { return m_rigid[a].minX < m_rigid[b].minX; });
+        // Soft bodies, against all of that: what they do to the rigid bodies is in their velocities, solved next.
+        moveSofts(dt);
 
         // Touches, with what is known of them from the step before.
         m_touchesBefore.swap(m_touches);

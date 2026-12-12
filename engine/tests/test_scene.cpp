@@ -740,6 +740,141 @@ NX_TEST(rigidBodiesStackAndRest)
     NX_EXPECT(s.world.getBody(free)->velocity.x == 50 && s.world.getBody(free)->spin > 10);
 }
 
+NX_TEST(softBodiesOnThePlane)
+{
+    Scene s;
+    s.world.setGravity({ 0, 1000 });
+    const u32 floor = s.ground(500);
+    const auto ball = [&](Vec2 at, float radius, float stiffness)
+    {
+        const u32 id = s.world.spawn(at);
+        Vec2 outline[24];
+        for (u32 i = 0; i < 24; i++)
+        {
+            const float a = static_cast<float>(i) / 24 * 6.2831853f;
+            outline[i] = { cosf(a) * radius, sinf(a) * radius };
+        }
+        NX_EXPECT(s.world.softBody(id, outline, 24, 1, stiffness, 1));
+        return id;
+    };
+    // A soft box, with points spread round it.
+    const auto slab = [&](Vec2 at, float w, float h, float stiffness)
+    {
+        const u32 id = s.world.spawn(at);
+        Vec2 outline[24];
+        for (u32 i = 0; i < 24; i++)
+        {
+            const u32 side = i / 6;
+            const float t = static_cast<float>(i % 6) / 6;
+            const Vec2 corners[4] = { { -w / 2, -h / 2 }, { w / 2, -h / 2 }, { w / 2, h / 2 }, { -w / 2, h / 2 } };
+            const Vec2 a = corners[side], b = corners[(side + 1) % 4];
+            outline[i] = a + (b - a) * t;
+        }
+        NX_EXPECT(s.world.softBody(id, outline, 24, 1, stiffness, 1));
+        return id;
+    };
+    const auto area = [&](u32 id)
+    {
+        Vec2 p[World::kMostSkin];
+        const u32 n = s.world.softPoints(id, p, World::kMostSkin);
+        float a = 0;
+        for (u32 i = 0; i < n; i++)
+        {
+            a += p[i].x * p[(i + 1) % n].y - p[(i + 1) % n].x * p[i].y;
+        }
+        return fabsf(a) * 0.5f;
+    };
+    const float full = 3.14159f * 40 * 40;
+
+    // Dropped, it lands, squashes a little, and settles on the floor, about as full as it was.
+    const u32 jelly = ball({ 0, 200 }, 40, 0.4f);
+    NX_EXPECT(s.world.isSoft(jelly) && !s.world.isSoft(floor));
+    bool landed = false;
+    for (int i = 0; i < 300; i++)
+    {
+        s.step();
+        Vec2 at, normal;
+        float impulse = 0;
+        if (!landed && s.world.contact(jelly, floor, at, normal, impulse))
+        {
+            landed = true;
+            NX_EXPECT(normal.y > 0.8f && impulse > 0 && fabsf(at.y - 500) < 10);
+        }
+    }
+    const World::Entity* e = s.world.find(jelly);
+    NX_EXPECT(landed && e && fabsf(e->position.x) < 5);
+    if (!e || fabsf(e->position.y - 460) > 8)
+    {
+        NX_ERROR("the jelly rests at %g", e ? static_cast<double>(e->position.y) : -1.0);
+    }
+    NX_EXPECT(area(jelly) > full * 0.85f && area(jelly) < full * 1.1f);
+    NX_EXPECT(s.world.getBody(jelly)->velocity.dot(s.world.getBody(jelly)->velocity) < 100 && s.world.getBody(jelly)->onGround);
+
+    // Thrown by setting its velocity, it goes; moved by the game, all of it goes there.
+    s.world.getBody(jelly)->velocity = { 600, -300 };
+    s.step(10);
+    NX_EXPECT(s.world.find(jelly)->position.x > 60);
+    s.world.find(jelly)->position = { -500, 300 };
+    s.world.getBody(jelly)->velocity = {};
+    s.step();
+    Vec2 points[World::kMostSkin];
+    NX_EXPECT(s.world.softPoints(jelly, points, World::kMostSkin) == 24 && fabsf(points[0].x - -460) < 25);
+
+    // Soft boxes stack, neither going into the other.
+    s.step(200);
+    const u32 bottom = slab({ -900, 440 }, 100, 60, 0.6f);
+    s.step(120);
+    const u32 top = slab({ -900, 300 }, 60, 40, 0.6f);
+    s.step(300);
+    const float under = s.world.find(bottom)->position.y, over = s.world.find(top)->position.y;
+    NX_EXPECT(fabsf(under - 470) < 8 && fabsf(over - 420) < 10 && fabsf(s.world.find(top)->position.x - -900) < 30);
+    NX_EXPECT(area(jelly) > full * 0.75f);
+
+    // Thrown at a light crate, it knocks it away, and the crate knows it was hit.
+    const u32 crate = s.rigid({ 400, 480 }, 40, 40, 0.5f);
+    const u32 thrown = ball({ 200, 470 }, 20, 0.5f);
+    s.world.getBody(thrown)->velocity = { 900, 0 };
+    float hardest = 0;
+    for (int i = 0; i < 30; i++)
+    {
+        s.step();
+        Vec2 at, normal;
+        float impulse = 0;
+        if (s.world.contact(thrown, crate, at, normal, impulse))
+        {
+            hardest = fmaxf(hardest, impulse);
+            NX_EXPECT(normal.x > 0.5f);
+        }
+    }
+    NX_EXPECT(hardest > 0 && s.world.find(crate)->position.x > 430);
+
+    // A rigid crate dropped on a soft cushion stays on it.
+    const u32 cushion = slab({ -1300, 450 }, 120, 50, 0.3f);
+    s.step(120);
+    const u32 rock = s.rigid({ s.world.find(cushion)->position.x, 300 }, 30, 30, 1);
+    s.step(240);
+    Vec2 skin[World::kMostSkin];
+    const u32 n = s.world.softPoints(cushion, skin, World::kMostSkin);
+    float highest = 1e9f;
+    for (u32 i = 0; i < n; i++)
+    {
+        highest = fminf(highest, skin[i].y);
+    }
+    NX_EXPECT(s.world.find(rock)->position.y < highest + 4);
+
+    // Destroyed, it goes; nonsense doesn't break it.
+    s.world.destroyEntity(top);
+    s.step();
+    NX_EXPECT(!s.world.isSoft(top) && s.world.softPoints(top, points, World::kMostSkin) == 0);
+    const u32 wild = ball({ 0, 0 }, 10, 2);
+    s.world.getBody(wild)->velocity = { 1e30f, sqrtf(-1.0f) };
+    s.step(30);
+    const Vec2 tiny[3] = { { 0, 0 }, { 0, 0 }, { 0, 0 } };
+    NX_EXPECT(!s.world.softBody(s.world.spawn({ 0, 0 }), tiny, 2, 1, 0.5f, 1));
+    s.world.softBody(s.world.spawn({ 0, 0 }), tiny, 3, 1, 0.5f, 1);
+    s.step(30);
+}
+
 NX_TEST(jointsHold)
 {
     Scene s;

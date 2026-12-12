@@ -654,7 +654,7 @@ namespace nx
         {
             return e->world && e->world->space().pushSoft(e->id, place, velocity, reach > 0.001f ? reach : 0.001f);
         }
-        bool getIsSoft(const EntityRef* e) { return e->world && e->world->space().isSoft(e->id); }
+        bool getIsSoft(const EntityRef* e) { return e->world && (e->world->space().isSoft(e->id) || e->world->isSoft(e->id)); }
         bool entityReach(const std::string& bone, const Vec3& place, float amount, EntityRef* e)
         {
             return e->world && e->world->space().reach(e->id, bone.c_str(), place, amount);
@@ -1532,7 +1532,7 @@ namespace nx
         b.method("bool softBody(const string &in shape = \"ball\", const Vec3 &in size = Vec3(1, 1, 1), float mass = 1, float stiffness = 0.5f, float pressure = 1, uint detail = 6)", NX_OBJ_LAST(entitySoftBody), "Makes it soft: a ball or a box so many metres across each way, of mass kilograms, its skin points held together by springs and filled as a balloon is. It falls, bounces, wobbles and settles, kept out of what has a collider, the land and other soft things, pushing what moves. stiffness is 0 to 1: 0.1 a water balloon, 0.4 a jelly, 0.9 a rubber ball. pressure is how full it is kept, 1 as it was made; more blows it up. detail is squares along each edge, 2 to 12. It moves and turns its entity as it goes, and moving the entity moves it. Its texture and color work as a mesh's. False if there is no room.");
         b.method("bool softPush(const Vec3 &in motion)", NX_OBJ_LAST(entitySoftPush), "Adds to how all of a soft body moves, metres a second: a jump, a throw. False if it isn't soft.");
         b.method("bool softPoke(const Vec3 &in place, const Vec3 &in motion, float reach = 0.3f)", NX_OBJ_LAST(entitySoftPoke), "Adds to how the soft body's skin moves near a place, metres a second, less further out to reach: a finger, a blow. False if it isn't soft.");
-        b.method("bool get_isSoft() const property", NX_OBJ_LAST(getIsSoft), "Whether it is a soft body.");
+        b.method("bool get_isSoft() const property", NX_OBJ_LAST(getIsSoft), "Whether it is a soft body, in space or on the plane.");
 
         b.method("Vec3 get_motion() const property", NX_OBJ_LAST(getMotion), "Metres a second.");
         b.method("void set_motion(const Vec3 &in) property", NX_OBJ_LAST(setMotion), "Sets it going.");

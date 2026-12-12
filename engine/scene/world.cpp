@@ -334,6 +334,7 @@ namespace nx
             freeVisual(m_visuals[e.parts[static_cast<size_t>(Component::Visual)]]);
             m_drawDirty = true;
         }
+        forgetSoft(index);
         removePart(m_visuals, Component::Visual, index);
         removePart(m_animations, Component::Animation, index);
         removePart(m_bodies, Component::Body, index);
@@ -957,7 +958,7 @@ namespace nx
         {
             Body& b = m_bodies[i];
             Entity& e = m_entities[b.owner];
-            if (e.dying || b.mass > 0)
+            if (e.dying || b.mass > 0 || b.soft)
             {
                 continue;
             }
@@ -2103,6 +2104,12 @@ namespace nx
             }
             w = w > 0 ? w : static_cast<float>(v.asset->width) / v.columns;
             h = h > 0 ? h : static_cast<float>(v.asset->height) / v.rows;
+        }
+        // A soft body is drawn over its skin, wherever that has gone.
+        if (drawSoft(canvas, v, w, h))
+        {
+            m_stats.drawn++;
+            return;
         }
         if (v.look != Look::Text)
         {

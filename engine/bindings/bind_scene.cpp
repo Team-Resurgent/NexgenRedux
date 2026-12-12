@@ -325,6 +325,108 @@ namespace nx
                 scriptError("a chain needs 2 to 256 points");
             }
         }
+        // Soft bodies on the plane: an outline of points round its place, in its own space.
+        bool soften(EntityRef* e, const Vec2* outline, u32 count, float mass, float stiffness, float pressure)
+        {
+            if (count < 3)
+            {
+                scriptError("a soft body needs three points or more round it");
+                return false;
+            }
+            return e->world && e->world->softBody(e->id, outline, count, mass, stiffness, pressure);
+        }
+        u32 skinPoints(u32 points) { return points < 6 ? 6 : points > World::kMostSkin ? World::kMostSkin : points; }
+        bool entitySoftBall(float radius, float mass, float stiffness, float pressure, u32 points, EntityRef* e)
+        {
+            Vec2 p[World::kMostSkin];
+            const u32 n = skinPoints(points);
+            for (u32 i = 0; i < n; i++)
+            {
+                const float a = static_cast<float>(i) / static_cast<float>(n) * 6.2831853f;
+                p[i] = { cosf(a) * radius, sinf(a) * radius };
+            }
+            return soften(e, p, n, mass, stiffness, pressure);
+        }
+        // Evenly round the outline: any number of points, as many as fit at that spacing.
+        u32 around(const Vec2* outline, u32 count, float spacing, Vec2* out, u32 most)
+        {
+            float length = 0;
+            for (u32 i = 0; i < count; i++)
+            {
+                const Vec2 d = outline[(i + 1) % count] - outline[i];
+                length += squareRoot(d.dot(d));
+            }
+            if (spacing <= 0 || length <= 0)
+            {
+                const u32 n = count < most ? count : most;
+                for (u32 i = 0; i < n; i++)
+                {
+                    out[i] = outline[i];
+                }
+                return n;
+            }
+            u32 n = static_cast<u32>(length / spacing + 0.5f);
+            n = n < 6 ? 6 : n > most ? most : n;
+            const float each = length / static_cast<float>(n);
+            u32 side = 0;
+            float into = 0;   // along the side
+            for (u32 i = 0; i < n; i++)
+            {
+                float want = each * static_cast<float>(i);
+                float before = 0;
+                side = 0;
+                for (; side < count; side++)
+                {
+                    const Vec2 d = outline[(side + 1) % count] - outline[side];
+                    const float l = squareRoot(d.dot(d));
+                    if (before + l >= want || side + 1 == count)
+                    {
+                        into = l > 0 ? (want - before) / l : 0;
+                        break;
+                    }
+                    before += l;
+                }
+                const Vec2 a = outline[side], b = outline[(side + 1) % count];
+                out[i] = a + (b - a) * clampFloat(into, 0, 1);
+            }
+            return n;
+        }
+        bool entitySoftBox(float w, float h, float mass, float stiffness, float pressure, u32 points, EntityRef* e)
+        {
+            const Vec2 corners[4] = { { -w * 0.5f, -h * 0.5f }, { w * 0.5f, -h * 0.5f }, { w * 0.5f, h * 0.5f }, { -w * 0.5f, h * 0.5f } };
+            Vec2 p[World::kMostSkin];
+            const u32 n = skinPoints(points);
+            const u32 made = around(corners, 4, 2 * (fabsf(w) + fabsf(h)) / static_cast<float>(n), p, n);
+            return soften(e, p, made, mass, stiffness, pressure);
+        }
+        bool entitySoftOutline(const CScriptArray* outline, float mass, float stiffness, float pressure, float spacing, EntityRef* e)
+        {
+            Vec2 given[256], p[World::kMostSkin];
+            const u32 count = outline && outline->GetSize() <= 256 ? copyArray(outline, given, 256) : 0;
+            if (count > World::kMostSkin && spacing <= 0)
+            {
+                scriptError("a soft body has at most 128 points round it: give a spacing to space them out");
+                return false;
+            }
+            return soften(e, p, around(given, count, spacing, p, World::kMostSkin), mass, stiffness, pressure);
+        }
+        bool entitySoftPush2(const Vec2& velocity, EntityRef* e) { return e->world && e->world->pushSoft(e->id, {}, velocity, 0); }
+        bool entitySoftPoke2(const Vec2& place, const Vec2& velocity, float reach, EntityRef* e)
+        {
+            return e->world && e->world->pushSoft(e->id, place, velocity, reach > 0.001f ? reach : 0.001f);
+        }
+        CScriptArray* entitySoftPoints(const EntityRef* e)
+        {
+            Vec2 p[World::kMostSkin];
+            const u32 n = e->world ? e->world->softPoints(e->id, p, World::kMostSkin) : 0;
+            CScriptArray* out = CScriptArray::Create(asGetActiveContext()->GetEngine()->GetTypeInfoByDecl("array<Vec2>"), n);
+            for (u32 i = 0; out && i < n; i++)
+            {
+                *static_cast<Vec2*>(out->At(i)) = p[i];
+            }
+            return out;
+        }
+
         bool getOneWay(const EntityRef* e) { const Collider* c = e->world ? e->world->getCollider(e->id) : nullptr; return c && c->oneWay; }
         void setOneWay(bool v, EntityRef* e) { if (Collider* c = e->world ? e->world->getCollider(e->id) : nullptr) c->oneWay = v; }
         void setWall(bool v, EntityRef* e)
@@ -639,6 +741,16 @@ namespace nx
         b.method("void box(float w, float h, uint group = 0, uint hits = 0)", NX_OBJ_LAST(entityBox), "The same with a box, which turns with it.");
         b.method("void polygon(const array<Vec2> &in corners, uint group = 0, uint hits = 0)", NX_OBJ_LAST(entityPolygon), "The same with a convex polygon, around its place, which turns and grows with it: up to 8 corners, made convex if they aren't. A rigid body of any shape: a wedge, a rock, a car's body.");
         b.method("void chain(const array<Vec2> &in points, bool loop = false, uint group = 0, uint hits = 0)", NX_OBJ_LAST(entityChain), "Lines through up to 256 points, around its place, that never move: ground with slopes and hills, a curved ramp, the inside of a bowl if loop. Bodies hit them from either side; characters stand on them and walk up their gentle parts, and are stopped by the steep ones.");
+        b.method("bool softBall(float radius, float mass = 1, float stiffness = 0.5f, float pressure = 1, uint points = 24)", NX_OBJ_LAST(entitySoftBall),
+                 "Makes it a soft body on the plane: a ball of so many points round its skin, 6 to 128, held together by springs and kept as full as it was made, times pressure, which blows it up past 1. It falls, squashes, wobbles and settles, kept out of colliders and other soft bodies, and pushes what moves: a jelly, a blob, a water balloon. stiffness is 0 to 1: 0.1 a water balloon, 0.4 a jelly, 0.9 a rubber ball. Its entity moves to its middle and turns as it turns; its look is drawn over its skin, bent as it is; its velocity is all of it, and setting it throws it. False if there is no room.");
+        b.method("bool softBox(float w, float h, float mass = 1, float stiffness = 0.5f, float pressure = 1, uint points = 24)", NX_OBJ_LAST(entitySoftBox),
+                 "The same as a box, its points spread evenly round it: a jelly, a cushion, a sponge.");
+        b.method("bool softOutline(const array<Vec2> &in outline, float mass = 1, float stiffness = 0.5f, float pressure = 1, float spacing = 0)", NX_OBJ_LAST(entitySoftOutline),
+                 "The same with an outline of any shape round its place, in its own space, as it is scaled and turned: a slug, a pudding, a cartoon character. Its points are the outline's own, or with a spacing as many as fit evenly round it at that spacing, up to 128. A picture is laid over the shape as it was made, at the picture's size, and bent with it.");
+        b.method("bool softPush(const Vec2 &in motion)", NX_OBJ_LAST(entitySoftPush2), "Adds to how all of a soft body on the plane moves, units a second: a jump, a throw. False if it isn't soft.");
+        b.method("bool softPoke(const Vec2 &in place, const Vec2 &in motion, float reach = 20)", NX_OBJ_LAST(entitySoftPoke2),
+                 "Adds to how the soft body's skin moves near a place, units a second, less further out to reach: a finger, a blow, a slap. False if it isn't soft.");
+        b.method("array<Vec2>@ softPoints() const", NX_OBJ_LAST(entitySoftPoints), "Where the points of a soft body's skin are in the scene now, in order round it: to draw it in a way of your own, or to splat where it touched. Empty if it isn't soft.");
         b.method("bool get_oneWay() const property", NX_OBJ_LAST(getOneWay), "Whether a wall is solid only from above.");
         b.method("void set_oneWay(bool) property", NX_OBJ_LAST(setOneWay), "Makes a wall solid only from above, as a platform that what is under it can jump up through and land on: for characters and rigid bodies alike.");
         b.method("bool get_wall() const property", NX_OBJ_LAST(getWall), "Whether others stop at its collider.");
@@ -695,7 +807,7 @@ namespace nx
         b.function("bool follow(Entity@+ a, Entity@+ b, float strength = 5, float correction = 0.3)", NX_FN(sceneFollow), "Pushes b, no harder than strength times its weight, towards where it is now from a, as a moves and turns: something carried, a pet that keeps up. correction (0 to 1) is how much of the way it is put right each step.");
         b.function("void followTarget(Entity@+ a, Entity@+ b, const Vec2 &in offset, float degrees = 0)", NX_FN(sceneFollowTarget), "Where from a that b is pushed towards now, in a's own directions, and how far turned from it.");
         b.function("void unjoin(Entity@+ a)", NX_FN(sceneUnjoin), "Every joint that a is in.");
-        b.function("bool contact(Entity@+ a, Entity@+ b, Vec2 &out at, Vec2 &out normal, float &out impulse)", NX_FN(sceneContact), "Whether two rigid bodies, or a body and a wall, touched in the last step: where, which way from a to b, and how hard they pressed. For a sound as loud as a knock, or sparks where it was."); 
+        b.function("bool contact(Entity@+ a, Entity@+ b, Vec2 &out at, Vec2 &out normal, float &out impulse)", NX_FN(sceneContact), "Whether two rigid bodies, or a body and a wall, touched in the last step: where, which way from a to b, and how hard they pressed. For a sound as loud as a knock, or sparks where it was. A soft body on the plane counts too, against whatever its skin pressed on."); 
         b.function("bool path(const Vec2 &in from, const Vec2 &in to, array<Vec2>@+ way, bool diagonal = true)", NX_FN(scenePath), "The way from one place to another round the solid tiles of the maps, on the grid of the last: its corners, made as straight as it can be, ending at `to`. Diagonally too unless told not to, but never across a corner. False if there is none.");
         b.function("bool blocked(const Vec2 &in place)", NX_FN(sceneBlocked), "Whether a solid tile is there, in any map.");
         b.function("uint tile(const Vec2 &in position)", NX_FN(sceneTile), "What the map has there: 0 is nothing.");

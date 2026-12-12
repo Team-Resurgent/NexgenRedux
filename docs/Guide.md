@@ -534,6 +534,34 @@ as loud as the hit, or sparks where it was. The Contraptions demo has a car on h
 a block on a rail, a door, and platforms that balls come up through; the Machines demo a buggy on sprung wheels that a balloon
 follows, a lift on a pulley that rocks weigh down, and a train of gears.
 
+### Soft bodies on the plane
+
+`softBall(radius, mass, stiffness, pressure, points)`, `softBox(w, h, ...)` and `softOutline(outline, mass, stiffness,
+pressure, spacing)` make an entity soft: a skin of points round it, 6 to 128, held together by springs, kept as full as it
+was made (times `pressure`, which blows it up past 1) and pulled back toward its own shape as it turns. It falls, squashes
+as it lands, wobbles and settles, kept out of walls, chains, solid tiles and rigid bodies, and out of other soft bodies, so
+they pile up. What it hits it pushes, as hard as it hit, and it soaks up a blow more than it gives it back: a jelly thrown
+at a tower of crates knocks it down; a crate dropped on a cushion sinks in and stays. `stiffness` runs from 0 to 1: about
+0.1 a water balloon, 0.4 a jelly, 0.9 a rubber ball. `softOutline` takes any shape, its corners as points or, with a
+`spacing`, as many points as fit evenly round it.
+
+Its entity is moved to its middle and turned as it turns, and `velocity` is how all of it goes: setting it throws it, and
+setting `position` moves all of it there. Its look is drawn over its skin and bent with it: a colour fills it, and a
+picture is laid over the shape it was made in, at the picture's size. `softPoints()` gives where the skin is, to draw it
+some other way or splat where it touched; `softPush(motion)` adds to how all of it moves, and `softPoke(place, motion,
+reach)` to how its skin moves near a place. `Scene::contact` counts what its skin pressed on.
+
+```cpp
+Entity@ blob = Scene::spawn(Vec2(400, 100));
+blob.disc(1, Color(0.3f, 0.8f, 0.4f));
+blob.softBall(40, 1, 0.3f);
+blob.velocity = Vec2(600, -200);                           // thrown
+```
+
+Every soft body together is worked out on the CPU in 8 small steps a frame (4 on the original Xbox), up to 4096 points
+in a scene. The **Squish** demo has blobs from wobbly to firm, a soft box, a pudding with a face laid over it, and a tower
+of crates for one to be thrown at.
+
 ## Three dimensions
 
 The same entities can be in space: x right, y up, z towards you, in metres. `Space::spawn` puts one there, and behaviours, parents,

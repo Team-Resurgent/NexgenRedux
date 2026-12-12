@@ -72,6 +72,7 @@ namespace nx
         float mass;         // above 0: a rigid body, which pushes and is pushed, turns and stacks
         float friction;     // of a rigid body: 0 ice, 1 rubber
         bool solid;         // stopped by solid tiles and walls, without turning: for characters
+        bool soft;          // its entity is a soft body's, which moves it (soft2d.cpp)
         bool onGround, onCeiling;
         int onWall;          // -1 left, 1 right
     };
@@ -396,6 +397,19 @@ namespace nx
         // At a place, or at the middle.
         void push(u32 id, Vec2 impulse, const Vec2* at);
 
+        // --- Soft bodies on the plane (soft2d.cpp) ---
+
+        // Makes it soft: a skin of points round an outline about its place, in its own space as it is scaled and turned
+        // now, held by springs, kept as full as it was (times pressure) and pulled back toward its shape as it turns. It
+        // falls, squashes, wobbles and settles; it is kept out of colliders and other soft bodies, and pushes what moves.
+        // Its look is drawn over the skin, bent as it is. False with fewer than 3 points, or no room.
+        bool softBody(u32 id, const Vec2* outline, u32 count, float mass, float stiffness, float pressure);
+        // Adds to how its skin moves: all of it, or near a place, less further out to reach.
+        bool pushSoft(u32 id, Vec2 place, Vec2 velocity, float reach);
+        // Its skin's points in the world now, round it in order; how many.
+        u32 softPoints(u32 id, Vec2* out, u32 most) const;
+        bool isSoft(u32 id) const;
+
         // --- Every step, and every frame ---
 
         // False if a script failed; the host has the error.
@@ -406,6 +420,9 @@ namespace nx
         Vec2 toScreen(Vec2 world) const;
         // Entities in layers from first to last.
         void draw(Canvas& canvas, int first, int last);
+        // At most so many soft bodies' points in a world.
+        static constexpr u32 kMostSoftPoints = 4096;
+        static constexpr u32 kMostSkin = 128;   // round one
 
         // Everything in three dimensions.
         Space& space() { return m_space; }
@@ -522,6 +539,20 @@ namespace nx
         {
             float minX, maxX, minY, maxY;
         };
+
+        // soft2d.cpp
+        struct SoftBody2;
+        SoftBody2* findSoft(u32 id) const;
+        void removeSoft(u32 index);
+        void forgetSoft(u32 entityIndex);
+        // Each step, after the rigid bodies have been gathered and before they are solved: what the soft bodies do to
+        // them is in their velocities.
+        void moveSofts(float dt);
+        bool softContact(u32 a, u32 b, Vec2& at, Vec2& normal, float& impulse) const;
+        bool drawSoft(Canvas& canvas, const Visual& v, float w, float h);
+        GrowArray<SoftBody2*> m_softs;
+        GrowArray<Vec2> m_softScratch;
+        GrowArray<u32> m_softIndices;
 
         struct Event
         {
